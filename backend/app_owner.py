@@ -335,6 +335,35 @@ def owner_access():
     return jsonify({"allowed": bool(actor and is_platform_owner(actor))}), 200
 
 
+def _email_templates(apply_changes):
+    """Check, or upgrade, the five customer SendGrid templates with the server's own key.
+
+    The key never leaves the server. Upgrading adds the CASL sender-identity footer and keeps the
+    previous template version in SendGrid for rollback.
+    """
+    actor, denied = _require_owner()
+    if denied:
+        return denied
+    key = (os.getenv("SENDGRID_API_KEY") or "").strip()
+    if not key:
+        return jsonify({"error": "SendGrid isn't configured on this server."}), 503
+    import sendgrid_unsubscribe_footer as footer
+    results = footer.check_templates(footer.sendgrid_session(key), apply=apply_changes)
+    if apply_changes:
+        _audit(actor, "email_templates_upgrade", "sendgrid", {"results": [{"label": r["label"], "status": r["status"]} for r in results]})
+    return jsonify({"applied": bool(apply_changes), "templates": results}), 200
+
+
+@owner_bp.get("/api/owner/email-templates")
+def owner_email_templates_status():
+    return _email_templates(False)
+
+
+@owner_bp.post("/api/owner/email-templates")
+def owner_email_templates_upgrade():
+    return _email_templates(True)
+
+
 @owner_bp.get("/api/owner/overview")
 def owner_overview():
     actor, error = _require_owner()
