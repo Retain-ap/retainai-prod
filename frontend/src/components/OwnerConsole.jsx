@@ -68,6 +68,7 @@ export default function OwnerConsole() {
   const [features, setFeatures] = useState({});
   const [backups, setBackups] = useState([]);
   const [backupChecks, setBackupChecks] = useState({});
+  const [emailTemplates, setEmailTemplates] = useState(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [integrationFilter, setIntegrationFilter] = useState("all");
@@ -240,6 +241,18 @@ export default function OwnerConsole() {
         body: JSON.stringify({ key, enabled }),
       });
       setFeatures(data.features || {});
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  // Checks or upgrades the customer SendGrid templates with the server's own key (CASL sender identity).
+  async function emailTemplateRequest(apply) {
+    setBusy(apply ? "templates:update" : "templates:check");
+    try {
+      setEmailTemplates(await ownerRequest("email-templates", apply ? { method: "POST" } : {}));
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -590,6 +603,21 @@ export default function OwnerConsole() {
               <tbody>{audit.map((row) => <tr key={row.id}><td>{when(row.timestamp)}</td><td>{row.actor}</td><td>{row.action.replaceAll("_", " ")}</td><td>{row.target || "Platform"}</td><td><code>{JSON.stringify(row.details || {})}</code></td></tr>)}</tbody>
             </table>
           </div>
+        </section>
+      )}
+
+      {tab === "health" && (
+        <section className="product-card" style={{ marginTop: 18 }} aria-labelledby="owner-email-templates">
+          <div className="product-card-header"><div><h2 id="owner-email-templates">Customer email templates</h2><p className="product-card-copy">Canada&apos;s anti-spam law requires each customer email to show the business&apos;s mailing address and contact. Check the five SendGrid templates, then update any that lack it. The previous version stays in SendGrid for rollback.</p></div></div>
+          <div className="owner-actions">
+            <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => emailTemplateRequest(false)}>{busy === "templates:check" ? "Checking…" : "Check templates"}</button>
+            <button type="button" className="primary" disabled={Boolean(busy) || !emailTemplates || emailTemplates.templates?.every((row) => row.status === "ok" || row.status === "fixed")} onClick={() => emailTemplateRequest(true)}>{busy === "templates:update" ? "Updating…" : "Update templates"}</button>
+          </div>
+          {emailTemplates && (
+            <ul className="owner-template-list" aria-live="polite">
+              {(emailTemplates.templates || []).map((row) => <li key={row.template_id}><strong>{row.label}</strong>: {{ ok: "Ready", fixed: "Updated", missing: "Needs the address footer", failed: "Update failed", unreadable: "Couldn't be read" }[row.status] || row.status}. <small>{row.detail}</small></li>)}
+            </ul>
+          )}
         </section>
       )}
 

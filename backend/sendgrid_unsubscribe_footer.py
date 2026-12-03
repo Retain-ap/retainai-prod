@@ -112,38 +112,36 @@ def _active_version(template):
     return next((v for v in versions if v.get("active") == 1), None)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--apply", action="store_true", help="add or upgrade the footer where it is missing")
-    args = parser.parse_args()
+def check_templates(session, apply=False, today=None):
+    """Check each customer template and, with apply=True, upgrade the ones missing the footer.
 
-    key = os.getenv("SENDGRID_API_KEY") or getpass.getpass("SendGrid API key (hidden): ")
-    session = requests.Session()
-    session.headers["Authorization"] = f"Bearer {key.strip()}"
-
-    missing = 0
+    Returns one dict per template: label, template_id, status (ok, missing, fixed, failed,
+    unreadable) and a plain-language detail. Never raises for a template's HTTP failure.
+    """
+    stamp = (today or datetime.date.today()).isoformat()
+    results = []
     for template_id, label in CUSTOMER_TEMPLATES.items():
-        response = session.get(f"{API}/templates/{template_id}", timeout=30)
+        row = {"label": label, "template_id": template_id}
+        try:
+            response = session.get(f"{API}/templates/{template_id}", timeout=30)
+        except requests.RequestException as exc:
+            results.append({**row, "status": "unreadable", "detail": f"SendGrid could not be reached ({type(exc).__name__})."})
+            continue
         if response.status_code != 200:
-            print(f"[{label}] could not load {template_id}: HTTP {response.status_code}")
-            missing += 1
+            results.append({**row, "status": "unreadable", "detail": f"SendGrid answered HTTP {response.status_code}."})
             continue
         version = _active_version(response.json())
         if not version:
-            print(f"[{label}] has no active version")
-            missing += 1
+            results.append({**row, "status": "unreadable", "detail": "The template has no active version."})
             continue
         if has_sender_identity(version.get("html_content")):
-            print(f"[{label}] OK: shows the sender's address and an unsubscribe link")
+            results.append({**row, "status": "ok", "detail": "Shows the sender's address and an unsubscribe link."})
             continue
-
-        missing += 1
-        if not args.apply:
-            print(f"[{label}] MISSING sender address or unsubscribe link (active version: {version.get('name')})")
+        if not apply:
+            results.append({**row, "status": "missing", "detail": f"Active version '{version.get('name')}' lacks the sender's address."})
             continue
 
         html_body, plain = add_footer(version.get("html_content"), version.get("plain_content"))
-        stamp = datetime.date.today().isoformat()
         new_version = {
             "active": 1,
             "name": f"{(version.get('name') or label)[:60]} + sender identity {stamp}",
@@ -155,17 +153,37 @@ def main():
             new_version["plain_content"] = plain
         else:
             new_version["generate_plain_content"] = True
-        created = session.post(f"{API}/templates/{template_id}/versions", json=new_version, timeout=30)
+        try:
+            created = session.post(f"{API}/templates/{template_id}/versions", json=new_version, timeout=30)
+        except requests.RequestException as exc:
+            results.append({**row, "status": "failed", "detail": f"SendGrid could not be reached ({type(exc).__name__})."})
+            continue
         if created.status_code in (200, 201):
-            print(f"[{label}] FIXED: new active version '{new_version['name']}' "
-                  f"(previous '{version.get('name')}' kept for rollback)")
-            missing -= 1
+            results.append({**row, "status": "fixed", "detail": f"New active version '{new_version['name']}'; '{version.get('name')}' kept for rollback."})
         else:
-            print(f"[{label}] update failed: HTTP {created.status_code} {created.text[:200]}")
+            results.append({**row, "status": "failed", "detail": f"SendGrid answered HTTP {created.status_code}."})
+    return results
 
-    if missing and not args.apply:
+
+def sendgrid_session(key):
+    session = requests.Session()
+    session.headers["Authorization"] = f"Bearer {str(key or '').strip()}"
+    return session
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--apply", action="store_true", help="add or upgrade the footer where it is missing")
+    args = parser.parse_args()
+
+    key = os.getenv("SENDGRID_API_KEY") or getpass.getpass("SendGrid API key (hidden): ")
+    results = check_templates(sendgrid_session(key), apply=args.apply)
+    for row in results:
+        print(f"[{row['label']}] {row['status'].upper()}: {row['detail']}")
+    open_rows = [row for row in results if row["status"] not in ("ok", "fixed")]
+    if open_rows and not args.apply:
         print("\nRe-run with --apply to add the sender-identity footer to the templates marked MISSING.")
-    return 1 if missing else 0
+    return 1 if open_rows else 0
 
 
 if __name__ == "__main__":

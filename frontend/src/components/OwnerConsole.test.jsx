@@ -119,3 +119,25 @@ test("verifies a stored backup on request and says plainly that archives are not
   expect(String(url)).toContain(`owner/backups/${backup.name}/verify`);
   expect(options.credentials).toBe("include");
 });
+
+test("checks, then updates, the customer email templates on the server", async () => {
+  const calls = [];
+  global.fetch = vi.fn().mockImplementation((url, options = {}) => {
+    const value = String(url);
+    if (value.includes("owner/email-templates")) {
+      calls.push(options.method || "GET");
+      const status = options.method === "POST" ? "fixed" : "missing";
+      return Promise.resolve(response({ applied: options.method === "POST", templates: [{ label: "Birthday", template_id: "d-1", status, detail: "detail" }] }));
+    }
+    if (value.includes("owner/health")) return Promise.resolve(response({ diagnostics: [], activity: {} }));
+    return Promise.resolve(response({ accounts: [], queue: [], features: {}, backups: [], recorded_mrr: {}, integrations: {} }));
+  });
+
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: /System Health|Health/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Check templates" }));
+  expect(await screen.findByText(/Needs the address footer/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Update templates" }));
+  expect(await screen.findByText(/Updated/)).toBeInTheDocument();
+  expect(calls).toEqual(["GET", "POST"]);
+});
