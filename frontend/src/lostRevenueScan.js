@@ -37,7 +37,7 @@ const ALIASES = {
   status: ["status", "appointment status", "booking status", "event status", "canceled", "cancelled", "state"],
   amount: ["price", "service price", "amount", "total", "total price", "net sales", "gross sales", "net total",
     "total collected", "collected", "amount paid", "paid", "revenue", "charge", "sale amount", "cost"],
-  lastVisit: ["last visit", "last visit date", "last appointment", "last appointment date", "last seen", "last booking",
+  lastVisit: ["last visit", "last visit date", "most recent visit", "latest visit", "most recent appointment", "last appointment", "last appointment date", "last seen", "last booking",
     "last booking date", "last transaction", "last transaction date", "last purchase", "last purchase date"],
   firstVisit: ["first visit", "first visit date", "first appointment", "first appointment date", "first booking",
     "first transaction", "first transaction date", "customer since"],
@@ -118,8 +118,31 @@ export function detectColumns(headers) {
   return columns;
 }
 
-/** "bookings" (one row per visit) or "customers" (one row per client). */
+/**
+ * Rows that share an email or phone belong to one client, even when another
+ * row for that client is missing one of them. Returns a key resolver.
+ */
+function identityResolver(identities) {
+  const parent = new Map();
+  const find = (id) => {
+    let root = id;
+    while (parent.has(root) && parent.get(root) !== root) root = parent.get(root);
+    parent.set(id, root);
+    return root;
+  };
+  identities.forEach(({ ids }) => {
+    ids.forEach((id) => { if (!parent.has(id)) parent.set(id, id); });
+    for (let i = 1; i < ids.length; i += 1) {
+      const [a, b] = [find(ids[0]), find(ids[i])];
+      if (a !== b) parent.set(b, a);
+    }
+  });
+  return (identity) => (identity.ids.length ? find(identity.ids[0]) : "");
+}
+
+/** "bookings" (one row per visit) or "customers" (one row per client); `columns.mode` wins when set. */
 export function detectMode(columns) {
+  if (columns.mode === "bookings" || columns.mode === "customers") return columns.mode;
   if (columns.date) return "bookings";
   if (columns.lastVisit) return "customers";
   return "";
@@ -189,9 +212,10 @@ function clientIdentity(row, columns) {
   const phoneDigits = String(row[columns.phone] || "").replace(/\D/g, "").slice(-10);
   const joined = [row[columns.firstName], row[columns.lastName]].filter(Boolean).join(" ");
   const name = String(row[columns.client] || "").trim() || joined.trim();
-  const key = (email.includes("@") && `e:${email}`) || (phoneDigits.length >= 7 && `p:${phoneDigits}`) ||
-    (name && `n:${name.toLowerCase().replace(/\s+/g, " ")}`) || "";
-  return { key, name: name || email || String(row[columns.phone] || "").trim(), email, phone: String(row[columns.phone] || "").trim() };
+  // Email and phone both identify a client; a name only when neither is present.
+  const ids = [email.includes("@") && `e:${email}`, phoneDigits.length >= 7 && `p:${phoneDigits}`].filter(Boolean);
+  if (!ids.length && name) ids.push(`n:${name.toLowerCase().replace(/\s+/g, " ")}`);
+  return { key: ids[0] || "", ids, name: name || email || String(row[columns.phone] || "").trim(), email, phone: String(row[columns.phone] || "").trim() };
 }
 
 const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -223,13 +247,16 @@ function bookingClients({ rows, columns, today, businessType }) {
   const clients = new Map();
   const appointments = [];
   let skipped = 0;
-  rows.forEach((row) => {
-    const who = clientIdentity(row, columns);
+  const identities = rows.map((row) => clientIdentity(row, columns));
+  const resolve = identityResolver(identities);
+  rows.forEach((row, index) => {
+    const who = { ...identities[index], key: resolve(identities[index]) };
     const date = parseDay(row[columns.date], order);
     if (!who.key || !date) { skipped += 1; return; }
     if (columns.status && isCancelled(columns.status, row[columns.status])) return;
     const client = clients.get(who.key) || { ...who, amounts: [] };
     if (!client.email && who.email) client.email = who.email;
+    if (!client.name && who.name) client.name = who.name;
     if (!client.phone && who.phone) client.phone = who.phone;
     const future = dayStart(date) > todayMs;
     const amount = columns.amount ? parseAmount(row[columns.amount]) : null;
@@ -290,7 +317,11 @@ function customerClients({ rows, columns, today, businessType }) {
  */
 export function runScan({ rows, columns, today, businessType = "", averageTicket = DEFAULT_TICKET }) {
   const mode = detectMode(columns);
-  if (!mode) throw new ScanError("We couldn't find a visit date or last visit column. Pick it below.");
+  if (!mode || (mode === "bookings" && !columns.date) || (mode === "customers" && !columns.lastVisit)) {
+    throw new ScanError(mode === "customers"
+      ? "We couldn't find a last visit column. Pick it below."
+      : "We couldn't find a visit date or last visit column. Pick the file type and the date column below.");
+  }
   if (!(columns.client || columns.email || columns.phone || columns.firstName)) {
     throw new ScanError("We couldn't find a client name, email or phone column. Pick one below.");
   }

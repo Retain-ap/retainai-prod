@@ -127,6 +127,12 @@ export default function LostRevenueScan() {
           {mode === "customers" ? " Read as a customer list: one row per client." : mode === "bookings" ? " Read as bookings: one row per visit." : ""}
         </p>
         <div className="lrs-fields lrs-columns">
+          <label>This file has
+            <select value={mode || "bookings"} onChange={(event) => setColumns({ ...columns, mode: event.target.value })}>
+              <option value="bookings">One row per visit (bookings)</option>
+              <option value="customers">One row per client (customer list)</option>
+            </select>
+          </label>
           {columnKeys.map((key) => <label key={key}>{COLUMN_LABELS[key]}
             <select value={columns[key] || ""} onChange={(event) => setColumns({ ...columns, [key]: event.target.value })}>
               <option value="">Not in this file</option>

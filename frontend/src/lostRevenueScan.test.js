@@ -113,3 +113,26 @@ test("the sample data shows lapsed regulars, a booked client and one-time client
   expect(result.booked).toBeGreaterThan(0);
   expect(result.oneTimers).toBeGreaterThan(0);
 });
+
+test("rows that share a phone or email are one client, so a future booking without an email still counts", () => {
+  const result = scanCsv([
+    "Client,Email,Phone,Date,Price",
+    "Ana,ana@x.com,416-555-0101,2026-06-03,80",
+    "Ana,ana@x.com,416-555-0101,2026-07-03,80",
+    "Ana,ana@x.com,,2026-08-02,80",
+    "Ana,,(416) 555-0101,2026-12-20,80",
+  ].join("\n"));
+  expect(result.totalClients).toBe(1);
+  expect(result.booked).toBe(1);
+  expect(result.yearlyAtRisk).toBe(0);
+});
+
+test("the owner can choose customer-list mode when the last visit header isn't recognised", () => {
+  const { headers, rows } = parseCsv("Name,Seen On,Visit Count,Total Spend\nEva,2026-06-01,6,600\n");
+  const columns = detectColumns(headers);
+  expect(detectMode(columns)).toBe("");
+  const result = runScan({ rows, columns: { ...columns, mode: "customers", lastVisit: "Seen On" }, today });
+  expect(result.mode).toBe("customers");
+  expect(result.lapsedRegulars[0]).toMatchObject({ name: "Eva", visits: 6, ticket: 100 });
+  expect(detectColumns(["Name", "Most Recent Visit", "Visit Count"]).lastVisit).toBe("Most Recent Visit");
+});
