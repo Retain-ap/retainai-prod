@@ -3,7 +3,7 @@ import { FaArrowRight, FaCheck, FaDownload, FaLock } from "react-icons/fa";
 import { BOOKING_URL, MarketingFooter, MarketingNav } from "../components/LandingPage";
 import {
   COLUMN_LABELS, DEFAULT_TICKET, MAX_FILE_BYTES, ScanError, detectColumns, detectDateOrder, detectMode, hasNumericDates, localToday, parseCsv,
-  runScan, sampleBookingsCsv, winBackCsv,
+  clientTotal, runScan, sampleBookingsCsv, scanFacts, skippedRowsFact, winBackCsv,
 } from "../lostRevenueScan";
 import "./LostRevenueScan.css";
 
@@ -163,7 +163,7 @@ export default function LostRevenueScan() {
           <article className="lrs-stat">
             <span>Regulars who stopped returning</span>
             <b>{result.lapsedRegulars.length}</b>
-            <small>of {result.totalClients.toLocaleString("en-CA")} clients in this file</small>
+            <small>of {clientTotal(result.totalClients)} in this file</small>
           </article>
           <article className="lrs-stat">
             <span>Already missed since they lapsed</span>
@@ -172,11 +172,9 @@ export default function LostRevenueScan() {
           </article>
         </div>
         <ul className="lrs-facts">
-          <li><FaCheck aria-hidden="true" /> {result.active} clients are on rhythm and {result.booked} already have a visit booked.</li>
-          {result.oneTimers > 0 && <li><FaCheck aria-hidden="true" /> {result.oneTimers} first-time clients never booked a second visit (not counted above).</li>}
-          {result.longGone > 0 && <li><FaCheck aria-hidden="true" /> {result.longGone} clients haven’t visited in over 2 years (not counted above).</li>}
+          {scanFacts(result).map((fact) => <li key={fact}><FaCheck aria-hidden="true" /> {fact}</li>)}
           <li><FaCheck aria-hidden="true" /> Prices: {result.ticketSource === "file" ? `from your file (typical visit ${money(result.typicalTicket)})` : `your average of ${money(result.typicalTicket)} per visit`}.</li>
-          {result.skippedRows > 0 && <li><FaCheck aria-hidden="true" /> {result.skippedRows} rows had no readable client or date and were skipped.</li>}
+          {result.skippedRows > 0 && <li><FaCheck aria-hidden="true" /> {skippedRowsFact(result.skippedRows)}</li>}
         </ul>
 
         {result.lapsedRegulars.length > 0 ? <>
