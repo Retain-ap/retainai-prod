@@ -14,6 +14,7 @@ import Partners from "./pages/Partners";
 import ReferralRedirect from "./pages/ReferralRedirect";
 import AcceptInvite from "./pages/AcceptInvite"; // ← added
 import NotFound from "./pages/NotFound";
+import LostRevenueScan from "./pages/LostRevenueScan";
 import { SettingsProvider } from "./components/SettingsContext";
 import { API_BASE } from "./apiBase";
 import "./index.css";
@@ -183,6 +184,7 @@ export function AppRoutes() {
       <Route path="/" element={<LandingPage />} />
       {Object.keys(publicContent.pages).map((path) => <Route key={path} path={path} element={<MarketingPage path={path} />} />)}
       <Route path="/partners" element={<Partners />} />
+      <Route path="/lost-revenue-scan" element={<LostRevenueScan />} />
       <Route path="/r/:code" element={<ReferralRedirect />} />
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />

@@ -1,0 +1,34 @@
+import React from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { vi } from "vitest";
+import LostRevenueScan from "./LostRevenueScan";
+
+test("the sample scan shows lapsed regulars, their yearly value and a trial CTA, without any network call", () => {
+  const originalFetch = window.fetch;
+  const fetchSpy = vi.fn();
+  window.fetch = fetchSpy;
+  render(<LostRevenueScan />);
+  expect(screen.getByText(/Your file never leaves this browser/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try it with sample data" }));
+  expect(screen.getByRole("heading", { name: "3. Your scan" })).toBeInTheDocument();
+  const headline = screen.getAllByRole("article").find((tile) => tile.textContent.startsWith("Revenue at risk each year"));
+  expect(headline).toHaveTextContent(/each year\$[\d,]+if these regulars/);
+  const rows = within(screen.getByRole("table")).getAllByRole("row");
+  expect(rows.length).toBeGreaterThan(3);
+  expect(screen.getByRole("button", { name: /Download win-back list/ })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup");
+  expect(fetchSpy).not.toHaveBeenCalled();
+  window.fetch = originalFetch;
+});
+
+test("lets the owner fix a column the scan could not find", () => {
+  render(<LostRevenueScan />);
+  const input = screen.getByLabelText("Choose a bookings or customer CSV file");
+  const file = new File(["Who,When\nAna,2026-01-01\nAna,2026-02-01\nAna,2026-03-01\n"], "export.csv", { type: "text/csv" });
+  fireEvent.change(input, { target: { files: [file] } });
+  return screen.findByText(/couldn't find a visit date/).then(() => {
+    fireEvent.change(screen.getByLabelText("Visit date"), { target: { value: "When" } });
+    fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Who" } });
+    expect(screen.getByRole("table")).toHaveTextContent("Ana");
+  });
+});
