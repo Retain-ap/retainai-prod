@@ -136,3 +136,16 @@ test("the owner can choose customer-list mode when the last visit header isn't r
   expect(result.lapsedRegulars[0]).toMatchObject({ name: "Eva", visits: 6, ticket: 100 });
   expect(detectColumns(["Name", "Most Recent Visit", "Visit Count"]).lastVisit).toBe("Most Recent Visit");
 });
+
+test("the owner can say dates are day-first when every day is 12 or less", () => {
+  const text = "Client,Date,Price\nAna,05/01/2026,80\nAna,05/02/2026,80\nAna,05/03/2026,80\n";
+  expect(scanCsv(text).lapsedRegulars).toHaveLength(0); // read as May 1 to 3: one visit
+  const { headers, rows } = parseCsv(text);
+  const result = runScan({ rows, columns: { ...detectColumns(headers), dateOrder: "dmy" }, today, businessType: "Hair salon" });
+  expect(result.lapsedRegulars[0]).toMatchObject({ visits: 3, lastVisit: "2026-03-05" });
+});
+
+test("international phone numbers survive the win-back CSV", () => {
+  const result = scanCsv("Client,Phone,Date\nLars,+45 1234 5678,2026-01-01\nLars,+45 1234 5678,2026-02-01\nLars,+45 1234 5678,2026-03-01\n");
+  expect(winBackCsv(result).split("\r\n")[1]).toMatch(/^Lars,,\+45 1234 5678,/);
+});

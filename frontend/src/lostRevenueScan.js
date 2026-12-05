@@ -167,6 +167,11 @@ export function detectDateOrder(values) {
   return "mdy";
 }
 
+/** Whether any value is a numeric day/month date such as 03/05/2026, whose order is ambiguous. */
+export function hasNumericDates(values) {
+  return values.some((value) => /^\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(String(value || "")));
+}
+
 /** A calendar day (YYYY-MM-DD) from the date formats booking tools export, or null. */
 export function parseDay(value, order = "mdy") {
   const text = String(value || "").trim();
@@ -242,7 +247,7 @@ function lapseOf({ intervalDays, daysSinceLast, ticket }) {
 }
 
 function bookingClients({ rows, columns, today, businessType }) {
-  const order = detectDateOrder(rows.map((row) => row[columns.date]));
+  const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.date]));
   const todayMs = dayStart(today);
   const clients = new Map();
   const appointments = [];
@@ -284,7 +289,7 @@ function bookingClients({ rows, columns, today, businessType }) {
 }
 
 function customerClients({ rows, columns, today, businessType }) {
-  const order = detectDateOrder(rows.map((row) => row[columns.lastVisit]));
+  const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.lastVisit]));
   const kind = /barber/i.test(businessType) ? "barber" : /salon|hair|beauty|nail|lash|brow|spa|esthet/i.test(businessType) ? "salon" : "general";
   const todayMs = dayStart(today);
   let skipped = 0;
@@ -375,9 +380,11 @@ export function localToday(now = new Date()) {
 }
 
 // Spreadsheet apps run cells that start with these characters as formulas.
+// A plain international phone number ("+45 1234 5678") is left as is, so the
+// contact import keeps its country code; it cannot run as a formula.
 function csvCell(value) {
   let text = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^[=+\-@\t\r]/.test(text) && !/^\+[\d\s().-]+$/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

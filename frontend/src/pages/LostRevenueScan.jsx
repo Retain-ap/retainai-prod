@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { FaArrowRight, FaCheck, FaDownload, FaLock } from "react-icons/fa";
 import { BOOKING_URL, MarketingFooter, MarketingNav } from "../components/LandingPage";
 import {
-  COLUMN_LABELS, DEFAULT_TICKET, MAX_FILE_BYTES, ScanError, detectColumns, detectMode, localToday, parseCsv,
+  COLUMN_LABELS, DEFAULT_TICKET, MAX_FILE_BYTES, ScanError, detectColumns, detectDateOrder, detectMode, hasNumericDates, localToday, parseCsv,
   runScan, sampleBookingsCsv, winBackCsv,
 } from "../lostRevenueScan";
 import "./LostRevenueScan.css";
@@ -75,6 +75,9 @@ export default function LostRevenueScan() {
   };
 
   const mode = columns ? detectMode(columns) : "";
+  const dateColumn = columns ? (mode === "customers" ? columns.lastVisit : columns.date) : "";
+  const dateValues = file && dateColumn ? file.rows.map((row) => row[dateColumn]) : [];
+  const showDateOrder = hasNumericDates(dateValues);
   const columnKeys = mode === "customers"
     ? ["client", "email", "phone", "lastVisit", "visits", "spend"]
     : ["client", "email", "phone", "date", "status", "amount"];
@@ -133,6 +136,12 @@ export default function LostRevenueScan() {
               <option value="customers">One row per client (customer list)</option>
             </select>
           </label>
+          {showDateOrder && <label>Dates like 03/05 mean
+            <select value={columns.dateOrder || detectDateOrder(dateValues)} onChange={(event) => setColumns({ ...columns, dateOrder: event.target.value })}>
+              <option value="mdy">Month first (March 5)</option>
+              <option value="dmy">Day first (3 May)</option>
+            </select>
+          </label>}
           {columnKeys.map((key) => <label key={key}>{COLUMN_LABELS[key]}
             <select value={columns[key] || ""} onChange={(event) => setColumns({ ...columns, [key]: event.target.value })}>
               <option value="">Not in this file</option>
