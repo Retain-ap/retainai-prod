@@ -149,3 +149,11 @@ test("international phone numbers survive the win-back CSV", () => {
   const result = scanCsv("Client,Phone,Date\nLars,+45 1234 5678,2026-01-01\nLars,+45 1234 5678,2026-02-01\nLars,+45 1234 5678,2026-03-01\n");
   expect(winBackCsv(result).split("\r\n")[1]).toMatch(/^Lars,,\+45 1234 5678,/);
 });
+
+test("a $0 visit counts as $0, but a file of only $0 prices falls back to the owner's average", () => {
+  const visits = (prices) => ["Client,Date,Price", ...["2026-06-01", "2026-07-01", "2026-07-31"].map((date, i) => `Ana,${date},${prices[i]}`)].join("\n");
+  expect(scanCsv(visits([80, 0, 80])).lapsedRegulars[0].ticket).toBeCloseTo(53.33, 2);
+  const unpriced = scanCsv(visits([0, 0, 0]), { averageTicket: 70 });
+  expect(unpriced.ticketSource).toBe("input");
+  expect(unpriced.lapsedRegulars[0].ticket).toBe(70);
+});

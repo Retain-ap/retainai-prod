@@ -265,14 +265,16 @@ function bookingClients({ rows, columns, today, businessType }) {
     if (!client.phone && who.phone) client.phone = who.phone;
     const future = dayStart(date) > todayMs;
     const amount = columns.amount ? parseAmount(row[columns.amount]) : null;
-    if (!future && amount !== null && amount > 0) client.amounts.push(amount);
+    if (!future && amount !== null && amount >= 0) client.amounts.push(amount);
     clients.set(who.key, client);
     appointments.push({ lead: { id: who.key }, date, status: future ? "scheduled" : "completed", _backend: {} });
   });
   const leads = [...clients.keys()].map((id) => ({ id }));
   const suggestions = rebookingSuggestions({ leads, appointments, user: { businessType }, today });
   const fileAmounts = [...clients.values()].flatMap((client) => client.amounts);
-  const fileTicket = fileAmounts.length ? mean(fileAmounts) : null;
+  // A $0 visit counts as $0, but a file whose prices are all $0 has no prices.
+  const priced = fileAmounts.some((amount) => amount > 0);
+  const fileTicket = priced ? mean(fileAmounts) : null;
   const out = suggestions.map((item) => {
     const client = clients.get(item.lead.id);
     return {
@@ -282,7 +284,7 @@ function bookingClients({ rows, columns, today, businessType }) {
       intervalDays: item.intervalDays,
       rhythmFromOwnVisits: item.basis === "personal" || item.basis === "personal_single",
       booked: Boolean(item.bookedFor),
-      ticket: client.amounts.length ? mean(client.amounts) : null,
+      ticket: priced && client.amounts.length ? mean(client.amounts) : null,
     };
   });
   return { clients: out, fileTicket, skipped, dateOrder: order };
@@ -303,17 +305,19 @@ function customerClients({ rows, columns, today, businessType }) {
     const spend = columns.spend ? parseAmount(row[columns.spend]) : null;
     const span = firstVisit ? (dayStart(lastVisit) - dayStart(firstVisit)) / DAY : 0;
     parsed.push({ ...who, visits, lastVisit, ownInterval: visits >= 2 && span > 0 ? span / (visits - 1) : null,
-      ticket: spend !== null && spend > 0 ? spend / visits : null });
+      ticket: spend !== null && spend >= 0 ? spend / visits : null });
   });
   const own = parsed.filter((client) => client.ownInterval && client.visits >= 3).map((client) => client.ownInterval).sort((a, b) => a - b);
   const typical = own.length >= 3 ? clamp(own[Math.floor(own.length / 2)]) : DEFAULT_INTERVALS[kind].days;
   const tickets = parsed.map((client) => client.ticket).filter((ticket) => ticket !== null);
+  const priced = tickets.some((ticket) => ticket > 0);
+  if (!priced) parsed.forEach((client) => { client.ticket = null; });
   const clients = parsed.map((client) => ({
     name: client.name, email: client.email, phone: client.phone, visits: client.visits, lastVisit: client.lastVisit,
     intervalDays: client.ownInterval ? clamp(client.ownInterval) : typical,
     rhythmFromOwnVisits: Boolean(client.ownInterval), booked: false, ticket: client.ticket,
   }));
-  return { clients, fileTicket: tickets.length ? mean(tickets) : null, skipped, dateOrder: order };
+  return { clients, fileTicket: priced ? mean(tickets) : null, skipped, dateOrder: order };
 }
 
 /**
@@ -333,8 +337,8 @@ export function runScan({ rows, columns, today, businessType = "", averageTicket
   const todayMs = dayStart(today);
   const base = mode === "bookings" ? bookingClients({ rows, columns, today, businessType }) : customerClients({ rows, columns, today, businessType });
   const fallbackTicket = Number(averageTicket) > 0 ? Number(averageTicket) : DEFAULT_TICKET;
-  const ticketSource = base.fileTicket ? "file" : "input";
-  const typicalTicket = base.fileTicket || fallbackTicket;
+  const ticketSource = base.fileTicket !== null ? "file" : "input";
+  const typicalTicket = base.fileTicket !== null ? base.fileTicket : fallbackTicket;
 
   const regulars = [];
   const oneTimers = [];
@@ -343,7 +347,7 @@ export function runScan({ rows, columns, today, businessType = "", averageTicket
   let longGone = 0;
   base.clients.forEach((client) => {
     const daysSinceLast = Math.round((todayMs - dayStart(client.lastVisit)) / DAY);
-    const ticket = round2(client.ticket || typicalTicket);
+    const ticket = round2(client.ticket !== null && client.ticket !== undefined ? client.ticket : typicalTicket);
     if (client.booked) { booked += 1; return; }
     if (daysSinceLast > LONG_GONE_DAYS) { longGone += 1; return; }
     const lapse = lapseOf({ intervalDays: client.intervalDays, daysSinceLast, ticket });
