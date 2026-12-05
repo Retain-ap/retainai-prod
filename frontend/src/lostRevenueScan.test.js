@@ -1,5 +1,6 @@
 import {
-  detectColumns, detectDateOrder, detectMode, parseAmount, parseCsv, parseDay, runScan, sampleBookingsCsv, winBackCsv,
+  clientTotal, detectColumns, detectDateOrder, detectMode, parseAmount, parseCsv, parseDay, runScan, sampleBookingsCsv, scanFacts,
+  skippedRowsFact, winBackCsv,
 } from "./lostRevenueScan";
 
 const today = "2026-12-05";
@@ -184,4 +185,22 @@ test("00-prefixed North American phones match the same client", () => {
     "Ana,0014165550101,2026-12-20,80",
   ].join("\n"));
   expect(result).toMatchObject({ totalClients: 1, booked: 1, yearlyAtRisk: 0 });
+});
+
+test("scan facts agree in number for 0, 1 and 2", () => {
+  const facts = (n) => scanFacts({ active: n, booked: n, oneTimers: n, longGone: n });
+  expect(facts(0)).toEqual(["0 clients are on rhythm and 0 already have a visit booked."]);
+  expect(facts(1)).toEqual([
+    "1 client is on rhythm and 1 already has a visit booked.",
+    "1 first-time client never booked a second visit (not counted above).",
+    "1 client hasn’t visited in over 2 years (not counted above).",
+  ]);
+  expect(facts(2)).toEqual([
+    "2 clients are on rhythm and 2 already have a visit booked.",
+    "2 first-time clients never booked a second visit (not counted above).",
+    "2 clients haven’t visited in over 2 years (not counted above).",
+  ]);
+  expect(scanFacts({ active: 1, booked: 2, oneTimers: 0, longGone: 0 })).toEqual(["1 client is on rhythm and 2 already have a visit booked."]);
+  expect([0, 1, 2].map(skippedRowsFact)).toEqual(["", "1 row had no readable client or date and was skipped.", "2 rows had no readable client or date and were skipped."]);
+  expect([0, 1, 2, 1200].map(clientTotal)).toEqual(["0 clients", "1 client", "2 clients", "1,200 clients"]);
 });
