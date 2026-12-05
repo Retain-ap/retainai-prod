@@ -212,9 +212,17 @@ function isCancelled(header, value) {
   return CANCELLED.test(text);
 }
 
+// North American numbers match with or without +1; any other country code is kept.
+function phoneKey(value) {
+  const text = String(value || "").trim();
+  const digits = text.replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1);
+  return text.startsWith("+") || text.startsWith("00") ? `+${digits.replace(/^00/, "")}` : digits;
+}
+
 function clientIdentity(row, columns) {
   const email = String(row[columns.email] || "").trim().toLowerCase();
-  const phoneDigits = String(row[columns.phone] || "").replace(/\D/g, "").slice(-10);
+  const phoneDigits = phoneKey(row[columns.phone]);
   const joined = [row[columns.firstName], row[columns.lastName]].filter(Boolean).join(" ");
   const name = String(row[columns.client] || "").trim() || joined.trim();
   // Email and phone both identify a client; a name only when neither is present.
@@ -284,7 +292,11 @@ function bookingClients({ rows, columns, today, businessType }) {
       intervalDays: item.intervalDays,
       rhythmFromOwnVisits: item.basis === "personal" || item.basis === "personal_single",
       booked: Boolean(item.bookedFor),
-      ticket: priced && client.amounts.length ? mean(client.amounts) : null,
+      // Appointments the rebooking logic merges into one visit (same day, or
+      // within a few days) are one visit's revenue, so divide by visits.
+      ticket: priced && client.amounts.length
+        ? client.amounts.reduce((total, amount) => total + amount, 0) / Math.min(item.completedVisits, client.amounts.length)
+        : null,
     };
   });
   return { clients: out, fileTicket, skipped, dateOrder: order };

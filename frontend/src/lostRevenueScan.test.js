@@ -157,3 +157,20 @@ test("a $0 visit counts as $0, but a file of only $0 prices falls back to the ow
   expect(unpriced.ticketSource).toBe("input");
   expect(unpriced.lapsedRegulars[0].ticket).toBe(70);
 });
+
+test("phones with different country codes are different clients", () => {
+  const result = scanCsv([
+    "Client,Phone,Date,Price",
+    "Alice,+442079460958,2026-06-03,80",
+    "Alice,+442079460958,2026-07-03,80",
+    "Alice,+442079460958,2026-08-02,80",
+    "Bob,+12079460958,2026-12-20,80",
+  ].join("\n"));
+  expect(result.lapsedRegulars.map((client) => client.name)).toEqual(["Alice"]);
+});
+
+test("two appointments in one visit are one visit's revenue", () => {
+  const rows = ["2026-06-01", "2026-07-01", "2026-07-31"].flatMap((date) => [`Ana,${date},40`, `Ana,${date},100`]);
+  const [ana] = scanCsv(["Client,Date,Price", ...rows].join("\n")).lapsedRegulars;
+  expect(ana).toMatchObject({ visits: 3, ticket: 140 });
+});
