@@ -174,3 +174,14 @@ test("two appointments in one visit are one visit's revenue", () => {
   const [ana] = scanCsv(["Client,Date,Price", ...rows].join("\n")).lapsedRegulars;
   expect(ana).toMatchObject({ visits: 3, ticket: 140 });
 });
+
+test("00-prefixed North American phones match the same client", () => {
+  const result = scanCsv([
+    "Client,Phone,Date,Price",
+    "Ana,4165550101,2026-06-03,80",
+    "Ana,+1 416 555 0101,2026-07-03,80",
+    "Ana,4165550101,2026-08-02,80",
+    "Ana,0014165550101,2026-12-20,80",
+  ].join("\n"));
+  expect(result).toMatchObject({ totalClients: 1, booked: 1, yearlyAtRisk: 0 });
+});

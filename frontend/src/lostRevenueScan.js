@@ -215,9 +215,10 @@ function isCancelled(header, value) {
 // North American numbers match with or without +1; any other country code is kept.
 function phoneKey(value) {
   const text = String(value || "").trim();
-  const digits = text.replace(/\D/g, "");
+  const international = text.startsWith("+") || text.startsWith("00");
+  const digits = text.replace(/\D/g, "").replace(international && text.startsWith("00") ? /^00/ : /^$/, "");
   if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1);
-  return text.startsWith("+") || text.startsWith("00") ? `+${digits.replace(/^00/, "")}` : digits;
+  return international ? `+${digits}` : digits;
 }
 
 function clientIdentity(row, columns) {
