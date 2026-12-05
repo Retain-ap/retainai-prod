@@ -8,7 +8,7 @@ const SITE = "https://www.retainai.ca";
 const publicContent = require("../publicContent.json");
 
 // Indexable public pages, and pages that must never be indexed.
-const PUBLIC_ROUTES = ["/partners", "/signup", "/privacy-policy", "/terms-of-service", "/refund-policy", ...Object.keys(publicContent.pages)];
+const PUBLIC_ROUTES = ["/partners", "/lost-revenue-scan", "/signup", "/privacy-policy", "/terms-of-service", "/refund-policy", ...Object.keys(publicContent.pages)];
 const PRIVATE_ROUTES = ["/login", "/accept-invite"];
 
 function escapeHtml(value) {
@@ -53,7 +53,8 @@ function fallbackContent(meta, path) {
     (path === "/about" ? '<p>Mateo Zufic — Owner, RetainAI. <a href="mailto:owner@retainai.ca">Contact Mateo</a>.</p>' : "") +
     (path === "/pricing" ? faqFallback() : "") +
     (path === "/partners" ? partnerFallback() : "") +
-    (page ? `<p><a href="/signup">Start your 14-day trial</a> · <a href="${escapeHtml(publicContent.bookingUrl)}">Book a 10-minute walkthrough</a></p><nav aria-label="Explore RetainAI"><a href="/features">Features</a> · <a href="/pricing">Pricing</a> · <a href="/about">About</a> · <a href="/retention-crm-for-service-businesses">Retention CRM for service businesses</a> · <a href="/find-customers-who-stopped-rebooking">Find customers who stopped rebooking</a></nav>` : "") +
+    (path === "/lost-revenue-scan" ? '<p>The scan runs in your browser with JavaScript; your file is never uploaded. <a href="/find-customers-who-stopped-rebooking">Read the guide to finding customers who stopped rebooking</a> · <a href="/signup">Start a 14-day trial</a></p>' : "") +
+    (page ? `<p><a href="/signup">Start your 14-day trial</a> · <a href="${escapeHtml(publicContent.bookingUrl)}">Book a 10-minute walkthrough</a></p><nav aria-label="Explore RetainAI"><a href="/features">Features</a> · <a href="/pricing">Pricing</a> · <a href="/about">About</a> · <a href="/retention-crm-for-service-businesses">Retention CRM for service businesses</a> · <a href="/find-customers-who-stopped-rebooking">Find customers who stopped rebooking</a> · <a href="/lost-revenue-scan">Free lost revenue scan</a></nav>` : "") +
     `<p>${action}</p></main>`
   );
 }

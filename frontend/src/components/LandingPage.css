@@ -256,3 +256,9 @@
   .lp-route-actions { flex-direction: column; }
   .lp-route-sections { padding-top: 24px; padding-bottom: 30px; }
 }
+
+/* Free lost revenue scan entry points */
+.lp-scan-link { display: inline-flex; gap: 8px; align-items: center; margin-top: 16px; color: var(--lp-gold) !important; font-size: 14px; font-weight: 750; text-decoration: underline !important; text-underline-offset: 3px; }
+.lp-scan-callout { display: grid; gap: 12px; justify-items: start; margin-top: 28px; padding: 26px; border: 1px solid rgba(245,216,126,.35); border-radius: 18px; background: linear-gradient(160deg, rgba(245,216,126,.1), rgba(245,216,126,.02)); }
+.lp-scan-callout h2 { margin: 0; font-size: 24px; }
+.lp-scan-callout p { margin: 0; color: #c8cad0; line-height: 1.6; }

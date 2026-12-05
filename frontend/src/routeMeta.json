@@ -51,6 +51,10 @@
     "title": "Customer retention CRM for Canadian service businesses — RetainAI",
     "description": "Turn scattered customer notes into a clear next step. RetainAI helps salons, home services and coaches follow up and rebook, from C$20 CAD a month."
   },
+  "/lost-revenue-scan": {
+    "title": "Free lost revenue scan for salons and service businesses — RetainAI",
+    "description": "Upload a bookings or customer export and see which regulars stopped coming back and what they were worth each year. Free, no signup, and your file never leaves your browser."
+  },
   "/find-customers-who-stopped-rebooking": {
     "title": "How to find customers who stopped rebooking — RetainAI guide",
     "description": "A step-by-step way for service businesses to spot regulars who haven’t rebooked, using completed visits and each customer’s usual rhythm, then follow up personally."
