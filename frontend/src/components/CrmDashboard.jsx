@@ -1265,7 +1265,6 @@ function CrmDashboard({ authenticatedUser }) {
           <span>{SECTION_LABELS[section] || "CRM"}</span>
         </div>
       </header>
-      <TrialCommandBar user={user} />
       <OnboardingGuide
         user={user}
         leads={leads}
@@ -1316,6 +1315,8 @@ function CrmDashboard({ authenticatedUser }) {
           boxSizing: "border-box",
         }}
       >
+        {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
+        <TrialCommandBar user={user} />
         {SECTION_META[section] && (
           <header className="app-section-hero">
             <div>

@@ -123,3 +123,15 @@ test("a missing checkout response never signs the visitor into a fabricated loca
   expect(window.location.assign).not.toHaveBeenCalled();
   expect(localStorage.getItem("user")).toBeNull();
 });
+
+test("shows what a free scan found when signup comes from the scan", () => {
+  window.location = { ...window.location, search: "?from=scan&lapsed=11&value=11440" };
+  openSignup();
+  expect(screen.getByRole("note")).toHaveTextContent("Your scan found 11 regulars worth $11,440 a year.");
+});
+
+test("shows no scan recap for an ordinary signup", () => {
+  window.location = { ...window.location, search: "" };
+  openSignup();
+  expect(screen.queryByRole("note")).not.toBeInTheDocument();
+});

@@ -2650,9 +2650,14 @@ def _lead_status_from_dates(lead: dict) -> str:
         if not val:
             return None
         try:
-            return datetime.datetime.fromisoformat(str(val).replace("Z", ""))
+            parsed = datetime.datetime.fromisoformat(str(val).replace("Z", ""))
         except Exception:
             return None
+        # Imports and integrations can store offsets such as "+00:00"; compare in naive UTC
+        # so one such value cannot fail the whole contact list.
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return parsed
 
     last_contacted = (
         parse_dt(lead.get("last_contacted"))
