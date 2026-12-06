@@ -9,6 +9,7 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   window.fetch = fetchSpy;
   render(<LostRevenueScan />);
   expect(screen.getByText(/Your file never leaves this browser/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup");
   fireEvent.click(screen.getByRole("button", { name: "Try it with sample data" }));
   expect(screen.getByRole("heading", { name: "3. Your scan" })).toBeInTheDocument();
   const headline = screen.getAllByRole("article").find((tile) => tile.textContent.startsWith("Revenue at risk each year"));
@@ -16,7 +17,10 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   const rows = within(screen.getByRole("table")).getAllByRole("row");
   expect(rows.length).toBeGreaterThan(3);
   expect(screen.getByRole("button", { name: /Download win-back list/ })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup");
+  // Only the two headline numbers travel to signup: no names, emails or phones.
+  const trial = screen.getByRole("link", { name: /Start your 14-day trial/ });
+  expect(trial.getAttribute("href")).toMatch(/^\/signup\?from=scan&lapsed=\d+&value=\d+$/);
+  expect(screen.getByText(/a year is walking out the door/)).toBeInTheDocument();
   expect(fetchSpy).not.toHaveBeenCalled();
   window.fetch = originalFetch;
 });
