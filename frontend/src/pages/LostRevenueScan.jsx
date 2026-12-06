@@ -6,6 +6,7 @@ import {
   clientTotal, runScan, sampleBookingsCsv, scanFacts, skippedRowsFact, winBackCsv,
 } from "../lostRevenueScan";
 import "./LostRevenueScan.css";
+import { signupHrefFromScan } from "../scanHandoff";
 
 const BUSINESS_TYPES = [
   ["Hair salon", "Hair salon"],
@@ -87,10 +88,22 @@ export default function LostRevenueScan() {
     <MarketingNav />
     <main id="main-content">
       <header className="lp-section lrs-hero">
-        <span className="lrs-eyebrow">Free lost revenue scan · no signup</span>
-        <h1>Find the regulars who quietly <em>stopped coming back.</em></h1>
-        <p>Drop in a bookings or customer export. In seconds you’ll see who is past their usual rhythm, what they were worth to you each year, and a win-back list you can download.</p>
-        <p className="lrs-privacy"><FaLock aria-hidden="true" /> Your file never leaves this browser. Nothing is uploaded, stored or emailed.</p>
+        <div>
+          <span className="lrs-eyebrow">Free lost revenue scan · no signup</span>
+          <h1>Find the regulars who quietly <em>stopped coming back.</em></h1>
+          <p>Drop in a bookings or customer export. In seconds you’ll see who is past their usual rhythm, what they were worth to you each year, and a win-back list you can download.</p>
+          <p className="lrs-privacy"><FaLock aria-hidden="true" /> Your file never leaves this browser. Nothing is uploaded, stored or emailed.</p>
+        </div>
+        <figure className="lrs-preview" aria-label="Example of what the scan shows">
+          <figcaption>Example result · sample salon</figcaption>
+          <div className="lrs-preview-total"><span>Revenue at risk each year</span><b>$11,440</b></div>
+          <ol>
+            <li><span><b>Lily P.</b><small>usually every 4 weeks</small></span><em>23 days overdue</em></li>
+            <li><span><b>Mia G.</b><small>usually every 4 weeks</small></span><em>56 days overdue</em></li>
+            <li><span><b>Adam L.</b><small>usually every 7 weeks</small></span><em>128 days overdue</em></li>
+          </ol>
+          <small>Plus a win-back list you can download as a CSV.</small>
+        </figure>
       </header>
 
       <section className="lp-section lrs-card" aria-labelledby="lrs-setup">
@@ -209,11 +222,12 @@ export default function LostRevenueScan() {
 
       <section className="lp-section lrs-cta">
         <div>
+          {result?.yearlyAtRisk > 0 && <p className="lrs-cta-kicker">Your scan: {money(result.yearlyAtRisk)} a year is walking out the door.</p>}
           <h2>Bring them back before they’re gone for good.</h2>
           <p>Import your win-back list into RetainAI as contacts. Follow up from one place with AI-drafted messages you review before anything sends, record visits, and RetainAI shows you the next regular who is due, before they slip.</p>
         </div>
         <div className="lrs-cta-actions">
-          <a className="lp-primary-button" href="/signup">Start your 14-day trial <FaArrowRight /></a>
+          <a className="lp-primary-button" href={signupHrefFromScan(result)}>Start your 14-day trial <FaArrowRight /></a>
           <a className="lp-secondary-button" href={BOOKING_URL}>Book a 10-minute walkthrough</a>
           <small>C$20 CAD a month after the trial. Card required; cancel before the trial ends to avoid the charge.</small>
         </div>

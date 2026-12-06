@@ -4,6 +4,7 @@ import { GoogleLogin } from "@react-oauth/google";
 import { jwtDecode } from "jwt-decode";
 import logo from "../assets/logo.png";
 import { API_BASE } from "../apiBase";
+import { cad, scanRecapFromSearch } from "../scanHandoff";
 import "./signup.css";
 
 const EMAIL_STEPS = ["email", "password", "name", "review"];
@@ -16,6 +17,7 @@ function validPassword(value) {
 }
 
 export default function Signup() {
+  const [scanRecap] = useState(() => (typeof window === "undefined" ? null : scanRecapFromSearch(window.location.search)));
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -144,6 +146,12 @@ export default function Signup() {
           <p className="signup-help">Need a hand? <a href="mailto:owner@retainai.ca">Email Mateo at RetainAI</a>.</p>
         </aside>
         <section className="signup-card" aria-labelledby="signup-title">
+          {scanRecap && (
+            <p className="signup-scan-recap" role="note">
+              Your scan found <b>{scanRecap.lapsed} {scanRecap.lapsed === 1 ? "regular" : "regulars"}</b> worth <b>{cad(scanRecap.value)} a year</b>.
+              After checkout, import the win-back list you downloaded and RetainAI will line up who to contact first.
+            </p>
+          )}
           <p className="signup-kicker">Start your 14-day trial</p>
           <h1 id="signup-title">Create your account</h1>
           <p className="signup-progress" aria-live="polite">Step {position + 1} of {steps.length} · {step === "review" ? "Review your trial" : step === "name" ? "Your name" : step === "password" ? "Your password" : "Your email"}</p>

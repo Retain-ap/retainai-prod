@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
-  Bar,
-  BarChart,
   CartesianGrid,
   Cell,
   Pie,
@@ -102,6 +100,12 @@ function Metric({ icon, label, value, detail, tone = "" }) {
       </div>
     </article>
   );
+}
+
+const SOURCE_NAMES = { import: "Imported list", manual: "Added by hand", direct: "Direct", calendly: "Calendly", square: "Square", whatsapp: "WhatsApp", instagram: "Instagram", google: "Google" };
+function sourceLabel(name) {
+  const key = String(name || "").trim();
+  return SOURCE_NAMES[key.toLowerCase()] || key.charAt(0).toUpperCase() + key.slice(1);
 }
 
 function EmptyState({ children }) {
@@ -336,6 +340,10 @@ export default function Insights({ leads = [], user }) {
               <p className="product-card-copy">New contacts compared with appointments created.</p>
             </div>
           </div>
+          <div className="insights-chart-legend" aria-hidden="true">
+            <span><i style={{ background: "#f7cb53" }} /> New contacts</span>
+            <span><i style={{ background: "#57d38c" }} /> Appointments</span>
+          </div>
           <div className="insights-chart">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={analytics.trend} margin={{ top: 10, right: 6, left: -22, bottom: 0 }}>
@@ -424,18 +432,24 @@ export default function Insights({ leads = [], user }) {
             </div>
           </div>
           {analytics.sourceData.length ? (
-            <div className="insights-source-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={analytics.sourceData} layout="vertical" margin={{ top: 0, right: 18, left: 0, bottom: 0 }}>
-                  <XAxis type="number" hide allowDecimals={false} />
-                  <YAxis dataKey="name" type="category" width={90} stroke="#9aa3ab" axisLine={false} tickLine={false} />
-                  <Tooltip content={<ChartTooltip />} />
-                  <Bar dataKey="value" name="Contacts" radius={[0, 7, 7, 0]}>
-                    {analytics.sourceData.map((item, index) => <Cell key={item.name} fill={SOURCE_COLORS[index]} />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <>
+              <ul className="insights-source-list" aria-label="Contacts by source">
+                {analytics.sourceData.map((item, index) => {
+                  const share = analytics.total ? Math.round((item.value / analytics.total) * 100) : 0;
+                  return (
+                    <li key={item.name}>
+                      <div><span>{sourceLabel(item.name)}</span><span><b>{item.value}</b> <small>· {share}%</small></span></div>
+                      <div className="insights-source-track" aria-hidden="true">
+                        <i style={{ width: `${Math.max(share, 2)}%`, background: SOURCE_COLORS[index] }} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {analytics.sourceData.length === 1 && (
+                <p className="insights-source-note">Every contact so far has one source. Tag new clients by how they found you (referral, Instagram, walk-in) to see which channel brings regulars.</p>
+              )}
+            </>
           ) : <EmptyState>Contact-source data will appear after import.</EmptyState>}
         </article>
       </section>

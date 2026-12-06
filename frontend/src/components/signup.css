@@ -7,6 +7,8 @@
 .signup-brand img { border-radius: 7px; }
 .signup-layout { max-width: 1120px; margin: auto; padding: 32px 24px 64px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: 64px; align-items: start; }
 .signup-intro { padding: 32px 0; line-height: 1.65; color: #c5c7ce; }
+.signup-scan-recap { margin: 0 0 18px; padding: 12px 14px; border: 1px solid rgba(245,216,126,.4); border-radius: 12px; background: rgba(245,216,126,.08); color: #e7e8ec; font-size: 14px; line-height: 1.55; }
+.signup-scan-recap b { color: #f5d87e; }
 .signup-kicker { color: #f5d87e; font-size: 13px; font-weight: 700; margin: 0 0 12px; }
 .signup-intro-title { color: #f7f7f8; font-size: clamp(25px, 3vw, 34px); line-height: 1.25; font-weight: 700; margin: 16px 0; }
 .signup-intro ul { padding-left: 20px; margin: 24px 0; }

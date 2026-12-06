@@ -573,7 +573,7 @@ export default function Calendar({
 
   return (
     <div className="calendar-page" style={{ padding: 28, background: BG, minHeight: "100vh", boxSizing: "border-box" }}>
-      <div className="calendar-layout" style={{ display: "grid", gridTemplateColumns: "1fr 1.35fr", gap: 18 }}>
+      <div className="calendar-layout" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(300px, 1fr)", gap: 18 }}>
         {/* LEFT */}
         <div
           style={{
