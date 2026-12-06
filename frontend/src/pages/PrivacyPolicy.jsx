@@ -8,7 +8,7 @@ export default function PrivacyPolicy() {
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-7">Privacy Policy</h1>
 
         <p className="text-sm text-gray-400 mb-8">
-          Effective August 21, 2026 · Updated November 27, 2026 (privacy officer, where data is processed, your rights, anti-spam sender details)
+          Effective August 21, 2026 · Updated December 5, 2026 (cookies, browser notifications, hosting provider)
         </p>
 
         <p className="mb-6">
@@ -24,7 +24,8 @@ export default function PrivacyPolicy() {
           <li><b>Account & Profile Data:</b> name, email, password (hashed), business details (e.g., business name, logo).</li>
           <li><b>Lead & Customer Data:</b> names, emails, phone numbers, tags/notes you add, message history, and appointment info.</li>
           <li><b>Usage Data:</b> app interactions, device/browser info, IP address, and diagnostic logs to improve performance.</li>
-          <li><b>Cookies & Similar Tech:</b> essential cookies for authentication and session management; optional analytics (if enabled).</li>
+          <li><b>Cookies & Similar Tech:</b> only essential cookies: a sign-in session cookie that lasts up to 30 days, and the optional partner referral cookie described above. We do not use advertising or analytics cookies. Google sign-in and Stripe payment pages load their own scripts, which may set cookies under Google&apos;s and Stripe&apos;s policies, for example for fraud prevention.</li>
+          <li><b>Browser notifications:</b> if you allow notifications, we store your browser&apos;s push subscription (an endpoint address and encryption keys) with your workspace. It is deleted with your workspace, and you can withdraw permission in your browser settings at any time.</li>
           <li><b>Connected Services:</b> identifiers, authorization status, and event data needed for integrations you enable, such as WhatsApp, Google Calendar, email, Stripe, and booking tools (Calendly or Square Appointments).</li>
         </ul>
 
@@ -64,7 +65,7 @@ export default function PrivacyPolicy() {
             <b>AI drafting:</b> OpenRouter, which passes each AI request to one fixed model, OpenAI&apos;s GPT-4.1 mini, run only
             by OpenAI. See “AI Features” below.
           </li>
-          <li><b>Infrastructure/Analytics:</b> hosting, error logging, usage analytics (if enabled).</li>
+          <li><b>Hosting:</b> Render (servers, stored data and service logs, in Oregon, United States).</li>
         </ul>
         <p className="mb-6">
           We require processors to protect data and use it only as instructed by us.
@@ -203,10 +204,6 @@ export default function PrivacyPolicy() {
           RetainAI&apos;s owner is the person responsible for protecting personal information (our Privacy Officer).
           Privacy questions, access/correction requests, or complaints may be sent to{" "}
           <a href="mailto:owner@retainai.ca" className="text-yellow-300 underline">owner@retainai.ca</a>.
-        </p>
-
-        <p className="text-xs text-gray-400">
-          This Privacy Policy is provided for general informational purposes and does not constitute legal advice.
         </p>
       </div>
     </div>

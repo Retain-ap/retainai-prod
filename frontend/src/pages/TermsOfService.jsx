@@ -8,7 +8,7 @@ export default function TermsOfService() {
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-7">Terms of Service</h1>
 
         <p className="text-sm text-gray-400 mb-8">
-          Effective August 21, 2026 · Updated November 27, 2026
+          Effective August 21, 2026 · Updated December 5, 2026
         </p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">1. Acceptance of Terms</h2>
@@ -19,7 +19,9 @@ export default function TermsOfService() {
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">2. Use of Service</h2>
         <ul className="list-disc ml-6 mb-6 space-y-2">
+          <li>You must be at least 18 and authorized to act for the business you register.</li>
           <li>You must provide accurate registration information.</li>
+          <li>If you invite team members, you are responsible for their use of your workspace and for removing access they no longer need.</li>
           <li>You are responsible for all activity on your account.</li>
           <li>Do not use RetainAI for unlawful, abusive, or harmful purposes.</li>
           <li>Do not send spam, impersonate others, bypass consent requirements, upload malicious code, probe the Service, or use it to make unlawful high-impact decisions.</li>
@@ -61,7 +63,7 @@ export default function TermsOfService() {
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">7. Service Availability</h2>
         <ul className="list-disc ml-6 mb-6 space-y-2">
           <li>We strive for high uptime but service may be interrupted for maintenance or unforeseen events.</li>
-          <li>RetainAI is not liable for losses resulting from service interruptions.</li>
+          <li>To the extent the law allows, RetainAI is not liable for losses resulting from service interruptions.</li>
         </ul>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">8. Account Suspension, Cancellation & Deletion</h2>
@@ -75,11 +77,16 @@ export default function TermsOfService() {
         <p className="mb-6">RetainAI and its software, branding, and original content remain our property. You retain ownership of content you submit and grant RetainAI the limited rights needed to host, process, transmit, and protect it while providing the Service.</p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">10. Disclaimers & Liability</h2>
-        <p className="mb-6">To the maximum extent permitted by law, the Service is provided “as is” and “as available.” RetainAI does not guarantee particular revenue, retention, delivery, or AI results. Nothing in these Terms excludes liability or consumer rights that cannot legally be excluded. Any additional limitation, indemnity, or governing-law wording should be confirmed by qualified counsel for your jurisdiction.</p>
+        <p className="mb-6">To the maximum extent permitted by law, the Service is provided “as is” and “as available.” RetainAI does not guarantee particular revenue, retention, delivery, or AI results. To the extent the law allows, RetainAI is not liable for indirect, incidental or consequential losses, such as lost profits, revenue or data, and our total liability for any claim is limited to the fees you paid RetainAI in the 12 months before the claim. Nothing in these Terms excludes liability or consumer rights that cannot legally be excluded.</p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">11. Updates to Terms</h2>
         <p className="mb-6">
-          These Terms may be updated periodically. We will notify users of significant changes via email or in-app notices.
+          These Terms may be updated periodically, and each version is posted here with its date. We will tell you about significant changes by email or in-app notice at least 30 days before they take effect, so you can cancel before then. Continuing to use RetainAI after a change takes effect means you accept it.
+        </p>
+
+        <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">12. Governing Law</h2>
+        <p className="mb-6">
+          These Terms are governed by the laws of Canada and of the province or territory where your business is located.
         </p>
 
         <div className="mt-12 text-gray-400 text-sm pb-10">
