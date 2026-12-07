@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { clearClientCache } from "./clientCache";
 
 beforeEach(() => localStorage.clear());
@@ -25,4 +25,48 @@ test("does nothing when storage is unavailable", () => {
   expect(clearClientCache(null)).toEqual([]);
   const blocked = { get length() { throw new Error("blocked"); } };
   expect(clearClientCache(blocked)).toEqual([]);
+});
+
+test("clears the saved profile and preserves the other settings when writes work", () => {
+  const preferences = { accent: "#123456", theme: "dark" };
+  localStorage.setItem("appSettings", JSON.stringify({ ...preferences, user: { name: "Example" } }));
+
+  expect(clearClientCache()).toEqual([]);
+  expect(JSON.parse(localStorage.getItem("appSettings"))).toEqual({ ...preferences, user: null });
+});
+
+test.each([true, false])("with writes blocked, only discards settings containing a profile (profile present: %s)", (hasProfile) => {
+  const saved = JSON.stringify({ theme: "dark", user: hasProfile ? { name: "Example" } : null });
+  localStorage.setItem("appSettings", saved);
+  localStorage.setItem("user", "Example");
+  localStorage.setItem("rememberEmail", "fictional@example.test");
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage is full", "QuotaExceededError");
+  });
+  try {
+    const removed = clearClientCache();
+    expect(removed.sort()).toEqual(hasProfile ? ["appSettings", "user"] : ["user"]);
+    expect(localStorage.getItem("appSettings")).toBe(hasProfile ? null : saved);
+    expect(localStorage.getItem("user")).toBeNull();
+    expect(localStorage.getItem("rememberEmail")).toBe("fictional@example.test");
+  } finally {
+    writes.mockRestore();
+  }
+});
+
+test("clears other session data even if damaged settings cannot be removed", () => {
+  localStorage.setItem("appSettings", '{"user":');
+  localStorage.setItem("user", "Example");
+  const remove = Storage.prototype.removeItem;
+  const deletes = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (key) {
+    if (key === "appSettings") throw new DOMException("Deletion denied", "SecurityError");
+    return remove.call(this, key);
+  });
+  try {
+    expect(clearClientCache()).toEqual(["user"]);
+    expect(deletes).toHaveBeenCalledWith("appSettings");
+    expect(localStorage.getItem("user")).toBeNull();
+  } finally {
+    deletes.mockRestore();
+  }
 });
