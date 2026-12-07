@@ -28,6 +28,7 @@ import TrialCommandBar from "./TrialCommandBar";
 import OnboardingGuide from "./OnboardingGuide";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
+import { clearClientCache } from "../clientCache";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
   appointmentDateTimeParts,
@@ -877,7 +878,7 @@ function CrmDashboard({ authenticatedUser }) {
     } catch {}
     setUser(null);
     setUserState(null);
-    localStorage.removeItem("user");
+    clearClientCache();
     setSection("overview");
     navigate("/login", { replace: true });
   };
