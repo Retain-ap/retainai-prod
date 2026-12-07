@@ -8,7 +8,7 @@ export default function PrivacyPolicy() {
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-7">Privacy Policy</h1>
 
         <p className="text-sm text-gray-400 mb-8">
-          Effective August 21, 2026 · Updated November 27, 2026 (privacy officer, where data is processed, your rights, anti-spam sender details)
+          Effective August 21, 2026 · Updated December 7, 2026 (cookies, browser storage, notifications, hosting, data export)
         </p>
 
         <p className="mb-6">
@@ -24,7 +24,9 @@ export default function PrivacyPolicy() {
           <li><b>Account & Profile Data:</b> name, email, password (hashed), business details (e.g., business name, logo).</li>
           <li><b>Lead & Customer Data:</b> names, emails, phone numbers, tags/notes you add, message history, and appointment info.</li>
           <li><b>Usage Data:</b> app interactions, device/browser info, IP address, and diagnostic logs to improve performance.</li>
-          <li><b>Cookies & Similar Tech:</b> essential cookies for authentication and session management; optional analytics (if enabled).</li>
+          <li><b>Cookies & Similar Tech:</b> only essential cookies: a sign-in session cookie that lasts up to 30 days, and the optional partner referral cookie described above (up to 60 days). We do not use advertising or analytics cookies. Google sign-in and Stripe payment pages load their own scripts, which may set cookies under Google&apos;s and Stripe&apos;s policies.</li>
+          <li><b>Browser storage:</b> so your workspace opens quickly, the app keeps a copy of your contact list and your profile in your browser&apos;s local storage while you are signed in. Logging out, or an expired session, removes them; display preferences such as a remembered login email stay on that device. The free lost revenue scan reads your file inside your browser and does not upload it to RetainAI.</li>
+          <li><b>Browser notifications:</b> if you allow notifications, we store your browser&apos;s push subscription (an endpoint address and encryption keys) with your workspace. It is deleted with your workspace, and you can withdraw permission in your browser settings at any time.</li>
           <li><b>Connected Services:</b> identifiers, authorization status, and event data needed for integrations you enable, such as WhatsApp, Google Calendar, email, Stripe, and booking tools (Calendly or Square Appointments).</li>
         </ul>
 
@@ -64,7 +66,7 @@ export default function PrivacyPolicy() {
             <b>AI drafting:</b> OpenRouter, which passes each AI request to one fixed model, OpenAI&apos;s GPT-4.1 mini, run only
             by OpenAI. See “AI Features” below.
           </li>
-          <li><b>Infrastructure/Analytics:</b> hosting, error logging, usage analytics (if enabled).</li>
+          <li><b>Hosting:</b> Render (servers, stored data and service logs, in Oregon, United States).</li>
         </ul>
         <p className="mb-6">
           We require processors to protect data and use it only as instructed by us.
@@ -165,7 +167,7 @@ export default function PrivacyPolicy() {
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">9. Your Choices & Rights</h2>
         <ul className="list-disc ml-6 mb-6 space-y-2">
-          <li>Access, correct, or delete profile data from your account settings or by contacting support.</li>
+          <li>Access, correct, or delete profile data from your account settings or by contacting support. The workspace owner can download a copy of the workspace (profile, team, contacts, payment records, follow-up log and booking connection details, without credentials) from Settings → Data &amp; Account, and can delete the workspace there.</li>
           <li>Ask us in writing for access to, or correction of, the personal information we hold about you. We answer within 30 days, as Canada&apos;s privacy law requires, and tell you if we need more time.</li>
           <li>If you are a client of a business that uses RetainAI, contact that business first: it decides what it keeps about you. We will help it answer your request.</li>
           <li>Unsubscribe from marketing communications (where applicable) using provided links.</li>
@@ -205,9 +207,6 @@ export default function PrivacyPolicy() {
           <a href="mailto:owner@retainai.ca" className="text-yellow-300 underline">owner@retainai.ca</a>.
         </p>
 
-        <p className="text-xs text-gray-400">
-          This Privacy Policy is provided for general informational purposes and does not constitute legal advice.
-        </p>
       </div>
     </div>
   );
