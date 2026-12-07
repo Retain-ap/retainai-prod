@@ -1269,7 +1269,7 @@ export default function Settings({
               <article className="account-card">
                 <div className="account-card-copy">
                   <h3>Subscription and invoices</h3>
-                  <p>Update your payment method, review invoices, change plans, or cancel billing through Stripe.</p>
+                  <p>Update your payment method, review invoices, or cancel billing through Stripe.</p>
                 </div>
                 <div className="account-card-actions">
                   <button className="account-primary-btn" onClick={openSubscriptionBilling}>
