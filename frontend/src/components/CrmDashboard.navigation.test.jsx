@@ -98,6 +98,30 @@ test("logout reaches login when the browser denies access to localStorage", asyn
   }
 });
 
+test("the dashboard loads and signs out when localStorage is blocked from the start", async () => {
+  const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage access denied", "SecurityError");
+  });
+  try {
+    render(
+      <MemoryRouter initialEntries={["/app"]}>
+        <Routes>
+          <Route path="/app" element={<CrmDashboard authenticatedUser={member} />} />
+          <Route path="/login" element={<Login />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText("Retention overview")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
+    expect(await screen.findByText("Contact records")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    expect(await screen.findByLabelText("Email")).toHaveValue("");
+    expect(storage).toHaveBeenCalled();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
 test("a regular Calendar visit resets a previous appointments deep link", async () => {
   await mount("/app?section=calendar&view=appointments");
   expect(screen.getByText("Appointment list")).toBeInTheDocument();

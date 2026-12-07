@@ -5,6 +5,7 @@ import { GoogleLogin } from "@react-oauth/google";
 import logo from "../assets/logo.png";
 import defaultAvatar from "../assets/default-avatar.svg";
 import { API_BASE, apiUrl } from "../apiBase";
+import { removeLocal, writeLocal } from "../browserStorage";
 
 // ---- Theme ----
 const BG = {
@@ -118,15 +119,15 @@ function normalizeUserForStorage(u = {}, fallbackEmail = "") {
 
 function persistUser(u, remember) {
   const normalized = normalizeUserForStorage(u, u?.email || "");
-  localStorage.setItem("user", JSON.stringify(normalized));
-  localStorage.setItem("userEmail", normalized.email || "");
+  writeLocal("user", JSON.stringify(normalized));
+  writeLocal("userEmail", normalized.email || "");
 
   if (remember) {
-    localStorage.setItem("rememberEmail", normalized.email || "");
-    localStorage.setItem("rememberFlag", "1");
+    writeLocal("rememberEmail", normalized.email || "");
+    writeLocal("rememberFlag", "1");
   } else {
-    localStorage.removeItem("rememberEmail");
-    localStorage.setItem("rememberFlag", "0");
+    removeLocal("rememberEmail");
+    writeLocal("rememberFlag", "0");
   }
 }
 

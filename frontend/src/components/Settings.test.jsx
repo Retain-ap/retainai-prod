@@ -52,6 +52,20 @@ test("keeps an unsaved profile draft editable when the backend rejects it", asyn
   warning.mockRestore();
 });
 
+test("opens the signed-in profile when site storage is blocked", async () => {
+  global.fetch = vi.fn().mockResolvedValue(response(user));
+  const denied = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage access denied", "SecurityError");
+  });
+  try {
+    render(<MemoryRouter><Settings user={user} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
+    expect(await screen.findByDisplayValue(user.business)).toBeInTheDocument();
+  } finally {
+    denied.mockRestore();
+  }
+});
+
 test("does not restart profile polling when the refresh callback identity changes", async () => {
   localStorage.setItem("user", JSON.stringify(user));
   global.fetch = vi.fn().mockResolvedValue(response(user));

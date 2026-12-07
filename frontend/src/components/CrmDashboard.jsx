@@ -29,6 +29,7 @@ import OnboardingGuide from "./OnboardingGuide";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { clearClientCache } from "../clientCache";
+import { readLocal, writeLocal } from "../browserStorage";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
   appointmentDateTimeParts,
@@ -275,7 +276,7 @@ function CrmDashboard({ authenticatedUser }) {
   // user state (single source of truth)
   const [user, setUserState] = useState(() => {
     if (authenticatedUser?.email) return authenticatedUser;
-    const stored = safeParseJSON(localStorage.getItem("user"), null);
+    const stored = safeParseJSON(readLocal("user"), null);
     if (stored && typeof stored === "object") {
       return {
         ...stored,
@@ -302,7 +303,7 @@ function CrmDashboard({ authenticatedUser }) {
         "",
     });
     setUser?.(authenticatedUser);
-    localStorage.setItem("user", JSON.stringify(authenticatedUser));
+    writeLocal("user", JSON.stringify(authenticatedUser));
   }, [authenticatedUser, setUser]);
 
   // Sync from SettingsContext if it changes
@@ -326,7 +327,7 @@ function CrmDashboard({ authenticatedUser }) {
   useEffect(() => {
     function onStorage(e) {
       if (e.key === "user" && !authenticatedUser?.email) {
-        const next = safeParseJSON(localStorage.getItem("user"), null);
+        const next = safeParseJSON(readLocal("user"), null);
         setUserState(next);
       }
     }
@@ -434,8 +435,8 @@ function CrmDashboard({ authenticatedUser }) {
       return;
     }
 
-    const cachedLeads = safeParseJSON(localStorage.getItem(leadsKey(effectiveEmail)), []);
-    const cachedTags = safeParseJSON(localStorage.getItem(tagsKey(effectiveEmail)), []);
+    const cachedLeads = safeParseJSON(readLocal(leadsKey(effectiveEmail)), []);
+    const cachedTags = safeParseJSON(readLocal(tagsKey(effectiveEmail)), []);
 
     const lsLeads = Array.isArray(cachedLeads) ? cachedLeads : [];
     const lsTags = Array.isArray(cachedTags) ? cachedTags : [];
