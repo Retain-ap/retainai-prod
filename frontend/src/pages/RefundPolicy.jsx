@@ -6,7 +6,7 @@ export default function RefundPolicy() {
       <main className="max-w-3xl mx-auto pt-16 pb-20 px-4">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-yellow-400 mb-3">RetainAI legal</p>
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-3">Refund &amp; Cancellation Policy</h1>
-        <p className="text-sm text-gray-400 mb-8">Effective August 21, 2026</p>
+        <p className="text-sm text-gray-400 mb-8">Effective August 21, 2026 · Updated December 7, 2026</p>
 
         <p className="mb-6">This policy explains how RetainAI trials, renewals, cancellations, and refund requests work.</p>
 
@@ -17,7 +17,7 @@ export default function RefundPolicy() {
         <p className="mb-6">Paid plans automatically renew at the price, tax, currency, and billing interval shown at checkout until cancelled. Your renewal date is based on when paid service begins.</p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">3. Cancellation</h2>
-        <p className="mb-6">Cancel from Settings → Billing or the Stripe billing portal. Cancellation stops future renewals and normally takes effect at the end of the current paid period. Account deletion is separate from cancellation; confirm your subscription status before deleting data.</p>
+        <p className="mb-6">Cancel from Settings → Billing, which opens the Stripe billing portal. Cancelling there stops future renewals and takes effect at the end of the current paid period (or at the end of the trial), and you keep access until then. Deleting a workspace cancels its subscription. When you delete it now, or when a scheduled deletion&apos;s 14-day recovery window ends, RetainAI cancels any active subscription immediately, before removing data, and stops the deletion if the subscription cannot be cancelled. Cancelling this way ends access right away and does not refund the rest of the current period automatically. To keep access until the period ends, cancel in the billing portal first.</p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">4. Refunds</h2>
         <p className="mb-3">Charges are generally non-refundable after a billing period begins. RetainAI will review timely requests involving:</p>

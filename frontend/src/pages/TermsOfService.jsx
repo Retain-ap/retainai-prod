@@ -8,7 +8,7 @@ export default function TermsOfService() {
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-7">Terms of Service</h1>
 
         <p className="text-sm text-gray-400 mb-8">
-          Effective August 21, 2026 · Updated November 27, 2026
+          Effective August 21, 2026 · Updated December 7, 2026
         </p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">1. Acceptance of Terms</h2>
@@ -68,14 +68,14 @@ export default function TermsOfService() {
         <ul className="list-disc ml-6 mb-6 space-y-2">
           <li>We may suspend or terminate accounts that violate these terms or abuse the service.</li>
           <li>You may export or delete workspace data using available account controls, subject to identity verification, backup rotation, legal retention, and any displayed recovery period.</li>
-          <li>Deleting a workspace is separate from cancelling a subscription; confirm billing status before deletion.</li>
+          <li>Deleting a workspace cancels its subscription. When you delete it now, or when a scheduled deletion&apos;s 14-day recovery window ends, RetainAI cancels any active subscription immediately, before removing data, and stops the deletion if the subscription cannot be cancelled. Cancelling this way ends access right away and does not refund the rest of the current period automatically. To keep access until the period ends, cancel in the billing portal first.</li>
         </ul>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">9. Intellectual Property</h2>
         <p className="mb-6">RetainAI and its software, branding, and original content remain our property. You retain ownership of content you submit and grant RetainAI the limited rights needed to host, process, transmit, and protect it while providing the Service.</p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">10. Disclaimers & Liability</h2>
-        <p className="mb-6">To the maximum extent permitted by law, the Service is provided “as is” and “as available.” RetainAI does not guarantee particular revenue, retention, delivery, or AI results. Nothing in these Terms excludes liability or consumer rights that cannot legally be excluded. Any additional limitation, indemnity, or governing-law wording should be confirmed by qualified counsel for your jurisdiction.</p>
+        <p className="mb-6">To the maximum extent permitted by law, the Service is provided “as is” and “as available.” RetainAI does not guarantee particular revenue, retention, delivery, or AI results. Nothing in these Terms excludes liability or consumer rights that cannot legally be excluded.</p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">11. Updates to Terms</h2>
         <p className="mb-6">
