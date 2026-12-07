@@ -72,7 +72,11 @@ export function SettingsProvider({ children }) {
 
   // Persist to localStorage & update CSS variables
   useEffect(() => {
-    localStorage.setItem("appSettings", JSON.stringify(settings));
+    try {
+      localStorage.setItem("appSettings", JSON.stringify(settings));
+    } catch {
+      // Sign-out and theme updates still work when preferences cannot be saved.
+    }
     document.body.dataset.theme = settings.theme;
     document.body.style.setProperty("--accent", settings.accent);
   }, [settings]);
