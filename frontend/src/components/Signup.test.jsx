@@ -124,10 +124,24 @@ test("a missing checkout response never signs the visitor into a fabricated loca
   expect(localStorage.getItem("user")).toBeNull();
 });
 
-test("shows what a free scan found when signup comes from the scan", () => {
-  window.location = { ...window.location, search: "?from=scan&lapsed=11&value=11440" };
+test("shows what a free scan found when signup comes from the scan in the same tab", () => {
+  sessionStorage.setItem("retainai.scanRecap", JSON.stringify({ lapsed: 11, value: 11440 }));
+  window.location = { ...window.location, pathname: "/signup", search: "?from=scan", hash: "" };
   openSignup();
   expect(screen.getByRole("note")).toHaveTextContent("Your scan found 11 regulars worth $11,440 a year.");
+  sessionStorage.clear();
+});
+
+test("shows a recap without figures and strips legacy totals from the address bar", () => {
+  sessionStorage.clear();
+  const replaceState = vi.spyOn(window.history, "replaceState");
+  window.location = { ...window.location, pathname: "/signup", search: "?from=scan&lapsed=11&value=11440", hash: "" };
+  openSignup();
+  const note = screen.getByRole("note");
+  expect(note).toHaveTextContent("Your scan is ready to act on.");
+  expect(note).not.toHaveTextContent("11,440");
+  expect(replaceState.mock.calls.at(-1)[2]).toBe("/signup?from=scan");
+  replaceState.mockRestore();
 });
 
 test("shows no scan recap for an ordinary signup", () => {

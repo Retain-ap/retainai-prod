@@ -17,9 +17,16 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   const rows = within(screen.getByRole("table")).getAllByRole("row");
   expect(rows.length).toBeGreaterThan(3);
   expect(screen.getByRole("button", { name: /Download win-back list/ })).toBeInTheDocument();
-  // Only the two headline numbers travel to signup: no names, emails or phones.
+  // No business totals in the URL; the two headline counts stay in this tab's
+  // sessionStorage for the signup recap, and no names, emails or phones.
   const trial = screen.getByRole("link", { name: /Start your 14-day trial/ });
-  expect(trial.getAttribute("href")).toMatch(/^\/signup\?from=scan&lapsed=\d+&value=\d+$/);
+  expect(trial.getAttribute("href")).toBe("/signup?from=scan");
+  sessionStorage.clear();
+  fireEvent.click(trial);
+  const saved = JSON.parse(sessionStorage.getItem("retainai.scanRecap"));
+  expect(saved).toEqual({ lapsed: expect.any(Number), value: expect.any(Number) });
+  expect(Object.keys(saved)).toEqual(["lapsed", "value"]);
+  sessionStorage.clear();
   expect(screen.getByText(/a year is walking out the door/)).toBeInTheDocument();
   expect(fetchSpy).not.toHaveBeenCalled();
   window.fetch = originalFetch;

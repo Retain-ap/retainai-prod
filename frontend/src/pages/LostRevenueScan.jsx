@@ -6,7 +6,7 @@ import {
   runScan, sampleBookingsCsv, winBackCsv,
 } from "../lostRevenueScan";
 import "./LostRevenueScan.css";
-import { signupHrefFromScan } from "../scanHandoff";
+import { rememberScanForSignup, signupHrefFromScan } from "../scanHandoff";
 
 const BUSINESS_TYPES = [
   ["Hair salon", "Hair salon"],
@@ -229,7 +229,7 @@ export default function LostRevenueScan() {
           <p>Import your win-back list into RetainAI as contacts. Follow up from one place with AI-drafted messages you review before anything sends, record visits, and RetainAI shows you the next regular who is due, before they slip.</p>
         </div>
         <div className="lrs-cta-actions">
-          <a className="lp-primary-button" href={signupHrefFromScan(result)}>Start your 14-day trial <FaArrowRight /></a>
+          <a className="lp-primary-button" href={signupHrefFromScan(result)} onClick={() => rememberScanForSignup(result)}>Start your 14-day trial <FaArrowRight /></a>
           <a className="lp-secondary-button" href={BOOKING_URL}>Book a 10-minute walkthrough</a>
           <small>C$20 CAD a month after the trial. Card required; cancel before the trial ends to avoid the charge.</small>
         </div>

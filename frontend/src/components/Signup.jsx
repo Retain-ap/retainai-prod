@@ -4,7 +4,7 @@ import { GoogleLogin } from "@react-oauth/google";
 import { jwtDecode } from "jwt-decode";
 import logo from "../assets/logo.png";
 import { API_BASE } from "../apiBase";
-import { cad, scanRecapFromSearch } from "../scanHandoff";
+import { cad, forgetScanRecap, scanRecapFromSearch, signupPathWithoutTotals } from "../scanHandoff";
 import "./signup.css";
 
 const EMAIL_STEPS = ["email", "password", "name", "review"];
@@ -32,6 +32,13 @@ export default function Signup() {
   const steps = googleCredential ? GOOGLE_STEPS : EMAIL_STEPS;
   const position = steps.indexOf(step);
   const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) && email.trim().length <= 320;
+
+  useEffect(() => {
+    // Links made before Dec 2026 carried the scan's totals in the query string.
+    // Drop them from the address bar and history; the recap never reads them.
+    const cleaned = signupPathWithoutTotals(window.location.pathname, window.location.search);
+    if (cleaned) window.history.replaceState(window.history.state, "", `${cleaned}${window.location.hash || ""}`);
+  }, []);
 
   useEffect(() => {
     if (previousStep.current !== step) document.getElementById(`signup-${step}`)?.focus();
@@ -116,6 +123,7 @@ export default function Signup() {
         return;
       }
       if (!data.checkoutUrl) throw new Error("checkout_missing");
+      forgetScanRecap();
       window.location.assign(data.checkoutUrl);
     } catch {
       setError("We could not open checkout. Please try again. Your trial starts only after checkout is complete.");
@@ -148,7 +156,9 @@ export default function Signup() {
         <section className="signup-card" aria-labelledby="signup-title">
           {scanRecap && (
             <p className="signup-scan-recap" role="note">
-              Your scan found <b>{scanRecap.lapsed} {scanRecap.lapsed === 1 ? "regular" : "regulars"}</b> worth <b>{cad(scanRecap.value)} a year</b>.
+              {scanRecap.lapsed
+                ? <>Your scan found <b>{scanRecap.lapsed} {scanRecap.lapsed === 1 ? "regular" : "regulars"}</b> worth <b>{cad(scanRecap.value)} a year</b>.</>
+                : <>Your scan is ready to act on.</>}{" "}
               After checkout, import the win-back list you downloaded and RetainAI will line up who to contact first.
             </p>
           )}
