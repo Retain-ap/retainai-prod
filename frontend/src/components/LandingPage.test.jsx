@@ -38,9 +38,9 @@ test("walkthroughs are real links and every answer exists even when collapsed", 
 test("Explore dismisses on link selection, outside interaction and Escape", () => {
   render(<LandingPage />);
   const toggle = screen.getByLabelText("Explore");
-  const menu = toggle.closest("details");
-  const pricing = menu.querySelector('a[href="/#pricing"]');
+  const menu = screen.getByRole("group", { name: "Site sections" });
   menu.open = true;
+  const pricing = within(menu).getByRole("link", { name: "Pricing" });
   fireEvent.click(pricing);
   expect(menu).not.toHaveAttribute("open");
   menu.open = true;

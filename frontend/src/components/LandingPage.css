@@ -244,6 +244,7 @@
 @media (max-width: 620px) {
   .lp-mobile-menu summary { min-width: 44px; justify-content: center; }
   .lp-mobile-menu summary svg { display: block; font-size: 17px; }
+  .lp-nav { gap: 5px; }
   .lp-mobile-menu summary span, .lp-mobile-menu summary::after { display: none; }
   .lp-nav-actions .small svg { display: none; }
   .lp-nav .lp-link-button, .lp-nav .small { min-height: 44px; }
@@ -253,6 +254,10 @@
   .lp-route-hero { padding-top: 45px; padding-bottom: 26px; }
   .lp-route-actions { flex-direction: column; }
   .lp-route-sections { padding-top: 24px; padding-bottom: 30px; }
+}
+@media (max-width: 360px) {
+  .lp-nav .lp-brand img { display: none; }
+  .lp-nav .lp-link-button, .lp-nav .small { padding-inline: 8px; }
 }
 
 /* Free lost revenue scan entry points */

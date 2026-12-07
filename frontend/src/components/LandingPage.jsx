@@ -237,7 +237,7 @@ export function MarketingNav({ home = false, trialHref = "/signup", onTrialClick
         <a className="lp-brand" href="/" aria-label="RetainAI home">
           <img src={brandLogo} alt="RetainAI logo" /><span>RetainAI</span>
         </a>
-        <details className="lp-mobile-menu" ref={menuRef} onKeyDown={(event) => {
+        <details className="lp-mobile-menu" aria-label="Site sections" ref={menuRef} onKeyDown={(event) => {
           if (event.key === "Escape" && event.currentTarget.open) {
             event.currentTarget.open = false;
             event.currentTarget.querySelector("summary").focus();
