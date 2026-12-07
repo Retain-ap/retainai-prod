@@ -1,14 +1,26 @@
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import CrmDashboard from "./CrmDashboard";
+import Login from "./Login";
+
+vi.mock("@react-oauth/google", () => ({ GoogleLogin: () => null }));
 
 vi.mock("./SettingsContext", () => {
   const context = { settings: {}, setUser: vi.fn() };
   return { useSettings: () => context };
 });
-vi.mock("./Sidebar", () => ({ default: ({ setSection }) => <nav>{["overview", "dashboard", "calendar", "settings"].map(section => <button key={section} onClick={() => setSection(section)}>{section}</button>)}</nav> }));
+vi.mock("./Sidebar", () => ({
+  default: ({ setSection, onLogout }) => (
+    <nav>
+      {["overview", "dashboard", "calendar", "settings"].map(section => (
+        <button key={section} onClick={() => setSection(section)}>{section}</button>
+      ))}
+      <button onClick={onLogout}>Log out</button>
+    </nav>
+  ),
+}));
 vi.mock("./LeadsDashboard", () => ({ default: () => <div>Contact records</div> }));
 vi.mock("./LeadModal", () => ({ default: () => null }));
 vi.mock("./Calendar", () => ({ default: () => <div>Calendar grid</div> }));
@@ -56,6 +68,34 @@ test("browser back restores the initial overview and forward restores contacts",
   expect(screen.getByText("Retention overview")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
   expect(screen.getByText("Contact records")).toBeInTheDocument();
+});
+
+test("logout reaches login when the browser denies access to localStorage", async () => {
+  render(
+    <MemoryRouter initialEntries={["/app"]}>
+      <Routes>
+        <Route path="/app" element={<CrmDashboard authenticatedUser={member} />} />
+        <Route path="/login" element={<Login />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  const logout = await screen.findByRole("button", { name: "Log out" });
+  await act(async () => { await Promise.resolve(); });
+  const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage access denied", "SecurityError");
+  });
+  try {
+    fireEvent.click(logout);
+    expect(await screen.findByLabelText("Email")).toHaveValue("");
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/logout$/), {
+      method: "POST", credentials: "include",
+    });
+    expect(storage).toHaveBeenCalled();
+  } finally {
+    storage.mockRestore();
+  }
 });
 
 test("a regular Calendar visit resets a previous appointments deep link", async () => {

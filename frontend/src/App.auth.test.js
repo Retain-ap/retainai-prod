@@ -2,9 +2,6 @@ import { vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import App from "./App";
 
-vi.mock("./components/SettingsContext", () => ({
-  SettingsProvider: ({ children }) => children,
-}));
 vi.mock("./components/CrmDashboard", () => ({
   __esModule: true,
   default: ({ authenticatedUser }) => (
