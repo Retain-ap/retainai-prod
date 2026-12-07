@@ -156,10 +156,12 @@ export default function Signup() {
         <section className="signup-card" aria-labelledby="signup-title">
           {scanRecap && (
             <p className="signup-scan-recap" role="note">
-              {scanRecap.lapsed
-                ? <>Your scan found <b>{scanRecap.lapsed} {scanRecap.lapsed === 1 ? "regular" : "regulars"}</b> worth <b>{cad(scanRecap.value)} a year</b>.</>
-                : <>Your scan is ready to act on.</>}{" "}
-              After checkout, import the win-back list you downloaded and RetainAI will line up who to contact first.
+              {scanRecap.sample ? "You tried the sample salon. After setup, you can import your own customers." : <>
+                {scanRecap.lapsed
+                  ? <>Your scan found <b>{scanRecap.lapsed} {scanRecap.lapsed === 1 ? "regular" : "regulars"}</b> worth <b>{cad(scanRecap.value)} a year</b>.</>
+                  : <>Your scan is ready to act on.</>}{" "}
+                You can download the win-back list from your scan and import it after setup.
+              </>}
             </p>
           )}
           <p className="signup-kicker">Start your 14-day trial</p>

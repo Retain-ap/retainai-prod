@@ -149,3 +149,12 @@ test("shows no scan recap for an ordinary signup", () => {
   openSignup();
   expect(screen.queryByRole("note")).not.toBeInTheDocument();
 });
+
+test("distinguishes sample bookings from the visitor’s own customers even if an older recap exists", () => {
+  sessionStorage.setItem("retainai.scanRecap", JSON.stringify({ lapsed: 11, value: 11440 }));
+  window.location = { ...window.location, search: "?from=sample" };
+  openSignup();
+  expect(screen.getByRole("note")).toHaveTextContent("You tried the sample salon");
+  expect(screen.getByRole("note")).not.toHaveTextContent("11,440");
+  sessionStorage.clear();
+});

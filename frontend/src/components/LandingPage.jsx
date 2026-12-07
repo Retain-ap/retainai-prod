@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import {
   FaArrowRight,
+  FaBars,
   FaBolt,
   FaCalendarCheck,
   FaCheck,
@@ -88,23 +89,16 @@ export default function LandingPage() {
         <section className="lp-hero">
           <div className="lp-glow one" /><div className="lp-glow two" />
           <div className="lp-hero-copy">
-            <div className="lp-kicker"><span><FaWhatsapp /></span> The customer retention CRM for Canadian service businesses</div>
             <h1>Keep more customers.<br /><em>Miss fewer moments.</em></h1>
             <p>
-              RetainAI brings customer conversations, follow-ups, appointments,
-              invoices, and retention priorities into one calm workspace.
+              See which regulars are overdue for a visit. Keep bookings, conversations
+              and follow-ups together for your Canadian service business.
             </p>
             <div className="lp-hero-actions">
-              <a className="lp-primary-button" href="/signup">Start your 14-day trial <FaArrowRight /></a>
-              <a className="lp-secondary-button" href={BOOKING_URL}>Book a 10-minute walkthrough</a>
+              <a className="lp-primary-button" href="/lost-revenue-scan">Try the free revenue scan <FaArrowRight aria-hidden="true" /></a>
+              <a className="lp-secondary-button" href="/signup">Start your 14-day trial</a>
             </div>
-            <a className="lp-scan-link" href="/lost-revenue-scan">Not ready yet? Run a free lost revenue scan on your bookings <FaArrowRight /></a>
-            <div className="lp-trust-row">
-              <span><FaCheck /> Guided setup</span>
-              <span><FaCheck /> Clear billing controls</span>
-              <span><FaCheck /> Export your data</span>
-              <span><FaCheck /> Cancel anytime</span>
-            </div>
+            <a className="lp-walkthrough-link" href={BOOKING_URL}>Book a 10-minute walkthrough <FaArrowRight aria-hidden="true" /></a>
           </div>
           <ProductCapture />
           <SourcedProof />
@@ -224,12 +218,41 @@ export default function LandingPage() {
   );
 }
 
-export function MarketingNav({ home = false }) {
+export function MarketingNav({ home = false, trialHref = "/signup", onTrialClick, secondaryTrial = false }) {
+  const menuRef = useRef(null);
+  useEffect(() => {
+    const menu = menuRef.current;
+    const closeOutside = (event) => {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+    };
+  }, []);
+
   return (<nav className="lp-nav" aria-label="Main navigation">
         <a className="lp-brand" href="/" aria-label="RetainAI home">
           <img src={brandLogo} alt="RetainAI logo" /><span>RetainAI</span>
         </a>
-        <details className="lp-mobile-menu"><summary>Explore</summary><div><a href="/#product">Product</a><a href="/#how-it-works">How it works</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a><a href="/retention-crm-for-service-businesses">Who it’s for</a><a href="/about">About</a></div></details>
+        <details className="lp-mobile-menu" ref={menuRef} onKeyDown={(event) => {
+          if (event.key === "Escape" && event.currentTarget.open) {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary").focus();
+          }
+        }}>
+          <summary aria-label="Explore"><span>Explore</span><FaBars aria-hidden="true" /></summary>
+          <div onClick={(event) => {
+            if (event.target.closest("a")) menuRef.current.open = false;
+          }}>
+            <a href="/#product">Product</a><a href="/#how-it-works">How it works</a>
+            <a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a>
+            <a href="/lost-revenue-scan">Free revenue scan</a>
+            <a href="/retention-crm-for-service-businesses">Who it’s for</a><a href="/about">About</a>
+          </div>
+        </details>
         <div className="lp-nav-links">
           <a href={`${home ? "" : "/"}#product`}>Product</a>
           <a href={`${home ? "" : "/"}#how-it-works`}>How it works</a>
@@ -239,7 +262,7 @@ export function MarketingNav({ home = false }) {
         </div>
         <div className="lp-nav-actions">
           <a className="lp-link-button" href="/login">Log in</a>
-          <a className="lp-primary-button small" href="/signup">Start free trial <FaArrowRight /></a>
+          <a className={secondaryTrial ? "lp-link-button" : "lp-primary-button small"} href={trialHref} onClick={onTrialClick}>Start free trial{!secondaryTrial && <FaArrowRight aria-hidden="true" />}</a>
         </div>
       </nav>);
 }

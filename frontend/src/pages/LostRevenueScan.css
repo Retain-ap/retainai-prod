@@ -19,6 +19,11 @@
 .lrs-hero h1 em { color: var(--lp-gold); font-style: normal; }
 .lrs-hero p { margin: 0 0 14px; max-width: 720px; color: #c8cad0; font-size: 18px; line-height: 1.6; }
 .lrs-hero .lrs-privacy { display: flex; gap: 10px; align-items: center; color: var(--lp-green); font-size: 15px; font-weight: 700; }
+.lrs-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.lrs-page h2[id] { scroll-margin-top: 96px; }
+.lrs-example-note { margin: -6px 0 18px; color: var(--lp-muted); }
+.lrs-example-note a { color: var(--lp-gold); text-decoration: underline; text-underline-offset: 3px; }
+.lrs-page .lrs-view-results { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 12px; color: var(--lp-gold); text-decoration: underline; text-underline-offset: 3px; }
 
 .lrs-card, .lrs-results, .lrs-cta { margin-top: 22px !important; padding: 28px; border: 1px solid var(--lp-line); border-radius: 20px; background: var(--lp-panel); }
 .lrs-card h2, .lrs-results h2 { margin: 0 0 18px; font-size: 22px; }
