@@ -391,26 +391,29 @@ export function runScan({ rows, columns, today, businessType = "", averageTicket
   };
 }
 
-/** Today's calendar day in the browser's zone, as YYYY-MM-DD. */
-const count = (n, one, many = `${one}s`) => `${n.toLocaleString("en-CA")} ${n === 1 ? one : many}`;
+export function scanCount(n, singular) {
+  return `${n.toLocaleString("en-CA")} ${n === 1 ? singular : singular + "s"}`;
+}
+
 const verb = (n, one, many) => (n === 1 ? one : many);
 
 /** The plain-language facts under the scan totals, with singular and plural wording. */
 export function scanFacts(result) {
-  const facts = [`${count(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
-  if (result.oneTimers > 0) facts.push(`${count(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);
-  if (result.longGone > 0) facts.push(`${count(result.longGone, "client")} ${verb(result.longGone, "hasn’t", "haven’t")} visited in over 2 years (not counted above).`);
+  const facts = [`${scanCount(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
+  if (result.oneTimers > 0) facts.push(`${scanCount(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);
+  if (result.longGone > 0) facts.push(`${scanCount(result.longGone, "client")} ${verb(result.longGone, "hasn’t", "haven’t")} visited in over 2 years (not counted above).`);
   return facts;
 }
 
 /** "of 1 client" / "of 12 clients" under the lapsed count. */
-export function clientTotal(n) { return count(n, "client"); }
+export function clientTotal(n) { return scanCount(n, "client"); }
 
 /** The skipped-rows note, or "" when nothing was skipped. */
 export function skippedRowsFact(n) {
-  return n > 0 ? `${count(n, "row")} had no readable client or date and ${verb(n, "was", "were")} skipped.` : "";
+  return n > 0 ? `${scanCount(n, "row")} had no readable client or date and ${verb(n, "was", "were")} skipped.` : "";
 }
 
+/** Today's calendar day in the browser's zone, as YYYY-MM-DD. */
 export function localToday(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
