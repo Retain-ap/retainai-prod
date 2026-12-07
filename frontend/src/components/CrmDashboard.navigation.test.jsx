@@ -7,8 +7,9 @@ import Login from "./Login";
 
 vi.mock("@react-oauth/google", () => ({ GoogleLogin: () => null }));
 
+const setContextUser = vi.hoisted(() => vi.fn());
 vi.mock("./SettingsContext", () => {
-  const context = { settings: {}, setUser: vi.fn() };
+  const context = { settings: {}, setUser: setContextUser };
   return { useSettings: () => context };
 });
 vi.mock("./Sidebar", () => ({
@@ -29,7 +30,11 @@ vi.mock("./Messages", () => ({ default: ({ onOpenBusinessSettings }) => <div>Mes
 vi.mock("./NotificationsCenter", () => ({ default: () => null }));
 vi.mock("./Notifications", () => ({ default: () => null }));
 vi.mock("./AiPromptsDashboard", () => ({ default: ({ onOpenBusinessSettings, initialFocus }) => <div>AI Studio<button onClick={onOpenBusinessSettings}>Studio business settings</button>{initialFocus && <output data-testid="studio-focus">{`${initialFocus.leadId}|${initialFocus.playbook}|${initialFocus.context}`}</output>}</div> }));
-vi.mock("./Settings", () => ({ default: ({ initialTab }) => <div>Settings {initialTab || "profile"}</div> }));
+vi.mock("./Settings", () => ({
+  default: ({ initialTab, refreshUser }) => (
+    <div><span>Settings {initialTab || "profile"}</span><button onClick={refreshUser}>Refresh profile</button></div>
+  ),
+}));
 vi.mock("./Insights", () => ({ default: () => null }));
 vi.mock("./Invoices", () => ({ default: () => null }));
 vi.mock("./Automations", () => ({ default: () => <div>Automation playbooks</div> }));
@@ -96,6 +101,30 @@ test("logout reaches login when the browser denies access to localStorage", asyn
   } finally {
     storage.mockRestore();
   }
+});
+
+test("a profile refresh that finishes after logout leaves the saved user cleared", async () => {
+  let finishRefresh;
+  const pending = new Promise(resolve => { finishRefresh = resolve; });
+  const usualFetch = global.fetch;
+  global.fetch = vi.fn((url, options) => (
+    String(url).includes("/api/user/") ? pending : usualFetch(url, options)
+  ));
+  render(
+    <MemoryRouter initialEntries={["/app?tab=profile"]}>
+      <Routes>
+        <Route path="/app" element={<CrmDashboard authenticatedUser={member} />} />
+        <Route path="/login" element={<Login />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh profile" }));
+  expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining("/api/user/"), expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+  await act(async () => { finishRefresh({ ok: true, json: async () => member }); });
+  expect(setContextUser).toHaveBeenLastCalledWith(null);
+  expect(localStorage.getItem("user")).toBeNull();
 });
 
 test("the dashboard loads and signs out when localStorage is blocked from the start", async () => {

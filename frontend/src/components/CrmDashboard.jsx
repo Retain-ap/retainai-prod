@@ -1,5 +1,5 @@
 // File: src/components/CrmDashboard.jsx
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import Sidebar from "./Sidebar";
 import LeadsDashboard from "./LeadsDashboard";
 import { importSourcePath } from "./contactImportSources";
@@ -336,6 +336,12 @@ function CrmDashboard({ authenticatedUser }) {
   }, [authenticatedUser?.email]);
 
   const effectiveEmail = useMemo(() => getEffectiveEmail(user), [user]);
+  const profileRequests = useRef(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    profileRequests.current = controller;
+    return () => controller.abort();
+  }, [authenticatedUser?.email, effectiveEmail]);
 
   const [leads, setLeads] = useState([]);
   const leadsRef = useRef([]);
@@ -871,6 +877,7 @@ function CrmDashboard({ authenticatedUser }) {
   };
 
   const handleLogout = async () => {
+    profileRequests.current?.abort();
     try {
       await fetch(apiUrl("logout"), {
         method: "POST",
@@ -970,16 +977,19 @@ function CrmDashboard({ authenticatedUser }) {
   // Refresh user (best-effort; backend may not support this)
   const handleRefreshUser = useCallback(async () => {
     const email = effectiveEmail;
-    if (!email) return;
+    const signal = profileRequests.current?.signal;
+    if (!email || !signal || signal.aborted) return;
 
     try {
       const res = await fetch(apiUrl(`user/${encodeURIComponent(email)}`), {
         credentials: "include",
         headers: { Accept: "application/json" },
+        signal,
       });
 
       if (res.ok) {
         const data = await res.json();
+        if (signal.aborted) return;
 
         const next = {
           ...(user || {}),
