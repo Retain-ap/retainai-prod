@@ -51,6 +51,7 @@ export function rememberScanForSignup(result, storage = tabStorage()) {
 /**
  * What signup shows for a visit from the scan:
  * - null when the visit did not come from the scan;
+ * - { sample: true } for the fictional salon, regardless of a prior tab recap;
  * - { lapsed, value } when this tab still holds a valid recap;
  * - { lapsed: null, value: null } when it came from the scan but the numbers
  *   are unavailable (new tab, storage blocked, tampered data), so signup can
@@ -59,6 +60,7 @@ export function rememberScanForSignup(result, storage = tabStorage()) {
  */
 export function scanRecapFromSearch(search, storage = tabStorage()) {
   const params = new URLSearchParams(search || "");
+  if (params.get("from") === "sample") return { sample: true };
   if (params.get("from") !== "scan") return null;
   const fallback = { lapsed: null, value: null };
   if (!storage) return fallback;

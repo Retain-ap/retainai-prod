@@ -10,24 +10,19 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   render(<LostRevenueScan />);
   expect(screen.getByText(/Your file never leaves this browser/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup");
-  fireEvent.click(screen.getByRole("button", { name: "Try it with sample data" }));
-  expect(screen.getByRole("heading", { name: "3. Your scan" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "See a sample scan" }));
+  expect(screen.getByRole("heading", { name: "Sample salon results" })).toHaveFocus();
   const headline = screen.getAllByRole("article").find((tile) => tile.textContent.startsWith("Revenue at risk each year"));
   expect(headline).toHaveTextContent(/each year\$[\d,]+if these regulars/);
   const rows = within(screen.getByRole("table")).getAllByRole("row");
   expect(rows.length).toBeGreaterThan(3);
   expect(screen.getByRole("button", { name: /Download win-back list/ })).toBeInTheDocument();
-  // No business totals in the URL; the two headline counts stay in this tab's
-  // sessionStorage for the signup recap, and no names, emails or phones.
-  const trial = screen.getByRole("link", { name: /Start your 14-day trial/ });
-  expect(trial.getAttribute("href")).toBe("/signup?from=scan");
-  sessionStorage.clear();
-  fireEvent.click(trial);
-  const saved = JSON.parse(sessionStorage.getItem("retainai.scanRecap"));
-  expect(saved).toEqual({ lapsed: expect.any(Number), value: expect.any(Number) });
-  expect(Object.keys(saved)).toEqual(["lapsed", "value"]);
-  sessionStorage.clear();
-  expect(screen.getByText(/a year is walking out the door/)).toBeInTheDocument();
+  for (const trial of screen.getAllByRole("link", { name: /Start (free|your 14-day) trial/ })) {
+    sessionStorage.setItem("retainai.scanRecap", JSON.stringify({ lapsed: 3, value: 1000 }));
+    expect(trial).toHaveAttribute("href", "/signup?from=sample");
+    fireEvent.click(trial);
+    expect(sessionStorage.getItem("retainai.scanRecap")).toBeNull();
+  }
   expect(fetchSpy).not.toHaveBeenCalled();
   window.fetch = originalFetch;
 });
@@ -46,7 +41,18 @@ test("a one-row customer export describes a single lapsed regular", async () => 
   expect(screen.getByText("of 1 client in this file")).toBeVisible();
   expect(screen.getByText("Regular who stopped returning")).toBeVisible();
   expect(screen.getByText("if this regular doesn’t come back")).toBeVisible();
-  expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup?from=scan");
+  for (const trial of screen.getAllByRole("link", { name: /Start (free|your 14-day) trial/ })) {
+    expect(trial).toHaveAttribute("href", "/signup?from=scan");
+    fireEvent.click(trial);
+    expect(JSON.parse(sessionStorage.getItem("retainai.scanRecap"))).toEqual({ lapsed: 1, value: expect.any(Number) });
+    sessionStorage.clear();
+  }
+  fireEvent.change(screen.getByLabelText("Choose a bookings or customer CSV file"), {
+    target: { files: [new File(["invalid"], "unsupported.pdf")] },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose a CSV file");
+  expect(screen.queryByRole("heading", { name: "3. Your scan" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Start free trial" })).toHaveAttribute("href", "/signup");
 });
 
 test("lets the owner fix a column the scan could not find", () => {

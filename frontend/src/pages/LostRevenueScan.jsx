@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FaArrowRight, FaCheck, FaDownload, FaLock } from "react-icons/fa";
 import { BOOKING_URL, MarketingFooter, MarketingNav } from "../components/LandingPage";
 import {
@@ -27,14 +27,16 @@ export default function LostRevenueScan() {
   const [ticket, setTicket] = useState(String(DEFAULT_TICKET));
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef(null);
+  const resultHeading = useRef(null);
+  const fileRequest = useRef(0);
   const today = useMemo(() => localToday(), []);
 
-  const load = (text, name) => {
+  const load = (text, name, sample = false) => {
     setError("");
     try {
       const parsed = parseCsv(text);
       if (!parsed.rows.length) throw new ScanError("The file has column names but no rows.");
-      setFile({ ...parsed, name });
+      setFile({ ...parsed, name, sample });
       setColumns(detectColumns(parsed.headers));
     } catch (exc) {
       setFile(null);
@@ -45,13 +47,32 @@ export default function LostRevenueScan() {
 
   const readFile = (picked) => {
     if (!picked) return;
+    const request = ++fileRequest.current;
+    setFile(null);
+    setColumns(null);
+    setError("");
     if (picked.size > MAX_FILE_BYTES) { setError("That file is over 5 MB. Export a shorter date range (the last 2 years is plenty)."); return; }
     if (!/\.(csv|tsv|txt)$/i.test(picked.name)) { setError("Choose a CSV file. In Excel or Numbers, use File › Save As › CSV."); return; }
     const reader = new FileReader();
-    reader.onload = () => load(String(reader.result || ""), picked.name);
-    reader.onerror = () => setError("This file could not be read. Try exporting it again.");
+    reader.onload = () => {
+      if (request === fileRequest.current) load(String(reader.result || ""), picked.name);
+    };
+    reader.onerror = () => {
+      if (request === fileRequest.current) setError("This file could not be read. Try exporting it again.");
+    };
     reader.readAsText(picked);
   };
+
+  const trySample = () => {
+    fileRequest.current += 1;
+    load(sampleBookingsCsv(today), "Sample salon bookings", true);
+  };
+  useEffect(() => {
+    if (file?.sample && resultHeading.current) {
+      resultHeading.current.focus({ preventScroll: true });
+      resultHeading.current.scrollIntoView?.({ block: "start", behavior: "instant" });
+    }
+  }, [file]);
 
   const scan = useMemo(() => {
     if (!file || !columns) return { result: null, problem: "" };
@@ -63,6 +84,8 @@ export default function LostRevenueScan() {
   }, [file, columns, today, businessType, ticket]);
   const { result, problem } = scan;
   const oneLapsedRegular = result?.lapsedRegulars.length === 1;
+  const trialHref = file?.sample ? "/signup?from=sample" : signupHrefFromScan(result);
+  const rememberScan = () => rememberScanForSignup(file?.sample ? null : result);
 
   const download = () => {
     const blob = new Blob([`﻿${winBackCsv(result)}`], { type: "text/csv;charset=utf-8" });
@@ -86,14 +109,18 @@ export default function LostRevenueScan() {
 
   return <div className="lp-page lrs-page">
     <a className="lp-skip" href="#main-content">Skip to content</a>
-    <MarketingNav />
+    <MarketingNav trialHref={trialHref} onTrialClick={rememberScan} secondaryTrial />
     <main id="main-content">
       <header className="lp-section lrs-hero">
         <div>
           <span className="lrs-eyebrow">Free lost revenue scan · no signup</span>
           <h1>Find the regulars who quietly <em>stopped coming back.</em></h1>
           <p>Drop in a bookings or customer export. In seconds you’ll see who is past their usual rhythm, what they were worth to you each year, and a win-back list you can download.</p>
-          <p className="lrs-privacy"><FaLock aria-hidden="true" /> Your file never leaves this browser. Nothing is uploaded, stored or emailed.</p>
+          <p className="lrs-privacy"><FaLock aria-hidden="true" /> Your file never leaves this browser. Customer records stay on your device.</p>
+          <div className="lrs-hero-actions">
+            <button type="button" className="lp-primary-button" onClick={trySample}>See a sample scan <FaArrowRight aria-hidden="true" /></button>
+            <a className="lp-secondary-button" href="#lrs-setup">Use my bookings</a>
+          </div>
         </div>
         <figure className="lrs-preview" aria-label="Example of what the scan shows">
           <figcaption>Example result · sample salon</figcaption>
@@ -108,7 +135,7 @@ export default function LostRevenueScan() {
       </header>
 
       <section className="lp-section lrs-card" aria-labelledby="lrs-setup">
-        <h2 id="lrs-setup">1. Tell us a little, then add your file</h2>
+        <h2 id="lrs-setup" tabIndex={-1}>1. Tell us a little, then add your file</h2>
         <div className="lrs-fields">
           <label>Type of business
             <select value={businessType} onChange={(event) => setBusinessType(event.target.value)}>
@@ -125,12 +152,11 @@ export default function LostRevenueScan() {
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => { event.preventDefault(); setDragging(false); readFile(event.dataTransfer.files?.[0]); }}
         >
-          <p><b>Drop a CSV here</b> or choose one from your computer.</p>
+          <p><b>Add a bookings or customer export</b></p>
           <div className="lrs-drop-actions">
             <button type="button" className="lp-primary-button" onClick={() => inputRef.current?.click()}>Choose a CSV file</button>
-            <button type="button" className="lp-secondary-button" onClick={() => load(sampleBookingsCsv(today), "Sample salon bookings")}>Try it with sample data</button>
           </div>
-          <input ref={inputRef} className="lrs-file" type="file" accept=".csv,.tsv,.txt,text/csv" aria-label="Choose a bookings or customer CSV file"
+          <input ref={inputRef} className="lrs-file" type="file" tabIndex={-1} accept=".csv,.tsv,.txt,text/csv" aria-label="Choose a bookings or customer CSV file"
             onChange={(event) => { readFile(event.target.files?.[0]); event.target.value = ""; }} />
           <small>Works with appointment or customer exports from Square, Calendly, Fresha, Vagaro, Booksy, GlossGenius, Jane or a spreadsheet. It needs a client name, email or phone, and a visit date (or a last visit date). Prices make the dollar figures exact.</small>
         </div>
@@ -164,10 +190,12 @@ export default function LostRevenueScan() {
           </label>)}
         </div>
         {problem && <p className="lrs-error" role="alert">{problem}</p>}
+        {result && <a className="lrs-view-results" href="#lrs-results">View scan results <FaArrowRight aria-hidden="true" /></a>}
       </section>}
 
       {result && <section className="lp-section lrs-results" aria-labelledby="lrs-results" aria-live="polite">
-        <h2 id="lrs-results">3. Your scan</h2>
+        <h2 id="lrs-results" ref={resultHeading} tabIndex={-1}>{file.sample ? "Sample salon results" : "3. Your scan"}</h2>
+        {file.sample && <p className="lrs-example-note">These figures come from fictional bookings. <a href="#lrs-setup">Scan your own file</a></p>}
         <div className="lrs-stats">
           <article className="lrs-stat is-gold">
             <span>Revenue at risk each year</span>
@@ -223,12 +251,12 @@ export default function LostRevenueScan() {
 
       <section className="lp-section lrs-cta">
         <div>
-          {result?.yearlyAtRisk > 0 && <p className="lrs-cta-kicker">Your scan: {money(result.yearlyAtRisk)} a year is walking out the door.</p>}
+          {result?.yearlyAtRisk > 0 && !file.sample && <p className="lrs-cta-kicker">Estimated annual value of your lapsed regulars: {money(result.yearlyAtRisk)}.</p>}
           <h2>Bring them back before they’re gone for good.</h2>
           <p>Import your win-back list into RetainAI as contacts. Follow up from one place with AI-drafted messages you review before anything sends, record visits, and RetainAI shows you the next regular who is due, before they slip.</p>
         </div>
         <div className="lrs-cta-actions">
-          <a className="lp-primary-button" href={signupHrefFromScan(result)} onClick={() => rememberScanForSignup(result)}>Start your 14-day trial <FaArrowRight /></a>
+          <a className="lp-primary-button" href={trialHref} onClick={rememberScan}>Start your 14-day trial <FaArrowRight aria-hidden="true" /></a>
           <a className="lp-secondary-button" href={BOOKING_URL}>Book a 10-minute walkthrough</a>
           <small>C$20 CAD a month after the trial. Card required; cancel before the trial ends to avoid the charge.</small>
         </div>

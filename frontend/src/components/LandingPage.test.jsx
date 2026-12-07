@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import LandingPage from "./LandingPage";
 import publicContent from "../publicContent.json";
@@ -33,6 +33,24 @@ test("walkthroughs are real links and every answer exists even when collapsed", 
   });
   expect(screen.getByRole("group", { name: publicContent.faqs[0][0] })).toHaveAttribute("open");
   expect(screen.getByText(/A card is required and kept on file by Stripe/)).toBeVisible();
+});
+
+test("Explore dismisses on link selection, outside interaction and Escape", () => {
+  render(<LandingPage />);
+  const toggle = screen.getByLabelText("Explore");
+  const menu = screen.getByRole("group", { name: "Site sections" });
+  menu.open = true;
+  const pricing = within(menu).getByRole("link", { name: "Pricing" });
+  fireEvent.click(pricing);
+  expect(menu).not.toHaveAttribute("open");
+  menu.open = true;
+  fireEvent.pointerDown(screen.getByRole("heading", { level: 1 }));
+  expect(menu).not.toHaveAttribute("open");
+  menu.open = true;
+  pricing.focus();
+  fireEvent.keyDown(pricing, { key: "Escape" });
+  expect(menu).not.toHaveAttribute("open");
+  expect(toggle).toHaveFocus();
 });
 
 test("empty and unapproved evidence produces no fabricated customer proof", () => {
