@@ -1,6 +1,7 @@
 import React, { cloneElement, useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { apiUrl } from "../apiBase";
+import { clearClientCache } from "../clientCache";
 
 export default function ProtectedRoute({ children }) {
   const location = useLocation();
@@ -76,7 +77,7 @@ export default function ProtectedRoute({ children }) {
       .catch((error) => {
         if (!active) return;
         if (error?.kind === "anonymous") {
-          localStorage.removeItem("user");
+          clearClientCache();
           setAuthenticatedUser(null);
           setStatus("anonymous");
           return;
