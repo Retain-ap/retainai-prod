@@ -1,5 +1,5 @@
 // File: src/components/CrmDashboard.jsx
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import Sidebar from "./Sidebar";
 import LeadsDashboard from "./LeadsDashboard";
 import { importSourcePath } from "./contactImportSources";
@@ -29,6 +29,7 @@ import OnboardingGuide from "./OnboardingGuide";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { clearClientCache } from "../clientCache";
+import { readLocal, writeLocal } from "../browserStorage";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
   appointmentDateTimeParts,
@@ -275,7 +276,7 @@ function CrmDashboard({ authenticatedUser }) {
   // user state (single source of truth)
   const [user, setUserState] = useState(() => {
     if (authenticatedUser?.email) return authenticatedUser;
-    const stored = safeParseJSON(localStorage.getItem("user"), null);
+    const stored = safeParseJSON(readLocal("user"), null);
     if (stored && typeof stored === "object") {
       return {
         ...stored,
@@ -302,7 +303,7 @@ function CrmDashboard({ authenticatedUser }) {
         "",
     });
     setUser?.(authenticatedUser);
-    localStorage.setItem("user", JSON.stringify(authenticatedUser));
+    writeLocal("user", JSON.stringify(authenticatedUser));
   }, [authenticatedUser, setUser]);
 
   // Sync from SettingsContext if it changes
@@ -326,7 +327,7 @@ function CrmDashboard({ authenticatedUser }) {
   useEffect(() => {
     function onStorage(e) {
       if (e.key === "user" && !authenticatedUser?.email) {
-        const next = safeParseJSON(localStorage.getItem("user"), null);
+        const next = safeParseJSON(readLocal("user"), null);
         setUserState(next);
       }
     }
@@ -335,6 +336,12 @@ function CrmDashboard({ authenticatedUser }) {
   }, [authenticatedUser?.email]);
 
   const effectiveEmail = useMemo(() => getEffectiveEmail(user), [user]);
+  const profileRequests = useRef(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    profileRequests.current = controller;
+    return () => controller.abort();
+  }, [authenticatedUser?.email, effectiveEmail]);
 
   const [leads, setLeads] = useState([]);
   const leadsRef = useRef([]);
@@ -434,8 +441,8 @@ function CrmDashboard({ authenticatedUser }) {
       return;
     }
 
-    const cachedLeads = safeParseJSON(localStorage.getItem(leadsKey(effectiveEmail)), []);
-    const cachedTags = safeParseJSON(localStorage.getItem(tagsKey(effectiveEmail)), []);
+    const cachedLeads = safeParseJSON(readLocal(leadsKey(effectiveEmail)), []);
+    const cachedTags = safeParseJSON(readLocal(tagsKey(effectiveEmail)), []);
 
     const lsLeads = Array.isArray(cachedLeads) ? cachedLeads : [];
     const lsTags = Array.isArray(cachedTags) ? cachedTags : [];
@@ -870,6 +877,7 @@ function CrmDashboard({ authenticatedUser }) {
   };
 
   const handleLogout = async () => {
+    profileRequests.current?.abort();
     try {
       await fetch(apiUrl("logout"), {
         method: "POST",
@@ -969,16 +977,19 @@ function CrmDashboard({ authenticatedUser }) {
   // Refresh user (best-effort; backend may not support this)
   const handleRefreshUser = useCallback(async () => {
     const email = effectiveEmail;
-    if (!email) return;
+    const signal = profileRequests.current?.signal;
+    if (!email || !signal || signal.aborted) return;
 
     try {
       const res = await fetch(apiUrl(`user/${encodeURIComponent(email)}`), {
         credentials: "include",
         headers: { Accept: "application/json" },
+        signal,
       });
 
       if (res.ok) {
         const data = await res.json();
+        if (signal.aborted) return;
 
         const next = {
           ...(user || {}),

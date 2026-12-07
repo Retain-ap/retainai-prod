@@ -3,7 +3,7 @@ import { FaArrowRight, FaCheck, FaDownload, FaLock } from "react-icons/fa";
 import { BOOKING_URL, MarketingFooter, MarketingNav } from "../components/LandingPage";
 import {
   COLUMN_LABELS, DEFAULT_TICKET, MAX_FILE_BYTES, ScanError, detectColumns, detectDateOrder, detectMode, hasNumericDates, localToday, parseCsv,
-  runScan, sampleBookingsCsv, winBackCsv,
+  clientTotal, runScan, sampleBookingsCsv, scanCount, scanFacts, skippedRowsFact, winBackCsv,
 } from "../lostRevenueScan";
 import "./LostRevenueScan.css";
 import { rememberScanForSignup, signupHrefFromScan } from "../scanHandoff";
@@ -62,6 +62,7 @@ export default function LostRevenueScan() {
     }
   }, [file, columns, today, businessType, ticket]);
   const { result, problem } = scan;
+  const oneLapsedRegular = result?.lapsedRegulars.length === 1;
 
   const download = () => {
     const blob = new Blob([`﻿${winBackCsv(result)}`], { type: "text/csv;charset=utf-8" });
@@ -139,7 +140,7 @@ export default function LostRevenueScan() {
       {file && columns && <section className="lp-section lrs-card" aria-labelledby="lrs-columns">
         <h2 id="lrs-columns">2. Check the columns</h2>
         <p className="lrs-muted">
-          {file.name}: {file.rows.length.toLocaleString("en-CA")} rows{file.truncated ? " (only the first 20,000 were read)" : ""}.
+          {file.name}: {scanCount(file.rows.length, "row")}{file.truncated ? " (only the first 20,000 were read)" : ""}.
           {mode === "customers" ? " Read as a customer list: one row per client." : mode === "bookings" ? " Read as bookings: one row per visit." : ""}
         </p>
         <div className="lrs-fields lrs-columns">
@@ -171,12 +172,12 @@ export default function LostRevenueScan() {
           <article className="lrs-stat is-gold">
             <span>Revenue at risk each year</span>
             <b>{money(result.yearlyAtRisk)}</b>
-            <small>if these regulars don’t come back</small>
+            <small>{oneLapsedRegular ? "if this regular doesn’t come back" : "if these regulars don’t come back"}</small>
           </article>
           <article className="lrs-stat">
-            <span>Regulars who stopped returning</span>
+            <span>{oneLapsedRegular ? "Regular who stopped returning" : "Regulars who stopped returning"}</span>
             <b>{result.lapsedRegulars.length}</b>
-            <small>of {result.totalClients.toLocaleString("en-CA")} clients in this file</small>
+            <small>of {clientTotal(result.totalClients)} in this file</small>
           </article>
           <article className="lrs-stat">
             <span>Already missed since they lapsed</span>
@@ -185,11 +186,9 @@ export default function LostRevenueScan() {
           </article>
         </div>
         <ul className="lrs-facts">
-          <li><FaCheck aria-hidden="true" /> {result.active} clients are on rhythm and {result.booked} already have a visit booked.</li>
-          {result.oneTimers > 0 && <li><FaCheck aria-hidden="true" /> {result.oneTimers} first-time clients never booked a second visit (not counted above).</li>}
-          {result.longGone > 0 && <li><FaCheck aria-hidden="true" /> {result.longGone} clients haven’t visited in over 2 years (not counted above).</li>}
+          {scanFacts(result).map((fact) => <li key={fact}><FaCheck aria-hidden="true" /> {fact}</li>)}
           <li><FaCheck aria-hidden="true" /> Prices: {result.ticketSource === "file" ? `from your file (typical visit ${money(result.typicalTicket)})` : `your average of ${money(result.typicalTicket)} per visit`}.</li>
-          {result.skippedRows > 0 && <li><FaCheck aria-hidden="true" /> {result.skippedRows} rows had no readable client or date and were skipped.</li>}
+          {result.skippedRows > 0 && <li><FaCheck aria-hidden="true" /> {skippedRowsFact(result.skippedRows)}</li>}
         </ul>
 
         {result.lapsedRegulars.length > 0 ? <>

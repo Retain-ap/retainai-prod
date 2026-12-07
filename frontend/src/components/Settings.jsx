@@ -1,6 +1,7 @@
 // File: frontend/src/components/Settings.jsx
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { readLocal, writeLocal } from "../browserStorage";
 import GoogleCalendarEvents from "./GoogleCalendarEvents";
 import StripeConnectCard from "./StripeConnectCard";
 import WhatsAppHealthCard from "./WhatsAppHealthCard";
@@ -174,9 +175,14 @@ export default function Settings({
     const fromProps = normalizeUser(user);
     if (fromProps?.email) return fromProps;
 
-    const stored = safeParse(localStorage.getItem("user") || "");
+    const stored = safeParse(readLocal("user") || "");
     return normalizeUser(stored);
   });
+  useEffect(() => {
+    if (profile?.email && (!user?.email || profile.email === user.email)) {
+      writeLocal("user", JSON.stringify(profile));
+    }
+  }, [profile, user?.email]);
   const capabilities = useMemo(() => getWorkspaceCapabilities(profile), [profile]);
   const visibleTabKeys = useMemo(() => getVisibleSettingsTabKeys(profile), [profile]);
   const visibleTabs = useMemo(
@@ -218,7 +224,7 @@ export default function Settings({
     refreshUserRef.current = refreshUser;
   }, [refreshUser]);
   const [notificationPrefs, setNotificationPrefs] = useState(() => {
-    const saved = safeParse(localStorage.getItem("retainai:notification-preferences") || "");
+    const saved = safeParse(readLocal("retainai:notification-preferences") || "");
     return {
       actionDigest: saved?.actionDigest !== false,
       automationFailures: saved?.automationFailures !== false,
@@ -348,10 +354,6 @@ export default function Settings({
       });
     }
 
-    try {
-      localStorage.setItem("user", JSON.stringify(next));
-    } catch {}
-
     setInfo("");
   }, [user]);
 
@@ -400,10 +402,6 @@ export default function Settings({
         });
       }
 
-      try {
-        localStorage.setItem("user", JSON.stringify(fromBackend));
-      } catch {}
-
       return fromBackend;
     },
     [tryFetchProfileFromBackend]
@@ -434,10 +432,6 @@ export default function Settings({
             preset: fromBackend.setup_preset || "general",
           });
         }
-
-        try {
-          localStorage.setItem("user", JSON.stringify(fromBackend));
-        } catch {}
       }
     })();
 
@@ -458,6 +452,7 @@ export default function Settings({
         }
       } catch {}
 
+      if (cancelled) return;
       try {
         const fresh = await syncProfileFromBackend(profile.email);
         if (cancelled) return;
@@ -571,9 +566,6 @@ export default function Settings({
     try {
       await postJson("profile", payload);
       setProfile(merged);
-      try {
-        localStorage.setItem("user", JSON.stringify(merged));
-      } catch {}
       setProfileBackendOk(true);
       setInfo("Saved ✅");
       formDirtyRef.current = false;

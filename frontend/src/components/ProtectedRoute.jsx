@@ -2,9 +2,12 @@ import React, { cloneElement, useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { apiUrl } from "../apiBase";
 import { clearClientCache } from "../clientCache";
+import { writeLocal } from "../browserStorage";
+import { useSettings } from "./SettingsContext";
 
 export default function ProtectedRoute({ children }) {
   const location = useLocation();
+  const { setUser } = useSettings();
   const [status, setStatus] = useState("checking");
   const [authenticatedUser, setAuthenticatedUser] = useState(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -69,7 +72,7 @@ export default function ProtectedRoute({ children }) {
             }
           } catch {}
           const verifiedUser = { ...data.user, platformOwner: ownerAllowed };
-          localStorage.setItem("user", JSON.stringify(verifiedUser));
+          writeLocal("user", JSON.stringify(verifiedUser));
           setAuthenticatedUser(verifiedUser);
         }
         setStatus("authenticated");
@@ -78,6 +81,7 @@ export default function ProtectedRoute({ children }) {
         if (!active) return;
         if (error?.kind === "anonymous") {
           clearClientCache();
+          setUser(null);
           setAuthenticatedUser(null);
           setStatus("anonymous");
           return;
@@ -87,7 +91,7 @@ export default function ProtectedRoute({ children }) {
     return () => {
       active = false;
     };
-  }, [retryKey]);
+  }, [retryKey, setUser]);
 
   if (status === "checking") {
     return (

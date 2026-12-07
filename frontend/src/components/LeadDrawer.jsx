@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
 import { QRCodeSVG } from "qrcode.react";
+import { readLocal } from "../browserStorage";
 
 
 function migrateNotesToUpdates(lead) {
@@ -87,11 +88,11 @@ function normalizeReminder(r) {
 }
 
 function getUserEmailFromStorage() {
-  const storedUE = localStorage.getItem("userEmail");
+  const storedUE = readLocal("userEmail");
   if (storedUE) return storedUE;
 
   try {
-    const u = JSON.parse(localStorage.getItem("user") || "null");
+    const u = JSON.parse(readLocal("user") || "null");
     if (u?.org_id) return String(u.org_id).trim().toLowerCase();
     if (u?.email) return String(u.email).trim().toLowerCase();
   } catch {}

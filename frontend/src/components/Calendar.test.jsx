@@ -42,6 +42,23 @@ test("surfaces appointment load failures and clears the error after retry", asyn
   expect(global.fetch).toHaveBeenCalledTimes(2);
 });
 
+test("day buttons announce one appointment, plural appointments, and empty dates", async () => {
+  const dates = [1, 2, 3].map(day => new Date(2026, 8, day, 12));
+  const [empty, single, multiple] = dates.map(date => `Select ${date.toLocaleDateString()}`);
+  const appointments = [
+    { id: "first", appointment_time: "2026-09-02T10:00:00" },
+    { id: "second", appointment_time: "2026-09-03T10:00:00" },
+    { id: "third", appointment_time: "2026-09-03T11:00:00" },
+  ];
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ timezone: "America/Toronto", appointments }));
+
+  render(<Calendar user={{ email: "owner@example.com" }} selectedDate={dates[0]} />);
+
+  expect(await screen.findByRole("button", { name: `${multiple}, 2 appointments` })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `${single}, 1 appointment` })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: empty })).toBeInTheDocument();
+});
+
 test("places offset and all-day events on their workspace calendar day", async () => {
   global.fetch = vi.fn().mockResolvedValue(
     jsonResponse({
