@@ -64,4 +64,18 @@ describe("ProtectedRoute", () => {
     expect(await screen.findByText("Private workspace")).toBeInTheDocument();
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(4));
   });
+
+  test("redirects an expired session even when browser storage access is denied", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("Storage access denied", "SecurityError");
+    });
+    try {
+      renderRoute();
+      expect(await screen.findByText("Login screen")).toBeInTheDocument();
+      expect(storage).toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
+  });
 });

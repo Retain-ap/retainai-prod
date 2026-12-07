@@ -219,11 +219,15 @@ export default function Login() {
 
   // Prefill remembered email
   useEffect(() => {
-    const saved = localStorage.getItem("rememberEmail");
-    if (saved) setEmail(saved);
-
-    const savedFlag = localStorage.getItem("rememberFlag");
-    if (savedFlag) setRemember(savedFlag === "1");
+    try {
+      const storage = window.localStorage;
+      const saved = storage.getItem("rememberEmail");
+      if (saved) setEmail(saved);
+      const savedFlag = storage.getItem("rememberFlag");
+      if (savedFlag) setRemember(savedFlag === "1");
+    } catch {
+      // A blocked preference store leaves the login form at its defaults.
+    }
     if (new URLSearchParams(window.location.search).get("password_reset") === "success") {
       setError("Password updated. Sign in with your new password.");
       window.history.replaceState({}, "", "/login");

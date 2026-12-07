@@ -11,10 +11,11 @@ const CLIENT_DATA_PREFIXES = [
 const SESSION_KEYS = ["user", "userEmail"];
 
 /** Removes cached client data and the signed-in profile from this browser. Returns the keys removed. */
-export function clearClientCache(storage = typeof window === "undefined" ? null : window.localStorage) {
-  if (!storage) return [];
+export function clearClientCache(storage) {
   const removed = [];
   try {
+    if (storage === undefined && typeof window !== "undefined") storage = window.localStorage;
+    if (!storage) return removed;
     const keys = [];
     for (let index = 0; index < storage.length; index += 1) keys.push(storage.key(index));
     keys
@@ -24,7 +25,7 @@ export function clearClientCache(storage = typeof window === "undefined" ? null 
         removed.push(key);
       });
   } catch {
-    // Storage may be blocked; there is nothing cached to remove then.
+    // Storage access itself can throw. Cleanup must not interrupt sign-out.
   }
   return removed;
 }
