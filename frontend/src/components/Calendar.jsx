@@ -711,11 +711,12 @@ export default function Calendar({
                 day.getMonth() === monthDate.getMonth() &&
                 day.getFullYear() === monthDate.getFullYear();
               const isSelected = selectedDay && sameDay(day, selectedDay);
+              const appointmentUnit = counts.appointment === 1 ? "appointment" : "appointments";
 
               return (
                 <button
                   type="button"
-                  aria-label={`Select ${day.toLocaleDateString()}${counts.appointment ? `, ${counts.appointment} appointments` : ""}`}
+                  aria-label={`Select ${day.toLocaleDateString()}${counts.appointment ? `, ${counts.appointment} ${appointmentUnit}` : ""}`}
                   key={key}
                   onClick={() => setSelectedDate && setSelectedDate(day)}
                   onDoubleClick={() => onDayClick && onDayClick(day)}
