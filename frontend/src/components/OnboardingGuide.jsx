@@ -1,20 +1,21 @@
 import React, { useMemo, useState } from "react";
 import { FaCheckCircle, FaChevronRight, FaRocket } from "react-icons/fa";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
+import { readLocal, writeLocal } from "../browserStorage";
 
 export default function OnboardingGuide({ user, leads = [], setSection, openImports }) {
   const capabilities = getWorkspaceCapabilities(user);
   const storageKey = `retainai:onboarding-dismissed:${user?.email || "user"}`;
   const collapsedKey = `retainai:onboarding-collapsed:${user?.email || "user"}`;
   const [dismissed, setDismissed] = useState(
-    () => localStorage.getItem(storageKey) === "1"
+    () => readLocal(storageKey) === "1"
   );
   // Starts collapsed so the floating checklist never covers the page until opened.
   const [collapsed, setCollapsed] = useState(
-    () => localStorage.getItem(collapsedKey) !== "0"
+    () => readLocal(collapsedKey) !== "0"
   );
   const setCollapsedAndRemember = (next) => {
-    localStorage.setItem(collapsedKey, next ? "1" : "0");
+    writeLocal(collapsedKey, next ? "1" : "0");
     setCollapsed(next);
   };
   const steps = useMemo(
@@ -36,7 +37,7 @@ export default function OnboardingGuide({ user, leads = [], setSection, openImpo
       }] : []),
       {
         label: "Send a WhatsApp test message",
-        done: localStorage.getItem("retainai:onboarding-test-message") === "1",
+        done: readLocal("retainai:onboarding-test-message") === "1",
         action: () => setSection("messages"),
       },
       ...(capabilities.canEditBusiness ? [{
@@ -51,12 +52,12 @@ export default function OnboardingGuide({ user, leads = [], setSection, openImpo
       },
       {
         label: "Activate your first playbook",
-        done: localStorage.getItem("retainai:onboarding-playbook") === "1",
+        done: readLocal("retainai:onboarding-playbook") === "1",
         action: () => setSection("automations"),
       },
       ...(capabilities.canInviteTeam ? [{
         label: "Invite a teammate",
-        done: localStorage.getItem("retainai:onboarding-team") === "1",
+        done: readLocal("retainai:onboarding-team") === "1",
         action: () => window.RetainAI?.openTeam?.(),
       }] : []),
     ],
@@ -110,7 +111,7 @@ export default function OnboardingGuide({ user, leads = [], setSection, openImpo
           <button
             type="button"
             onClick={() => {
-              localStorage.setItem(storageKey, "1");
+              writeLocal(storageKey, "1");
               setDismissed(true);
             }}
           >

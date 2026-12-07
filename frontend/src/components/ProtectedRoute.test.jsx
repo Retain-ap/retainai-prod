@@ -3,6 +3,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import ProtectedRoute from "./ProtectedRoute";
+import { SettingsProvider } from "./SettingsContext";
 
 function renderRoute() {
   function PrivateWorkspace() {
@@ -22,7 +23,8 @@ function renderRoute() {
           }
         />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
+    { wrapper: SettingsProvider }
   );
 }
 
@@ -34,12 +36,18 @@ describe("ProtectedRoute", () => {
 
   test("redirects only when the session endpoint explicitly rejects authentication", async () => {
     localStorage.setItem("user", JSON.stringify({ email: "member@example.com" }));
+    localStorage.setItem("appSettings", JSON.stringify({
+      accent: "#123456", user: { email: "member@example.com" },
+    }));
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401 });
 
     renderRoute();
 
     expect(await screen.findByText("Login screen")).toBeInTheDocument();
     expect(localStorage.getItem("user")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("appSettings"))).toMatchObject({
+      accent: "#123456", user: null,
+    });
   });
 
   test("preserves the session and offers retry during a service outage", async () => {
@@ -63,5 +71,19 @@ describe("ProtectedRoute", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Private workspace")).toBeInTheDocument();
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(4));
+  });
+
+  test("redirects an expired session even when browser storage access is denied", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("Storage access denied", "SecurityError");
+    });
+    try {
+      renderRoute();
+      expect(await screen.findByText("Login screen")).toBeInTheDocument();
+      expect(storage).toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
   });
 });

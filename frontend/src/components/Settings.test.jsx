@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import Settings from "./Settings";
 
@@ -50,6 +50,62 @@ test("keeps an unsaved profile draft editable when the backend rejects it", asyn
   expect(JSON.parse(localStorage.getItem("user")).business).toBe("Acme");
   expect(warning).toHaveBeenCalledWith("Profile save failed.", expect.any(Error));
   warning.mockRestore();
+});
+
+test("opens the signed-in profile when site storage is blocked", async () => {
+  global.fetch = vi.fn().mockResolvedValue(response(user));
+  const denied = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage access denied", "SecurityError");
+  });
+  try {
+    render(<MemoryRouter><Settings user={user} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
+    expect(await screen.findByDisplayValue(user.business)).toBeInTheDocument();
+  } finally {
+    denied.mockRestore();
+  }
+});
+
+test("late Settings profile responses leave the cache cleared after unmount", async () => {
+  let finishRefresh;
+  const pending = new Promise(resolve => { finishRefresh = resolve; });
+  global.fetch = vi.fn(() => pending);
+  const view = render(<MemoryRouter><Settings user={user} /></MemoryRouter>);
+  await waitFor(() => expect(global.fetch.mock.calls.filter(([url]) => String(url).includes("/api/profile?"))).toHaveLength(2));
+  expect(JSON.parse(localStorage.getItem("user")).email).toBe(user.email);
+  view.unmount();
+  localStorage.removeItem("user");
+  await act(async () => { finishRefresh(response(user)); });
+  expect(localStorage.getItem("user")).toBeNull();
+});
+
+test.each([
+  ["while Settings is open", false],
+  ["after Settings closes", true],
+])("a profile save that finishes %s respects the current cache", async (_label, closeSettings) => {
+  let finishSave;
+  const saving = new Promise(resolve => { finishSave = resolve; });
+  let saved = user;
+  global.fetch = vi.fn(async (_url, options = {}) => {
+    if (options.method === "POST") {
+      await saving;
+      saved = { ...user, ...JSON.parse(options.body) };
+    }
+    return response(saved);
+  });
+  const view = render(<MemoryRouter><Settings user={user} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
+  fireEvent.change(screen.getByDisplayValue("Acme"), { target: { value: "New Studio" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(global.fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true);
+  if (closeSettings) {
+    view.unmount();
+    localStorage.removeItem("user");
+  }
+  await act(async () => { finishSave(); });
+  expect(saved.business).toBe("New Studio");
+  const cached = JSON.parse(localStorage.getItem("user"));
+  expect(cached?.business ?? null).toBe(closeSettings ? null : "New Studio");
 });
 
 test("does not restart profile polling when the refresh callback identity changes", async () => {

@@ -32,6 +32,23 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   window.fetch = originalFetch;
 });
 
+test("a one-row customer export describes a single lapsed regular", async () => {
+  const lastVisit = new Date();
+  lastVisit.setDate(lastVisit.getDate() - 120);
+  const csv = "Client,Last visit,Visit count,Total spend\n" +
+    `Fictional client,${lastVisit.toISOString().slice(0, 10)},3,225`;
+  const file = new File([csv], "one-client.csv", { type: "text/csv" });
+
+  render(<LostRevenueScan />);
+  fireEvent.change(screen.getByLabelText("Choose a bookings or customer CSV file"), { target: { files: [file] } });
+  await screen.findByRole("heading", { name: "3. Your scan" });
+  expect(screen.getByText(/one-client\.csv:/)).toHaveTextContent("one-client.csv: 1 row.");
+  expect(screen.getByText("of 1 client in this file")).toBeVisible();
+  expect(screen.getByText("Regular who stopped returning")).toBeVisible();
+  expect(screen.getByText("if this regular doesn’t come back")).toBeVisible();
+  expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup?from=scan");
+});
+
 test("lets the owner fix a column the scan could not find", () => {
   render(<LostRevenueScan />);
   const input = screen.getByLabelText("Choose a bookings or customer CSV file");
