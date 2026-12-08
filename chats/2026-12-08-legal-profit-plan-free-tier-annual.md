@@ -26,7 +26,7 @@ Apps: RetainAI and Closet Muse. This continues the session in
 - **Docs:** [legal readiness](https://claude.ai/artifact/EbiZLPcLB6m6i3BfLSj2u7) and [profit plan](https://claude.ai/artifact/Jr6EugTywtMp7UhqxiFKAw). The profit plan covers the 90-day targets, a customer email, salon outreach scripts and a creator message.
 
 ## In progress
-- **Closet Muse annual plan in the app (PR "Offer the annual plan and 7-day free trial", branch `claude/annual-plan-app`).**
+- **Closet Muse annual plan in the app (draft PR #113, branch `claude/annual-plan-app`).**
   - The Membership screen shows Annual first, with its saving against monthly, then Monthly.
   - When Apple says someone is eligible, it shows "7 days free, then …" and a "Start 7-day free trial" button.
   - The server accepts both products. The Terms mention yearly billing and the trial.
