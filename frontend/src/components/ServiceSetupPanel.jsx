@@ -97,7 +97,7 @@ export default function ServiceSetupPanel({ preset = "general", leads, appointme
         ? `Review marketing email permission for ${metrics.awaitingConsent} ${copy.customers}${metrics.awaitingConsent === 1 ? "" : "s"}`
         : `Marketing email permissions reviewed`,
       done: metrics.awaitingConsent === 0,
-      hint: `Record permission in the Email Permission section of the ${copy.customers}'s contact details before sending marketing emails.`,
+      hint: `Importing or syncing never records consent. Record permission in the Email Permission section of the ${copy.customers}'s contact details before sending marketing emails.`,
     },
     {
       label: copy.playbooks,
