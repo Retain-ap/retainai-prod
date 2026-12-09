@@ -7,7 +7,7 @@ from uuid import uuid4
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
-from storage import DATA_ROOT, delete_users, load_leads, load_users, save_user_leads, save_users
+from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_leads, load_users, save_user_leads, save_users
 from account_history import record_account_deletion
 
 
@@ -170,8 +170,10 @@ def _purge_workspace(workspace, users):
     ]
     # Remove dependent contacts before deleting the owner row. The SQLite
     # storage helper ensures an owner exists while replacing contacts.
-    save_user_leads(workspace, [])
-    delete_users(removed)
+    with leads_lock():
+        save_user_leads(workspace, [])
+        delete_users(removed)
+        purge_marketing_permissions(workspace)
     # Tell Square and Calendly to forget RetainAI's authorization before the tokens go.
     try:
         from app_square import revoke_workspace as revoke_square

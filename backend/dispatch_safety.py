@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import uuid
 from contextlib import contextmanager
 
@@ -20,11 +21,25 @@ class DeliveryHeld(RuntimeError):
     pass
 
 
+def owner_only_opener(path, flags):
+    """Create private state and tighten legacy lock files opened by the same worker."""
+    fd = os.open(path, flags, 0o600)
+    try:
+        if os.name == "posix":
+            mode = stat.S_IMODE(os.fstat(fd).st_mode)
+            if mode & 0o077:
+                os.fchmod(fd, mode & 0o700)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 @contextmanager
 def exclusive(path, *, blocking=False):
     """Use the same .lock/flock convention as the existing evidence stores."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(f"{path}.lock", "a") as handle:
+    with open(f"{path}.lock", "a", opener=owner_only_opener) as handle:
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         except BlockingIOError:
@@ -51,7 +66,7 @@ def write_state(path, data):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     temporary = f"{path}.{uuid.uuid4().hex}.tmp"
     try:
-        with open(temporary, "w", encoding="utf-8") as handle:
+        with open(temporary, "w", encoding="utf-8", opener=owner_only_opener) as handle:
             json.dump(data, handle, ensure_ascii=False)
             handle.flush()
             os.fsync(handle.fileno())

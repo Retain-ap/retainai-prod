@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
 import { QRCodeSVG } from "qrcode.react";
+import { apiUrl } from "../apiBase";
 import { readLocal } from "../browserStorage";
 
 
@@ -106,6 +107,7 @@ export default function LeadDrawer({
   onEdit,
   onDelete,
   onUpdateLead,
+  onEmailPermissionChange,
 }) {
   const [activeTab, setActiveTab] = useState("Details");
   const [showQR, setShowQR] = useState(false);
@@ -118,18 +120,16 @@ export default function LeadDrawer({
   const [savingReminder, setSavingReminder] = useState(false);
   const [saveMsg, setSaveMsg] = useState("");
   const [savingConsent, setSavingConsent] = useState(false);
-  const [emailConsentStatus, setEmailConsentStatus] = useState(
-    lead?.email_opt_out ? "withdrawn" : (lead?.email_consent_status || "unknown")
-  );
+  const [permission, setPermission] = useState(lead);
+  const emailConsentStatus = permission?.email_opt_out ? "withdrawn" : (permission?.email_consent_status || "unknown");
 
   useEffect(() => {
     setUpdates(migrateNotesToUpdates(lead));
     setReminders(Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
-    setEmailConsentStatus(
-      lead?.email_opt_out ? "withdrawn" : (lead?.email_consent_status || "unknown")
-    );
-    setSaveMsg("");
+    setPermission(lead);
   }, [lead]);
+
+  useEffect(() => { setSaveMsg(""); }, [lead?.id, lead?.email]);
 
   const userEmail = useMemo(() => {
     return getUserEmailFromStorage() || lead?.owner || "";
@@ -167,7 +167,7 @@ export default function LeadDrawer({
       const mergedLead = { ...lead, ...patch };
 
       if (typeof onUpdateLead === "function") {
-        const result = await onUpdateLead(mergedLead);
+        const result = await onUpdateLead(mergedLead, patch);
         if (result === false) throw new Error("Failed to save customer changes");
         return mergedLead;
       }
@@ -211,7 +211,7 @@ export default function LeadDrawer({
   );
 
   const customerUnsubscribed =
-    !!lead?.email_opt_out && lead?.email_consent_source === "customer_unsubscribe_link";
+    !!permission?.email_opt_out && permission?.email_consent_source === "customer_unsubscribe_link";
 
   const updateEmailPermission = useCallback(
     async (nextStatus) => {
@@ -227,24 +227,41 @@ export default function LeadDrawer({
       setSavingConsent(true);
       setSaveMsg("");
       try {
-        await persistLeadPatch({
-          email_opt_out: nextStatus === "withdrawn",
-          email_consent_status: nextStatus,
-          email_consent_updated_at: new Date().toISOString(),
-          email_consent_source: "workspace_user",
-          updated_at: new Date().toISOString(),
+        const response = await fetch(apiUrl("leads/email-permission"), {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            lead_id: lead.id || "", email: lead.email, status: nextStatus,
+            previous: [emailConsentStatus, permission?.email_consent_updated_at || ""],
+          }),
         });
-        setEmailConsentStatus(nextStatus);
+        const result = await response.json();
+        if ((response.ok || response.status === 409) && result.permission) {
+          // Keep the confirmed address decision in the open contact while the
+          // background reload fetches a new revision for ordinary contact saves.
+          const current = {
+            email_opt_out: false, email_consent_status: "unknown",
+            email_consent_updated_at: "", email_consent_source: "",
+            ...result.permission,
+          };
+          setPermission(current);
+          onEmailPermissionChange?.(lead, current);
+          window.dispatchEvent(new Event("leads:changed"));
+        }
+        if (!response.ok || !result.permission) {
+          throw new Error(result.error || "Could not save email permission");
+        }
         setSaveMsg("Email permission saved");
         setTimeout(() => setSaveMsg(""), 1800);
       } catch (error) {
         console.warn("Failed to save email permission:", error);
-        setSaveMsg("Could not save email permission");
+        setSaveMsg(error.message || "Could not save email permission");
       } finally {
         setSavingConsent(false);
       }
     },
-    [customerUnsubscribed, persistLeadPatch]
+    [customerUnsubscribed, emailConsentStatus, permission, lead, onEmailPermissionChange]
   );
 
   const addReminder = () => {
@@ -280,7 +297,7 @@ export default function LeadDrawer({
   if (!lead) return null;
 
   const phone = lead.phone || lead.whatsapp || "";
-  const canEmail = !!lead.email && emailConsentStatus !== "withdrawn";
+  const canEmail = !!lead.email && emailConsentStatus === "confirmed";
   const canCall = !!phone;
 
   return (
@@ -487,20 +504,20 @@ export default function LeadDrawer({
                       padding: "10px 12px",
                     }}
                   >
-                    <option value="unknown">Permission not recorded</option>
-                    <option value="confirmed">Consent or existing relationship confirmed</option>
+                    <option value="unknown" disabled={emailConsentStatus === "withdrawn"}>Permission not recorded</option>
+                    <option value="confirmed">Customer gave permission for marketing emails</option>
                     <option value="withdrawn">Do not send follow-up emails</option>
                   </select>
                 </label>
                 {customerUnsubscribed && (
                   <p role="status" style={{ margin: "10px 0 0", color: "#f2c46d", fontSize: 12, lineHeight: 1.5 }}>
                     This customer unsubscribed using the email link
-                    {lead.email_consent_updated_at ? ` on ${formatDateTime(lead.email_consent_updated_at)}` : ""}.
+                    {permission.email_consent_updated_at ? ` on ${formatDateTime(permission.email_consent_updated_at)}` : ""}.
                     Get new permission before emailing them again.
                   </p>
                 )}
                 <p style={{ margin: "10px 0 0", color: "#929da6", fontSize: 12, lineHeight: 1.5 }}>
-                  RetainAI blocks AI and automated follow-ups after a customer unsubscribes. Record permission before outreach.
+                  Permission applies to marketing emails from this business to this address, including birthday greetings and automated follow-ups.
                 </p>
               </SectionCard>
             )}

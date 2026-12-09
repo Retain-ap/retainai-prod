@@ -104,7 +104,7 @@ class AiDraftingTests(unittest.TestCase):
 
     def test_send_uses_lead_id_and_server_business_identity(self):
         client = self._signed_client()
-        lead = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com"}
+        lead = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com", "email_consent_status": "confirmed"}
         with patch.object(
             retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}
         ), patch.object(

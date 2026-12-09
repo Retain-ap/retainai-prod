@@ -319,7 +319,9 @@ def restore_drill(source: str, into: str, passphrase: str | None = None) -> dict
     }
     completed = subprocess.run(
         [sys.executable, "-c", probe], cwd=os.path.dirname(os.path.abspath(__file__)),
-        env=env, capture_output=True, text=True, timeout=120,
+        # Storage may create lock files and migrate legacy permission records
+        # while loading. Apply the private creation mask only in this POSIX child.
+        env=env, capture_output=True, text=True, timeout=120, umask=0o077,
     )
     if completed.returncode != 0:
         raise BackupError("RetainAI's storage layer could not read the restored data.")

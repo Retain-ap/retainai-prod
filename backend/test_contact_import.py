@@ -182,6 +182,9 @@ class ImportApiTests(unittest.TestCase):
         # real sender name before any customer birthday email is eligible.
         self.users[self.owner]["businessName"] = "Sample Studio"
         self.users[self.owner]["mailingAddress"] = "1 Main St, Toronto ON"
+        preference = self.client.post("/api/email/preferences", json={"birthday_greeting_emails": True},
+                                      headers={"Origin": "http://localhost:3000"})
+        self.assertEqual(preference.status_code, 200)
         old = "2020-01-01T00:00:00Z"
         today = datetime.utcnow().strftime("%m-%d")
         imported = {"id": "i1", "name": "Imported", "email": "imp@example.com", "birthday": f"1990-{today}",
@@ -404,6 +407,7 @@ class ImportApiTests(unittest.TestCase):
                      "email_consent_status": "confirmed", "email_consent_source": "workspace_user"}
         legacy_import = {"id": "l", "name": "Legacy", "email": "legacy@example.com", "createdAt": old, "source": "csv"}
         retainai.save_user_leads(self.owner, [confirmed, legacy_import])
+        retainai.set_marketing_permission(self.owner, "client@example.com", retainai.marketing_consent.fields("confirmed", "workspace_user", old))
         preview = self._preview("x.csv", _csv(["Name", "Email", "Company"], ["Client", "client@example.com", "Acme"])).get_json()
         self._commit(preview, duplicate_mode="merge")
         after = self._by_email()["client@example.com"]

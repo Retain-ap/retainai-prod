@@ -42,6 +42,8 @@ class ContactRecordingTests(unittest.TestCase):
             {"id": "opted-out", "name": "Ben Sample", "email": "ben@example.com", "email_opt_out": True, "last_contacted": self.old},
             {"id": "other", "name": "Cam Other", "email": "cam@example.com", "last_contacted": self.old},
         ])
+        retainai.set_marketing_permission(self.owner, "ava@example.com", retainai.marketing_consent.fields("confirmed", "workspace_user", self.old))
+        retainai.set_marketing_permission(self.owner, "ben@example.com", retainai.marketing_consent.fields("withdrawn", "customer_unsubscribe_link", self.old))
         self.client = retainai.app.test_client()
         with self.client.session_transaction() as signed:
             signed["user_email"] = signed["org_email"] = self.owner

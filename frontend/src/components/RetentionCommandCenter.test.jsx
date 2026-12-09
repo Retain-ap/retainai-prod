@@ -183,7 +183,7 @@ test("the salon preset adds a checklist, count-only metrics and review-only play
     />
   );
   const panel = screen.getByRole("region", { name: "Salon and barber setup" });
-  expect(within(panel).getByText("Confirm email consent for 1 imported client")).toBeInTheDocument();
+  expect(within(panel).getByText("Review marketing email permission for 2 clients")).toBeInTheDocument();
   expect(within(panel).getByText("A client has a personal rebooking rhythm")).toBeInTheDocument();
   const metrics = within(panel).getByTestId("salon-metrics");
   expect(within(metrics).getByTestId("salon-metric-withRhythm")).toHaveTextContent(/^1Clients with a rebooking rhythm$/);

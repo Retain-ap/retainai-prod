@@ -65,7 +65,8 @@ class PreferencePolicyTests(unittest.TestCase):
 
     def test_endpoint_rejects_identity_fields_and_nonboolean_values(self):
         self.request.method = "POST"
-        for body in [{"lead_reminder_emails": False, "owner_email": "other@example.test"}, {"lead_reminder_emails": "false"}, {}]:
+        for body in [{"lead_reminder_emails": False, "owner_email": "other@example.test"}, {"lead_reminder_emails": "false"},
+                     {"birthday_greeting_emails": 1}, {"birthday_greeting_emails": None}, {}]:
             self.request.get_json = lambda **_: body
             with patch.object(preferences, "set_preferences") as writer:
                 self.assertEqual(self.ns["owner_email_preferences"]()[1], 400)
@@ -88,11 +89,11 @@ class PreferencePolicyTests(unittest.TestCase):
     def test_valid_save_uses_authorized_owner_and_returns_confirmed_value(self):
         self.request.method = "POST"
         self.request.get_json = lambda **_: {"lead_reminder_emails": False}
-        def save(path, claim_path, authorize, enabled):
+        def save(path, claim_path, authorize, changes):
             self.assertTrue(path.endswith(preferences.STATE_FILE))
             self.assertTrue(claim_path.endswith(lead_reminders.STATE_FILE))
             self.assertEqual(authorize(), "owner@example.test")
-            self.assertIs(enabled, False)
+            self.assertEqual(changes, {"lead_reminder_emails": False})
             return {"lead_reminder_emails": False}
         with patch.object(preferences, "set_preferences", side_effect=save):
             result, status = self.ns["owner_email_preferences"]()
@@ -134,6 +135,50 @@ class PreferencePersistenceTests(unittest.TestCase):
 
     def send(self):
         return lead_reminders.send_if_due(self.claim_path, self.owner, now=self.now, prepare=self.prepare, send=self.sender)
+
+    def test_customer_birthdays_default_off_and_updates_preserve_other_settings(self):
+        other = "other@example.test"
+        for record in [None, {}, {"lead_reminder_emails": False}]:
+            if record is not None:
+                Path(self.path).write_text(json.dumps({self.owner: record}))
+            self.assertFalse(preferences.get_preferences(self.path, lambda: self.owner)["birthday_greeting_emails"])
+        changed = preferences.set_preferences(self.path, self.claim_path, lambda: self.owner, {"birthday_greeting_emails": True})
+        self.assertEqual(changed, {"lead_reminder_emails": False, "birthday_greeting_emails": True})
+        preferences.set_preferences(self.path, self.claim_path, lambda: self.owner, True)
+        with preferences.birthday_greeting_permission(self.path, self.owner) as mine:
+            self.assertTrue(mine)
+        with preferences.birthday_greeting_permission(self.path, other) as theirs:
+            self.assertFalse(theirs)
+        Path(self.path).write_text(json.dumps({self.owner: {"birthday_greeting_emails": "yes"}}))
+        with self.assertRaises(ValueError), preferences.birthday_greeting_permission(self.path, self.owner):
+            self.fail("Malformed preferences allowed a birthday send")
+
+    def test_owner_opt_out_waits_only_for_same_workspace_delivery(self):
+        preferences.set_preferences(self.path, self.claim_path, lambda: self.owner, {"birthday_greeting_emails": True})
+        entered, saved, other_saved = (threading.Event() for _ in range(3))
+
+        def disable(workspace, finished):
+            entered.set()
+            preferences.set_preferences(self.path, self.claim_path, lambda: workspace, {"birthday_greeting_emails": False})
+            finished.set()
+
+        threads = [threading.Thread(target=disable, args=(self.owner, saved)),
+                   threading.Thread(target=disable, args=("other@example.test", other_saved))]
+        try:
+            with preferences.birthday_greeting_permission(self.path, self.owner) as enabled:
+                self.assertTrue(enabled)
+                for thread in threads:
+                    thread.start()
+                self.assertTrue(entered.wait(3))
+                self.assertTrue(other_saved.wait(3))
+                self.assertFalse(saved.is_set())
+        finally:
+            for thread in threads:
+                if thread.ident is not None:
+                    thread.join(5)
+        self.assertTrue(saved.is_set())
+        with preferences.birthday_greeting_permission(self.path, self.owner) as enabled:
+            self.assertFalse(enabled)
 
     def test_disabled_survives_reload_and_isolated_from_other_workspace(self):
         self.assertTrue(preferences.lead_reminders_enabled(self.path, self.owner))

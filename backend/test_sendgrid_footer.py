@@ -21,6 +21,7 @@ class SendGridFooterTests(unittest.TestCase):
         self.assertEqual(
             set(footer.CUSTOMER_TEMPLATES),
             {
+                retainai.SG_TEMPLATE_APPT_CONFIRM,
                 retainai.SG_TEMPLATE_BIRTHDAY,
                 retainai.SG_TEMPLATE_FOLLOWUP_LEAD,
                 retainai.SG_TEMPLATE_REENGAGE_LEAD,
@@ -40,6 +41,15 @@ class SendGridFooterTests(unittest.TestCase):
         self.assertTrue(html_body.startswith("<p>Hi {{lead_name}}</p>"))
         self.assertTrue(footer.has_unsubscribe_link(html_body))
         self.assertEqual(plain, "")
+
+    def test_upgrading_only_missing_format_is_idempotent(self):
+        html_body = "<body>" + footer.HTML_FOOTER + "</body>"
+        plain = "Check in: {{business_address}} {{unsubscribe_url}}"
+        self.assertFalse(footer.has_sender_identity(plain))
+        upgraded = footer.add_footer(html_body, plain)
+        self.assertEqual(upgraded[0], html_body)
+        self.assertTrue(footer.has_sender_identity(upgraded[1]))
+        self.assertEqual(footer.add_footer(*upgraded), upgraded)
 
     def test_existing_links_are_detected(self):
         self.assertTrue(footer.has_unsubscribe_link('<a href="{{unsubscribe_url}}">x</a>'))

@@ -8,6 +8,7 @@ import base64
 import hmac
 import hashlib
 import datetime
+from contextlib import nullcontext
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import secrets
 import struct
@@ -23,6 +24,7 @@ import stripe
 import billing_checkout_policy as checkout_policy
 import dispatch_safety
 import automation_state
+import marketing_consent
 import requests as pyrequests
 from email import policy
 from email.parser import BytesParser
@@ -45,7 +47,7 @@ from storage import (
     load_users, save_users, get_user, create_user,
     load_leads, save_leads, save_user_leads, migrate_json_to_sqlite_if_needed,
     DATA_ROOT, USE_SQLITE, SQLITE_PATH,
-    leads_lock, leads_revision, load_user_leads,
+    leads_lock, leads_revision, load_user_leads, set_marketing_permission,
 )
 
 # ----------------------------
@@ -2312,20 +2314,20 @@ def owner_email_preferences():
 
     if request.method == "POST":
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) != {"lead_reminder_emails"} or not isinstance(body["lead_reminder_emails"], bool):
-            return jsonify({"error": "Provide a true or false lead-reminder email preference."}), 400
+        if not email_preferences.valid_changes(body):
+            return jsonify({"error": "Provide a true or false value for a supported email preference."}), 400
     path = os.path.join(DATA_ROOT, email_preferences.STATE_FILE)
     try:
         if request.method == "POST":
             preferences = email_preferences.set_preferences(
                 path, os.path.join(DATA_ROOT, lead_reminders.STATE_FILE),
-                _owner_email_preference_workspace, body["lead_reminder_emails"],
+                _owner_email_preference_workspace, body,
             )
         else:
             preferences = email_preferences.get_preferences(path, _owner_email_preference_workspace)
         return jsonify({"ok": True, "preferences": preferences}), 200
     except PermissionError:
-        return jsonify({"error": "Only the active workspace owner can manage these email reminders."}), 403
+        return jsonify({"error": "Only the active workspace owner can manage these email preferences."}), 403
     except (OSError, ValueError, RuntimeError):
         return jsonify({"error": "Email preferences could not be read or saved. Try again."}), 503
 
@@ -2366,6 +2368,12 @@ def send_birthday_reminder_to_user(user_email, user_name, lead_name, business_na
         subject=f"Birthday Reminder: {lead_name}'s birthday is tomorrow!",
         from_email=platform_email_sender()
     )
+
+def _birthday_greeting_permission(workspace):
+    import email_preferences
+    path = os.path.join(DATA_ROOT, email_preferences.STATE_FILE)
+    return email_preferences.birthday_greeting_permission(path, workspace.strip().lower())
+
 
 def _birthday_contact_key(lead):
     contact_id = str(lead.get("id") or "").strip()
@@ -2408,7 +2416,7 @@ def _dispatch_birthday_email(user_email, lead, occurrence, *, owner_reminder=Fal
         if not owner_reminder and (
             not business or not sender["address"] or not original_email
             or str(current.get("email") or "").strip().lower() != original_email
-            or bool(current.get("email_opt_out")) or imported_without_consent(current)
+            or not marketing_consent.confirmed(current)
         ):
             return False
         fresh.update(user=user, lead=current, business=business, sender=sender)
@@ -2431,7 +2439,10 @@ def _dispatch_birthday_email(user_email, lead, occurrence, *, owner_reminder=Fal
     try:
         # The shared journal claims before the provider call. Unconfirmed
         # attempts stay held for review, rather than being silently resent.
-        return dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
+        if owner_reminder:
+            return dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
+        with _marketing_address_lock(owner, original_email), _birthday_greeting_permission(owner) as enabled:
+            return enabled and dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
     except dispatch_safety.DeliveryHeld:
         app.logger.warning("[BIRTHDAY] Automatic email held for review; no resend attempted.")
     except Exception:
@@ -2459,8 +2470,7 @@ def send_birthday_greetings():
             if bday and len(bday.split("-")) >= 3:
                 mmdd = "-".join(bday.split("-")[1:3])
                 if (
-                    mmdd == today and business and lead.get("email") and not bool(lead.get("email_opt_out"))
-                    and not imported_without_consent(lead)
+                    mmdd == today and business and lead.get("email") and marketing_consent.confirmed(lead)
                 ):
                     if sender_address:
                         _dispatch_birthday_email(user_email, lead, today_date)
@@ -2469,6 +2479,13 @@ def send_birthday_greetings():
                 if mmdd == tomorrow:
                     _dispatch_birthday_email(user_email, lead, tomorrow_date, owner_reminder=True)
         if paused:
+            try:
+                with _birthday_greeting_permission(user_email) as enabled:
+                    if not enabled:
+                        continue
+            except (OSError, ValueError, RuntimeError):
+                app.logger.warning("[BIRTHDAY] Customer email preference could not be read.")
+                continue
             # One notice per workspace per daily run, so the owner knows why greetings stopped.
             log_notification(
                 user_email, "Birthday emails paused",
@@ -2735,57 +2752,43 @@ def _holds_leads_lock(view):
     return wrapper
 
 
-_EMAIL_CONSENT_FIELDS = (
-    "email_opt_out",
-    "email_consent_status",
-    "email_consent_updated_at",
-    "email_consent_source",
-)
+def _marketing_address_lock(workspace, email):
+    # Serialize a provider handoff with withdrawal of the same address. Bounded
+    # lock files retain no contact details and do not block unrelated CRM edits.
+    stripe = marketing_consent.address_key(workspace, email)[:2]
+    path = os.path.join(DATA_ROOT, ".marketing-locks", stripe)
+    return dispatch_safety.exclusive(path, blocking=True)
 
 
-def _consent_timestamp(lead: dict) -> float:
-    raw = str((lead or {}).get("email_consent_updated_at") or "").strip()
-    try:
-        parsed = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return 0.0
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-    return parsed.timestamp()
-
-
-def _preserve_customer_unsubscribes(owner_email: str, incoming: list) -> None:
-    """Keep a customer's own unsubscribe when a stale client saves the whole list.
-
-    A workspace user may still re-record consent, but only with a consent
-    timestamp newer than the customer's withdrawal.
-    """
-    stored = (load_leads() or {}).get(owner_email, [])
-    withdrawn = {}
-    for lead in stored if isinstance(stored, list) else []:
-        if (
-            isinstance(lead, dict)
-            and bool(lead.get("email_opt_out"))
-            and lead.get("email_consent_source") == "customer_unsubscribe_link"
-        ):
-            key = str(lead.get("id") or "").strip() or str(lead.get("email") or "").strip().lower()
-            if key:
-                withdrawn[key] = lead
-    if not withdrawn:
-        return
-    for lead in incoming:
-        if not isinstance(lead, dict):
-            continue
-        key = str(lead.get("id") or "").strip() or str(lead.get("email") or "").strip().lower()
-        prior = withdrawn.get(key)
-        if not prior:
-            continue
-        if str(lead.get("email") or "").strip().lower() != str(prior.get("email") or "").strip().lower():
-            continue
-        if _consent_timestamp(lead) > _consent_timestamp(prior):
-            continue
-        for field in _EMAIL_CONSENT_FIELDS:
-            lead[field] = prior.get(field)
+@app.post("/api/leads/email-permission")
+def update_email_permission():
+    workspace = _req_user_email()
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid permission request."}), 400
+    address = marketing_consent.address(data.get("email"))
+    status = data.get("status")
+    if not workspace or not address or status not in ("confirmed", "withdrawn", "unknown"):
+        return jsonify({"error": "Choose a customer and a valid email permission."}), 400
+    with _marketing_address_lock(workspace, address), leads_lock():
+        if not _account_has_access((load_users() or {}).get(workspace, {})):
+            return jsonify({"error": "Workspace unavailable."}), 403
+        rows = load_user_leads(workspace)
+        current = next((row for row in rows if isinstance(row, dict)
+                        and str(row.get("id") or "") == str(data.get("lead_id") or "")
+                        and marketing_consent.address(row.get("email")) == address), None)
+        if current is None:
+            return jsonify({"error": "Customer or email address changed. Reload the customer."}), 409
+        expected = [current.get("email_consent_status") or "unknown", current.get("email_consent_updated_at") or ""]
+        if data.get("previous") != expected:
+            return jsonify({"error": "Email permission changed. Review its current status before saving.",
+                            "permission": {key: current[key] for key in marketing_consent.FIELDS if key in current}}), 409
+        # A customer withdrawal may only be superseded by an explicit new grant.
+        if current.get("email_opt_out") and status == "unknown":
+            return jsonify({"error": "This address is unsubscribed. Record new permission to resume follow-ups."}), 409
+        decision = marketing_consent.fields(status, "workspace_user", datetime.datetime.now(datetime.timezone.utc).isoformat())
+        decision = set_marketing_permission(workspace, address, decision)
+    return jsonify({"ok": True, "permission": decision})
 
 
 @app.route("/api/leads", methods=["POST", "OPTIONS"])
@@ -2832,7 +2835,6 @@ def api_save_leads():
                     "revision": current_revision,
                     "leads": current,
                 }), 409
-            _preserve_customer_unsubscribes(email, leads)
             save_user_leads(email, leads)
             # Return exactly what was stored (customer unsubscribes may have
             # been kept) together with its revision.
@@ -3033,7 +3035,6 @@ def _unsubscribe_page(title: str, message: str, token: str = "", status: int = 2
 
 
 @app.route("/api/email/unsubscribe", methods=["GET", "POST"])
-@_holds_leads_lock
 def email_unsubscribe():
     token = str(
         request.args.get("token")
@@ -3057,30 +3058,14 @@ def email_unsubscribe():
             token=token,
         )
 
-    leads = load_leads() or {}
-    rows = leads.get(payload["workspace"], []) if isinstance(leads, dict) else []
-    matched = None
-    for lead in rows or []:
-        lead_id_matches = (
-            not payload["lead_id"]
-            or str((lead or {}).get("id") or "") == payload["lead_id"]
-        )
-        if lead_id_matches and str((lead or {}).get("email") or "").strip().lower() == payload["email"]:
-            matched = lead
-            break
-    if not isinstance(matched, dict):
-        return _unsubscribe_page(
-            "Link unavailable",
-            "This customer record no longer exists. Contact the business that sent the message for help.",
-            status=404,
-        )
-
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    matched["email_opt_out"] = True
-    matched["email_consent_status"] = "withdrawn"
-    matched["email_consent_updated_at"] = now_iso
-    matched["email_consent_source"] = "customer_unsubscribe_link"
-    save_user_leads(payload["workspace"], rows)
+    workspace, address = payload["workspace"], payload["email"]
+    with _marketing_address_lock(workspace, address), leads_lock():
+        # The signed link follows the address even after its contact is deleted
+        # or replaced. An old link must never recreate a purged workspace.
+        if workspace in (load_users() or {}):
+            decision = marketing_consent.fields("withdrawn", "customer_unsubscribe_link",
+                                                datetime.datetime.now(datetime.timezone.utc).isoformat())
+            set_marketing_permission(workspace, address, decision)
     return _unsubscribe_page(
         "You’re unsubscribed",
         "This business will no longer send follow-up or promotional emails to this address.",
@@ -3422,12 +3407,22 @@ def get_appointments(user_email):
         "timezone": workspace_timezone,
     }), 200
 
+def _appointment_email_footer(workspace, owner, appt):
+    sender = _workspace_sender_details(workspace, owner)
+    if not sender["address"]:
+        return None
+    link = _email_unsubscribe_url(owner, {"id": appt.get("lead_id"), "email": appt.get("lead_email")})
+    return {"business_address": sender["address"], "business_contact": sender["contact"],
+            "unsubscribe_url": link, "unsubscribe_link": link}
+
+
 def send_appointment_confirmation_email(appt):
     try:
         users = load_users() or {}
         workspace = users.get(appt.get("user_email"), {}) if isinstance(users, dict) else {}
         business_name = _workspace_business_name(workspace)
-        if not _account_has_access(workspace) or not business_name:
+        footer = _appointment_email_footer(workspace, appt.get("user_email"), appt)
+        if not _account_has_access(workspace) or not business_name or not footer:
             return False
         appt = {**appt, "business_name": business_name}
         create_ics_file(appt)
@@ -3443,7 +3438,9 @@ def send_appointment_confirmation_email(appt):
         sent = send_email_with_template(
             to_email=appt["lead_email"],
             template_id=SG_TEMPLATE_APPT_CONFIRM,
+            unsubscribe_url=footer["unsubscribe_url"],
             dynamic_data={
+                **footer,
                 "lead_first_name": appt.get("lead_first_name", ""),
                 "user_name": appt.get("user_name", ""),
                 "business_name": appt.get("business_name", ""),
@@ -3578,11 +3575,16 @@ def create_appointment(user_email):
     google_calendar_link = make_google_calendar_link(appt)
 
     confirmation_sent = False
-    if lead_email:
+    footer = _appointment_email_footer(workspace, workspace_email, appt) if lead_email else None
+    held = bool(lead_email and not footer)
+    held_message = "Appointment saved. Add your business mailing address in Settings before sending confirmation emails."
+    if lead_email and footer:
         confirmation_sent = send_email_with_template(
             to_email=appt["lead_email"],
             template_id=SG_TEMPLATE_APPT_CONFIRM,
+            unsubscribe_url=footer["unsubscribe_url"],
             dynamic_data={
+                **footer,
                 "lead_first_name": appt["lead_first_name"],
                 "lead_last_name": appt["lead_last_name"],
                 "lead_full_name": appt["lead_full_name"],
@@ -3609,6 +3611,7 @@ def create_appointment(user_email):
                 if confirmation_sent
                 else " No confirmation was sent because this contact has no email address."
                 if not lead_email
+                else " " + held_message if held
                 else " The confirmation email could not be sent."
             )
         ),
@@ -3626,11 +3629,12 @@ def create_appointment(user_email):
             if confirmation_sent else
             "Appointment created without an email confirmation."
             if not lead_email else
-            "Appointment created, but the confirmation email could not be sent."
+            held_message if held else "Appointment created, but the confirmation email could not be sent."
         ),
         "appointment": appt,
         "confirmation_sent": bool(confirmation_sent),
-        "confirmation_skipped": not bool(lead_email),
+        "confirmation_skipped": not bool(lead_email) or held,
+        "confirmation_reason": "sender_address_required" if held else None,
     }), 201
 
 
@@ -8440,6 +8444,14 @@ def ai_prompt():
 
 from sendgrid.helpers.mail import Email
 
+def _marketing_permission_error(lead):
+    if (lead or {}).get("email_opt_out"):
+        return jsonify({"ok": False, "code": "email_opt_out",
+                        "error": "This address is unsubscribed from email follow-ups."}), 403
+    return jsonify({"ok": False, "code": "email_permission_required",
+                    "error": "Record the customer's permission in their contact details before sending follow-ups."}), 403
+
+
 @app.route("/api/send-ai-message", methods=["POST"])
 def send_ai_message():
     try:
@@ -8480,12 +8492,8 @@ def send_ai_message():
     to_email = str(lead.get("email") or "").strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to_email) or len(to_email) > 320:
         return jsonify({"ok": False, "error": "The selected customer needs a valid email address."}), 422
-    if bool(lead.get("email_opt_out")):
-        return jsonify({
-            "ok": False,
-            "error": "This customer has unsubscribed from email follow-ups.",
-            "code": "email_opt_out",
-        }), 403
+    if not marketing_consent.confirmed(lead):
+        return _marketing_permission_error(lead)
 
     try:
         users = load_users() or {}
@@ -8513,7 +8521,7 @@ def send_ai_message():
         "apology": SG_TEMPLATE_APOLOGY_LEAD,
         "upsell": SG_TEMPLATE_UPSELL_LEAD,
         "birthday": SG_TEMPLATE_BIRTHDAY,
-        "appointment": SG_TEMPLATE_APPT_CONFIRM,
+        "appointment": SG_TEMPLATE_FOLLOWUP_LEAD,
     }
     template_id = TEMPLATE_MAP.get(prompt_type, SG_TEMPLATE_FOLLOWUP_LEAD)
 
@@ -8578,17 +8586,25 @@ def send_ai_message():
     }
 
     try:
-        reply_to_addr = make_inbound_reply_address(owner_email, to_email)
-
-        ok = send_email_with_template(
-            to_email=to_email,
-            template_id=template_id,
-            dynamic_data=dynamic_data,
-            subject=subject,
-            from_email=Email(SENDER_EMAIL, business_name),
-            reply_to_email=reply_to_addr,
-            unsubscribe_url=unsubscribe_url,
-        )
+        permission = _birthday_greeting_permission(owner_email) if prompt_type == "birthday" else nullcontext(True)
+        with _marketing_address_lock(owner_email, to_email), permission as enabled:
+            current = (_find_lead_by_id_for_owner(owner_email, lead_id) if lead_id
+                       else _find_lead_by_email_for_owner(owner_email, to_email))
+            if not marketing_consent.confirmed(current) or marketing_consent.address(current.get("email")) != to_email:
+                return _marketing_permission_error(current)
+            reply_to_addr = make_inbound_reply_address(owner_email, to_email)
+            if not enabled:
+                return jsonify({"ok": False, "code": "birthday_greetings_disabled",
+                                "error": "Customer birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
+            ok = send_email_with_template(
+                to_email=to_email,
+                template_id=template_id,
+                dynamic_data=dynamic_data,
+                subject=subject,
+                from_email=Email(SENDER_EMAIL, business_name),
+                reply_to_email=reply_to_addr,
+                unsubscribe_url=unsubscribe_url,
+            )
     except Exception:
         try:
             app.logger.exception("[SEND AI MESSAGE] send_email_with_template failed")
@@ -8885,13 +8901,14 @@ def in_quiet_hours(now: datetime.datetime, profile: Dict[str, Any]) -> bool:
 _td = datetime.timedelta
 
 def imported_without_consent(lead: Dict[str, Any]) -> bool:
-    """An imported contact nobody has confirmed email permission for.
+    """An imported contact whose no-reply trigger must wait for permission.
 
     Importing a list never implies consent, so automated emails to contacts
     an import created wait until a workspace user records consent on the
     contact. Only contacts marked by an import are affected: existing
     contacts an import merged into, and contacts from before imports were
-    marked, keep their current behaviour and recorded consent.
+    marked, keep the existing trigger behavior. Every customer marketing email
+    independently requires an affirmative address-level permission at delivery.
     """
     return bool(lead.get("imported_at")) and str(lead.get("email_consent_status") or "").lower() != "confirmed"
 
@@ -9462,12 +9479,12 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
         if not email:
             _record_automation_action(run, "send_email", "skipped", {"reason": "Customer has no email address."})
             return True
-        if bool(lead.get("email_opt_out")):
+        if not marketing_consent.confirmed(lead):
             _record_automation_action(
                 run,
                 "send_email",
                 "skipped",
-                {"reason": "Customer unsubscribed from email follow-ups."},
+                {"reason": "Customer email permission is missing or withdrawn."},
             )
             return True
 
@@ -9496,21 +9513,27 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
                 owner_email=owner_email, unsubscribe_url=unsubscribe_url,
                 business_address=sender["address"], business_contact=sender["contact"],
             )
-        if delivery_key is not None:
-            sent_now = dispatch_safety.dispatch_once(
-                FILE_EMAIL_DISPATCH, delivery_key, deliver,
-                is_eligible=lambda: _account_has_access((load_users() or {}).get(owner_email, {})),
-            )
-            if not sent_now:
-                # The provider accepted this step before a crash/state-write
-                # failure. Advance it without resending or duplicating history.
-                mark_sent(run, CHANNEL_EMAIL)
-                _record_automation_action(run, "send_email", "sent", {"reason": "Earlier accepted delivery recovered; no email was resent."})
+        with _marketing_address_lock(owner_email, email):
+            current = (_find_lead_by_id_for_owner(owner_email, lead.get("id")) if lead.get("id")
+                       else _find_lead_by_email_for_owner(owner_email, email))
+            if not marketing_consent.confirmed(current) or marketing_consent.address(current.get("email")) != marketing_consent.address(email):
+                _record_automation_action(run, "send_email", "skipped", {"reason": "Customer address or email permission changed."})
                 return True
-            ok = True
-        else:
-            # Explicitly confirmed live tests retain their existing semantics.
-            ok = deliver()
+            if delivery_key is not None:
+                sent_now = dispatch_safety.dispatch_once(
+                    FILE_EMAIL_DISPATCH, delivery_key, deliver,
+                    is_eligible=lambda: _account_has_access((load_users() or {}).get(owner_email, {})),
+                )
+                if not sent_now:
+                    # The provider accepted this step before a crash/state-write
+                    # failure. Advance it without resending or duplicating history.
+                    mark_sent(run, CHANNEL_EMAIL)
+                    _record_automation_action(run, "send_email", "sent", {"reason": "Earlier accepted delivery recovered; no email was resent."})
+                    return True
+                ok = True
+            else:
+                # Explicitly confirmed live tests retain their existing semantics.
+                ok = deliver()
         if ok:
             mark_sent(run, CHANNEL_EMAIL)
             record_followup(

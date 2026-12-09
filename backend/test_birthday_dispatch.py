@@ -5,7 +5,10 @@ contract fake verifies event identity, fresh eligibility and no notification wri
 """
 
 import ast
+from contextlib import nullcontext
 import copy
+from contextlib import nullcontext
+import marketing_consent
 import datetime
 import pathlib
 import sys
@@ -24,12 +27,13 @@ class BirthdayDispatchTests(unittest.TestCase):
         self.now = datetime.datetime(2026, 1, 2, 9, 5)
         self.users = {self.owner: {"status": "active", "name": "Owner", "business": "Studio", "mailingAddress": "1 Main St, Toronto ON"}}
         self.leads = {self.owner: [
-            {"id": "today", "name": "Avery", "email": "avery@example.test", "birthday": "1990-01-02"},
+            {"id": "today", "name": "Avery", "email": "avery@example.test", "birthday": "1990-01-02", "email_consent_status": "confirmed"},
             {"id": "tomorrow", "name": "Blake", "email": "blake@example.test", "birthday": "1990-01-03"},
         ]}
         self.receipts = {}
         self.identities = []
         self.before_check = None
+        self.greetings_enabled = True
 
         def dispatch_once(path, identity, send, *, is_eligible=None):
             self.identities.append(identity)
@@ -63,12 +67,15 @@ class BirthdayDispatchTests(unittest.TestCase):
         self.log = Mock()
         self.scope = {
             "datetime": types.SimpleNamespace(datetime=clock, timedelta=datetime.timedelta),
+            "nullcontext": nullcontext,
+            "_birthday_greeting_permission": lambda owner: nullcontext(self.greetings_enabled),
             "load_users": lambda: copy.deepcopy(self.users),
             "load_leads": lambda: copy.deepcopy(self.leads),
             "_account_has_access": lambda user: user.get("status") == "active",
             "_workspace_business_name": lambda user: user.get("business", ""),
             "_workspace_sender_details": lambda user, fallback="": {"address": user.get("mailingAddress", ""), "contact": fallback},
-            "imported_without_consent": lambda lead: lead.get("email_consent_status") == "unknown",
+            "marketing_consent": marketing_consent,
+            "_marketing_address_lock": lambda *args: nullcontext(),
             "_email_unsubscribe_url": lambda owner, lead: "https://example.test/unsubscribe",
             "send_email_with_template": self.send,
             "log_notification": self.log,
@@ -88,6 +95,15 @@ class BirthdayDispatchTests(unittest.TestCase):
 
     def run_job(self):
         self.scope["send_birthday_greetings"]()
+
+    def test_disabled_greetings_never_claim_delivery_and_keep_the_owner_reminder(self):
+        self.greetings_enabled = False
+        self.run_job()
+        self.assertEqual([call.kwargs["to_email"] for call in self.send.call_args_list], [self.owner])
+        self.assertEqual([identity[0] for identity in self.identities], ["birthday_owner_reminder"])
+        self.users[self.owner]["mailingAddress"] = ""
+        self.run_job()
+        self.log.assert_not_called()
 
     def test_repeat_job_sends_each_type_once_without_notification_writes(self):
         self.run_job()
@@ -110,7 +126,7 @@ class BirthdayDispatchTests(unittest.TestCase):
         self.assertEqual({key[1] for key in self.receipts}, {self.owner, other})
 
     def test_year_rollover_separates_reminder_greeting_and_next_year(self):
-        self.leads[self.owner] = [{"id": "new-year", "name": "Avery", "email": "avery@example.test", "birthday": "1990-01-01"}]
+        self.leads[self.owner] = [{"id": "new-year", "name": "Avery", "email": "avery@example.test", "birthday": "1990-01-01", "email_consent_status": "confirmed"}]
         self.now = datetime.datetime(2026, 12, 31, 9, 5)
         self.run_job()
         self.now = datetime.datetime(2027, 1, 1, 9, 5)
@@ -179,7 +195,7 @@ class BirthdayDispatchTests(unittest.TestCase):
         self.log.assert_not_called()
 
     def test_legacy_email_fallback_is_normalized_and_anonymous_contact_is_skipped(self):
-        lead = {"name": "Legacy", "email": "LEGACY@example.test", "birthday": "1990-01-02"}
+        lead = {"name": "Legacy", "email": "LEGACY@example.test", "birthday": "1990-01-02", "email_consent_status": "confirmed"}
         self.leads[self.owner] = [lead, {"name": "No identity", "birthday": "1990-01-03"}]
         self.run_job()
         lead["name"] = "Renamed"
