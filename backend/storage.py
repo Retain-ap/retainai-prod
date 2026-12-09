@@ -23,7 +23,7 @@ import fcntl
 import hashlib
 import threading
 import marketing_consent
-from dispatch_safety import read_state, write_state
+from dispatch_safety import owner_only_opener, read_state, write_state
 from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -66,7 +66,7 @@ def leads_lock():
             _LEADS_LOCK_STATE.depth -= 1
         return
     Path(os.path.dirname(os.path.abspath(LEADS_LOCK_FILE))).mkdir(parents=True, exist_ok=True)
-    with open(LEADS_LOCK_FILE, "a") as handle:
+    with open(LEADS_LOCK_FILE, "a", opener=owner_only_opener) as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         _LEADS_LOCK_STATE.depth = 1
         try:

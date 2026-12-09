@@ -30,7 +30,7 @@ def make_archive(folder, *, with_db=True, extra=None):
     with open(os.path.join(data_root, "users.json"), "w") as handle:
         json.dump({"owner@example.com": {"email": "owner@example.com"}, "b@example.com": {"email": "b@example.com"}}, handle)
     with open(os.path.join(data_root, "leads.json"), "w") as handle:
-        json.dump({"owner@example.com": [{"id": "1"}, {"id": "2"}, {"id": "3"}]}, handle)
+        json.dump({"owner@example.com": [{"id": "1", "email": "fixture@example.test", "email_opt_out": True}, {"id": "2"}, {"id": "3"}]}, handle)
     sqlite_path = os.path.join(data_root, "retainai.db")
     if with_db:
         connection = sqlite3.connect(sqlite_path)
@@ -118,6 +118,8 @@ class BackupToolTests(unittest.TestCase):
             bt.restore_drill(sealed, os.path.join(self.tmp.name, "drill"), PASSPHRASE)
         drill = os.path.join(self.tmp.name, "drill")
         self.assertEqual(os.stat(drill).st_mode & 0o777, 0o700)
+        self.assertTrue(os.path.isfile(os.path.join(drill, ".leads.lock")))
+        self.assertTrue(os.path.isfile(os.path.join(drill, "customer_marketing_permissions.json")))
         for name in os.listdir(drill):
             self.assertEqual(os.stat(os.path.join(drill, name)).st_mode & 0o777, 0o600, name)
 

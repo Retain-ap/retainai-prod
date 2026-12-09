@@ -41,9 +41,9 @@ def get_preferences(path, authorize):
 
 
 def _birthday_delivery_lock(path, workspace):
-    from value_receipt import _locked
+    from dispatch_safety import exclusive
     key = hashlib.sha256(workspace.encode("utf-8")).hexdigest()
-    return _locked(f"{path}.birthday-{key}")
+    return exclusive(f"{path}.birthday-{key}", blocking=True)
 
 
 @contextmanager

@@ -92,6 +92,21 @@ class MarketingPermissionTests(unittest.TestCase):
         self.assertFalse(api.marketing_consent.confirmed(storage.load_user_leads(self.workspace)[0]))
         self.assertEqual(self.decide("confirmed").status_code, 409)
 
+    @unittest.skipUnless(os.name == "posix", "Checks production POSIX permission bits")
+    def test_ledger_and_delivery_locks_are_private_and_existing_lock_is_tightened(self):
+        lock_path = Path(storage.LEADS_LOCK_FILE)
+        lock_path.touch(mode=0o644)
+        lock_path.chmod(0o644)
+        storage.save_user_leads(self.workspace, [self.lead])
+        self.assertEqual(self.decide("confirmed").status_code, 200)
+        with api._birthday_greeting_permission(self.workspace):
+            pass
+        root = Path(storage.DATA_ROOT)
+        locks = [*root.glob(".marketing-locks/*.lock"), *root.glob("email_preferences.json.birthday-*.lock")]
+        self.assertEqual(len(locks), 2)
+        for path in [lock_path, Path(storage._permission_path()), *locks]:
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
+
     def test_sqlite_contact_replacement_keeps_the_permission_partition(self):
         db = os.path.join(storage.DATA_ROOT, "contacts.db")
         with patch.object(storage, "USE_SQLITE", True), patch.object(storage, "SQLITE_PATH", db), patch.object(

@@ -15,6 +15,14 @@ prompt and is never printed):
     python backend/sendgrid_unsubscribe_footer.py            # report only
     python backend/sendgrid_unsubscribe_footer.py --apply    # add missing footers
 
+Before a pilot, preview the active appointment confirmation template with fictional
+booking and sender details. Check the rendered HTML and plain text for the business
+name, mailing address, contact, and a link labelled for marketing follow-ups. Use
+an owner-controlled inbox for an authorized delivery check with real signed links.
+Confirm that following the link shows a confirmation page; submitting it stops later
+marketing while a requested booking confirmation continues. Accepting signup terms
+or booking an appointment does not grant permission for marketing.
+
 --apply never edits the live version in place. It creates a new code-editor
 version with the footer and makes it active, so the previous version stays in
 SendGrid and can be re-activated from the dashboard to roll back.
