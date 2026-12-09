@@ -8,6 +8,7 @@ import base64
 import hmac
 import hashlib
 import datetime
+from contextlib import nullcontext
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import secrets
 import struct
@@ -2312,20 +2313,20 @@ def owner_email_preferences():
 
     if request.method == "POST":
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) != {"lead_reminder_emails"} or not isinstance(body["lead_reminder_emails"], bool):
-            return jsonify({"error": "Provide a true or false lead-reminder email preference."}), 400
+        if not email_preferences.valid_changes(body):
+            return jsonify({"error": "Provide a true or false value for a supported email preference."}), 400
     path = os.path.join(DATA_ROOT, email_preferences.STATE_FILE)
     try:
         if request.method == "POST":
             preferences = email_preferences.set_preferences(
                 path, os.path.join(DATA_ROOT, lead_reminders.STATE_FILE),
-                _owner_email_preference_workspace, body["lead_reminder_emails"],
+                _owner_email_preference_workspace, body,
             )
         else:
             preferences = email_preferences.get_preferences(path, _owner_email_preference_workspace)
         return jsonify({"ok": True, "preferences": preferences}), 200
     except PermissionError:
-        return jsonify({"error": "Only the active workspace owner can manage these email reminders."}), 403
+        return jsonify({"error": "Only the active workspace owner can manage these email preferences."}), 403
     except (OSError, ValueError, RuntimeError):
         return jsonify({"error": "Email preferences could not be read or saved. Try again."}), 503
 
@@ -2366,6 +2367,12 @@ def send_birthday_reminder_to_user(user_email, user_name, lead_name, business_na
         subject=f"Birthday Reminder: {lead_name}'s birthday is tomorrow!",
         from_email=platform_email_sender()
     )
+
+def _birthday_greeting_permission(workspace):
+    import email_preferences
+    path = os.path.join(DATA_ROOT, email_preferences.STATE_FILE)
+    return email_preferences.birthday_greeting_permission(path, workspace.strip().lower())
+
 
 def _birthday_contact_key(lead):
     contact_id = str(lead.get("id") or "").strip()
@@ -2431,7 +2438,9 @@ def _dispatch_birthday_email(user_email, lead, occurrence, *, owner_reminder=Fal
     try:
         # The shared journal claims before the provider call. Unconfirmed
         # attempts stay held for review, rather than being silently resent.
-        return dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
+        permission = nullcontext(True) if owner_reminder else _birthday_greeting_permission(owner)
+        with permission as enabled:
+            return enabled and dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
     except dispatch_safety.DeliveryHeld:
         app.logger.warning("[BIRTHDAY] Automatic email held for review; no resend attempted.")
     except Exception:
@@ -2469,6 +2478,13 @@ def send_birthday_greetings():
                 if mmdd == tomorrow:
                     _dispatch_birthday_email(user_email, lead, tomorrow_date, owner_reminder=True)
         if paused:
+            try:
+                with _birthday_greeting_permission(user_email) as enabled:
+                    if not enabled:
+                        continue
+            except (OSError, ValueError, RuntimeError):
+                app.logger.warning("[BIRTHDAY] Customer email preference could not be read.")
+                continue
             # One notice per workspace per daily run, so the owner knows why greetings stopped.
             log_notification(
                 user_email, "Birthday emails paused",
@@ -8580,15 +8596,20 @@ def send_ai_message():
     try:
         reply_to_addr = make_inbound_reply_address(owner_email, to_email)
 
-        ok = send_email_with_template(
-            to_email=to_email,
-            template_id=template_id,
-            dynamic_data=dynamic_data,
-            subject=subject,
-            from_email=Email(SENDER_EMAIL, business_name),
-            reply_to_email=reply_to_addr,
-            unsubscribe_url=unsubscribe_url,
-        )
+        permission = _birthday_greeting_permission(owner_email) if prompt_type == "birthday" else nullcontext(True)
+        with permission as enabled:
+            if not enabled:
+                return jsonify({"ok": False, "code": "birthday_greetings_disabled",
+                                "error": "Customer birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
+            ok = send_email_with_template(
+                to_email=to_email,
+                template_id=template_id,
+                dynamic_data=dynamic_data,
+                subject=subject,
+                from_email=Email(SENDER_EMAIL, business_name),
+                reply_to_email=reply_to_addr,
+                unsubscribe_url=unsubscribe_url,
+            )
     except Exception:
         try:
             app.logger.exception("[SEND AI MESSAGE] send_email_with_template failed")

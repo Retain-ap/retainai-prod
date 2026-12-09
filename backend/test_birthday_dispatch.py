@@ -5,6 +5,7 @@ contract fake verifies event identity, fresh eligibility and no notification wri
 """
 
 import ast
+from contextlib import nullcontext
 import copy
 import datetime
 import pathlib
@@ -30,6 +31,7 @@ class BirthdayDispatchTests(unittest.TestCase):
         self.receipts = {}
         self.identities = []
         self.before_check = None
+        self.greetings_enabled = True
 
         def dispatch_once(path, identity, send, *, is_eligible=None):
             self.identities.append(identity)
@@ -63,6 +65,8 @@ class BirthdayDispatchTests(unittest.TestCase):
         self.log = Mock()
         self.scope = {
             "datetime": types.SimpleNamespace(datetime=clock, timedelta=datetime.timedelta),
+            "nullcontext": nullcontext,
+            "_birthday_greeting_permission": lambda owner: nullcontext(self.greetings_enabled),
             "load_users": lambda: copy.deepcopy(self.users),
             "load_leads": lambda: copy.deepcopy(self.leads),
             "_account_has_access": lambda user: user.get("status") == "active",
@@ -88,6 +92,15 @@ class BirthdayDispatchTests(unittest.TestCase):
 
     def run_job(self):
         self.scope["send_birthday_greetings"]()
+
+    def test_disabled_greetings_never_claim_delivery_and_keep_the_owner_reminder(self):
+        self.greetings_enabled = False
+        self.run_job()
+        self.assertEqual([call.kwargs["to_email"] for call in self.send.call_args_list], [self.owner])
+        self.assertEqual([identity[0] for identity in self.identities], ["birthday_owner_reminder"])
+        self.users[self.owner]["mailingAddress"] = ""
+        self.run_job()
+        self.log.assert_not_called()
 
     def test_repeat_job_sends_each_type_once_without_notification_writes(self):
         self.run_job()

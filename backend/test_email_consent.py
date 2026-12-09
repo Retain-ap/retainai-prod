@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import email_preferences
 
 _TEST_DATA = tempfile.TemporaryDirectory()
 os.environ.setdefault("DATA_ROOT", _TEST_DATA.name)
@@ -26,6 +27,13 @@ class EmailConsentTests(unittest.TestCase):
         receipt_path = patch.object(retainai, "FILE_EMAIL_DISPATCH", os.path.join(journal.name, "birthday.json"), create=True)
         receipt_path.start()
         self.addCleanup(receipt_path.stop)
+        data_root = patch.object(retainai, "DATA_ROOT", journal.name)
+        data_root.start()
+        self.addCleanup(data_root.stop)
+
+    def enable_birthday_greetings(self):
+        email_preferences.set_preferences(os.path.join(retainai.DATA_ROOT, email_preferences.STATE_FILE),
+                                          None, lambda: self.owner, {"birthday_greeting_emails": True})
 
     @staticmethod
     def _active_user(email):
@@ -91,7 +99,29 @@ class EmailConsentTests(unittest.TestCase):
         self.assertEqual(response.get_json()["code"], "email_opt_out")
         send.assert_not_called()
 
+    def test_manual_birthday_send_observes_the_owner_preference_after_each_save(self):
+        client = self._signed_client()
+        origin = {"Origin": "http://localhost:3000"}
+        lead = {"id": "l1", "name": "Jordan", "email": "jordan@example.test", "email_consent_status": "confirmed"}
+        body = {"leadId": "l1", "promptType": "birthday", "message": "Happy birthday, Jordan!"}
+        with patch.object(retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}), \
+             patch.object(retainai, "load_leads", return_value={self.owner: [lead]}), \
+             patch.object(retainai, "send_email_with_template", return_value=True) as provider, \
+             patch.object(retainai, "record_followup"), patch.object(retainai, "_record_lead_contacted"), \
+             patch.object(retainai, "add_notification"):
+            denied = client.post("/api/send-ai-message", json=body, headers=origin)
+            self.assertEqual(denied.get_json()["code"], "birthday_greetings_disabled")
+            provider.assert_not_called()
+            for enabled in [True, False]:
+                setting = client.post("/api/email/preferences", json={"birthday_greeting_emails": enabled}, headers=origin)
+                self.assertEqual(setting.status_code, 200)
+                self.assertIs(setting.get_json()["preferences"]["birthday_greeting_emails"], enabled)
+                sent = client.post("/api/send-ai-message", json=body, headers=origin)
+                self.assertEqual(sent.status_code, 200 if enabled else 403)
+            provider.assert_called_once()
+
     def test_birthday_greeting_skips_unsubscribed_customers(self):
+        self.enable_birthday_greetings()
         leads = [
             {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"},
             {
@@ -152,6 +182,7 @@ class EmailConsentTests(unittest.TestCase):
             self.assertEqual(saved["email_consent_status"], "confirmed")
 
     def test_birthday_customer_mail_waits_for_a_real_business_name(self):
+        self.enable_birthday_greetings()
         user = {**self._active_user(self.owner), "business": "", "businessName": "   ", "businessType": "Salon"}
         today = retainai.datetime.datetime(2026, 1, 2, 9, 0)
         lead = {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"}
@@ -165,6 +196,7 @@ class EmailConsentTests(unittest.TestCase):
         send.assert_not_called()
 
     def test_birthday_mail_uses_business_name_alias_and_keeps_import_consent_gate(self):
+        self.enable_birthday_greetings()
         user = {**self._active_user(self.owner), "business": "", "businessName": "New Studio"}
         today = retainai.datetime.datetime(2026, 1, 2, 9, 0)
         leads = [
@@ -182,6 +214,7 @@ class EmailConsentTests(unittest.TestCase):
         self.assertEqual(send.call_args.args[:3], ("avery@example.com", "Avery", "New Studio"))
 
     def test_birthday_scheduler_skips_accounts_without_access(self):
+        self.enable_birthday_greetings()
         today = retainai.datetime.datetime(2026, 1, 2, 9, 0)
         lead = {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"}
         for changes in ({"status": "cancelled"}, {"status": "pending_payment"}, {"access_status": "suspended"}, {"status": "trial", "trial_start": "2000-01-01T00:00:00Z"}):

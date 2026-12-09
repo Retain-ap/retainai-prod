@@ -19,7 +19,7 @@ const googleFixturePath = '/__fixture_google_sdk.js';
 const offlineGoogleScript = '/* Offline acceptance fixture: Google OAuth is not exercised. */';
 const fixtureUser = { email: 'browser-fixture@example.test', name: 'Browser Fixture', role: 'owner', platformOwner: false, status: 'active', emailVerified: true, canEditBusiness: true, canManageBilling: true, canInviteTeam: true, businessName: 'Synthetic service business', businessType: 'Service business', orgOwnerEmail: 'browser-fixture@example.test' };
 let signedIn = false;
-let reminders = true;
+let preferences = { lead_reminder_emails: true, birthday_greeting_emails: false };
 const apiPaths = new Set();
 const attemptedWrites = [];
 const report = { source: process.env.GITHUB_SHA || null, mode: 'compiled frontend with synthetic API only', productionAccessed: false, realMessagesSent: false, externalNetworkRoute: false, runs: [], allPassed: false };
@@ -44,9 +44,12 @@ const server = createServer(async (request, response) => {
         }
         if (pathname === '/api/email/preferences' && signedIn) {
           const body = JSON.parse(raw);
-          assert.equal(typeof body.lead_reminder_emails, 'boolean');
-          reminders = body.lead_reminder_emails;
-          return json(response, 200, { preferences: { lead_reminder_emails: reminders } });
+          for (const [key, value] of Object.entries(body)) {
+            assert.ok(Object.hasOwn(preferences, key));
+            assert.equal(typeof value, 'boolean');
+          }
+          Object.assign(preferences, body);
+          return json(response, 200, { preferences });
         }
         return json(response, 405, { error: 'Fixture rejects this mutation' });
       }
@@ -54,7 +57,7 @@ const server = createServer(async (request, response) => {
       if (pathname === '/api/session') return json(response, signedIn ? 200 : 401, { authenticated: signedIn, user: signedIn ? fixtureUser : null });
       if (pathname === '/api/owner/access') return json(response, 200, { allowed: false });
       if (pathname.startsWith('/api/user/')) return json(response, 200, fixtureUser);
-      if (pathname === '/api/email/preferences') return json(response, 200, { preferences: { lead_reminder_emails: reminders } });
+      if (pathname === '/api/email/preferences') return json(response, 200, { preferences });
       // Empty read models exercise bundle loading/navigation, not backend correctness.
       return json(response, 200, { ok: true, leads: [], appointments: [], events: [], contacts: [], history: [], automations: [], workflows: [], items: [], messages: [], notifications: [], templates: [], rules: [], runs: [], revision: 'synthetic-0', connected: false, timezone: 'America/Toronto' });
     }
@@ -83,7 +86,7 @@ try {
     for (const [layout, viewport] of Object.entries({ desktop: { width: 1365, height: 900 }, mobile: { width: 390, height: 844 } })) {
       assert.equal(expired, false, 'Acceptance deadline exceeded');
       signedIn = false;
-      reminders = true;
+      preferences = { lead_reminder_emails: true, birthday_greeting_emails: false };
       const context = await currentBrowser.newContext({ viewport, locale: 'en-CA', timezoneId: 'America/Toronto', reducedMotion: 'reduce', serviceWorkers: 'allow' });
       // OAuth is outside this email-login fixture. WebKit's SW-owned requests
       // bypass routing, so redirect only the SDK's exact src assignment to
@@ -174,12 +177,20 @@ try {
         await toggle.click();
         await page.getByText('Follow-up reminder emails turned off.', { exact: true }).waitFor();
         assert.equal(await toggle.isChecked(), false);
+        const birthdays = page.getByRole('checkbox', { name: 'Allow birthday emails to customers', exact: true });
+        assert.equal(await birthdays.isChecked(), false);
+        await birthdays.click();
+        await page.getByText('Customer birthday emails turned on.', { exact: true }).waitFor();
         await navigate('notification preference reload', () => page.reload());
         await toggle.waitFor();
         await page.waitForFunction(() => Array.from(document.querySelectorAll('label')).some(label => label.textContent.includes('Email me when leads need attention') && label.querySelector('input')?.disabled === false));
         assert.equal(await toggle.isChecked(), false);
         await withinViewport(page);
-        row.checks.push('current reminder preference writes and reload against synthetic API');
+        assert.equal(await birthdays.isChecked(), true);
+        await birthdays.click();
+        await page.getByText('Customer birthday emails turned off.', { exact: true }).waitFor();
+        assert.equal(await birthdays.isChecked(), false);
+        row.checks.push('owner reminder and customer birthday preferences save independently and survive reload');
         await navigate('automations route', () => page.goto(origin + '/app?section=automations'));
         await page.getByRole('button', { name: 'New Automation', exact: true }).waitFor();
         await page.getByRole('button', { name: 'New Automation', exact: true }).click();

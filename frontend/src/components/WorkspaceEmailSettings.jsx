@@ -1,17 +1,35 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
 
-async function readPreference(response) {
+async function readPreferences(response) {
   if (!response.ok) throw new Error("Preference request failed");
   const data = await response.json();
-  const value = data?.preferences?.lead_reminder_emails;
-  if (typeof value !== "boolean") throw new Error("Invalid preference response");
-  return value;
+  const preferences = data?.preferences;
+  if (typeof preferences?.lead_reminder_emails !== "boolean" || typeof preferences?.birthday_greeting_emails !== "boolean") {
+    throw new Error("Invalid preference response");
+  }
+  return preferences;
 }
 
-export default function LeadReminderEmailSetting({ ownerEmail }) {
+const emailSettings = [
+  {
+    key: "lead_reminder_emails",
+    title: "Follow-up reminder emails",
+    label: "Email me when leads need attention",
+    description: "Remind the workspace owner about leads needing attention. This email setting applies across devices.",
+    detail: "Reminders arrive during daytime hours, at most once a day. Unchanged follow-ups are reminded at most once a week.",
+  },
+  {
+    key: "birthday_greeting_emails",
+    title: "Customer birthday emails",
+    label: "Allow birthday emails to customers",
+    description: "Allow scheduled greetings and sends from the Birthday playbook for customers who have agreed to email. You can still receive birthday reminders for yourself when this is off.",
+  },
+];
+
+export default function WorkspaceEmailSettings({ ownerEmail }) {
   const normalizedOwnerEmail = String(ownerEmail || "").trim().toLowerCase();
-  const [enabled, setEnabled] = useState(null);
+  const [preferences, setPreferences] = useState(null);
   const [phase, setPhase] = useState("loading");
   const [message, setMessage] = useState("");
   const requestId = useRef(0);
@@ -28,22 +46,22 @@ export default function LeadReminderEmailSetting({ ownerEmail }) {
     controller.current?.abort();
     controller.current = new AbortController();
     pending.current = true;
-    setEnabled(null);
+    setPreferences(null);
     setPhase("loading");
     setMessage("");
     if (!normalizedOwnerEmail) {
       pending.current = false;
       setPhase("error");
-      setMessage("Sign in as the workspace owner to manage these email reminders.");
+      setMessage("Sign in as the workspace owner to manage email preferences.");
       return;
     }
     try {
-      const value = await readPreference(await fetch(apiUrl("email/preferences"), {
+      const value = await readPreferences(await fetch(apiUrl("email/preferences"), {
         credentials: "include", signal: controller.current.signal,
         headers: { "X-User-Email": normalizedOwnerEmail },
       }));
       if (id !== requestId.current) return;
-      setEnabled(value);
+      setPreferences(value);
       setPhase("ready");
     } catch {
       if (id !== requestId.current) return;
@@ -59,7 +77,7 @@ export default function LeadReminderEmailSetting({ ownerEmail }) {
     return cancelPendingRequest;
   }, [load, cancelPendingRequest]);
 
-  async function save(value) {
+  async function save(setting, value) {
     if (!normalizedOwnerEmail || pending.current || phase !== "ready") return;
     pending.current = true;
     const id = ++requestId.current;
@@ -67,18 +85,18 @@ export default function LeadReminderEmailSetting({ ownerEmail }) {
     setPhase("saving");
     setMessage("");
     try {
-      const confirmed = await readPreference(await fetch(apiUrl("email/preferences"), {
+      const confirmed = await readPreferences(await fetch(apiUrl("email/preferences"), {
         method: "POST", credentials: "include", signal: controller.current.signal,
         headers: { "Content-Type": "application/json", "X-User-Email": normalizedOwnerEmail },
-        body: JSON.stringify({ lead_reminder_emails: value }),
+        body: JSON.stringify({ [setting.key]: value }),
       }));
       if (id !== requestId.current) return;
-      setEnabled(confirmed);
+      setPreferences(confirmed);
       setPhase("ready");
-      setMessage(`Follow-up reminder emails turned ${confirmed ? "on" : "off"}.`);
+      setMessage(`${setting.title} turned ${confirmed[setting.key] ? "on" : "off"}.`);
     } catch {
       if (id !== requestId.current) return;
-      setEnabled(null);
+      setPreferences(null);
       setPhase("error");
       setMessage("We could not confirm the change. Reload the setting before trying again.");
     } finally {
@@ -87,24 +105,27 @@ export default function LeadReminderEmailSetting({ ownerEmail }) {
   }
 
   return (
-    <article className="account-card">
-      <div className="account-card-copy">
-        <h3>Follow-up reminder emails</h3>
-        <p>Remind the workspace owner about leads needing attention. This email setting applies across devices.</p>
-        <p>Reminders arrive during daytime hours, at most once a day. Unchanged follow-ups are reminded at most once a week.</p>
-      </div>
-      <div className="account-card-actions">
-        <label>
-          <input type="checkbox" checked={enabled === true} disabled={phase !== "ready"}
-            onChange={(event) => save(event.target.checked)} />{" "}
-          Email me when leads need attention
-        </label>
-      </div>
+    <>
+      {emailSettings.map((setting) => (
+        <article className="account-card" key={setting.key}>
+          <div className="account-card-copy">
+            <h3>{setting.title}</h3>
+            <p id={`description-${setting.key}`}>{setting.description}</p>
+            {setting.detail && <p>{setting.detail}</p>}
+          </div>
+          <div className="account-card-actions">
+            <label>
+              <input type="checkbox" checked={preferences?.[setting.key] === true} disabled={phase !== "ready"}
+                aria-describedby={`description-${setting.key}`} onChange={(event) => save(setting, event.target.checked)} />{" "}
+              {setting.label}
+            </label>
+          </div>
+        </article>
+      ))}
       {phase === "loading" && <p role="status">Loading email preference…</p>}
       {phase === "saving" && <p role="status">Saving email preference…</p>}
       {message && <p role={phase === "error" ? "alert" : "status"}>{message}</p>}
       {phase === "error" && normalizedOwnerEmail && <button type="button" className="account-secondary-btn" onClick={load}>Reload email preference</button>}
-      <p>Security and sign-in emails continue. Customer email consent is managed separately.</p>
-    </article>
+    </>
   );
 }
