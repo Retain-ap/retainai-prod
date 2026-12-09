@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 _TEST_DATA = tempfile.TemporaryDirectory()
@@ -14,6 +15,72 @@ os.environ.setdefault("RUN_SCHEDULER", "0")
 
 import app as retainai  # noqa: E402
 import sendgrid_unsubscribe_footer as footer  # noqa: E402
+
+
+class SendGridPayloadTests(unittest.TestCase):
+    def setUp(self):
+        self.recipient = "customer@example.test"
+        self.owner = "studio@example.test"
+        self.sender = "sender@example.test"
+        self.address = "12 Example Street"
+        self.unsubscribe = "https://api.example.test/api/email/unsubscribe?token=signed.fixture"
+        with_key = patch.multiple(retainai, SENDGRID_API_KEY="fixture", SENDER_EMAIL=self.sender)
+        with_key.start()
+        self.addCleanup(with_key.stop)
+        provider = patch.object(retainai, "SendGridAPIClient", autospec=True)
+        self.client = provider.start().return_value
+        self.addCleanup(provider.stop)
+        self.client.send.return_value.status_code = 202
+
+    def payload(self):
+        return self.client.send.call_args.args[0].get()
+
+    def assert_customer_delivery(self, payload):
+        self.assertEqual(payload["tracking_settings"], {"click_tracking": {"enable": False, "enable_text": False}})
+        self.assertEqual(payload["headers"]["List-Unsubscribe"], f"<{self.unsubscribe}>")
+        self.assertEqual(payload["headers"]["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+        self.assertEqual(payload["from"]["email"], self.sender)
+        self.assertEqual(payload["personalizations"][0]["to"], [{"email": self.recipient}])
+
+    def test_customer_template_passes_the_direct_url_and_customer_identity(self):
+        self.assertTrue(retainai.send_birthday_email(
+            self.recipient, "Avery", "Example Studio", self.unsubscribe, self.address, self.owner,
+        ))
+        payload = self.payload()
+        self.assert_customer_delivery(payload)
+        self.assertEqual(payload["template_id"], retainai.SG_TEMPLATE_BIRTHDAY)
+        data = payload["personalizations"][0]["dynamic_template_data"]
+        self.assertEqual(data["unsubscribe_url"], self.unsubscribe)
+        self.assertEqual(data["unsubscribe_link"], self.unsubscribe)
+        self.assertEqual(data["business_address"], self.address)
+        self.assertEqual(data["business_contact"], self.owner)
+
+    def test_inline_automation_has_the_direct_url_in_both_parts_and_preserves_reply_routing(self):
+        body = '<p>Hi Avery, <a href="https://example.test/book?day=1&amp;hour=9">book a visit</a>.</p>'
+        self.assertTrue(retainai.send_email_sendgrid_auto(
+            self.recipient, "A visit", body, "Example Studio", self.owner, self.unsubscribe, self.address, self.owner,
+        ))
+        payload = self.payload()
+        self.assert_customer_delivery(payload)
+        self.assertEqual(payload["reply_to"]["email"], retainai.make_inbound_reply_address(self.owner, self.recipient))
+        content = {part["type"]: part["value"] for part in payload["content"]}
+        self.assertIn(f'href="{self.unsubscribe}"', content["text/html"])
+        self.assertIn(self.unsubscribe, content["text/plain"])
+        self.assertIn("book a visit", content["text/plain"])
+        self.assertIn("https://example.test/book?day=1&hour=9", content["text/plain"])
+        for part in content.values():
+            self.assertIn("Example Studio", part)
+            self.assertIn(self.address, part)
+            self.assertIn(self.owner, part)
+
+    def test_workspace_reminder_keeps_its_provider_tracking_defaults(self):
+        self.assertTrue(retainai.send_birthday_reminder_to_user(
+            self.owner, "Alex", "Avery", "Example Studio", "December 10",
+        ))
+        payload = self.payload()
+        self.assertNotIn("tracking_settings", payload)
+        self.assertNotIn("List-Unsubscribe", payload.get("headers", {}))
+        self.assertEqual(payload["personalizations"][0]["to"], [{"email": self.owner}])
 
 
 class SendGridFooterTests(unittest.TestCase):

@@ -25,6 +25,7 @@ import billing_checkout_policy as checkout_policy
 import dispatch_safety
 import automation_state
 import marketing_consent
+from email_text import email_text_from_html
 import requests as pyrequests
 from email import policy
 from email.parser import BytesParser
@@ -37,7 +38,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from cryptography.fernet import Fernet, InvalidToken
 
 from sendgrid import SendGridAPIClient
-from sendgrid.helpers.mail import Mail, Email, Header
+from sendgrid.helpers.mail import Mail, Email, Header, ClickTracking, TrackingSettings
 
 from google.oauth2 import id_token
 from google.auth.transport import requests as grequests
@@ -1399,9 +1400,11 @@ def _append_unsubscribe_footer(html_body: str, unsubscribe_url: str, business_na
     return body + footer
 
 
-def _apply_email_unsubscribe_headers(message: Mail, unsubscribe_url: str) -> None:
+def _apply_email_unsubscribe(message: Mail, unsubscribe_url: str) -> None:
     if not unsubscribe_url:
         return
+    # Keep the visible signed HTTPS link direct in both MIME parts.
+    message.tracking_settings = TrackingSettings(click_tracking=ClickTracking(enable=False, enable_text=False))
     message.add_header(Header("List-Unsubscribe", f"<{unsubscribe_url}>"))
     message.add_header(Header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"))
 
@@ -1984,7 +1987,7 @@ def send_email_with_template(
     message.dynamic_template_data = dynamic_data
     if reply_to_email:
         message.reply_to = Email(reply_to_email)
-    _apply_email_unsubscribe_headers(message, unsubscribe_url)
+    _apply_email_unsubscribe(message, unsubscribe_url)
 
     try:
         sg = SendGridAPIClient(SENDGRID_API_KEY)
@@ -9301,16 +9304,18 @@ def send_email_sendgrid_auto(
         raise RuntimeError("Email automation is unavailable because SendGrid is not configured.")
     try:
         sg = SendGridAPIClient(globals()["SENDGRID_API_KEY"])
+        html_body = _append_unsubscribe_footer(html, unsubscribe_url, business_name, business_address, business_contact)
         msg = Mail(
             from_email=Email(globals().get("SENDER_EMAIL", "noreply@retainai.ca"), business_name or "RetainAI"),
             to_emails=to_email,
             subject=subject,
-            html_content=_append_unsubscribe_footer(html, unsubscribe_url, business_name, business_address, business_contact),
+            html_content=html_body,
+            plain_text_content=email_text_from_html(html_body) if unsubscribe_url else None,
         )
 
         if owner_email:
             msg.reply_to = Email(make_inbound_reply_address(owner_email, to_email))
-        _apply_email_unsubscribe_headers(msg, unsubscribe_url)
+        _apply_email_unsubscribe(msg, unsubscribe_url)
 
         resp = sg.send(msg)
         print("[Automations] SendGrid status:", resp.status_code)
