@@ -718,9 +718,8 @@ export default function Login() {
               ) : mfaRequired ? (
                 <>
                   <div style={{ color: BG.text80, lineHeight: 1.6 }}>
-                    Google recognized your account. Enter the current code from
-                    your authenticator app, or use one of your RetainAI recovery
-                    codes to finish signing in.
+                    Enter the current code from your authenticator app or one of
+                    your RetainAI recovery codes to finish signing in.
                   </div>
                   <Input
                     value={mfaCode}
