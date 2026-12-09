@@ -95,6 +95,24 @@ test("explains what is missing instead of guessing", () => {
   expect(() => runScan({ rows, columns: detectColumns(headers), today })).toThrow(/visit date/);
 });
 
+test("requires a usable visit count before interpreting lifetime spend or classifying customers", () => {
+  expect(() => scanCsv("Client,Last visit,Total spend\nFictional,2026-06-01,1200")).toThrow(/Choose the Visit count column/);
+  const header = "Client,Last visit,Visit count,Total spend";
+  const unknown = ["", "unknown", "0", "-2", "1.5", "about 4", "$3", "9007199254740992"];
+  const unknownRows = unknown.map((count, index) => `Unknown ${index},2026-06-01,${count},1200`);
+  expect(() => scanCsv([header, ...unknownRows].join("\n"))).toThrow(/No clients had a usable visit count/);
+  const knownRows = ["Repeat,2026-06-01,3.0,", "Single,2026-06-01,1,60", 'Frequent,2026-12-01,"1,000",60000'];
+  const complete = scanCsv([header, ...knownRows].join("\n"));
+  const mixed = scanCsv([header, ...knownRows, ...unknownRows, "Undated,,4,1200"].join("\n"));
+  expect(mixed).toEqual({ ...complete, missingVisitCounts: unknown.length, skippedRows: 1 });
+  expect(mixed).toMatchObject({ totalClients: 3, oneTimers: 1, active: 1, typicalTicket: 60, lapsedRegulars: [{ name: "Repeat", ticket: 60 }] });
+  expect(scanFacts(mixed)).toEqual([
+    "1 client is on rhythm. Check upcoming bookings before following up with anyone on this list.",
+    "1 overdue client has only one recorded visit (excluded from the totals).",
+  ]);
+  expect(winBackCsv(mixed)).not.toContain("Unknown");
+});
+
 test("the win-back CSV neutralises spreadsheet formulas and imports as contacts", () => {
   const result = scanCsv([
     "Client,Email,Date",
