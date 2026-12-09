@@ -13,6 +13,7 @@ export default function LeadsDashboard({
   user,
   drawerLead,
   setDrawerLead,
+  onEmailPermissionChange,
   onContactedLead,
   onUpdateLead,
   onImportLeads,
@@ -284,6 +285,7 @@ export default function LeadsDashboard({
       {/* Drawer */}
       {drawerLead && (
         <LeadDrawer
+          key={drawerLead.email || drawerLead.id}
           lead={drawerLead}
           onClose={() => setDrawerLead(null)}
           onEdit={() => {
@@ -299,6 +301,7 @@ export default function LeadsDashboard({
             if (onContactedLead) onContactedLead(drawerLead);
           }}
           onUpdateLead={onUpdateLead}
+          onEmailPermissionChange={onEmailPermissionChange}
           user={user}
         />
       )}

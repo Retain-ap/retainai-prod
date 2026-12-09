@@ -107,6 +107,7 @@ export default function LeadDrawer({
   onEdit,
   onDelete,
   onUpdateLead,
+  onEmailPermissionChange,
 }) {
   const [activeTab, setActiveTab] = useState("Details");
   const [showQR, setShowQR] = useState(false);
@@ -126,8 +127,9 @@ export default function LeadDrawer({
     setUpdates(migrateNotesToUpdates(lead));
     setReminders(Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
     setPermission(lead);
-    setSaveMsg("");
   }, [lead]);
+
+  useEffect(() => { setSaveMsg(""); }, [lead?.id, lead?.email]);
 
   const userEmail = useMemo(() => {
     return getUserEmailFromStorage() || lead?.owner || "";
@@ -165,7 +167,7 @@ export default function LeadDrawer({
       const mergedLead = { ...lead, ...patch };
 
       if (typeof onUpdateLead === "function") {
-        const result = await onUpdateLead(mergedLead);
+        const result = await onUpdateLead(mergedLead, patch);
         if (result === false) throw new Error("Failed to save customer changes");
         return mergedLead;
       }
@@ -235,15 +237,21 @@ export default function LeadDrawer({
           }),
         });
         const result = await response.json();
+        if ((response.ok || response.status === 409) && result.permission) {
+          // Keep the confirmed address decision in the open contact while the
+          // background reload fetches a new revision for ordinary contact saves.
+          const current = {
+            email_opt_out: false, email_consent_status: "unknown",
+            email_consent_updated_at: "", email_consent_source: "",
+            ...result.permission,
+          };
+          setPermission(current);
+          onEmailPermissionChange?.(lead, current);
+          window.dispatchEvent(new Event("leads:changed"));
+        }
         if (!response.ok || !result.permission) {
-          if (response.status === 409 && result.permission) {
-            setPermission(result.permission);
-            window.dispatchEvent(new Event("leads:changed"));
-          }
           throw new Error(result.error || "Could not save email permission");
         }
-        setPermission(result.permission);
-        window.dispatchEvent(new Event("leads:changed"));
         setSaveMsg("Email permission saved");
         setTimeout(() => setSaveMsg(""), 1800);
       } catch (error) {
@@ -253,7 +261,7 @@ export default function LeadDrawer({
         setSavingConsent(false);
       }
     },
-    [customerUnsubscribed, emailConsentStatus, permission, lead]
+    [customerUnsubscribed, emailConsentStatus, permission, lead, onEmailPermissionChange]
   );
 
   const addReminder = () => {

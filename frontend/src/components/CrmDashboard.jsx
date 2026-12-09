@@ -682,15 +682,25 @@ function CrmDashboard({ authenticatedUser }) {
     [effectiveEmail, persistLeadsImmediately]
   );
 
+  const handleEmailPermissionChange = useCallback((contact, permission) => {
+    if (serverLeadsRef.current.email !== effectiveEmail) return;
+    const address = String(contact.email || "").trim().toLowerCase();
+    const update = row => row && String(row.email || "").trim().toLowerCase() === address ? { ...row, ...permission } : row;
+    const next = leadsRef.current.map(update);
+    leadsRef.current = next;
+    setLeads(next);
+    setDrawerLead(update);
+  }, [effectiveEmail]);
+
   const handleUpdateLead = useCallback(
-    async (updated) => {
+    async (updated, patch = updated) => {
       if (!updated) throw new Error("Missing customer update");
 
       const previous = leadsRef.current;
       const match = (a, b) => String(a?.id ?? a?.email) === String(b?.id ?? b?.email);
       const exists = previous.some((lead) => match(lead, updated));
       const next = exists
-        ? previous.map((lead) => (match(lead, updated) ? { ...lead, ...updated } : lead))
+        ? previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead))
         : [updated, ...previous];
 
       leadsRef.current = next;
@@ -699,7 +709,7 @@ function CrmDashboard({ authenticatedUser }) {
       setDrawerLead((prev) => {
         if (!prev) return prev;
         const same = String(prev?.id ?? prev?.email) === String(updated?.id ?? updated?.email);
-        return same ? { ...prev, ...updated } : prev;
+        return same ? { ...prev, ...patch } : prev;
       });
 
       try {
@@ -1411,6 +1421,7 @@ function CrmDashboard({ authenticatedUser }) {
               onDeleteLead={handleDeleteLead}
               drawerLead={drawerLead}
               setDrawerLead={setDrawerLead}
+              onEmailPermissionChange={handleEmailPermissionChange}
               onContactedLead={handleLeadContacted}
               onImportLeads={openImports}
               onUpdateLead={handleUpdateLead}
