@@ -182,6 +182,9 @@ class ImportApiTests(unittest.TestCase):
         # real sender name before any customer birthday email is eligible.
         self.users[self.owner]["businessName"] = "Sample Studio"
         self.users[self.owner]["mailingAddress"] = "1 Main St, Toronto ON"
+        preference = self.client.post("/api/email/preferences", json={"birthday_greeting_emails": True},
+                                      headers={"Origin": "http://localhost:3000"})
+        self.assertEqual(preference.status_code, 200)
         old = "2020-01-01T00:00:00Z"
         today = datetime.utcnow().strftime("%m-%d")
         imported = {"id": "i1", "name": "Imported", "email": "imp@example.com", "birthday": f"1990-{today}",
