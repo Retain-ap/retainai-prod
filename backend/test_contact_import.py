@@ -404,6 +404,7 @@ class ImportApiTests(unittest.TestCase):
                      "email_consent_status": "confirmed", "email_consent_source": "workspace_user"}
         legacy_import = {"id": "l", "name": "Legacy", "email": "legacy@example.com", "createdAt": old, "source": "csv"}
         retainai.save_user_leads(self.owner, [confirmed, legacy_import])
+        retainai.set_marketing_permission(self.owner, "client@example.com", retainai.marketing_consent.fields("confirmed", "workspace_user", old))
         preview = self._preview("x.csv", _csv(["Name", "Email", "Company"], ["Client", "client@example.com", "Acme"])).get_json()
         self._commit(preview, duplicate_mode="merge")
         after = self._by_email()["client@example.com"]

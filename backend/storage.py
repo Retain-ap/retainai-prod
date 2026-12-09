@@ -22,6 +22,8 @@ import uuid
 import fcntl
 import hashlib
 import threading
+import marketing_consent
+from dispatch_safety import read_state, write_state
 from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -386,7 +388,53 @@ def create_user(data: Dict[str, Any]) -> None:
         s.commit()
 
 
+def _permission_path():
+    return os.path.join(DATA_ROOT, "customer_marketing_permissions.json")
+
+
 def load_leads() -> Dict[str, List[Dict[str, Any]]]:
+    with leads_lock():
+        stored = _read_leads()
+        state = marketing_consent.read(_permission_path(), stored)
+        for workspace, rows in stored.items():
+            if isinstance(rows, list):
+                marketing_consent.apply(workspace, rows, state)
+        return stored
+
+
+def set_marketing_permission(workspace, email, decision):
+    """Persist the address decision first, then mirror it onto existing contacts."""
+    with leads_lock():
+        path = _permission_path()
+        stored = _read_leads()
+        state = marketing_consent.read(path, stored)
+        key = marketing_consent.address_key(workspace, email)
+        previous = state.setdefault(workspace, {}).get(key)
+        if previous and all(previous.get(field) == decision[field] for field in ("email_consent_status", "email_consent_source")):
+            decision = previous
+        else:
+            state[workspace][key] = decision
+            write_state(path, state)
+        rows = stored.get(workspace, [])
+        matching = [row for row in rows if isinstance(row, dict) and
+                    marketing_consent.address(row.get("email")) == marketing_consent.address(email)]
+        if any(any(row.get(field) != decision[field] for field in marketing_consent.FIELDS) for row in matching):
+            for row in matching:
+                row.update(decision)
+            _save_user_leads_unlocked(workspace, rows)
+        return decision
+
+
+def purge_marketing_permissions(workspace):
+    with leads_lock():
+        path = _permission_path()
+        state = read_state(path)
+        if workspace in state:
+            del state[workspace]
+            write_state(path, state)
+
+
+def _read_leads() -> Dict[str, List[Dict[str, Any]]]:
     """
     Returns:
       { "<user_email>": [lead dict, ...], ... }
@@ -421,6 +469,10 @@ def load_leads() -> Dict[str, List[Dict[str, Any]]]:
 
 def save_leads(leads_by_user: Dict[str, List[Dict[str, Any]]]) -> None:
     with leads_lock():
+        state = marketing_consent.read(_permission_path(), _read_leads())
+        for workspace, rows in leads_by_user.items():
+            if isinstance(rows, list):
+                marketing_consent.apply(workspace, rows, state)
         _save_leads_unlocked(leads_by_user)
 
 
@@ -482,6 +534,8 @@ def _save_leads_unlocked(leads_by_user: Dict[str, List[Dict[str, Any]]]) -> None
 def save_user_leads(user_email: str, leads: List[Dict[str, Any]]) -> None:
     """Atomically replace one workspace's contacts without touching others."""
     with leads_lock():
+        state = marketing_consent.read(_permission_path(), _read_leads())
+        marketing_consent.apply(marketing_consent.address(user_email), leads, state)
         _save_user_leads_unlocked(user_email, leads)
 
 
@@ -560,4 +614,6 @@ def migrate_json_to_sqlite_if_needed():
     if isinstance(users, dict) and users:
         save_users(users)
     if isinstance(leads, dict) and leads:
-        save_leads(leads)
+        with leads_lock():
+            marketing_consent.read(_permission_path(), leads)
+            save_leads(leads)

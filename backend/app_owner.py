@@ -336,7 +336,7 @@ def owner_access():
 
 
 def _email_templates(apply_changes):
-    """Check, or upgrade, the five customer SendGrid templates with the server's own key.
+    """Check, or upgrade, the customer SendGrid templates with the server's own key.
 
     The key never leaves the server. Upgrading adds the CASL sender-identity footer and keeps the
     previous template version in SendGrid for rollback.

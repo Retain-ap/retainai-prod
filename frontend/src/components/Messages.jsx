@@ -1387,7 +1387,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         ping("appointments:changed");
         return;
       }
-      setBanner(`Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
+      setBanner(j.confirmation_reason ? j.message : `Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
       markConsumed(suggestionSnapshot);
       setSuggestion(null);
       ping("appointments:changed");

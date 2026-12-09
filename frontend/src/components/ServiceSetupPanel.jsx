@@ -19,7 +19,7 @@ export const SALON_PLAYBOOKS = [
 export function setupMetrics({ leads = [], appointments = [], rebooking = [], today }) {
   const todayMs = dayStart(today);
   if (todayMs === null) {
-    return { completed30: 0, noShowRate30: null, withRhythm: 0, dueNow: 0, withNextBooking: 0, importedAwaitingConsent: 0 };
+    return { completed30: 0, noShowRate30: null, withRhythm: 0, dueNow: 0, withNextBooking: 0, awaitingConsent: 0 };
   }
   const since = todayMs - 30 * DAY;
   let completed30 = 0;
@@ -43,7 +43,7 @@ export function setupMetrics({ leads = [], appointments = [], rebooking = [], to
     withRhythm: rebooking.filter((item) => item.basis === "personal" || item.basis === "personal_single").length,
     dueNow: rebooking.filter((item) => !item.bookedFor && item.daysUntilDue <= 7).length,
     withNextBooking,
-    importedAwaitingConsent: leads.filter((lead) => lead?.imported_at && lead?.email_consent_status !== "confirmed").length,
+    awaitingConsent: leads.filter((lead) => lead?.email && !lead.email_opt_out && !["confirmed", "withdrawn"].includes(lead.email_consent_status)).length,
     fromCalendly: appointments.filter((appt) => appt?.source === "calendly").length,
   };
 }
@@ -93,11 +93,11 @@ export default function ServiceSetupPanel({ preset = "general", leads, appointme
     { label: "A visit is marked completed", done: anyCompleted, hint: "Rebooking dates come from completed visits." },
     { label: `A ${copy.customers} has a personal rebooking rhythm`, done: metrics.withRhythm > 0, hint: `Needs 2 completed visits for the same ${copy.customers}.` },
     {
-      label: metrics.importedAwaitingConsent
-        ? `Confirm email consent for ${metrics.importedAwaitingConsent} imported ${copy.customers}${metrics.importedAwaitingConsent === 1 ? "" : "s"}`
-        : `Imported ${copy.customers}s' email consent reviewed`,
-      done: metrics.importedAwaitingConsent === 0,
-      hint: `Importing or syncing never records consent. Automated emails wait until it is confirmed on the ${copy.customers}'s profile.`,
+      label: metrics.awaitingConsent
+        ? `Review marketing email permission for ${metrics.awaitingConsent} ${copy.customers}${metrics.awaitingConsent === 1 ? "" : "s"}`
+        : `Marketing email permissions reviewed`,
+      done: metrics.awaitingConsent === 0,
+      hint: `Record permission in the Email Permission section of the ${copy.customers}'s contact details before sending marketing emails.`,
     },
     {
       label: copy.playbooks,

@@ -34,6 +34,7 @@ API = "https://api.sendgrid.com/v3"
 
 # Templates whose recipients are a business's customers (not RetainAI users).
 CUSTOMER_TEMPLATES = {
+    "d-8101601827b94125b6a6a167c4455719": "Appointment confirmation",
     "d-94133232d9bd48e0864e21dce34158d3": "Birthday",
     "d-b40c227ed00e4cd29fdeb10dcc71a268": "AI follow-up",
     "d-9c6ac36680c8473a84dda817fb58e7b7": "AI re-engage",
@@ -78,7 +79,6 @@ TEXT_FOOTER = (
     "{{/if}}"
 )
 _HAS_LINK = re.compile(r"\{\{\{?\s*(unsubscribe_url|unsubscribe_link)\b")
-_HAS_ADDRESS = re.compile(r"\{\{\{?\s*(#if\s+)?business_address\b")
 
 
 def has_unsubscribe_link(html_content):
@@ -86,23 +86,24 @@ def has_unsubscribe_link(html_content):
 
 
 def has_sender_identity(html_content):
-    """True when the template shows the unsubscribe link and the sender's mailing address."""
+    """Check the actual output fields, not just a placeholder in a conditional."""
     body = html_content or ""
-    return has_unsubscribe_link(body) and bool(_HAS_ADDRESS.search(body))
+    return has_unsubscribe_link(body) and all(
+        re.search(r"\{\{\{?\s*" + field + r"\s*\}", body)
+        for field in ("business_name", "business_address", "business_contact")
+    )
 
 
 def add_footer(html_content, plain_content):
-    """Return (html, plain) with the footer added before </body> or at the end.
-
-    The earlier footer (no mailing address) is removed first, so a template never shows both.
-    """
+    """Upgrade either representation that lacks the complete visible footer."""
     html_body = (html_content or "").replace(OLD_HTML_FOOTER, "")
-    if re.search(r"</body\s*>", html_body, flags=re.I):
-        html_body = re.sub(r"</body\s*>", HTML_FOOTER + "</body>", html_body, count=1, flags=re.I)
-    else:
-        html_body += HTML_FOOTER
+    if not has_sender_identity(html_body):
+        if re.search(r"</body\s*>", html_body, flags=re.I):
+            html_body = re.sub(r"</body\s*>", HTML_FOOTER + "</body>", html_body, count=1, flags=re.I)
+        else:
+            html_body += HTML_FOOTER
     plain = (plain_content or "").replace(OLD_TEXT_FOOTER, "")
-    if plain and not _HAS_ADDRESS.search(plain):
+    if plain and not has_sender_identity(plain):
         plain += TEXT_FOOTER
     return html_body, plain
 
@@ -134,7 +135,7 @@ def check_templates(session, apply=False, today=None):
         if not version:
             results.append({**row, "status": "unreadable", "detail": "The template has no active version."})
             continue
-        if has_sender_identity(version.get("html_content")):
+        if has_sender_identity(version.get("html_content")) and (not version.get("plain_content") or has_sender_identity(version["plain_content"])):
             results.append({**row, "status": "ok", "detail": "Shows the sender's address and an unsubscribe link."})
             continue
         if not apply:

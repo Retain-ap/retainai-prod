@@ -24,7 +24,7 @@ import app as retainai  # noqa: E402
 
 
 OWNER = "owner@example.com"
-LEAD = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com", "notes": "Asked about Tuesday."}
+LEAD = {"email_consent_status": "confirmed", "id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com", "notes": "Asked about Tuesday."}
 REQUESTS = {
     "generate-message": ("/api/generate-message", {"lead": {"id": "lead-1"}}),
     "generate_prompt": ("/api/generate_prompt", {"leadId": "lead-1", "promptType": "followup"}),

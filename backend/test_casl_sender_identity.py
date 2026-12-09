@@ -65,7 +65,7 @@ class SenderIdentityTests(unittest.TestCase):
             self.assertEqual(too_long.status_code, 400)
 
     def test_ai_send_waits_for_a_mailing_address_and_then_includes_it(self):
-        lead = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com"}
+        lead = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com", "email_consent_status": "confirmed"}
         request = {"leadId": "lead-1", "message": "Just checking in.", "promptType": "followup"}
         with patch.object(retainai, "load_users", return_value={OWNER: _owner()}), \
                 patch.object(retainai, "load_leads", return_value={OWNER: [lead]}), \

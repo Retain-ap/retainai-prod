@@ -608,7 +608,7 @@ export default function OwnerConsole() {
 
       {tab === "health" && (
         <section className="product-card" style={{ marginTop: 18 }} aria-labelledby="owner-email-templates">
-          <div className="product-card-header"><div><h2 id="owner-email-templates">Customer email templates</h2><p className="product-card-copy">Canada&apos;s anti-spam law requires each customer email to show the business&apos;s mailing address and contact. Check the five SendGrid templates, then update any that lack it. The previous version stays in SendGrid for rollback.</p></div></div>
+          <div className="product-card-header"><div><h2 id="owner-email-templates">Customer email templates</h2><p className="product-card-copy">Canada&apos;s anti-spam law requires each customer email to show the business&apos;s mailing address and contact. Check the customer templates, including appointment confirmations, then update any missing the sender details or unsubscribe link. The previous version stays in SendGrid for rollback.</p></div></div>
           <div className="owner-actions">
             <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => emailTemplateRequest(false)}>{busy === "templates:check" ? "Checking…" : "Check templates"}</button>
             <button type="button" className="primary" disabled={Boolean(busy) || !emailTemplates || emailTemplates.templates?.every((row) => row.status === "ok" || row.status === "fixed")} onClick={() => emailTemplateRequest(true)}>{busy === "templates:update" ? "Updating…" : "Update templates"}</button>

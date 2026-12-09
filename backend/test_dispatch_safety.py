@@ -21,6 +21,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import automation_state
+import marketing_consent
+from contextlib import nullcontext
 try:
     import dispatch_safety as delivery
 except ModuleNotFoundError as error:
@@ -192,7 +194,7 @@ class AutomaticEmailIntegrationTests(unittest.TestCase):
         self.flows = {"users": {owner: [{"id": owner[0] + "-flow", "enabled": True,
             "steps": [{"type": "send_email", "subject": "Hello", "html": "Hello"}],
             "caps": {"per_lead_per_day": 1, "respect_quiet_hours": False}}] for owner in self.users}}
-        self.leads = {owner: [{"id": "lead", "owner": owner, "email": owner[0] + "-customer@example.com"}] for owner in self.users}
+        self.leads = {owner: [{"id": "lead", "owner": owner, "email_consent_status": "confirmed", "email": owner[0] + "-customer@example.com"}] for owner in self.users}
         self.sent = Mock(return_value=True)
         self.state = os.path.join(self.temp.name, "state.json")
         self.receipts = os.path.join(self.temp.name, "receipts.json")
@@ -200,6 +202,8 @@ class AutomaticEmailIntegrationTests(unittest.TestCase):
             "Dict": dict, "Any": object, "Optional": __import__("typing").Optional,
             "datetime": datetime, "_td": datetime.timedelta, "uuid4": uuid4, "functools": functools,
             "dispatch_safety": delivery, "automation_state": automation_state, "app": types.SimpleNamespace(logger=Mock()),
+            "marketing_consent": marketing_consent, "_marketing_address_lock": lambda *args: nullcontext(),
+            "_find_lead_by_id_for_owner": lambda owner, key: next((row for row in self.leads.get(owner, []) if row["id"] == key), None),
             "FILE_STATE": self.state, "FILE_EMAIL_DISPATCH": self.receipts, "FILE_AUTOMATIONS": "flows",
             "now_utc": lambda: self.now, "ensure_files": lambda: None,
             "read_json": lambda *args: copy.deepcopy(self.flows),

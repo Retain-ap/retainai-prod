@@ -347,6 +347,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
   const [workspaceTimezone, setWorkspaceTimezone] = useState("");
   const [loadingAppointments, setLoadingAppointments] = useState(false);
   const [appointmentsError, setAppointmentsError] = useState("");
+  const [confirmationNotice, setConfirmationNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [busyAction, setBusyAction] = useState("");
   const [hiddenIds, setHiddenIds] = useState({});
@@ -1093,6 +1094,8 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
           const err = await res.json().catch(() => ({}));
           throw new Error(err?.error || "Failed to create appointment.");
         }
+        const result = await res.json().catch(() => ({}));
+        setConfirmationNotice(result.confirmation_reason ? result.message : "");
 
         await fetchBackend();
         ping("appointments:changed");
@@ -1186,6 +1189,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
         </button>
       </div>
 
+      {confirmationNotice && <p role="status">{confirmationNotice}</p>}
       {(appointmentsError || actionError) && (
         <div className="appointments-error" role="alert">
           <span>{actionError || appointmentsError || "Appointments could not be refreshed. Your last loaded schedule remains visible."}</span>

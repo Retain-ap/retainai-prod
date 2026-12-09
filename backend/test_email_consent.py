@@ -57,25 +57,19 @@ class EmailConsentTests(unittest.TestCase):
         return client
 
     def test_unsubscribe_get_requires_confirmation_and_post_records_withdrawal(self):
-        lead = {"id": "lead-1", "email": "jordan@example.com"}
-        rows = [lead]
-        token = retainai._email_unsubscribe_token(self.owner, lead["id"], lead["email"])
+        token = retainai._email_unsubscribe_token(self.owner, "lead-1", "jordan@example.com")
         client = retainai.app.test_client()
-
-        with patch.object(retainai, "load_leads", return_value={self.owner: rows}), patch.object(
-            retainai, "save_user_leads"
+        with patch.object(retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}), patch.object(
+            retainai, "set_marketing_permission"
         ) as save:
             preview = client.get("/api/email/unsubscribe", query_string={"token": token})
             self.assertEqual(preview.status_code, 200)
             self.assertIn(b"Confirm unsubscribe", preview.data)
             save.assert_not_called()
-
             response = client.post("/api/email/unsubscribe", data={"token": token})
-
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(lead["email_opt_out"])
-        self.assertEqual(lead["email_consent_status"], "withdrawn")
-        save.assert_called_once_with(self.owner, rows)
+        workspace, address, decision = save.call_args.args
+        self.assertEqual((workspace, address, decision["email_consent_status"]), (self.owner, "jordan@example.com", "withdrawn"))
 
     def test_ai_email_is_blocked_after_customer_unsubscribes(self):
         client = self._signed_client()
@@ -123,7 +117,7 @@ class EmailConsentTests(unittest.TestCase):
     def test_birthday_greeting_skips_unsubscribed_customers(self):
         self.enable_birthday_greetings()
         leads = [
-            {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"},
+            {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02", "email_consent_status": "confirmed"},
             {
                 "id": "b",
                 "name": "Blake",
@@ -146,46 +140,26 @@ class EmailConsentTests(unittest.TestCase):
         self.assertIn("/api/email/unsubscribe?token=", send.call_args.kwargs["unsubscribe_url"])
 
     def test_bulk_lead_save_keeps_customer_unsubscribe_from_stale_client(self):
-        stored = {
-            "id": "lead-1",
-            "email": "jordan@example.com",
-            "email_opt_out": True,
-            "email_consent_status": "withdrawn",
-            "email_consent_updated_at": "2026-10-01T12:00:00+00:00",
-            "email_consent_source": "customer_unsubscribe_link",
-        }
-        stale = {"id": "lead-1", "email": "jordan@example.com", "name": "Jordan"}
-        reconsented = dict(
-            stale,
-            email_opt_out=False,
-            email_consent_status="confirmed",
-            email_consent_updated_at="2026-10-02T08:00:00.000Z",
-            email_consent_source="workspace_user",
-        )
-        client = self._signed_client()
-        with patch.object(
-            retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}
-        ), patch.object(retainai, "load_leads", return_value={self.owner: [stored]}), patch.object(
-            retainai, "load_user_leads", return_value=[stored]
-        ), patch.object(
-            retainai, "save_user_leads"
-        ) as save:
-            revision = retainai.leads_revision([stored])
-            client.post("/api/leads", json={"leads": [stale], "base_revision": revision})
-            saved = save.call_args.args[1][0]
-            self.assertTrue(saved["email_opt_out"])
-            self.assertEqual(saved["email_consent_source"], "customer_unsubscribe_link")
-
-            client.post("/api/leads", json={"leads": [reconsented], "base_revision": revision})
-            saved = save.call_args.args[1][0]
-            self.assertFalse(saved["email_opt_out"])
-            self.assertEqual(saved["email_consent_status"], "confirmed")
+        from uuid import uuid4
+        self.owner = f"consent-{uuid4().hex}@example.test"
+        lead = {"id": "lead", "email": "recipient@example.test"}
+        retainai.save_user_leads(self.owner, [lead])
+        retainai.set_marketing_permission(self.owner, lead["email"], retainai.marketing_consent.fields(
+            "withdrawn", "customer_unsubscribe_link", "2026-10-01T10:00:00Z"))
+        revision = retainai.leads_revision(retainai.load_user_leads(self.owner))
+        lead.update(name="Updated", email_opt_out=False, email_consent_status="confirmed",
+                    email_consent_source="workspace_user", email_consent_updated_at="2026-12-01T10:00:00Z")
+        with patch.object(retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}):
+            saved = self._signed_client().post("/api/leads", json={"base_revision": revision, "leads": [lead]})
+        self.assertEqual(saved.status_code, 200)
+        row = saved.get_json()["leads"][0]
+        self.assertEqual((row["name"], row["email_consent_status"]), ("Updated", "withdrawn"))
 
     def test_birthday_customer_mail_waits_for_a_real_business_name(self):
         self.enable_birthday_greetings()
         user = {**self._active_user(self.owner), "business": "", "businessName": "   ", "businessType": "Salon"}
         today = retainai.datetime.datetime(2026, 1, 2, 9, 0)
-        lead = {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"}
+        lead = {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02", "email_consent_status": "confirmed"}
         with patch.object(retainai, "load_leads", return_value={self.owner: [lead]}), patch.object(
             retainai, "load_users", return_value={self.owner: user}
         ), patch.object(retainai.datetime, "datetime", wraps=retainai.datetime.datetime) as dt, patch.object(
@@ -200,7 +174,7 @@ class EmailConsentTests(unittest.TestCase):
         user = {**self._active_user(self.owner), "business": "", "businessName": "New Studio"}
         today = retainai.datetime.datetime(2026, 1, 2, 9, 0)
         leads = [
-            {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"},
+            {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02", "email_consent_status": "confirmed"},
             {"id": "b", "name": "Imported", "email": "imported@example.com", "birthday": "1990-01-02", "source": "csv", "imported_at": "2026-01-01T00:00:00Z", "email_consent_status": "unknown"},
         ]
         with patch.object(retainai, "load_leads", return_value={self.owner: leads}), patch.object(
@@ -216,7 +190,7 @@ class EmailConsentTests(unittest.TestCase):
     def test_birthday_scheduler_skips_accounts_without_access(self):
         self.enable_birthday_greetings()
         today = retainai.datetime.datetime(2026, 1, 2, 9, 0)
-        lead = {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02"}
+        lead = {"id": "a", "name": "Avery", "email": "avery@example.com", "birthday": "1990-01-02", "email_consent_status": "confirmed"}
         for changes in ({"status": "cancelled"}, {"status": "pending_payment"}, {"access_status": "suspended"}, {"status": "trial", "trial_start": "2000-01-01T00:00:00Z"}):
             with self.subTest(changes=changes), patch.object(retainai, "load_leads", return_value={self.owner: [lead]}), patch.object(
                 retainai, "load_users", return_value={self.owner: {**self._active_user(self.owner), **changes}}

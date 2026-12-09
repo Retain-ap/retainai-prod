@@ -1227,6 +1227,7 @@ function CrmDashboard({ authenticatedUser }) {
       await refreshAppointments();
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
+      if (payload.confirmation_reason) alert(payload.message);
       setShowQuickAdd(false);
       setQuickAddDate(null);
     } catch (error) {

@@ -87,7 +87,7 @@ class LeadSaveConflictTests(unittest.TestCase):
     def test_save_returns_the_stored_list_with_a_customer_unsubscribe_kept(self):
         withdrawn = dict(self.seed[1], email_opt_out=True, email_consent_status="withdrawn",
                          email_consent_updated_at="2026-11-05T00:00:00+00:00", email_consent_source="customer_unsubscribe_link")
-        storage.save_user_leads(self.owner, [self.seed[0], withdrawn])
+        storage.set_marketing_permission(self.owner, withdrawn["email"], {k: withdrawn[k] for k in retainai.marketing_consent.FIELDS})
         leads, revision = self.load()
         # A page that still shows Ben before his unsubscribe edits his name.
         stale_ben = {key: value for key, value in leads[1].items() if not key.startswith("email_") or key == "email"}

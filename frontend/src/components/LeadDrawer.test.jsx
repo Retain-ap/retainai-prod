@@ -30,7 +30,11 @@ test("does not claim a reminder was saved when the parent persistence rejects", 
 });
 
 test("asks before overriding a customer's own unsubscribe", async () => {
-  const onUpdateLead = vi.fn().mockResolvedValue(undefined);
+  const onUpdateLead = vi.fn();
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+    permission: { email_consent_status: "confirmed", email_consent_updated_at: "2026-11-01T12:00:00Z" },
+  }) });
+  vi.stubGlobal("fetch", fetchMock);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const lead = {
     id: "lead-1",
@@ -56,12 +60,19 @@ test("asks before overriding a customer's own unsubscribe", async () => {
   const select = screen.getByLabelText("Follow-up email status");
   fireEvent.change(select, { target: { value: "confirmed" } });
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(onUpdateLead).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
   expect(select).toHaveValue("withdrawn");
 
   confirm.mockReturnValue(true);
   fireEvent.change(select, { target: { value: "confirmed" } });
-  await waitFor(() => expect(onUpdateLead).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(select).toHaveValue("confirmed"));
+  expect(fetchMock.mock.calls[0][0]).toMatch(/leads\/email-permission$/);
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+    status: "confirmed", email: lead.email, lead_id: lead.id,
+    previous: ["withdrawn", lead.email_consent_updated_at],
+  });
+  expect(onUpdateLead).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
   confirm.mockRestore();
 });
 

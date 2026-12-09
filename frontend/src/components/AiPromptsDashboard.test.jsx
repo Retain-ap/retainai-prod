@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import AiPromptsDashboard from "./AiPromptsDashboard";
 import { heldDraftScope, holdDraft } from "../businessProfile";
 
-const lead = { id: "lead-1", name: "Jordan", email: "jordan@example.com" };
+const lead = { email_consent_status: "confirmed", id: "lead-1", name: "Jordan", email: "jordan@example.com" };
 
 function prepareDraft(onSendAIPromptEmail) {
   render(
@@ -28,6 +28,16 @@ test("does not report success when the delivery callback resolves false", async 
 
   expect(await screen.findByText("Message could not be sent.")).toBeInTheDocument();
   expect(screen.queryByText("Message sent successfully.")).not.toBeInTheDocument();
+});
+
+test("holds an unconfirmed manual contact while allowing its draft to be edited", () => {
+  const send = vi.fn();
+  render(<AiPromptsDashboard leads={[{ ...lead, email_consent_status: "unknown" }]} user={{ email: "owner@example.com" }} onSendAIPromptEmail={send} />);
+  fireEvent.click(screen.getByText(lead.name));
+  fireEvent.change(screen.getByPlaceholderText(/Your generated message/), { target: { value: "Draft only" } });
+  expect(screen.getByRole("button", { name: /Send email/ })).toBeDisabled();
+  expect(screen.getByText(/Record marketing email permission/)).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
 });
 
 test("reports success only after the delivery callback confirms success", async () => {
