@@ -158,7 +158,7 @@ export default function LostRevenueScan() {
           </div>
           <input ref={inputRef} className="lrs-file" type="file" tabIndex={-1} accept=".csv,.tsv,.txt,text/csv" aria-label="Choose a bookings or customer CSV file"
             onChange={(event) => { readFile(event.target.files?.[0]); event.target.value = ""; }} />
-          <small>Works with appointment or customer exports from Square, Calendly, Fresha, Vagaro, Booksy, GlossGenius, Jane or a spreadsheet. It needs a client name, email or phone, and a visit date (or a last visit date). Prices make the dollar figures exact.</small>
+          <small>Works with appointment or customer exports from Square, Calendly, Fresha, Vagaro, Booksy, GlossGenius, Jane or a spreadsheet. Include a client name, email or phone. Bookings need a visit date. Customer lists need a last visit date and a visit count. Prices help estimate the value of each visit.</small>
         </div>
         {error && <p className="lrs-error" role="alert">{error}</p>}
       </section>
@@ -196,6 +196,9 @@ export default function LostRevenueScan() {
       {result && <section className="lp-section lrs-results" aria-labelledby="lrs-results" aria-live="polite">
         <h2 id="lrs-results" ref={resultHeading} tabIndex={-1}>{file.sample ? "Sample salon results" : "3. Your scan"}</h2>
         {file.sample && <p className="lrs-example-note">These figures come from fictional bookings. <a href="#lrs-setup">Scan your own file</a></p>}
+        {result.missingVisitCounts > 0 && <p className="lrs-example-note">
+          {scanCount(result.missingVisitCounts, "row")} {result.missingVisitCounts === 1 ? "was" : "were"} left out because the visit count was missing or invalid. These totals cover {clientTotal(result.totalClients)} with a usable count.
+        </p>}
         <div className="lrs-stats">
           <article className="lrs-stat is-gold">
             <span>Revenue at risk each year</span>
@@ -205,7 +208,7 @@ export default function LostRevenueScan() {
           <article className="lrs-stat">
             <span>{oneLapsedRegular ? "Regular who stopped returning" : "Regulars who stopped returning"}</span>
             <b>{result.lapsedRegulars.length}</b>
-            <small>of {clientTotal(result.totalClients)} in this file</small>
+            <small>of {clientTotal(result.totalClients)} {result.missingVisitCounts > 0 ? "with a usable visit count" : "in this file"}</small>
           </article>
           <article className="lrs-stat">
             <span>Already missed since they lapsed</span>
@@ -240,12 +243,16 @@ export default function LostRevenueScan() {
           </div>
           {result.lapsedRegulars.length > SHOWN && <p className="lrs-muted">Showing the top {SHOWN} of {result.lapsedRegulars.length}. The download has everyone.</p>}
           {result.lapsedRegulars.some((client) => !client.rhythmFromOwnVisits) && <p className="lrs-muted">* Not enough of this client’s own visits to measure, so this uses the typical rhythm in your file or for your type of business.</p>}
-        </> : <p className="lrs-good">No regulars have slipped past their usual rhythm. Nice work.</p>}
+        </> : <p className="lrs-good">{result.missingVisitCounts > 0
+          ? "No lapsed regulars were found among clients with a usable visit count."
+          : "No regulars have slipped past their usual rhythm. Nice work."}</p>}
 
         <details className="lrs-method">
           <summary>How we calculate this</summary>
-          <p>Each client’s usual rhythm is the median time between their completed visits. Cancelled and no-show visits are ignored. Clients with too few visits use the typical rhythm across your file, or a default for your type of business (4 weeks for barbers, 6 weeks for salons, 60 days otherwise).</p>
-          <p>A regular (2 or more visits) counts as lapsed when they’re past their rhythm by at least half of it (and at least 14 days), with nothing booked. Their yearly value is their average visit price times the visits they’d make in a year at that rhythm. “Already missed” counts the visits they’d normally have made since their last one, up to a year.</p>
+          <p>{mode === "customers"
+            ? "For a customer list, the scan estimates each client’s usual rhythm from their first visit, last visit and visit count. If the file includes total spend, the scan divides that by the visit count to estimate their average visit price."
+            : "Each client’s usual rhythm is the median time between their completed visits. Cancelled and no-show visits are ignored."} When there’s too little history, the scan uses the typical rhythm across your file or a default for your type of business (4 weeks for barbers, 6 weeks for salons, 60 days otherwise).</p>
+          <p>A regular (2 or more visits) counts as lapsed when they’re past their rhythm by at least half of it (and at least 14 days){mode === "bookings" && ", with nothing booked"}. Their yearly value is their average visit price times the visits they’d make in a year at that rhythm. “Already missed” counts the visits they’d normally have made since their last one, up to a year.</p>
         </details>
       </section>}
 

@@ -303,23 +303,39 @@ function bookingClients({ rows, columns, today, businessType }) {
   return { clients: out, fileTicket, skipped, dateOrder: order };
 }
 
+function customerVisitCount(value) {
+  const text = String(value ?? "").trim();
+  // A missing count would turn lifetime spend into the price of a single visit.
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:\.0+)?$/.test(text)) return null;
+  const count = Number(text.replace(/[,\s]/g, ""));
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
+}
+
 function customerClients({ rows, columns, today, businessType }) {
+  if (!columns.visits) {
+    throw new ScanError("Choose the Visit count column so the scan can identify repeat clients. If your customer list has no visit counts, use a bookings export with one row per visit.");
+  }
   const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.lastVisit]));
   const kind = /barber/i.test(businessType) ? "barber" : /salon|hair|beauty|nail|lash|brow|spa|esthet/i.test(businessType) ? "salon" : "general";
   const todayMs = dayStart(today);
   let skipped = 0;
+  let missingVisitCounts = 0;
   const parsed = [];
   rows.forEach((row) => {
     const who = clientIdentity(row, columns);
     const lastVisit = parseDay(row[columns.lastVisit], order);
     if (!who.key || !lastVisit || dayStart(lastVisit) > todayMs) { skipped += 1; return; }
-    const visits = Math.max(1, Math.round(parseAmount(row[columns.visits]) || 1));
+    const visits = customerVisitCount(row[columns.visits]);
+    if (visits === null) { missingVisitCounts += 1; return; }
     const firstVisit = columns.firstVisit ? parseDay(row[columns.firstVisit], order) : null;
     const spend = columns.spend ? parseAmount(row[columns.spend]) : null;
     const span = firstVisit ? (dayStart(lastVisit) - dayStart(firstVisit)) / DAY : 0;
     parsed.push({ ...who, visits, lastVisit, ownInterval: visits >= 2 && span > 0 ? span / (visits - 1) : null,
       ticket: spend !== null && spend >= 0 ? spend / visits : null });
   });
+  if (!parsed.length && missingVisitCounts) {
+    throw new ScanError("No clients had a usable visit count. Choose a column with whole numbers of 1 or more, or use a bookings export with one row per visit.");
+  }
   const own = parsed.filter((client) => client.ownInterval && client.visits >= 3).map((client) => client.ownInterval).sort((a, b) => a - b);
   const typical = own.length >= 3 ? clamp(own[Math.floor(own.length / 2)]) : DEFAULT_INTERVALS[kind].days;
   const tickets = parsed.map((client) => client.ticket).filter((ticket) => ticket !== null);
@@ -330,7 +346,7 @@ function customerClients({ rows, columns, today, businessType }) {
     intervalDays: client.ownInterval ? clamp(client.ownInterval) : typical,
     rhythmFromOwnVisits: Boolean(client.ownInterval), booked: false, ticket: client.ticket,
   }));
-  return { clients, fileTicket: priced ? mean(tickets) : null, skipped, dateOrder: order };
+  return { clients, fileTicket: priced ? mean(tickets) : null, skipped, missingVisitCounts, dateOrder: order };
 }
 
 /**
@@ -378,6 +394,7 @@ export function runScan({ rows, columns, today, businessType = "", averageTicket
     mode,
     dateOrder: base.dateOrder,
     totalClients: base.clients.length,
+    missingVisitCounts: base.missingVisitCounts ?? 0,
     skippedRows: base.skipped,
     active,
     booked,
@@ -399,8 +416,13 @@ const verb = (n, one, many) => (n === 1 ? one : many);
 
 /** The plain-language facts under the scan totals, with singular and plural wording. */
 export function scanFacts(result) {
-  const facts = [`${scanCount(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
-  if (result.oneTimers > 0) facts.push(`${scanCount(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);
+  const onRhythm = `${scanCount(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm`;
+  const facts = [result.mode === "customers"
+    ? `${onRhythm}. Check upcoming bookings before following up with anyone on this list.`
+    : `${onRhythm} and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
+  if (result.oneTimers > 0) facts.push(result.mode === "customers"
+    ? `${scanCount(result.oneTimers, "overdue client")} ${verb(result.oneTimers, "has", "have")} only one recorded visit (excluded from the totals).`
+    : `${scanCount(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);
   if (result.longGone > 0) facts.push(`${scanCount(result.longGone, "client")} ${verb(result.longGone, "hasn’t", "haven’t")} visited in over 2 years (not counted above).`);
   return facts;
 }

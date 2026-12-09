@@ -66,3 +66,30 @@ test("lets the owner fix a column the scan could not find", () => {
     expect(screen.getByRole("table")).toHaveTextContent("Ana");
   });
 });
+
+test("a customer list can recover from missing or invalid visit counts without reporting false totals", async () => {
+  const day = new Date();
+  day.setDate(day.getDate() - 140);
+  const date = day.toISOString().slice(0, 10);
+  const file = new File([[
+    "Client,Last visit,Times seen,Bad count,Total spend",
+    `Fictional regular,${date},4,unknown,240`,
+    `Fictional unknown,${date},,unknown,1200`,
+  ].join("\n")], "customers.csv", { type: "text/csv" });
+  render(<LostRevenueScan />);
+  fireEvent.change(screen.getByLabelText("Choose a bookings or customer CSV file"), { target: { files: [file] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose the Visit count column");
+  expect(screen.queryByRole("heading", { name: "3. Your scan" })).not.toBeInTheDocument();
+  const chooseCount = (value) => fireEvent.change(screen.getByLabelText("Visit count"), { target: { value } });
+  chooseCount("Bad count");
+  expect(screen.getByRole("alert")).toHaveTextContent("No clients had a usable visit count");
+  chooseCount("Times seen");
+  expect(screen.getByText(/1 row was left out/)).toHaveTextContent("These totals cover 1 client with a usable count.");
+  expect(screen.getByRole("table")).toHaveTextContent("Fictional regular");
+  expect(screen.queryByText("Fictional unknown")).not.toBeInTheDocument();
+  expect(screen.getByText(/Check upcoming bookings/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Start free trial" })).toHaveAttribute("href", "/signup?from=scan");
+  chooseCount("");
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Start free trial" })).toHaveAttribute("href", "/signup");
+});
