@@ -411,21 +411,23 @@ export default function Calendar({
     [leads, monthDate]
   );
 
-  const selectedDay =
-    selectedDate && safeDate(selectedDate) ? safeDate(selectedDate) : null;
+  const selectedTime = safeDate(selectedDate)?.getTime();
+  const selectedDay = useMemo(
+    () => selectedTime == null ? null : new Date(selectedTime),
+    [selectedTime]
+  );
+  const bookingDay = selectedDay || new Date();
+  const bookingDayVisible = bookingDay.getMonth() === monthDate.getMonth()
+    && bookingDay.getFullYear() === monthDate.getFullYear();
 
   useEffect(() => {
-    if (!selectedDay) return;
-    if (
-      selectedDay.getFullYear() !== monthDate.getFullYear() ||
-      selectedDay.getMonth() !== monthDate.getMonth()
-    ) {
-      setMonthDate(startOfMonth(selectedDay));
-    }
-  }, [selectedDay, monthDate]);
+    if (selectedDay) setMonthDate(startOfMonth(selectedDay));
+  }, [selectedDay]);
 
-
-
+  function selectDay(day) {
+    setMonthDate(startOfMonth(day));
+    setSelectedDate?.(day);
+  }
   const selectedDayItems = useMemo(() => {
     if (!selectedDay) return [];
 
@@ -576,6 +578,7 @@ export default function Calendar({
       <div className="calendar-layout" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(300px, 1fr)", gap: 18 }}>
         {/* LEFT */}
         <div
+          className="calendar-month-card"
           style={{
             ...card,
             padding: 18,
@@ -631,7 +634,7 @@ export default function Calendar({
           )}
 
           <div
-            className="calendar-stats"
+            className="calendar-stats ra-keep-grid"
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(3, 1fr)",
@@ -646,33 +649,19 @@ export default function Calendar({
             <MiniStat label="Birthdays" value={currentMonthStats.birthdays} />
           </div>
 
-          <div
-            className="calendar-month-grid ra-keep-grid"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "40px 1fr 40px",
-              alignItems: "center",
-              gap: 12,
-            }}
-          >
-            <NavBtn label="Previous month" onClick={() => setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth() - 1, 1))}>
-              <FaChevronLeft />
-            </NavBtn>
-
-            <div
-              style={{
-                color: GOLD,
-                fontWeight: 900,
-                textAlign: "center",
-                fontSize: 18,
-              }}
-            >
+          <div className="calendar-month-toolbar">
+            <h2 aria-live="polite" aria-atomic="true">
               {monthTitle(monthDate)}
-            </div>
-
-            <NavBtn label="Next month" onClick={() => setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1))}>
-              <FaChevronRight />
-            </NavBtn>
+            </h2>
+            <button type="button" className="calendar-prev" aria-label="Previous month"
+              onClick={() => setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth() - 1, 1))}>
+              <FaChevronLeft aria-hidden="true" /><span>Previous</span>
+            </button>
+            <button type="button" className="calendar-today" onClick={() => selectDay(new Date())}>Today</button>
+            <button type="button" className="calendar-next" aria-label="Next month"
+              onClick={() => setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1))}>
+              <span>Next</span><FaChevronRight aria-hidden="true" />
+            </button>
           </div>
 
           <div
@@ -716,9 +705,10 @@ export default function Calendar({
               return (
                 <button
                   type="button"
+                  aria-pressed={Boolean(isSelected)}
                   aria-label={`Select ${day.toLocaleDateString()}${counts.appointment ? `, ${counts.appointment} ${appointmentUnit}` : ""}`}
                   key={key}
-                  onClick={() => setSelectedDate && setSelectedDate(day)}
+                  onClick={() => selectDay(day)}
                   onDoubleClick={() => onDayClick && onDayClick(day)}
                   style={{
                     minHeight: 62,
@@ -774,12 +764,11 @@ export default function Calendar({
 
             <button
               type="button"
-              // Without a picked day, book for today rather than doing nothing.
-              onClick={() => onDayClick && onDayClick(selectedDay || new Date())}
-              disabled={!onDayClick}
+              onClick={() => onDayClick?.(bookingDay)}
+              disabled={!onDayClick || !bookingDayVisible}
               className="calendar-quick-add"
             >
-              <FaPlus /> Add appointment
+              <FaPlus /> {bookingDayVisible ? "Add appointment" : "Select a day to book"}
             </button>
           </div>
         </div>
@@ -1001,29 +990,6 @@ function MiniStat({ label, value }) {
       <div style={{ color: SUBTEXT, fontWeight: 700, fontSize: 12 }}>{label}</div>
       <div style={{ color: TEXT, fontWeight: 900, fontSize: 18, marginTop: 4 }}>{value}</div>
     </div>
-  );
-}
-
-function NavBtn({ children, label, onClick }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      style={{
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-        background: "#1d2023",
-        color: GOLD,
-        border: `1px solid ${BORDER}`,
-        cursor: "pointer",
-        display: "grid",
-        placeItems: "center",
-      }}
-    >
-      {children}
-    </button>
   );
 }
 

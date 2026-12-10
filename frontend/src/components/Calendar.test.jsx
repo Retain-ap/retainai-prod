@@ -59,6 +59,30 @@ test("day buttons announce one appointment, plural appointments, and empty dates
   expect(screen.getByRole("button", { name: empty })).toBeInTheDocument();
 });
 
+test("a selected date does not pull month browsing back, and Today restores the current date", () => {
+  const selected = new Date(2026, 11, 20, 12);
+  const book = vi.fn();
+  function WorkingCalendar() {
+    const [day, setDay] = React.useState(selected);
+    return <Calendar selectedDate={day} setSelectedDate={setDay} onDayClick={book} />;
+  }
+  render(<WorkingCalendar />);
+  const month = () => screen.getByRole("heading", { level: 2 });
+  const title = date => date.toLocaleDateString([], { month: "long", year: "numeric" });
+  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  expect(month()).toHaveTextContent(title(new Date(2027, 0, 1)));
+  expect(screen.getByRole("button", { name: "Select a day to book" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  expect(month()).toHaveTextContent(title(selected));
+  expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(`Select ${selected.toLocaleDateString()}`);
+  fireEvent.click(screen.getByRole("button", { name: "Add appointment" }));
+  expect(book).toHaveBeenCalledWith(selected);
+  fireEvent.click(screen.getByRole("button", { name: "Today" }));
+  const today = new Date();
+  expect(month()).toHaveTextContent(title(today));
+  expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(`Select ${today.toLocaleDateString()}`);
+});
+
 test("places offset and all-day events on their workspace calendar day", async () => {
   global.fetch = vi.fn().mockResolvedValue(
     jsonResponse({
