@@ -2,14 +2,15 @@
 
 CRM for small businesses. Owner account: `owner@retainai.ca` (GitHub `Retain-ap`).
 
-Read `chats/` first: one summary per past Claude session, covering both apps.
-At the end of a session, add a file there and a row to `chats/README.md`.
+When a task needs session history, search `chats/README.md` by topic and open
+the matching session summary. The index covers both RetainAI and Closet Muse.
+At the end of a session, add a file to `chats/` and a row to `chats/README.md`.
 
 ## How it ships
 
 - `deploy` is the production branch. Render auto-deploys it to two services:
   - Backend `retainai-app` (Flask + gunicorn, `backend/`) at `https://api.retainai.ca`
-  - Frontend `retainai-prod-1-frontend` (Create React App, `frontend/`) at `https://www.retainai.ca`
+  - Frontend `retainai-prod-1-frontend` (React with Vite, `frontend/`) at `https://www.retainai.ca`
 - Work on a branch, open a pull request into `deploy`, merge when CI is green.
   Add `[skip render]` to commit messages that change only docs or workflows.
 - `deploy` is also the GitHub default branch. The old branches (`main`,
@@ -17,6 +18,9 @@ At the end of a session, add a file there and a row to `chats/README.md`.
   on 2026-11-02; delete feature branches once merged.
 
 ## Checks before merging
+
+While iterating on the frontend, run the affected Vitest file from `frontend/`,
+for example `npm test -- src/components/Calendar.test.jsx` for Calendar changes.
 
 `.github/workflows/ci.yml` runs on every pull request; `PRODUCTION_CHECKLIST.md`
 lists the same commands for running locally. Backend tests need Python 3.11 or 3.12
