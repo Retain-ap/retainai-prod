@@ -1,5 +1,6 @@
 // File: src/components/CrmDashboard.jsx
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
+import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import Sidebar from "./Sidebar";
 import LeadsDashboard from "./LeadsDashboard";
 import { importSourcePath } from "./contactImportSources";
@@ -1573,53 +1574,16 @@ function CrmDashboard({ authenticatedUser }) {
             )}
 
             {showQuickAdd && (
-              <div
-                style={{
-                  position: "fixed",
-                  left: 0,
-                  top: 0,
-                  width: "100%",
-                  height: "100vh",
-                  background: "#000a",
-                  zIndex: 1100,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
+              <QuickAddForm
+                day={quickAddDate}
+                leads={leads}
+                timeZone={appointmentsTimezone || getBrowserTimeZone()}
+                onSave={handleQuickAddSave}
+                onCancel={() => {
+                  setShowQuickAdd(false);
+                  setQuickAddDate(null);
                 }}
-              >
-                <div
-                  style={{
-                    background: "#232323",
-                    borderRadius: 16,
-                    padding: "24px 26px",
-                    minWidth: 340,
-                    maxWidth: 440,
-                    width: "92vw",
-                    border: "1px solid #444",
-                    boxShadow: "0 2px 22px #0008",
-                  }}
-                >
-                  <h3
-                    style={{
-                      color: "#f7cb53",
-                      fontWeight: 800,
-                      marginBottom: 12,
-                      fontSize: "1.05rem",
-                    }}
-                  >
-                    Add Appointment ({quickAddDate?.toLocaleDateString()})
-                  </h3>
-                  <QuickAddForm
-                    leads={leads}
-                    timeZone={appointmentsTimezone || getBrowserTimeZone()}
-                    onSave={handleQuickAddSave}
-                    onCancel={() => {
-                      setShowQuickAdd(false);
-                      setQuickAddDate(null);
-                    }}
-                  />
-                </div>
-              </div>
+              />
             )}
           </div>
         )}
@@ -1682,7 +1646,7 @@ function CrmDashboard({ authenticatedUser }) {
 }
 
 // Quick Add Appointment form
-function QuickAddForm({ leads, onSave, onCancel, timeZone }) {
+function QuickAddForm({ day, leads, onSave, onCancel, timeZone }) {
   const [leadId, setLeadId] = useState("");
   const [title, setTitle] = useState("");
   const [time, setTime] = useState(() => {
@@ -1693,123 +1657,133 @@ function QuickAddForm({ leads, onSave, onCancel, timeZone }) {
   const [saving, setSaving] = useState(false);
 
   return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (saving) return;
-        setSaving(true);
-        try {
-          await onSave({ leadId, title, time });
-        } finally {
-          setSaving(false);
-        }
-      }}
-    >
-      <div style={{ marginBottom: 14 }}>
-        <label style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-          Lead
-        </label>
-        <select
-          value={leadId}
-          onChange={(e) => setLeadId(e.target.value)}
-          style={{
-            padding: "10px 12px",
-            borderRadius: 8,
-            background: "#181a1b",
-            color: "#fff",
-            border: "1px solid #444",
-            width: "100%",
-          }}
-          required
-        >
-          <option value="">Select Lead</option>
-          {leads.map((lead) => (
-            <option value={lead.id} key={lead.id}>
-              {lead.name}
-            </option>
-          ))}
-        </select>
-      </div>
+    <Dialog open className="calendar-appointment-dialog" onClose={() => { if (!saving) onCancel(); }}>
+      <DialogBackdrop className="calendar-appointment-backdrop" />
+      <div className="calendar-appointment-layout">
+        <DialogPanel className="calendar-appointment-panel">
+          <DialogTitle as="h3" style={{ color: "#f7cb53", fontSize: "1.05rem", margin: "0 0 12px" }}>
+            Add Appointment ({day?.toLocaleDateString()})
+          </DialogTitle>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (saving) return;
+              setSaving(true);
+              try {
+                await onSave({ leadId, title, time });
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            <div style={{ marginBottom: 14 }}>
+              <label htmlFor="quick-appointment-lead" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
+                Lead
+              </label>
+              <select id="quick-appointment-lead" data-autofocus
+                value={leadId}
+                onChange={(e) => setLeadId(e.target.value)}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: "#181a1b",
+                  color: "#fff",
+                  border: "1px solid #444",
+                  width: "100%",
+                }}
+                required
+              >
+                <option value="">Select Lead</option>
+                {leads.map((lead) => (
+                  <option value={lead.id} key={lead.id}>
+                    {lead.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-      <div style={{ marginBottom: 14 }}>
-        <label style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-          Title
-        </label>
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Appointment title"
-          style={{
-            padding: "10px 12px",
-            borderRadius: 8,
-            background: "#181a1b",
-            color: "#fff",
-            border: "1px solid #444",
-            width: "100%",
-          }}
-          required
-        />
-      </div>
+            <div style={{ marginBottom: 14 }}>
+              <label htmlFor="quick-appointment-title" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
+                Title
+              </label>
+              <input
+                id="quick-appointment-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Appointment title"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: "#181a1b",
+                  color: "#fff",
+                  border: "1px solid #444",
+                  width: "100%",
+                }}
+                required
+              />
+            </div>
 
-      <div style={{ marginBottom: 14 }}>
-        <label style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-          Time
-        </label>
-        <input
-          type="time"
-          value={time}
-          onChange={(e) => setTime(e.target.value)}
-          style={{
-            padding: "10px 12px",
-            borderRadius: 8,
-            background: "#181a1b",
-            color: "#fff",
-            border: "1px solid #444",
-            width: "100%",
-          }}
-          required
-        />
-        <div style={{ color: "#9aa3ab", fontSize: 12, marginTop: 6 }}>
-          Saved in {String(timeZone || "UTC").replace(/_/g, " ")}.
-        </div>
-      </div>
+            <div style={{ marginBottom: 14 }}>
+              <label htmlFor="quick-appointment-time" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
+                Time
+              </label>
+              <input
+                id="quick-appointment-time"
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: "#181a1b",
+                  color: "#fff",
+                  border: "1px solid #444",
+                  width: "100%",
+                }}
+                required
+              />
+              <div style={{ color: "#9aa3ab", fontSize: 12, marginTop: 6 }}>
+                Saved in {String(timeZone || "UTC").replace(/_/g, " ")}.
+              </div>
+            </div>
 
-      <div style={{ display: "flex", gap: 10 }}>
-        <button
-          type="submit"
-          disabled={saving}
-          style={{
-            background: "#f7cb53",
-            color: "#232323",
-            fontWeight: 800,
-            border: "none",
-            borderRadius: 8,
-            padding: "11px 0",
-            cursor: "pointer",
-            width: "50%",
-          }}
-        >
-          {saving ? "Adding…" : "Add"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          style={{
-            background: "#232323",
-            color: "#fff",
-            fontWeight: 800,
-            border: "1px solid #444",
-            borderRadius: 8,
-            padding: "11px 0",
-            cursor: "pointer",
-            width: "50%",
-          }}
-        >
-          Cancel
-        </button>
+            <div className="calendar-appointment-actions">
+              <button
+                type="submit"
+                disabled={saving}
+                style={{
+                  background: "#f7cb53",
+                  color: "#232323",
+                  fontWeight: 800,
+                  border: "none",
+                  borderRadius: 8,
+                  padding: "11px 0",
+                  cursor: "pointer",
+                }}
+              >
+                {saving ? "Adding…" : "Add"}
+              </button>
+              <button
+                type="button"
+                onClick={onCancel}
+                disabled={saving}
+                style={{
+                  background: "#232323",
+                  color: "#fff",
+                  fontWeight: 800,
+                  border: "1px solid #444",
+                  borderRadius: 8,
+                  padding: "11px 0",
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </DialogPanel>
       </div>
-    </form>
+    </Dialog>
   );
 }
 
