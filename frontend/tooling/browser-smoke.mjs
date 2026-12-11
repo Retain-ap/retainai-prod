@@ -179,6 +179,16 @@ try {
             const lines = [...text.getClientRects()].filter(line => line.height > 0);
             return lines.length > 0 && lines.every(line => line.top >= box.top - 1 && line.bottom <= box.bottom + 1);
           }), 'At double text size the account control must contain every wrapped line');
+          await page.setViewportSize({ width: 195, height: 422 });
+          for (const name of ['Calendar', 'Settings']) {
+            const target = sidebar.getByRole('button', { name, exact: true });
+            await target.scrollIntoViewIfNeeded();
+            assert.ok(await target.evaluate(button => {
+              const box = button.getBoundingClientRect();
+              return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+            }), 'Long account details must leave navigation and settings reachable on a short screen');
+          }
+          await page.setViewportSize(viewport);
           await largerText.evaluate(style => style.remove());
           row.checks.push('enlarged mobile account text stays inside the control');
           await page.keyboard.press('Escape');
