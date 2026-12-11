@@ -68,15 +68,19 @@
 @media (max-width: 520px) {
   .calendar-page { padding: 0 !important; }
   .calendar-month-card { padding: 12px !important; }
-  .calendar-stats { gap: 5px !important; }
+  .calendar-stats {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6em), 1fr)) !important;
+    gap: 5px !important;
+  }
   .calendar-stats > div { min-width: 0; padding: 8px !important; overflow-wrap: anywhere; }
   .calendar-month-toolbar {
-    grid-template: "title title title" auto "prev today next" auto / minmax(0, 1fr) minmax(0, .8fr) minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
-  .calendar-month-toolbar h2 { text-align: left; }
+  .calendar-month-toolbar h2 { flex-basis: 100%; text-align: left; }
   .calendar-month-toolbar .calendar-today { display: inline-flex; color: #f3f4f5; }
-  .calendar-month-toolbar button { font-size: 13px; touch-action: manipulation; }
+  .calendar-month-toolbar button { flex: 1 1 auto; width: auto; min-width: max-content; min-height: 48px; height: auto; font-size: 13px; touch-action: manipulation; }
   .calendar-month-toolbar button span { display: inline; }
   .calendar-month-toolbar button:active { background: #393125; border-color: #f7cb53; }
   .calendar-days-grid { gap: 3px !important; }
