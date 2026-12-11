@@ -4232,10 +4232,12 @@ def resend_invoice_email():
     if not SENDGRID_API_KEY:
         return jsonify({"error": "SendGrid not configured"}), 500
 
-    user_name = str(org_owner.get("name") or "RetainAI user").strip()
-    business = str(
-        org_owner.get("business") or org_owner.get("businessName") or "Your business"
-    ).strip()
+    business = _workspace_business_name(org_owner)
+    if not business:
+        return _business_profile_required()
+    sender = _workspace_sender_details(org_owner, org_email)
+    if not sender["address"]:
+        return _business_profile_required(message=SENDER_DETAILS_MESSAGE)
 
     try:
         inv = stripe.Invoice.retrieve(invoice_id, expand=["customer"], stripe_account=acct_id)
@@ -4260,12 +4262,18 @@ def resend_invoice_email():
           <p>Thanks for working with {safe_business}!</p>
         """
 
+        unsubscribe = _email_unsubscribe_url(org_email, {"email": customer_email})
+        html_content = _append_unsubscribe_footer(
+            html_content, unsubscribe, business, sender["address"], sender["contact"]
+        )
         msg = Mail(
-            from_email=Email(SENDER_EMAIL, name=f"{user_name} at {business}"),
+            from_email=Email(SENDER_EMAIL, name=business),
             to_emails=customer_email,
             subject=f"Invoice #{getattr(inv, 'number', None) or inv.id} from {business}",
             html_content=html_content,
+            plain_text_content=email_text_from_html(html_content),
         )
+        _apply_email_unsubscribe(msg, unsubscribe)
         response = SendGridAPIClient(SENDGRID_API_KEY).send(msg)
         if int(response.status_code or 0) not in {200, 201, 202}:
             app.logger.error(
