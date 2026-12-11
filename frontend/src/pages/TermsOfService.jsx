@@ -8,7 +8,7 @@ export default function TermsOfService() {
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-7">Terms of Service</h1>
 
         <p className="text-sm text-gray-400 mb-8">
-          Effective August 21, 2026 · Updated December 7, 2026
+          Effective August 21, 2026 · Updated December 11, 2026
         </p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">1. Acceptance of Terms</h2>
@@ -24,7 +24,8 @@ export default function TermsOfService() {
           <li>Do not use RetainAI for unlawful, abusive, or harmful purposes.</li>
           <li>Do not send spam, impersonate others, bypass consent requirements, upload malicious code, probe the Service, or use it to make unlawful high-impact decisions.</li>
           <li>You are responsible for your contact data, message content, customer notices, and compliance with applicable privacy, telemarketing, anti-spam, and messaging-platform rules.</li>
-          <li>Under Canada&apos;s Anti-Spam Legislation (CASL), you must have each person&apos;s express or implied consent before RetainAI emails them for your business, and keep a valid mailing address and contact in Settings. RetainAI adds them, with an unsubscribe link, to every customer email and stops sending until an address is saved. Keep records of how you obtained consent.</li>
+          <li>For marketing follow-ups, record each recipient&apos;s permission and keep evidence of the consent you rely on under Canada&apos;s Anti-Spam Legislation (CASL). RetainAI requires a business name and mailing address for marketing email. The footer includes both, an unsubscribe link and your saved contact information. If you leave the contact field blank, it shows the workspace email address.</li>
+          <li>A marketing unsubscribe stops marketing email from your business. A requested booking confirmation or an invoice for an existing transaction may still arrive. Keep those messages limited to the transaction. Stripe sends the initial invoice using your connected account&apos;s invoice settings. Review the sender identity and contact information in that account before issuing invoices.</li>
         </ul>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">3. Payment & Subscription</h2>

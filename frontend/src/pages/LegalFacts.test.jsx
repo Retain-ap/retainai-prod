@@ -30,6 +30,18 @@ test("the terms carry no drafting notes", () => {
   expect(textOf(<TermsOfService />)).not.toMatch(/qualified counsel|should be confirmed/i);
 });
 
+test("customer email disclosures distinguish marketing, bookings and Stripe invoices", () => {
+  for (const page of [<TermsOfService />, <PrivacyPolicy />]) {
+    const text = textOf(page).replace(/\s+/g, " ");
+    expect(text).toMatch(/workspace email address/i);
+    expect(text).toMatch(/unsubscribe stops marketing email/i);
+    expect(text).toMatch(/requested booking confirmation/i);
+    expect(text).toMatch(/Stripe sends the initial invoice/i);
+    expect(text).not.toMatch(/to every customer email|each email RetainAI sends for a business/i);
+  }
+  expect(textOf(<PrivacyPolicy />)).toMatch(/resend an invoice, SendGrid delivers that email/i);
+});
+
 test("the privacy policy describes only the cookies and storage RetainAI uses", () => {
   const text = textOf(<PrivacyPolicy />);
   expect(text).toMatch(/We do not use advertising or analytics cookies/);
