@@ -114,7 +114,7 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
             {setting.detail && <p>{setting.detail}</p>}
           </div>
           <div className="account-card-actions">
-            <label>
+            <label className="email-preference-switch">
               <input type="checkbox" checked={preferences?.[setting.key] === true} disabled={phase !== "ready"}
                 aria-describedby={`description-${setting.key}`} onChange={(event) => save(setting, event.target.checked)} />{" "}
               {setting.label}

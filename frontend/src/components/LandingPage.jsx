@@ -87,12 +87,11 @@ export default function LandingPage() {
 
       <main id="main-content">
         <section className="lp-hero">
-          <div className="lp-glow one" /><div className="lp-glow two" />
           <div className="lp-hero-copy">
-            <h1>Keep more customers.<br /><em>Miss fewer moments.</em></h1>
+            <h1>See which regulars <br /><em>are due for a visit.</em></h1>
             <p>
-              See which regulars are overdue for a visit. Keep bookings, conversations
-              and follow-ups together for your Canadian service business.
+              Check past visits, see who has rebooked, and draft a follow-up for customers
+              who have agreed to hear from your business.
             </p>
             <div className="lp-hero-actions">
               <a className="lp-primary-button" href="/lost-revenue-scan">Try the free revenue scan <FaArrowRight aria-hidden="true" /></a>
