@@ -17,7 +17,8 @@ await mkdir(output, { recursive: true });
 const googleScriptUrl = 'https://accounts.google.com/gsi/client';
 const googleFixturePath = '/__fixture_google_sdk.js';
 const offlineGoogleScript = '/* Offline acceptance fixture: Google OAuth is not exercised. */';
-const fixtureUser = { email: 'browser-fixture@example.test', name: 'Browser Fixture', role: 'owner', platformOwner: false, status: 'active', emailVerified: true, canEditBusiness: true, canManageBilling: true, canInviteTeam: true, businessName: 'Synthetic service business', businessType: 'Service business', orgOwnerEmail: 'browser-fixture@example.test' };
+const fixtureEmail = 'owner.of.fictional.service.workspace@example.test';
+const fixtureUser = { email: fixtureEmail, name: 'Fictional Service Workspace Administrator', role: 'owner', platformOwner: false, status: 'active', emailVerified: true, canEditBusiness: true, canManageBilling: true, canInviteTeam: true, businessName: 'Synthetic service business', businessType: 'Service business', orgOwnerEmail: fixtureEmail };
 let signedIn = false;
 let preferences = { lead_reminder_emails: true, birthday_greeting_emails: false };
 const apiPaths = new Set();
@@ -138,8 +139,19 @@ try {
         await page.getByRole('button', { name: 'Login', exact: true }).waitFor();
         await withinViewport(page);
         await page.screenshot({ path: path.join(output, engine + '-' + layout + '-login.png'), fullPage: true });
-        await page.getByLabel('Email', { exact: true }).fill(fixtureUser.email);
-        await page.getByLabel('Password', { exact: true }).fill('Synthetic-fixture-only-42');
+        const email = page.getByLabel('Email', { exact: true });
+        const password = page.getByLabel('Password', { exact: true });
+        await email.focus();
+        for (const [key, field] of [['Tab', password], ['Shift+Tab', email]]) {
+          await page.keyboard.press(key);
+          assert.ok(await field.evaluate(input => {
+            const style = getComputedStyle(input);
+            return document.activeElement === input && style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2;
+          }), 'Both login fields must show their keyboard focus ring');
+        }
+        row.checks.push('Email and Password have visible keyboard focus');
+        await email.fill(fixtureUser.email);
+        await password.fill('Synthetic-fixture-only-42');
         await page.getByRole('button', { name: 'Login', exact: true }).click();
         await page.waitForURL('**/app');
         await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
@@ -158,6 +170,17 @@ try {
           assert.ok(closeRect && accountRect && closeRect.width >= 44 && closeRect.height >= 44);
           assert.ok(closeRect.x >= accountRect.x + accountRect.width || closeRect.y + closeRect.height <= accountRect.y,
             'The mobile Close and Account controls must have separate hit targets');
+          const largerText = await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+          const account = sidebar.getByRole('button', { name: /Account menu/ });
+          assert.ok(await account.evaluate(control => {
+            const text = document.createRange();
+            text.selectNodeContents(control.querySelector('.sidebar-profile-info'));
+            const box = control.getBoundingClientRect();
+            const lines = [...text.getClientRects()].filter(line => line.height > 0);
+            return lines.length > 0 && lines.every(line => line.top >= box.top - 1 && line.bottom <= box.bottom + 1);
+          }), 'At double text size the account control must contain every wrapped line');
+          await largerText.evaluate(style => style.remove());
+          row.checks.push('enlarged mobile account text stays inside the control');
           await page.keyboard.press('Escape');
           await page.waitForFunction(() => document.activeElement?.classList.contains('crm-mobile-menu-btn'));
           assert.equal(await sidebar.evaluate(element => element.inert), true);

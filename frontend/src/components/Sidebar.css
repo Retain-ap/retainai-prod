@@ -328,6 +328,7 @@
   }
 
   .sidebar-profile {
+    flex: 0 0 auto;
     width: auto;
     min-height: 56px;
     margin: max(10px, env(safe-area-inset-top)) 65px 2px 10px;
