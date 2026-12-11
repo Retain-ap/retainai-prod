@@ -210,6 +210,33 @@ class MarketingPermissionTests(unittest.TestCase):
             self.assertEqual(run["_action_log"][-1]["status"], "skipped")
             automatic.assert_called_once()
 
+    def test_automation_uses_a_saved_sender_name_or_holds_even_literal_content(self):
+        storage.save_user_leads(self.workspace, [self.lead])
+        self.assertEqual(self.decide("confirmed").status_code, 200)
+        lead = dict(storage.load_user_leads(self.workspace)[0], owner=self.workspace)
+        flow = {"owner": self.workspace}
+        step = {"type": "send_email", "subject": "Checking in", "body": "Hello!"}
+        caps = {"respect_quiet_hours": False}
+        self.users[self.workspace]["business"] = " "
+        profile = {"business_name": "  "}
+        with patch.object(api, "send_email_sendgrid_auto", return_value=True) as send, patch.object(
+            api, "create_notification") as notify, patch.object(api, "record_followup"), patch.object(api, "add_notification"):
+            run = {}
+            self.assertTrue(api.execute_step(flow, step, lead, run, caps, profile))
+            self.assertEqual(run["_action_log"][-1]["status"], "blocked")
+            self.assertIn("business name", notify.call_args.args[2])
+            send.assert_not_called()
+
+            step["body"] = "A note from {{business_name}}."
+            self.users[self.workspace]["businessName"] = "North Studio"
+            for setting, expected in [(" ", "North Studio"), ("  Studio North West  ", "Studio North West")]:
+                with self.subTest(setting=setting):
+                    send.reset_mock()
+                    self.assertTrue(api.execute_step(flow, step, lead, {}, caps, {"business_name": setting}))
+                    send.assert_called_once()
+                    self.assertEqual(send.call_args.args[2:], (f"A note from {expected}.", expected))
+                    self.assertEqual(send.call_args.kwargs["business_contact"], self.workspace)
+
     def test_marketing_unsubscribe_keeps_booking_confirmation_and_missing_sender_holds_only_email(self):
         storage.save_user_leads(self.workspace, [self.lead])
         self.unsubscribe()

@@ -145,10 +145,15 @@ export default function PrivacyPolicy() {
         </p>
         <p className="mb-6">
           For the information customers place in RetainAI about their own clients, the customer is responsible for it and RetainAI
-          processes it on the customer&apos;s behalf, as described in the Terms of Service. Each email RetainAI sends for a business names
-          that business and shows the mailing address and contact it saved in Settings, with a working unsubscribe link, as Canada&apos;s
-          Anti-Spam Legislation (CASL) requires. Sending waits until a mailing address is saved, and an unsubscribe stops further email
-          follow-ups from that business right away.
+          processes it on the customer&apos;s behalf, as described in the Terms of Service. Marketing follow-ups identify the business
+          and include its mailing address, contact information and an unsubscribe link. If the business leaves its contact field blank,
+          the workspace email address appears in the footer. An unsubscribe stops marketing email from that business to that address.
+        </p>
+        <p className="mb-6">
+          When a business records a booking, its booking confirmation can still arrive after a marketing unsubscribe. It includes the business&apos;s sender details
+          and a link for marketing email preferences. Invoices for an existing transaction are separate from marketing follow-ups.
+          Stripe sends the initial invoice using the business&apos;s connected account and its invoice settings.
+          When a business uses RetainAI to resend an invoice, SendGrid delivers that email.
         </p>
 
         <h2 className="text-2xl font-bold text-yellow-300 mt-8 mb-2">7. Data Retention</h2>
