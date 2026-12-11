@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import Calendar from "./Calendar";
 
 const originalFetch = global.fetch;
@@ -59,6 +59,35 @@ test("day buttons announce one appointment, plural appointments, and empty dates
   expect(screen.getByRole("button", { name: empty })).toBeInTheDocument();
 });
 
+test("calendar refresh reuses an in-flight load on visibility and replaces it when appointments change", async () => {
+  const pending = [];
+  global.fetch = vi.fn((_url, { signal }) => new Promise(resolve => pending.push({ signal, resolve })));
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  try {
+    const day = new Date(2026, 8, 3, 12);
+    const visit = title => jsonResponse({
+      timezone: "America/Toronto", appointments: [{ id: "visit", title, appointment_time: "2026-09-03T10:00:00" }],
+    });
+    const { unmount } = render(<Calendar user={{ email: "owner@example.com" }} selectedDate={day} />);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(pending).toHaveLength(1);
+    fireEvent(window, new Event("appointments:changed"));
+    expect(pending).toHaveLength(2);
+    expect(pending[0].signal.aborted).toBe(true);
+    await act(async () => { pending[1].resolve(visit("Updated visit")); });
+    await act(async () => { pending[0].resolve(visit("Stale visit")); });
+    expect(screen.getByText("Updated visit")).toBeInTheDocument();
+    expect(screen.queryByText("Stale visit")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent(document, new Event("visibilitychange"));
+    expect(pending).toHaveLength(3);
+    unmount();
+    expect(pending[2].signal.aborted).toBe(true);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
 test("a selected date does not pull month browsing back, and Today restores the current date", () => {
   const selected = new Date(2026, 11, 20, 12);
   const book = vi.fn();
@@ -69,11 +98,19 @@ test("a selected date does not pull month browsing back, and Today restores the 
   render(<WorkingCalendar />);
   const month = () => screen.getByRole("heading", { level: 2 });
   const title = date => date.toLocaleDateString([], { month: "long", year: "numeric" });
-  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  expect(month()).toHaveAttribute("aria-live", "polite");
+  expect(month()).toHaveAttribute("aria-atomic", "true");
+  const next = screen.getByRole("button", { name: "Next month" });
+  next.focus();
+  fireEvent.click(next);
   expect(month()).toHaveTextContent(title(new Date(2027, 0, 1)));
+  expect(next).toHaveFocus();
   expect(screen.getByRole("button", { name: "Select a day to book" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  const previous = screen.getByRole("button", { name: "Previous month" });
+  previous.focus();
+  fireEvent.click(previous);
   expect(month()).toHaveTextContent(title(selected));
+  expect(previous).toHaveFocus();
   expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(`Select ${selected.toLocaleDateString()}`);
   fireEvent.click(screen.getByRole("button", { name: "Add appointment" }));
   expect(book).toHaveBeenCalledWith(selected);

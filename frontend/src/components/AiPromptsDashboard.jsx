@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FaCheck, FaCopy, FaMagic, FaPaperPlane, FaSearch, FaShieldAlt } from "react-icons/fa";
+import { FaCheck, FaCopy, FaMagic, FaPaperPlane, FaSearch, FaShieldAlt, FaSpinner } from "react-icons/fa";
 import { apiUrl } from "../apiBase";
 import { BUSINESS_SETTINGS_PATH, HELD_DRAFT_MAX_CHARS, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
 import "./AiPrompts.css";
@@ -33,11 +33,19 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
   const [length, setLength] = useState("Standard");
   const [context, setContext] = useState("");
   const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [pendingAction, setPendingAction] = useState("");
+  const loading = Boolean(pendingAction);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [needsBusinessName, setNeedsBusinessName] = useState(false);
   const [missingFocus, setMissingFocus] = useState(false);
+  const copied = status === "Copied to clipboard.";
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setStatus(""), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
 
   // The backend uses the saved business name; no placeholder name is sent.
   const brandName = user.businessName || user.business || "";
@@ -137,8 +145,8 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
   };
 
   const generateDraft = async () => {
-    if (!focusedLead) return;
-    setLoading(true);
+    if (!focusedLead || loading) return;
+    setPendingAction("generate");
     setError("");
     setNeedsBusinessName(false);
     setStatus("");
@@ -163,17 +171,32 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
     } catch (err) {
       showError(err, "RetainAI could not create a draft.");
     } finally {
-      setLoading(false);
+      setPendingAction("");
     }
   };
 
   const copyDraft = async () => {
-    if (!draft.trim()) return;
-    await navigator.clipboard.writeText(draft);
-    setStatus("Copied to clipboard.");
+    if (!draft.trim() || loading) return;
+    setPendingAction("copy");
+    setStatus("");
+    setError("");
+    setNeedsBusinessName(false);
+    try {
+      await navigator.clipboard.writeText(draft);
+      setStatus("Copied to clipboard.");
+    } catch {
+      showError({ message: "Couldn’t copy. Select the message and copy it manually." });
+    } finally {
+      setPendingAction("");
+    }
   };
 
-  const currentRecipient = focusedLead && leads.find((item) => String(item.id) === String(focusedLead.id));
+  const currentRecipient = focusedLead && leads.find((item) =>
+    item.email === focusedLead.email && (
+      focusedLead.id == null ? item === focusedLead || (item.id == null && Boolean(item.email))
+        : item.id != null && String(item.id) === String(focusedLead.id)
+    )
+  );
   const permissionMessage = currentRecipient?.email_opt_out
     ? "This address is unsubscribed from marketing emails."
     : currentRecipient?.email_consent_status !== "confirmed"
@@ -181,11 +204,12 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
       : "";
 
   const sendDraft = async () => {
+    if (loading) return;
     if (permissionMessage) return showError({ message: permissionMessage });
     if (!focusedLead?.email) return showError({ message: "This customer needs an email address before you can send." });
     if (!draft.trim()) return showError({ message: "Create or write a message before sending." });
     if (draft.trim().length > DRAFT_MAX_CHARS) return showError({ message: `Shorten the message to ${DRAFT_MAX_CHARS} characters or fewer before sending.` });
-    setLoading(true);
+    setPendingAction("send");
     setError("");
     setNeedsBusinessName(false);
     setStatus("Sending…");
@@ -214,15 +238,17 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
     } catch (err) {
       showError(err, "Message could not be sent.");
     } finally {
-      setLoading(false);
+      setPendingAction("");
     }
   };
 
   return (
     <div className="ai-root">
       <section className="ai-hero">
-        <div><div className="ai-eyebrow"><FaMagic /> RETAINAI MESSAGE STUDIO</div><h2>Turn customer context into thoughtful outreach.</h2><p>Create on-brand messages faster while keeping every send reviewed and under your control.</p></div>
-        <div className="ai-trust"><FaShieldAlt /><span><strong>Human-approved</strong>AI never sends until you choose to.</span></div>
+        <div>
+          <h2>Draft a customer message</h2>
+          <p>Choose a customer, write or generate a draft, then review it before sending.</p>
+        </div>
       </section>
       <div className="ai-workspace">
         <aside className="ai-contacts-panel">
@@ -230,7 +256,7 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
           <label className="ai-search"><FaSearch /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers…" aria-label="Search customers" /></label>
           <div className="ai-contact-list">
             {filteredLeads.length === 0 ? <div className="ai-empty">No matching customers.</div> : filteredLeads.map((lead) => (
-              <button key={lead.id || lead.email} type="button" className={`ai-contact${focusedLead === lead ? " active" : ""}`} onClick={() => selectLead(lead)}><span className="ai-avatar">{(lead.name || lead.email || "C").charAt(0).toUpperCase()}</span><span><strong>{lead.name || "Unnamed customer"}</strong><small>{lead.email || "No email address"}</small></span>{focusedLead === lead && <FaCheck />}</button>
+              <button key={lead.id || lead.email} type="button" className={`ai-contact${currentRecipient === lead ? " active" : ""}`} disabled={loading} aria-pressed={currentRecipient === lead} onClick={() => selectLead(lead)}><span className="ai-avatar">{(lead.name || lead.email || "C").charAt(0).toUpperCase()}</span><span><strong>{lead.name || "Unnamed customer"}</strong><small>{lead.email || "No email address"}</small></span>{currentRecipient === lead && <FaCheck />}</button>
             ))}
           </div>
         </aside>
@@ -238,9 +264,34 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
           {!focusedLead ? <div className="ai-welcome"><FaMagic />{missingFocus ? <><h3>That customer is no longer in your contacts</h3><p role="status">They may have been removed or merged. Choose a customer from the list to start a draft.</p></> : <><h3>Choose a customer to begin</h3><p>RetainAI will use their saved notes, tags, and relationship context to prepare a personalized draft.</p></>}</div> : (
             <>
               <div className="ai-selected-customer"><span className="ai-avatar">{(focusedLead.name || "C").charAt(0).toUpperCase()}</span><div><small>Writing for</small><strong>{focusedLead.name || "Unnamed customer"}</strong><span>{focusedLead.email || "No email address"}</span></div></div>
-              <div className="ai-step"><div className="ai-step-title"><span>2</span><div><strong>Select a playbook</strong><small>Start with a proven relationship moment.</small></div></div><div className="ai-playbooks">{PLAYBOOKS.map((playbook) => <button key={playbook.key} type="button" className={activePlaybook === playbook.key ? "active" : ""} onClick={() => selectPlaybook(playbook.key)}><strong>{playbook.label}</strong><small>{playbook.description}</small></button>)}</div></div>
-              <div className="ai-step"><div className="ai-step-title"><span>3</span><div><strong>Shape the message</strong><small>Control the voice and add only details you know are accurate.</small></div></div><div className="ai-control-grid"><label>Tone<select value={tone} onChange={(event) => setTone(event.target.value)}>{TONES.map((item) => <option key={item}>{item}</option>)}</select></label><label>Length<select value={length} onChange={(event) => setLength(event.target.value)}>{LENGTHS.map((item) => <option key={item}>{item}</option>)}</select></label></div><label className="ai-context">Extra context <span>optional</span><textarea value={context} onChange={(event) => setContext(event.target.value)} placeholder="Example: They asked about booking again next month." maxLength={800} /><small>{context.length}/800</small></label><button type="button" className="ai-generate" onClick={generateDraft} disabled={loading}><FaMagic /> {loading ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}</button></div>
-              <div className="ai-step ai-draft-step"><div className="ai-step-title"><span>4</span><div><strong>Review and send</strong><small>Edit anything you like. You remain in control.</small></div></div><textarea className="ai-draft" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Your generated message will appear here. You can also write your own." maxLength={DRAFT_MAX_CHARS} aria-describedby="ai-draft-count" /><small id="ai-draft-count" className="ai-draft-count">{draft.length}/{DRAFT_MAX_CHARS}</small>{error && <div className="ai-feedback error" role="alert">{error}{needsBusinessName && <> <a className="ai-settings-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>Add business name in Settings</a></>}</div>}{status && !error && <div className="ai-feedback success">{status}</div>}<div className="ai-actions"><button type="button" className="ai-secondary" onClick={copyDraft} disabled={!draft.trim()}><FaCopy /> Copy</button><button type="button" className="ai-send" onClick={sendDraft} disabled={loading || !draft.trim() || Boolean(permissionMessage)}><FaPaperPlane /> Send email</button></div><p className="ai-compliance"><FaShieldAlt /> {permissionMessage || "Confirm the message is accurate and appropriate before sending. Avoid sensitive personal or medical details."}</p></div>
+              <div className="ai-step"><div className="ai-step-title"><span>2</span><div><strong>Select a playbook</strong><small>Start with a proven relationship moment.</small></div></div><div className="ai-playbooks">{PLAYBOOKS.map((playbook) => <button key={playbook.key} type="button" className={activePlaybook === playbook.key ? "active" : ""} disabled={loading} aria-pressed={activePlaybook === playbook.key} onClick={() => selectPlaybook(playbook.key)}><strong>{playbook.label}</strong><small>{playbook.description}</small></button>)}</div></div>
+              <div className="ai-step"><div className="ai-step-title"><span>3</span><div><strong>Shape the message</strong><small>Control the voice and add only details you know are accurate.</small></div></div><div className="ai-control-grid"><label>Tone<select value={tone} onChange={(event) => setTone(event.target.value)}>{TONES.map((item) => <option key={item}>{item}</option>)}</select></label><label>Length<select value={length} onChange={(event) => setLength(event.target.value)}>{LENGTHS.map((item) => <option key={item}>{item}</option>)}</select></label></div><label className="ai-context">Extra context <span>optional</span><textarea value={context} onChange={(event) => setContext(event.target.value)} placeholder="Example: They asked about booking again next month." maxLength={800} /><small>{context.length}/800</small></label><button type="button" className="ai-generate" onClick={generateDraft} aria-disabled={loading}>{pendingAction === "generate" ? <FaSpinner className="ai-busy-icon" aria-hidden="true" /> : <FaMagic aria-hidden="true" />} {pendingAction === "generate" ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}</button></div>
+              <div className="ai-step ai-draft-step">
+                <div className="ai-step-title"><span>4</span><strong>Review and send</strong></div>
+                <textarea className="ai-draft" value={draft} readOnly={loading}
+                  onChange={(event) => { setDraft(event.target.value); setStatus(""); }}
+                  placeholder="Your generated message will appear here. You can also write your own."
+                  aria-label="Message draft" maxLength={DRAFT_MAX_CHARS} aria-describedby="ai-draft-count" />
+                <small id="ai-draft-count" className="ai-draft-count">{draft.length}/{DRAFT_MAX_CHARS}</small>
+                {error && <div className="ai-feedback error" role="alert">{error}{needsBusinessName && <> <a className="ai-settings-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>Add business name in Settings</a></>}</div>}
+                <div role="status" aria-atomic="true" className={copied ? "ai-copy-announcement" : undefined}>
+                  {status && !error && <div className={`ai-feedback ${pendingAction === "send" ? "pending" : "success"}`}>
+                    {!loading && <FaCheck aria-hidden="true" />} {status}
+                  </div>}
+                </div>
+                <div className="ai-actions">
+                  <button type="button" className="ai-secondary" onClick={copyDraft} disabled={!draft.trim()} aria-disabled={loading || !draft.trim()}>
+                    {copied ? <FaCheck aria-hidden="true" /> : <FaCopy aria-hidden="true" />}
+                    {copied ? "Copied" : pendingAction === "copy" ? "Copying…" : "Copy"}
+                  </button>
+                  <button type="button" className="ai-send" onClick={sendDraft}
+                    disabled={!draft.trim() || Boolean(permissionMessage)} aria-disabled={loading || !draft.trim() || Boolean(permissionMessage)}>
+                    {pendingAction === "send" ? <FaSpinner className="ai-busy-icon" aria-hidden="true" /> : <FaPaperPlane aria-hidden="true" />}
+                    {pendingAction === "send" ? "Sending…" : "Send email"}
+                  </button>
+                </div>
+                <p className="ai-compliance"><FaShieldAlt /> {permissionMessage || "Confirm the message is accurate and appropriate before sending. Avoid sensitive personal or medical details."}</p>
+              </div>
             </>
           )}
         </main>

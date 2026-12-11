@@ -145,6 +145,24 @@ try {
         await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
         await withinViewport(page);
         row.checks.push('email login and compiled authenticated overview');
+        if (layout === 'mobile') {
+          const openMenu = page.getByRole('button', { name: 'Open navigation' });
+          const sidebar = page.locator('#workspace-sidebar');
+          assert.equal(await sidebar.evaluate(element => element.inert), true);
+          await openMenu.focus();
+          await page.keyboard.press('Enter');
+          await page.waitForFunction(() => document.activeElement?.classList.contains('sidebar-mobile-close'));
+          assert.equal(await openMenu.getAttribute('aria-expanded'), 'true');
+          const closeRect = await sidebar.getByRole('button', { name: 'Close navigation' }).boundingBox();
+          const accountRect = await sidebar.getByRole('button', { name: /Account menu/ }).boundingBox();
+          assert.ok(closeRect && accountRect && closeRect.width >= 44 && closeRect.height >= 44);
+          assert.ok(closeRect.x >= accountRect.x + accountRect.width || closeRect.y + closeRect.height <= accountRect.y,
+            'The mobile Close and Account controls must have separate hit targets');
+          await page.keyboard.press('Escape');
+          await page.waitForFunction(() => document.activeElement?.classList.contains('crm-mobile-menu-btn'));
+          assert.equal(await sidebar.evaluate(element => element.inert), true);
+          row.checks.push('closed mobile navigation is inert, keyboard opening moves focus inside, and Escape returns focus');
+        }
         await page.screenshot({ path: path.join(output, engine + '-' + layout + '-overview.png'), fullPage: true });
         await page.evaluate(async () => {
           await navigator.serviceWorker.ready;

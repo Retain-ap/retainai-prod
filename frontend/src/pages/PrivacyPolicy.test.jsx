@@ -3,6 +3,12 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import PrivacyPolicy from "./PrivacyPolicy";
 
+test("email disclosure names customer campaigns and transactional delivery through SendGrid", () => {
+  render(<PrivacyPolicy />);
+  const provider = screen.getAllByRole("listitem").find(item => item.textContent.startsWith("Email:"));
+  expect(provider).toHaveTextContent(/SendGrid delivers transactional emails, notifications, and customer follow-up and marketing emails on behalf of businesses/);
+});
+
 test("the AI disclosure names the one fixed model and provider and what can be sent, without overclaiming", () => {
   render(<MemoryRouter><PrivacyPolicy /></MemoryRouter>);
   const text = document.body.textContent;

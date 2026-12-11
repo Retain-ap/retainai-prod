@@ -1879,10 +1879,7 @@ def _workspace_business_name(record: Any) -> str:
     return _bounded_ai_text(name, 160)
 
 
-SENDER_DETAILS_MESSAGE = (
-    "Add your business mailing address in Settings before sending customer emails. "
-    "Canada's anti-spam law requires it in every message."
-)
+SENDER_DETAILS_MESSAGE = "Add your business mailing address in Settings before sending customer emails from RetainAI."
 
 
 def _workspace_sender_details(record: Any, fallback_contact: str = "") -> Dict[str, str]:
@@ -4232,10 +4229,12 @@ def resend_invoice_email():
     if not SENDGRID_API_KEY:
         return jsonify({"error": "SendGrid not configured"}), 500
 
-    user_name = str(org_owner.get("name") or "RetainAI user").strip()
-    business = str(
-        org_owner.get("business") or org_owner.get("businessName") or "Your business"
-    ).strip()
+    business = _workspace_business_name(org_owner)
+    if not business:
+        return _business_profile_required()
+    sender = _workspace_sender_details(org_owner, org_email)
+    if not sender["address"]:
+        return _business_profile_required(message=SENDER_DETAILS_MESSAGE)
 
     try:
         inv = stripe.Invoice.retrieve(invoice_id, expand=["customer"], stripe_account=acct_id)
@@ -4260,12 +4259,18 @@ def resend_invoice_email():
           <p>Thanks for working with {safe_business}!</p>
         """
 
+        unsubscribe = _email_unsubscribe_url(org_email, {"email": customer_email})
+        html_content = _append_unsubscribe_footer(
+            html_content, unsubscribe, business, sender["address"], sender["contact"]
+        )
         msg = Mail(
-            from_email=Email(SENDER_EMAIL, name=f"{user_name} at {business}"),
+            from_email=Email(SENDER_EMAIL, name=business),
             to_emails=customer_email,
             subject=f"Invoice #{getattr(inv, 'number', None) or inv.id} from {business}",
             html_content=html_content,
+            plain_text_content=email_text_from_html(html_content),
         )
+        _apply_email_unsubscribe(msg, unsubscribe)
         response = SendGridAPIClient(SENDGRID_API_KEY).send(msg)
         if int(response.status_code or 0) not in {200, 201, 202}:
             app.logger.error(
@@ -9300,13 +9305,16 @@ def send_email_sendgrid_auto(
     business_address: str = "",
     business_contact: str = "",
 ) -> bool:
+    business_name = (business_name or "").strip()
+    if not business_name:
+        raise ValueError("A business name is required for automated customer email.")
     if not globals().get("SENDGRID_API_KEY"):
         raise RuntimeError("Email automation is unavailable because SendGrid is not configured.")
     try:
         sg = SendGridAPIClient(globals()["SENDGRID_API_KEY"])
         html_body = _append_unsubscribe_footer(html, unsubscribe_url, business_name, business_address, business_contact)
         msg = Mail(
-            from_email=Email(globals().get("SENDER_EMAIL", "noreply@retainai.ca"), business_name or "RetainAI"),
+            from_email=Email(globals().get("SENDER_EMAIL", "noreply@retainai.ca"), business_name),
             to_emails=to_email,
             subject=subject,
             html_content=html_body,
@@ -9493,6 +9501,18 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
             )
             return True
 
+        owner_email = (lead.get("owner") or flow.get("owner") or "").lower()
+        workspace = (load_users() or {}).get(owner_email, {})
+        business_name = str(profile.get("business_name") or "").strip() or _workspace_business_name(workspace)
+        sender = _workspace_sender_details(workspace, owner_email)
+        if not business_name or not sender["address"]:
+            reason = (SENDER_DETAILS_MESSAGE if business_name
+                      else "Add your business name in Settings or the automation profile before sending customer emails.")
+            create_notification(owner_email, "Setup needed", "Email blocked: " + reason)
+            _record_automation_action(run, "send_email", "blocked", {"reason": reason})
+            return True
+
+        profile = {**profile, "business_name": business_name}
         subject = render_text(step.get("subject") or "Quick check-in", lead, run, profile)
         html = render_text(
             step.get("html") or step.get("body") or "<p>Hi {{lead.first_name}}, just checking in. <a href='{{booking_link}}'>Book here</a>.</p>",
@@ -9505,16 +9525,10 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
             _record_automation_action(run, "send_email", "blocked", {"reason": "Complete the automation profile settings."})
             return True
 
-        owner_email = (lead.get("owner") or flow.get("owner") or "").lower()
-        sender = _workspace_sender_details((load_users() or {}).get(owner_email, {}), owner_email)
-        if not sender["address"]:
-            create_notification(owner_email, "Setup needed", "Email blocked: " + SENDER_DETAILS_MESSAGE)
-            _record_automation_action(run, "send_email", "blocked", {"reason": "Add your business mailing address in Settings."})
-            return True
         unsubscribe_url = _email_unsubscribe_url(owner_email, lead)
         def deliver():
             return send_email_sendgrid_auto(
-                email, subject, html, profile.get("business_name") or "RetainAI",
+                email, subject, html, business_name,
                 owner_email=owner_email, unsubscribe_url=unsubscribe_url,
                 business_address=sender["address"], business_contact=sender["contact"],
             )
