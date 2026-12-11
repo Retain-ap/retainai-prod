@@ -35,11 +35,12 @@ test("customer email disclosures distinguish marketing, bookings and Stripe invo
     const text = textOf(page).replace(/\s+/g, " ");
     expect(text).toMatch(/workspace email address/i);
     expect(text).toMatch(/unsubscribe stops marketing email/i);
-    expect(text).toMatch(/requested booking confirmation/i);
+    expect(text).toMatch(/(?:recording a booking|business records a booking).*?booking confirmation/i);
     expect(text).toMatch(/Stripe sends the initial invoice/i);
     expect(text).not.toMatch(/to every customer email|each email RetainAI sends for a business/i);
   }
   expect(textOf(<PrivacyPolicy />)).toMatch(/resend an invoice, SendGrid delivers that email/i);
+  expect(textOf(<TermsOfService />)).toMatch(/only for bookings the recipient agreed to/i);
 });
 
 test("the privacy policy describes only the cookies and storage RetainAI uses", () => {

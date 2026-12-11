@@ -150,7 +150,7 @@ export default function PrivacyPolicy() {
           the workspace email address appears in the footer. An unsubscribe stops marketing email from that business to that address.
         </p>
         <p className="mb-6">
-          A requested booking confirmation can still arrive after a marketing unsubscribe. It includes the business&apos;s sender details
+          When a business records a booking, its booking confirmation can still arrive after a marketing unsubscribe. It includes the business&apos;s sender details
           and a link for marketing email preferences. Invoices for an existing transaction are separate from marketing follow-ups.
           Stripe sends the initial invoice using the business&apos;s connected account and its invoice settings.
           When a business uses RetainAI to resend an invoice, SendGrid delivers that email.
