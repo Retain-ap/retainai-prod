@@ -366,6 +366,11 @@ function CrmDashboard({ authenticatedUser }) {
     typeof window !== "undefined" ? window.innerWidth <= 900 : false
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileMenuButton = useRef(null);
+  function dismissMobileNavigation() {
+    setMobileNavOpen(false);
+    mobileMenuButton.current?.focus({ preventScroll: true });
+  }
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
@@ -1277,8 +1282,11 @@ function CrmDashboard({ authenticatedUser }) {
         <button
           type="button"
           className="crm-mobile-menu-btn"
+          ref={mobileMenuButton}
           onClick={() => setMobileNavOpen(true)}
           aria-label="Open navigation"
+          aria-expanded={mobileNavOpen}
+          aria-controls="workspace-sidebar"
         >
           <FaBars />
         </button>
@@ -1299,7 +1307,8 @@ function CrmDashboard({ authenticatedUser }) {
         <button
           type="button"
           className="crm-sidebar-overlay"
-          onClick={() => setMobileNavOpen(false)}
+          tabIndex={-1}
+          onClick={dismissMobileNavigation}
           aria-label="Close navigation"
         />
       )}
@@ -1314,7 +1323,7 @@ function CrmDashboard({ authenticatedUser }) {
         setCollapsed={setSidebarCollapsed}
         isMobile={isMobile}
         mobileOpen={mobileNavOpen}
-        onMobileClose={() => setMobileNavOpen(false)}
+        onMobileClose={dismissMobileNavigation}
         onInviteTeam={() => setShowInviteModal(true)}
         onImportLeads={openImports}
       />

@@ -454,3 +454,7 @@
     max-width: 300px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar.mobile { transition: none; }
+}

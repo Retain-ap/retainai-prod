@@ -8,7 +8,7 @@ export default function PrivacyPolicy() {
         <h1 className="text-3xl md:text-4xl font-bold text-yellow-400 mb-7">Privacy Policy</h1>
 
         <p className="text-sm text-gray-400 mb-8">
-          Effective August 21, 2026 · Updated December 7, 2026 (cookies, browser storage, notifications, hosting, data export)
+          Effective August 21, 2026 · Updated December 11, 2026 (customer email delivery)
         </p>
 
         <p className="mb-6">
@@ -53,7 +53,7 @@ export default function PrivacyPolicy() {
         </p>
         <ul className="list-disc ml-6 mb-6 space-y-2">
           <li><b>Payments:</b> Stripe (subscription billing, invoices).</li>
-          <li><b>Email:</b> SendGrid (transactional and notification emails).</li>
+          <li><b>Email:</b> SendGrid delivers transactional emails, notifications, and customer follow-up and marketing emails on behalf of businesses using RetainAI.</li>
           <li><b>Calendars:</b> Google Calendar (optional user-connected feature).</li>
           <li>
             <b>Bookings:</b> Calendly or Square Appointments (optional, connected by the workspace owner, read-only). RetainAI

@@ -1,5 +1,6 @@
 // src/components/Sidebar.jsx
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { FocusTrap, FocusTrapFeatures } from "@headlessui/react";
 import "./Sidebar.css";
 import {
   FaCalendarAlt,
@@ -38,6 +39,8 @@ export default function Sidebar({
   onMobileClose,
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const closeButton = useRef(null);
+  const drawerOpen = isMobile && mobileOpen;
   const capabilities = getWorkspaceCapabilities(user);
 
   // Detect PWA state & listen for install-available event from index.js
@@ -139,7 +142,20 @@ export default function Sidebar({
   // --------------------------------------------
 
   return (
-    <aside
+    <FocusTrap as="aside"
+      id="workspace-sidebar"
+      inert={isMobile && !mobileOpen}
+      features={drawerOpen ? FocusTrapFeatures.InitialFocus | FocusTrapFeatures.TabLock : FocusTrapFeatures.None}
+      initialFocus={closeButton}
+      role={drawerOpen ? "dialog" : undefined}
+      aria-modal={drawerOpen || undefined}
+      aria-label={drawerOpen ? "Workspace navigation" : undefined}
+      onKeyDown={event => {
+        if (drawerOpen && event.key === "Escape") {
+          event.stopPropagation();
+          onMobileClose?.();
+        }
+      }}
       className={`sidebar${collapsed ? " collapsed" : ""}${
         isMobile ? " mobile" : ""
       }${mobileOpen ? " mobile-open" : ""}`}
@@ -147,6 +163,7 @@ export default function Sidebar({
       {isMobile && (
         <button
           type="button"
+          ref={closeButton}
           className="sidebar-mobile-close"
           onClick={onMobileClose}
           aria-label="Close navigation"
@@ -339,11 +356,12 @@ export default function Sidebar({
       <button
         type="button"
         className="sidebar-quick-search-btn"
-        onClick={() =>
+        onClick={() => {
+          if (drawerOpen) onMobileClose?.();
           window.dispatchEvent(
             new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
-          )
-        }
+          );
+        }}
         aria-label="Search or jump to a page"
         title="Search RetainAI (Ctrl+K)"
       >
@@ -390,6 +408,6 @@ export default function Sidebar({
         {collapsed ? <FaChevronRight /> : <FaChevronLeft />}
         {!collapsed && <span>Collapse</span>}
       </button>
-    </aside>
+    </FocusTrap>
   );
 }
