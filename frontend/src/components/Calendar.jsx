@@ -725,7 +725,12 @@ export default function Calendar({
                     alignItems: "flex-end",
                   }}
                 >
-                  <div style={{ fontWeight: 800, fontSize: 14 }}>{day.getDate()}</div>
+                  <div className="calendar-day-number" style={{ fontWeight: 800, fontSize: 14 }}>
+                    <span className="calendar-compact-weekday" aria-hidden="true">
+                      {day.toLocaleDateString(undefined, { weekday: "short" })}
+                    </span>
+                    {day.getDate()}
+                  </div>
 
                   <div
                     style={{
@@ -775,7 +780,7 @@ export default function Calendar({
         </div>
 
         {/* RIGHT */}
-        <div
+        <div className="calendar-agenda"
           style={{
             ...card,
             padding: 18,
@@ -784,7 +789,7 @@ export default function Calendar({
             minHeight: 560,
           }}
         >
-          <div
+          <div className="calendar-agenda-header"
             style={{
               display: "grid",
               gridTemplateColumns: "1fr auto",
@@ -997,18 +1002,8 @@ function MiniStat({ label, value }) {
 function DotBadge({ color, text }) {
   return (
     <span
-      style={{
-        minWidth: 18,
-        height: 18,
-        borderRadius: 999,
-        background: color,
-        color: "#111",
-        fontSize: 11,
-        fontWeight: 900,
-        display: "grid",
-        placeItems: "center",
-        padding: "0 4px",
-      }}
+      className="calendar-event-count"
+      style={{ background: color }}
     >
       {text}
     </span>
