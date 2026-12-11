@@ -319,26 +319,26 @@ export default function Calendar({
   }, [userEmail]);
 
   useEffect(() => {
-    let cancelled = false;
-    let requestId = 0;
+    let activeRequest = null;
 
     async function loadBackendAppointments() {
-      const currentRequest = ++requestId;
       if (!userEmail) {
-        if (!cancelled) {
-          setBackendAppointments([]);
-          setBackendAppointmentsWorkspace("");
-          setBackendAppointmentsError("");
-          setLoadingBackendAppointments(false);
-        }
+        setBackendAppointments([]);
+        setBackendAppointmentsWorkspace("");
+        setBackendAppointmentsError("");
+        setLoadingBackendAppointments(false);
         return;
       }
 
+      activeRequest?.abort();
+      const request = new AbortController();
+      activeRequest = request;
       setLoadingBackendAppointments(true);
       try {
         const res = await fetch(`${API_BASE}/api/appointments/${encodeURIComponent(userEmail)}`, {
           credentials: "include",
           headers: { Accept: "application/json" },
+          signal: request.signal,
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -347,18 +347,19 @@ export default function Calendar({
         if (!Array.isArray(data?.appointments)) {
           throw new Error("Appointments response was incomplete");
         }
-        if (!cancelled && currentRequest === requestId) {
+        if (!request.signal.aborted) {
           setBackendAppointments(data.appointments);
           setBackendAppointmentsWorkspace(userEmail);
           setWorkspaceTimezone(data?.timezone || "");
           setBackendAppointmentsError("");
         }
       } catch (error) {
-        if (!cancelled && currentRequest === requestId) {
+        if (!request.signal.aborted) {
           setBackendAppointmentsError(error?.message || "Appointments could not be loaded");
         }
       } finally {
-        if (!cancelled && currentRequest === requestId) {
+        if (!request.signal.aborted) {
+          activeRequest = null;
           setLoadingBackendAppointments(false);
         }
       }
@@ -368,13 +369,13 @@ export default function Calendar({
 
     const refresh = () => loadBackendAppointments();
     const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") loadBackendAppointments();
+      if (document.visibilityState === "visible" && !activeRequest) loadBackendAppointments();
     };
     window.addEventListener("appointments:changed", refresh);
     document.addEventListener("visibilitychange", refreshWhenVisible);
 
     return () => {
-      cancelled = true;
+      activeRequest?.abort();
       window.removeEventListener("appointments:changed", refresh);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
@@ -724,7 +725,12 @@ export default function Calendar({
                     alignItems: "flex-end",
                   }}
                 >
-                  <div style={{ fontWeight: 800, fontSize: 14 }}>{day.getDate()}</div>
+                  <div className="calendar-day-number" style={{ fontWeight: 800, fontSize: 14 }}>
+                    <span className="calendar-compact-weekday" aria-hidden="true">
+                      {day.toLocaleDateString(undefined, { weekday: "short" })}
+                    </span>
+                    {day.getDate()}
+                  </div>
 
                   <div
                     style={{
@@ -774,7 +780,7 @@ export default function Calendar({
         </div>
 
         {/* RIGHT */}
-        <div
+        <div className="calendar-agenda"
           style={{
             ...card,
             padding: 18,
@@ -783,7 +789,7 @@ export default function Calendar({
             minHeight: 560,
           }}
         >
-          <div
+          <div className="calendar-agenda-header"
             style={{
               display: "grid",
               gridTemplateColumns: "1fr auto",
@@ -996,18 +1002,8 @@ function MiniStat({ label, value }) {
 function DotBadge({ color, text }) {
   return (
     <span
-      style={{
-        minWidth: 18,
-        height: 18,
-        borderRadius: 999,
-        background: color,
-        color: "#111",
-        fontSize: 11,
-        fontWeight: 900,
-        display: "grid",
-        placeItems: "center",
-        padding: "0 4px",
-      }}
+      className="calendar-event-count"
+      style={{ background: color }}
     >
       {text}
     </span>

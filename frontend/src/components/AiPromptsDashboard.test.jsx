@@ -40,6 +40,19 @@ test("holds an unconfirmed manual contact while allowing its draft to be edited"
   expect(send).not.toHaveBeenCalled();
 });
 
+test("uses the selected address's permission when earlier contacts have no ID", () => {
+  const contacts = [
+    { name: "Robin", email: "robin@example.test", email_consent_status: "confirmed" },
+    { name: "Alex", email: "alex@example.test", email_consent_status: "unknown" },
+  ];
+  render(<AiPromptsDashboard leads={contacts} user={{ business: "Example" }} />);
+  fireEvent.click(screen.getByRole("button", { name: /Alex/ }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Message draft" }), { target: { value: "A draft" } });
+  expect(screen.getByRole("button", { name: /Alex/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: /Robin/ })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: /Send email/ })).toBeDisabled();
+});
+
 test("reports success only after the delivery callback confirms success", async () => {
   const send = vi.fn().mockResolvedValue(true);
   prepareDraft(send);
@@ -51,6 +64,43 @@ test("reports success only after the delivery callback confirms success", async 
     "Checking in, Jordan",
     "followup"
   ));
+});
+
+test("shows progress on the send action and leaves the generate action correctly labelled", async () => {
+  let finish;
+  const send = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+  prepareDraft(send);
+  const sending = screen.getByRole("button", { name: "Sending…" });
+  expect(sending).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("button", { name: "Generate another version" })).toBeInTheDocument();
+  fireEvent.click(sending);
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => finish(true));
+  expect(screen.getByRole("status")).toHaveTextContent("Message sent successfully.");
+});
+
+test("keeps the draft on clipboard denial and confirms a successful retry", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    render(<AiPromptsDashboard leads={[lead]} user={{ business: "Example Studio" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
+    const draft = screen.getByRole("textbox", { name: "Message draft" });
+    fireEvent.change(draft, { target: { value: "A fictional appointment" } });
+    const copy = screen.getByRole("button", { name: "Copy", exact: true });
+    fireEvent.click(copy);
+    expect(await screen.findByRole("alert")).toHaveTextContent("copy it manually");
+    expect(draft).toHaveValue("A fictional appointment");
+    fireEvent.click(copy);
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Copied to clipboard.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(writeText).toHaveBeenLastCalledWith("A fictional appointment");
+  } finally {
+    if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor);
+    else delete navigator.clipboard;
+  }
 });
 
 describe("business name required before customer messages", () => {

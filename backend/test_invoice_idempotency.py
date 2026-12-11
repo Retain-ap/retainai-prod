@@ -6,6 +6,7 @@ import unittest
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 _TEST_DATA = tempfile.TemporaryDirectory()
 os.environ.setdefault("DATA_ROOT", _TEST_DATA.name)
@@ -58,6 +59,46 @@ class InvoiceIdempotencyTests(unittest.TestCase):
 
     def keys(self, name):
         return [call.kwargs.get("idempotency_key") for call in self.mocks[name].call_args_list]
+
+    def test_resend_identifies_the_salon_and_offers_marketing_withdrawal_in_both_parts(self):
+        profile = {"businessName": "Example & Co", "mailingAddress": "12 Test Street",
+                   "businessContact": "billing@example.test"}
+        with patch.object(retainai, "_connected_acct_for", return_value=("owner", self.owner, profile, "acct_owner")), \
+             patch.object(retainai.stripe.Invoice, "retrieve", return_value=fake_invoice()), \
+             patch.object(retainai, "SENDGRID_API_KEY", "fixture"), \
+             patch.object(retainai, "SendGridAPIClient") as provider:
+            provider.return_value.send.return_value.status_code = 202
+            response = self.client().post("/api/stripe/invoice/send", json={"invoice_id": "in_1"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200)
+        message = provider.return_value.send.call_args.args[0].get()
+        self.assertEqual(message["from"]["name"], "Example & Co")
+        link = message["headers"]["List-Unsubscribe"].strip("<>")
+        token = parse_qs(urlparse(link).query)["token"][0]
+        target = retainai._decode_email_unsubscribe_token(token)
+        self.assertEqual((target["workspace"], target["email"]), (self.owner, "ana@example.com"))
+        self.assertEqual(message["headers"]["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+        self.assertFalse(message["tracking_settings"]["click_tracking"]["enable"])
+        parts = {part["type"]: part["value"] for part in message["content"]}
+        self.assertEqual(set(parts), {"text/plain", "text/html"})
+        for content in parts.values():
+            self.assertIn(link, content)
+            self.assertIn("12 Test Street", content)
+            self.assertIn("billing@example.test", content)
+            self.assertIn("https://example.test/i", content)
+
+    def test_resend_requires_a_real_business_name_and_mailing_address_before_contacting_providers(self):
+        for profile in [{"businessName": "  ", "mailingAddress": "12 Test Street"},
+                        {"business": "Example Studio", "mailingAddress": ""}]:
+            with self.subTest(profile=profile), \
+                 patch.object(retainai, "_connected_acct_for", return_value=("owner", self.owner, profile, "acct_owner")), \
+                 patch.object(retainai, "SENDGRID_API_KEY", "fixture"), \
+                 patch.object(retainai.stripe.Invoice, "retrieve") as lookup, \
+                 patch.object(retainai, "SendGridAPIClient") as provider:
+                response = self.client().post("/api/stripe/invoice/send", json={"invoice_id": "in_1"}, headers=ORIGIN)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.get_json()["code"], "business_profile_required")
+                lookup.assert_not_called()
+                provider.assert_not_called()
 
     def test_every_creating_step_carries_a_stable_key_scoped_to_the_submission(self):
         outcomes = iter([RuntimeError("network")])

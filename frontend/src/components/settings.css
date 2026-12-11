@@ -1721,3 +1721,44 @@
 .whatsapp-connection-form input:focus { border-color: #25d366; box-shadow: 0 0 0 3px rgba(37, 211, 102, .1); }
 .whatsapp-connection-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 680px) { .whatsapp-connection-form { grid-template-columns: 1fr; } }
+
+.email-preference-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+@media (forced-colors: none) {
+  .email-preference-switch input[type="checkbox"] {
+    appearance: none;
+    display: inline-grid;
+    align-items: center;
+    flex: none;
+    box-sizing: border-box;
+    width: 2.5rem;
+    height: 1.5rem;
+    margin: 0;
+    padding: .1875rem;
+    border: 1px solid #8d929c;
+    border-radius: 1rem;
+    background: #272a31;
+    cursor: inherit;
+  }
+  .email-preference-switch input::after {
+    content: "";
+    width: 1rem;
+    height: 1rem;
+    border-radius: 100%;
+    background: #e7e8ea;
+  }
+  .email-preference-switch input:checked { background: #f7cb53; border-color: #f7cb53; }
+  .email-preference-switch input:checked::after { background: #16181c; transform: translateX(1rem); }
+  .email-preference-switch input:focus-visible { outline: 2px solid #f7cb53; outline-offset: 3px; }
+  .email-preference-switch input:disabled { opacity: .65; }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .email-preference-switch input::after { transition: transform 170ms cubic-bezier(.25,.9,.35,1.12); }
+}

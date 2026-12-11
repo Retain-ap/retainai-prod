@@ -55,6 +55,11 @@ class SendGridPayloadTests(unittest.TestCase):
         self.assertEqual(data["business_address"], self.address)
         self.assertEqual(data["business_contact"], self.owner)
 
+    def test_inline_automation_requires_a_named_sender_before_contacting_sendgrid(self):
+        with self.assertRaisesRegex(ValueError, "business name"):
+            retainai.send_email_sendgrid_auto(self.recipient, "Hello", "<p>Hello</p>", "  ")
+        self.client.send.assert_not_called()
+
     def test_inline_automation_has_the_direct_url_in_both_parts_and_preserves_reply_routing(self):
         body = '<p>Hi Avery, <a href="https://example.test/book?day=1&amp;hour=9">book a visit</a>.</p>'
         self.assertTrue(retainai.send_email_sendgrid_auto(

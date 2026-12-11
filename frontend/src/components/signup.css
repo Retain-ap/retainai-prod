@@ -48,6 +48,7 @@
 .signup-error { padding: 12px; color: #ffe9a8; background: #2b210a; border: 1px solid #9c7826; border-radius: 10px; font-size: 14px; line-height: 1.5; }
 .signup-billing-note { margin: 18px 0 0; }
 .signup-login { margin: 22px 0 0; }
+.signup-login a, .signup-consent a, .signup-help a { text-decoration: underline; }
 @media (max-width: 800px) {
   .signup-layout { display: block; max-width: 520px; padding-top: 16px; }
   .signup-intro { display: none; }
