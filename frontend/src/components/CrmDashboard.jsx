@@ -23,6 +23,7 @@ import { apiUrl } from "../apiBase";
 import { conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
 import { FaBars } from "react-icons/fa";
 import RetentionCommandCenter from "./RetentionCommandCenter";
+import MyDay from "./MyDay";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
@@ -44,6 +45,7 @@ import {
 
 const SECTION_LABELS = {
   overview: "Overview",
+  myday: "My day",
   dashboard: "Contacts",
   analytics: "Insights",
   calendar: "Calendar",
@@ -1378,6 +1380,18 @@ function CrmDashboard({ authenticatedUser }) {
               } catch {}
               openSection("automations");
             }}
+          />
+        )}
+
+        {section === "myday" && (
+          <MyDay
+            user={user}
+            leads={leads}
+            appointments={crmAppointments}
+            timeZone={appointmentsTimezone || getBrowserTimeZone()}
+            onUpdateLead={handleUpdateLead}
+            onOpenSection={openSection}
+            onOpenAppointments={openAppointments}
           />
         )}
 

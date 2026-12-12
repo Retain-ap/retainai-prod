@@ -126,6 +126,7 @@ PREVIOUS_DATA_ENCRYPTION_KEY = str(
 ).strip()
 from account_history import record_trial_start, trial_previously_used
 import rate_limit
+import merchant_invoice_alerts
 import ai_route
 _validate_production_secrets(
     IS_PRODUCTION,
@@ -276,6 +277,9 @@ def require_authenticated_api_session():
     if request.path in _PUBLIC_API_PATHS:
         return None
     if request.endpoint == "partners.referral_link":
+        return None
+    if request.endpoint == "intake.submit":
+        # A business's own website posts booking requests here (app_intake).
         return None
     if request.path.startswith("/api/team/invite/"):
         return None
@@ -825,6 +829,7 @@ INBOUND_EMAIL_WEBHOOK_SECRET = (os.getenv("INBOUND_EMAIL_WEBHOOK_SECRET") or "")
 STRIPE_SECRET_KEY = (os.getenv("STRIPE_SECRET_KEY") or "").strip()
 STRIPE_PRICE_ID = (os.getenv("STRIPE_PRICE_ID") or "").strip()
 STRIPE_WEBHOOK_SECRET = (os.getenv("STRIPE_WEBHOOK_SECRET") or "").strip()
+STRIPE_CONNECT_WEBHOOK_SECRET = (os.getenv("STRIPE_CONNECT_WEBHOOK_SECRET") or "").strip()
 STRIPE_CONNECT_CLIENT_ID = (os.getenv("STRIPE_CONNECT_CLIENT_ID") or "").strip()
 STRIPE_REDIRECT_URI = (os.getenv("STRIPE_REDIRECT_URI") or "").strip()
 
@@ -3858,6 +3863,16 @@ def _connected_acct_for(email: str):
         return (None, None, None, None)
     return (role, org_email, org_owner, org_owner.get("stripe_account_id"))
 
+def _invoice_field(obj, name):
+    """Optional Stripe field: Stripe objects raise KeyError or AttributeError when absent."""
+    if obj is None:
+        return None
+    try:
+        return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+    except (KeyError, AttributeError):
+        return None
+
+
 def serialize_invoice(inv):
     currency = inv.currency
     cust_name = (
@@ -3885,6 +3900,8 @@ def serialize_invoice(inv):
         "status": inv.status,
         "invoice_url": inv.hosted_invoice_url,
         "number": getattr(inv, "number", None),
+        "created": _invoice_field(inv, "created"),
+        "paid_at": _invoice_field(_invoice_field(inv, "status_transitions"), "paid_at"),
     }
 
 # app.py (CONSOLIDATED + PROD-SAFE) - PART 2/2 (CONTINUATION)
@@ -4305,9 +4322,19 @@ def stripe_webhook():
     sig_header = request.headers.get("stripe-signature")
     endpoint_secret = STRIPE_WEBHOOK_SECRET
 
-    try:
-        event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
-    except Exception:
+    event = None
+    # A Connect endpoint (events from merchants' connected accounts) has its
+    # own signing secret in Stripe; accept either endpoint's signature.
+    secrets_to_try = [endpoint_secret]
+    if STRIPE_CONNECT_WEBHOOK_SECRET and STRIPE_CONNECT_WEBHOOK_SECRET != endpoint_secret:
+        secrets_to_try.append(STRIPE_CONNECT_WEBHOOK_SECRET)
+    for secret in secrets_to_try:
+        try:
+            event = stripe.Webhook.construct_event(payload, sig_header, secret)
+            break
+        except Exception:
+            continue
+    if event is None:
         return "", 400
 
     # Events from a merchant's connected account carry a top-level "account".
@@ -4315,6 +4342,17 @@ def stripe_webhook():
     # merchant's workspace), never RetainAI membership billing: they must not
     # change billing status or partner commissions.
     if event.get("account"):
+        # Only an in-app alert for the workspace owner (merchant_invoice_alerts).
+        try:
+            merchant_invoice_alerts.handle(
+                event,
+                users=load_users() or {},
+                notifications=load_notifications() or {},
+                add_notification=add_notification,
+                from_minor=from_minor,
+            )
+        except Exception as exc:
+            app.logger.warning("[STRIPE] Merchant invoice alert skipped: %s", exc.__class__.__name__)
         return "", 200
 
     from flask import g
@@ -10917,6 +10955,7 @@ from app_wa_auto_appointments import WA_AUTO_BP
 from app_value import value_bp, record_followup
 from app_square import square_bp
 from app_calendly import calendly_bp
+from app_intake import intake_bp
 
 app.register_blueprint(imports_bp)
 app.register_blueprint(team_bp)
@@ -10927,6 +10966,7 @@ app.register_blueprint(WA_AUTO_BP)
 app.register_blueprint(value_bp)
 app.register_blueprint(square_bp)
 app.register_blueprint(calendly_bp)
+app.register_blueprint(intake_bp)
 
 
 # ----------------------------
