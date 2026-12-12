@@ -1,0 +1,335 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { FaCalendarPlus, FaCopy, FaFileInvoiceDollar, FaGlobe, FaUserPlus } from "react-icons/fa";
+import { API_BASE } from "../config";
+import { getWorkspaceCapabilities } from "../workspaceIdentity";
+import { formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
+import {
+  appointmentName,
+  bookingSummary,
+  clientSummary,
+  formatMoney,
+  greeting,
+  moneySummary,
+  withoutNewRequestTag,
+} from "./myDay";
+import "./MyDay.css";
+
+async function getJson(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: "include",
+    ...options,
+    headers: { Accept: "application/json", ...(options.headers || {}) },
+  });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  if (!res.ok) {
+    const error = new Error(data?.error || `Request failed (${res.status})`);
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+}
+
+function Stat({ label, value, hint, tone }) {
+  return (
+    <div className={`myday-stat${tone ? ` myday-stat--${tone}` : ""}`}>
+      <span className="myday-stat-label">{label}</span>
+      <strong className="myday-stat-value">{value}</strong>
+      {hint ? <span className="myday-stat-hint">{hint}</span> : null}
+    </div>
+  );
+}
+
+export default function MyDay({
+  user,
+  leads,
+  appointments,
+  timeZone,
+  onUpdateLead,
+  onOpenSection,
+  onOpenAppointments,
+}) {
+  const api = useMemo(() => String(API_BASE || "").replace(/\/$/, ""), []);
+  const zone = timeZone || getBrowserTimeZone();
+  const { canManageBilling } = getWorkspaceCapabilities(user);
+  const [invoices, setInvoices] = useState(null);
+  const [invoiceState, setInvoiceState] = useState("loading");
+  const [form, setForm] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [formBusy, setFormBusy] = useState(false);
+
+  // Refreshed every minute and when the installed app comes back to the
+  // foreground, so an app left open overnight shows the new day.
+  const [now, setNow] = useState(() => new Date());
+  // Website requests and bookings from other devices arrive on the server
+  // while the app is open, so reload contacts and appointments when My day opens, when the app returns to the foreground and
+  // every few minutes. The dashboard's reload keeps unsaved edits on top.
+  const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    let first = true;
+    const reloadContacts = () => {
+      window.dispatchEvent(new Event("leads:changed"));
+      window.dispatchEvent(new Event("appointments:changed"));
+      // Invoices load on mount by themselves; later refreshes reload them too.
+      if (!first) setRefreshTick((n) => n + 1);
+      first = false;
+    };
+    reloadContacts();
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") reloadContacts();
+    }, 3 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reloadContacts();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const timer = setInterval(tick, 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  const bookings = useMemo(() => bookingSummary(appointments, zone, now), [appointments, zone, now]);
+  const clients = useMemo(() => clientSummary(leads, now), [leads, now]);
+  const money = useMemo(() => moneySummary(invoices || [], now), [invoices, now]);
+  const business = user?.business || user?.businessName || user?.business_name || "";
+  const firstName = String(user?.name || user?.first_name || "").split(" ")[0];
+
+  useEffect(() => {
+    if (!canManageBilling) {
+      setInvoiceState("hidden");
+      return undefined;
+    }
+    if (!user?.stripe_connected) {
+      setInvoiceState("not_connected");
+      return undefined;
+    }
+    let live = true;
+    getJson(`${api}/api/stripe/invoices`)
+      .then((data) => {
+        if (!live) return;
+        setInvoices(Array.isArray(data?.invoices) ? data.invoices : []);
+        setInvoiceState("ready");
+      })
+      .catch((err) => {
+        if (!live) return;
+        setInvoiceState(err.status === 400 ? "not_connected" : "error");
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, canManageBilling, user?.stripe_connected, refreshTick]);
+
+  useEffect(() => {
+    if (!canManageBilling) return undefined;
+    let live = true;
+    getJson(`${api}/api/intake/settings`)
+      .then((data) => live && setForm(data))
+      .catch(() => live && setForm(null));
+    return () => {
+      live = false;
+    };
+  }, [api, canManageBilling]);
+
+  const turnOnForm = useCallback(async () => {
+    setFormBusy(true);
+    try {
+      const data = await getJson(`${api}/api/intake/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "enable" }),
+      });
+      setForm(data);
+    } catch {
+      // Leave the card as it was; the owner can try again.
+    } finally {
+      setFormBusy(false);
+    }
+  }, [api]);
+
+  const copyLink = useCallback(async () => {
+    if (!form?.endpoint) return;
+    try {
+      await navigator.clipboard.writeText(form.endpoint);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }, [form]);
+
+  const markHandled = useCallback(
+    (lead) => {
+      const patch = withoutNewRequestTag(lead);
+      onUpdateLead?.({ ...lead, ...patch }, patch);
+    },
+    [onUpdateLead]
+  );
+
+  return (
+    <div className="myday">
+      <header className="myday-hero">
+        <p className="myday-date">
+          {new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: zone }).format(now)}
+        </p>
+        <h1>
+          {greeting(now, zone)}
+          {firstName ? `, ${firstName}` : ""}
+        </h1>
+        {business ? <p className="myday-business">{business}</p> : null}
+      </header>
+
+      <div className="myday-actions">
+        <button type="button" onClick={onOpenAppointments}>
+          <FaCalendarPlus aria-hidden="true" /> Add booking
+        </button>
+        <button type="button" onClick={() => onOpenSection?.("dashboard")}>
+          <FaUserPlus aria-hidden="true" /> Clients
+        </button>
+        {canManageBilling ? (
+          <button type="button" onClick={() => onOpenSection?.("invoices")}>
+            <FaFileInvoiceDollar aria-hidden="true" /> New invoice
+          </button>
+        ) : null}
+      </div>
+
+      <section className="myday-card" aria-labelledby="myday-today">
+        <div className="myday-card-head">
+          <h2 id="myday-today">Today's bookings</h2>
+          <span className="myday-pill">{bookings.weekCount} this week</span>
+        </div>
+        {bookings.today.length === 0 ? (
+          <p className="myday-empty">
+            Nothing booked today.
+            {bookings.next
+              ? ` Next: ${appointmentName(bookings.next)} on ${formatDateKey(bookings.next.date, { weekday: "short", month: "short", day: "numeric" })}${bookings.next.time ? ` at ${formatTimeKey(bookings.next.time, { hour: "numeric", minute: "2-digit" })}` : ""}.`
+              : ""}
+          </p>
+        ) : (
+          <ul className="myday-list">
+            {bookings.today.map((a, i) => (
+              <li key={a.id || `${a.date}-${a.time}-${i}`} className={a.done ? "is-done" : ""}>
+                <span className="myday-time">
+                  {a.time ? formatTimeKey(a.time, { hour: "numeric", minute: "2-digit" }) : "Any time"}
+                </span>
+                <span className="myday-who">
+                  <strong>{appointmentName(a)}</strong>
+                  {a.title ? <span>{a.title}</span> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {clients.requests.length > 0 ? (
+        <section className="myday-card myday-card--alert" aria-labelledby="myday-requests">
+          <div className="myday-card-head">
+            <h2 id="myday-requests">New requests from your website</h2>
+            <span className="myday-pill">{clients.requests.length}</span>
+          </div>
+          <ul className="myday-list">
+            {clients.requests.slice(0, 5).map((lead) => (
+              <li key={lead.id || lead.email}>
+                <span className="myday-who">
+                  <strong>{lead.name || lead.email || lead.phone}</strong>
+                  <span>{String(lead.notes || "").split("\n")[0].replace(/^Website request \S+ \| ?/, "")}</span>
+                  <span className="myday-contact">
+                    {lead.phone ? <a href={`tel:${lead.phone}`}>Call</a> : null}
+                    {lead.email ? <a href={`mailto:${lead.email}`}>Email</a> : null}
+                  </span>
+                </span>
+                <button type="button" className="myday-small" onClick={() => markHandled(lead)}>
+                  Done
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <div className="myday-stats ra-keep-grid">
+        <Stat label="Clients" value={clients.total} hint={`${clients.newThisMonth} new this month`} />
+        {invoiceState === "ready" ? (
+          <>
+            <Stat label="Paid this month" value={formatMoney(money.paidThisMonth, money.currency)} tone="good" />
+            <Stat
+              label="Waiting to be paid"
+              value={formatMoney(money.waiting, money.currency)}
+              hint={
+                money.overdue.length
+                  ? `${money.overdue.length} overdue`
+                  : `${money.waitingCount} invoice${money.waitingCount === 1 ? "" : "s"}`
+              }
+              tone={money.overdue.length ? "warn" : ""}
+            />
+          </>
+        ) : null}
+      </div>
+      {invoiceState === "ready" && (money.otherCurrencies.length || money.partial) ? (
+        <p className="myday-empty myday-note">
+          {money.otherCurrencies.length
+            ? `Totals are in ${money.currency}. Invoices in ${money.otherCurrencies.join(", ")} are in Invoices. `
+            : ""}
+          {money.partial ? "Based on your latest 100 invoices." : ""}
+        </p>
+      ) : null}
+
+      {invoiceState === "not_connected" ? (
+        <section className="myday-card">
+          <h2>Get paid by invoice</h2>
+          <p className="myday-empty">Connect Stripe once to send invoices and see what's been paid here.</p>
+          <button type="button" className="myday-primary" onClick={() => onOpenSection?.("invoices")}>
+            Connect Stripe
+          </button>
+        </section>
+      ) : null}
+      {invoiceState === "error" ? (
+        <p className="myday-empty" role="status">Invoices couldn't load right now. They're still in Invoices.</p>
+      ) : null}
+
+      {canManageBilling ? (
+        <section className="myday-card" aria-labelledby="myday-form">
+          <h2 id="myday-form">
+            <FaGlobe aria-hidden="true" /> Website booking form
+          </h2>
+          {form?.enabled ? (
+            <>
+              <p className="myday-empty">
+                Requests from your website land here and in Clients. Give this link to whoever manages your website form.
+              </p>
+              <div className="myday-link">
+                <code>{form.endpoint}</code>
+                <button type="button" className="myday-small" onClick={copyLink} aria-label="Copy form link">
+                  <FaCopy aria-hidden="true" /> {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="myday-empty">Let customers send booking requests from your website straight into RetainAI.</p>
+              <button type="button" className="myday-primary" disabled={formBusy} onClick={turnOnForm}>
+                {formBusy ? "Turning on…" : "Turn on"}
+              </button>
+            </>
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}

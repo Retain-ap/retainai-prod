@@ -25,5 +25,19 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "My day",
+      "short_name": "My day",
+      "description": "Today's bookings, new requests and money owed",
+      "url": "/app?section=myday&source=pwa",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ]
 }

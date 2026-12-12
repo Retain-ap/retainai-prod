@@ -1,0 +1,256 @@
+/* "My day": a calm, phone-first owner screen. Large type, few numbers. */
+.myday {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-bottom: 32px;
+  color: var(--ra-text, #f7f8fb);
+}
+
+.myday-hero {
+  margin-bottom: 18px;
+}
+
+.myday-date {
+  margin: 0 0 4px;
+  color: var(--ra-muted, #9da3b2);
+  font-size: 0.95rem;
+}
+
+.myday-hero h1 {
+  margin: 0;
+  font-size: clamp(1.7rem, 5vw, 2.3rem);
+  line-height: 1.15;
+}
+
+.myday-business {
+  margin: 6px 0 0;
+  color: var(--ra-gold, #f7cb53);
+  font-weight: 700;
+}
+
+.myday-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.myday-actions button,
+.myday-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1px solid var(--ra-border-strong, rgba(247, 203, 83, 0.28));
+  border-radius: 14px;
+  background: var(--ra-surface-2, #171a21);
+  color: var(--ra-text, #f7f8fb);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.myday-primary {
+  margin-top: 6px;
+  background: var(--ra-gold, #f7cb53);
+  border-color: var(--ra-gold, #f7cb53);
+  color: #111;
+}
+
+.myday-primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.myday-actions button:focus-visible,
+.myday-primary:focus-visible,
+.myday-small:focus-visible {
+  outline: 3px solid var(--ra-gold-soft, #ffe59a);
+  outline-offset: 2px;
+}
+
+.myday-card {
+  margin-bottom: 14px;
+  padding: 18px;
+  border: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
+  border-radius: var(--ra-radius, 18px);
+  background: var(--ra-surface, #111319);
+}
+
+.myday-card--alert {
+  border-color: var(--ra-border-strong, rgba(247, 203, 83, 0.28));
+}
+
+.myday-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 1.15rem;
+}
+
+.myday-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.myday-pill {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ra-surface-3, #1d2028);
+  color: var(--ra-muted, #9da3b2);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.myday-empty {
+  margin: 0;
+  color: var(--ra-muted, #9da3b2);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.myday-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.myday-list li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
+}
+
+.myday-list li:first-child {
+  border-top: 0;
+}
+
+.myday-list li.is-done {
+  opacity: 0.55;
+}
+
+.myday-time {
+  flex: none;
+  min-width: 78px;
+  color: var(--ra-gold, #f7cb53);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.myday-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.myday-who strong {
+  font-size: 1.05rem;
+}
+
+.myday-who span {
+  overflow: hidden;
+  color: var(--ra-muted, #9da3b2);
+  text-overflow: ellipsis;
+}
+
+.myday-contact {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.myday-contact a {
+  color: var(--ra-blue, #66a5ff);
+  font-weight: 700;
+}
+
+.myday-small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
+  border-radius: 10px;
+  background: var(--ra-surface-2, #171a21);
+  color: var(--ra-text, #f7f8fb);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.myday-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.myday-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
+  border-radius: 16px;
+  background: var(--ra-surface, #111319);
+}
+
+.myday-stat-label {
+  color: var(--ra-muted, #9da3b2);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.myday-stat-value {
+  font-size: 1.6rem;
+  line-height: 1.1;
+}
+
+.myday-stat-hint {
+  color: var(--ra-muted, #9da3b2);
+  font-size: 0.85rem;
+}
+
+.myday-stat--good .myday-stat-value {
+  color: var(--ra-green, #4ed38a);
+}
+
+.myday-stat--warn .myday-stat-hint {
+  color: var(--ra-red, #ff6b75);
+  font-weight: 700;
+}
+
+.myday-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.myday-link code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--ra-surface-3, #1d2028);
+  font-size: 0.85rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.myday-note {
+  margin: -4px 0 14px;
+  font-size: 0.85rem;
+}

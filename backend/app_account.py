@@ -38,6 +38,7 @@ _WORKSPACE_JSON_FILES = (
     "followup_log.json",
     "square_connections.json",
     "calendly_connections.json",
+    "website_intake.json",
     "billing_checkout_attempts.json",
 )
 
