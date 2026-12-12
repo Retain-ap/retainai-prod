@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import MyDay from "./MyDay";
 import { bookingSummary, clientSummary, moneySummary, withoutNewRequestTag } from "./myDay";
 
@@ -125,13 +125,14 @@ describe("MyDay screen", () => {
     expect(screen.getByText("1 overdue")).toBeInTheDocument();
   });
 
-  it("reloads contacts on open and when the app returns to the foreground", () => {
+  it("reloads contacts and invoices when the app returns to the foreground", async () => {
     const reloads = vi.fn();
     window.addEventListener("leads:changed", reloads);
     const { unmount } = render(<MyDay user={owner} leads={[]} appointments={[]} timeZone={ZONE} />);
     expect(reloads).toHaveBeenCalledTimes(1);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(reloads).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("/api/stripe/invoices"))).toHaveLength(2));
     unmount();
     window.removeEventListener("leads:changed", reloads);
   });

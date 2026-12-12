@@ -68,8 +68,15 @@ export default function MyDay({
   // Website requests arrive on the server while the app is open, so reload
   // contacts when My day opens, when the app returns to the foreground and
   // every few minutes. The dashboard's reload keeps unsaved edits on top.
+  const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
-    const reloadContacts = () => window.dispatchEvent(new Event("leads:changed"));
+    let first = true;
+    const reloadContacts = () => {
+      window.dispatchEvent(new Event("leads:changed"));
+      // Invoices load on mount by themselves; later refreshes reload them too.
+      if (!first) setRefreshTick((n) => n + 1);
+      first = false;
+    };
     reloadContacts();
     const timer = setInterval(() => {
       if (document.visibilityState !== "hidden") reloadContacts();
@@ -125,7 +132,7 @@ export default function MyDay({
     return () => {
       live = false;
     };
-  }, [api, canManageBilling, user?.stripe_connected]);
+  }, [api, canManageBilling, user?.stripe_connected, refreshTick]);
 
   useEffect(() => {
     if (!canManageBilling) return undefined;
