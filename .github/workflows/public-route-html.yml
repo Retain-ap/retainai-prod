@@ -1,0 +1,55 @@
+name: Public page link previews
+
+# Once a day, reads each public RetainAI page the way a link-preview crawler does
+# (no JavaScript) and fails if a page serves another page's title, description,
+# canonical or social URL. The usual cause is a new public route without its
+# Render Rewrite (`/route` -> `/route/index.html`, above the `/*` catch-all).
+# A failed run makes GitHub email the repository owner. It only sends anonymous
+# GET requests; nothing here changes production. Kept apart from uptime.yml so a
+# metadata mismatch never looks like an outage.
+# GitHub runs schedules best-effort, so a run can start late or be skipped; run it
+# by hand after adding a public route. On a pull request it runs only when this
+# file or the script changes; a pull request that also changes page titles will
+# fail here until that change is live.
+on:
+  schedule:
+    - cron: "23 11 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/public-route-html.yml
+      - tools/check-public-route-html.cjs
+
+concurrency:
+  group: public-route-html-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Initial HTML of public pages
+    runs-on: ubuntu-latest
+    # Two passes of 29 requests at up to 20 s each, plus the wait between them.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: frontend/.node-version
+      - name: Check every public route, with and without a trailing slash
+        shell: bash
+        run: |
+          set -uo pipefail
+          # The expected metadata comes from this branch. Right after a merge the
+          # live site can still be deploying, and Cloudflare keeps page HTML for
+          # five minutes, so one failed pass is retried before anyone is emailed.
+          if node tools/check-public-route-html.cjs; then exit 0; fi
+          echo "::notice::First pass failed; retrying in 7 minutes"
+          sleep 420
+          if node tools/check-public-route-html.cjs; then exit 0; fi
+          echo "::error title=Public page link previews::A public page served the wrong initial HTML twice. See the FAIL lines above; a new route usually needs its Render Rewrite."
+          exit 1
