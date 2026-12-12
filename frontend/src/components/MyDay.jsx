@@ -65,6 +65,25 @@ export default function MyDay({
   // Refreshed every minute and when the installed app comes back to the
   // foreground, so an app left open overnight shows the new day.
   const [now, setNow] = useState(() => new Date());
+  // Website requests arrive on the server while the app is open, so reload
+  // contacts when My day opens, when the app returns to the foreground and
+  // every few minutes. The dashboard's reload keeps unsaved edits on top.
+  useEffect(() => {
+    const reloadContacts = () => window.dispatchEvent(new Event("leads:changed"));
+    reloadContacts();
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") reloadContacts();
+    }, 3 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reloadContacts();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
   useEffect(() => {
     const tick = () => setNow(new Date());
     const timer = setInterval(tick, 60 * 1000);

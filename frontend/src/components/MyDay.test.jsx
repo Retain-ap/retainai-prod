@@ -68,6 +68,11 @@ describe("myDay summaries", () => {
     expect(m.partial).toBe(false);
   });
 
+  it("counts only the unpaid balance of a partly paid invoice", () => {
+    const m = moneySummary([{ id: "p", status: "open", currency: "cad", amount_due: 100, amount_paid: 40 }], NOW);
+    expect(m.waiting).toBe(60);
+  });
+
   it("marking a request handled removes only the new-request tag", () => {
     expect(withoutNewRequestTag(leads[1], NOW)).toEqual({ tags: ["website"], request_handled_at: NOW.toISOString() });
   });
@@ -118,6 +123,17 @@ describe("MyDay screen", () => {
 
     expect(await screen.findByText("Paid this month")).toBeInTheDocument();
     expect(screen.getByText("1 overdue")).toBeInTheDocument();
+  });
+
+  it("reloads contacts on open and when the app returns to the foreground", () => {
+    const reloads = vi.fn();
+    window.addEventListener("leads:changed", reloads);
+    const { unmount } = render(<MyDay user={owner} leads={[]} appointments={[]} timeZone={ZONE} />);
+    expect(reloads).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(reloads).toHaveBeenCalledTimes(2);
+    unmount();
+    window.removeEventListener("leads:changed", reloads);
   });
 
   it("turns on the website form link", async () => {

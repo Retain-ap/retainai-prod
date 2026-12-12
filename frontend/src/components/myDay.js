@@ -110,7 +110,8 @@ export function moneySummary(invoices, now = new Date()) {
       const paidAt = unixToDate(inv.paid_at) || unixToDate(inv.created);
       if (!paidAt || sameMonth(paidAt)) paidThisMonth += Number(inv.amount_paid || inv.amount_total || 0);
     } else if (status === "open") {
-      waiting += Number(inv.amount_due || 0);
+      // Only what is still owed: a partly paid invoice counts its balance.
+      waiting += Math.max(0, Number(inv.amount_due || 0) - Number(inv.amount_paid || 0));
       waitingCount += 1;
       const due = unixToDate(inv.due_date);
       if (due && due.getTime() < now.getTime()) overdue.push(inv);
