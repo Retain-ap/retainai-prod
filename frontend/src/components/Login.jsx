@@ -49,7 +49,6 @@ function Input({
           border: `1px solid ${BG.line}`,
           background: "#0E1013",
           color: "#fff",
-          outline: "none",
           fontSize: 16,
         }}
       />

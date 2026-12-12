@@ -910,6 +910,11 @@ video {
   box-sizing: border-box;
 }
 
+.auth-login-card input:focus-visible {
+  outline: 3px solid #f5d87e;
+  outline-offset: 2px;
+}
+
 .auth-google-button,
 .auth-google-button > div,
 .auth-google-button iframe {
