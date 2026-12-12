@@ -65,14 +65,15 @@ export default function MyDay({
   // Refreshed every minute and when the installed app comes back to the
   // foreground, so an app left open overnight shows the new day.
   const [now, setNow] = useState(() => new Date());
-  // Website requests arrive on the server while the app is open, so reload
-  // contacts when My day opens, when the app returns to the foreground and
+  // Website requests and bookings from other devices arrive on the server
+  // while the app is open, so reload contacts and appointments when My day opens, when the app returns to the foreground and
   // every few minutes. The dashboard's reload keeps unsaved edits on top.
   const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
     let first = true;
     const reloadContacts = () => {
       window.dispatchEvent(new Event("leads:changed"));
+      window.dispatchEvent(new Event("appointments:changed"));
       // Invoices load on mount by themselves; later refreshes reload them too.
       if (!first) setRefreshTick((n) => n + 1);
       first = false;

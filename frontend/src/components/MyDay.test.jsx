@@ -127,14 +127,18 @@ describe("MyDay screen", () => {
 
   it("reloads contacts and invoices when the app returns to the foreground", async () => {
     const reloads = vi.fn();
+    const bookingReloads = vi.fn();
     window.addEventListener("leads:changed", reloads);
+    window.addEventListener("appointments:changed", bookingReloads);
     const { unmount } = render(<MyDay user={owner} leads={[]} appointments={[]} timeZone={ZONE} />);
     expect(reloads).toHaveBeenCalledTimes(1);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(reloads).toHaveBeenCalledTimes(2);
+    expect(bookingReloads).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(calls.filter((c) => c.url.includes("/api/stripe/invoices"))).toHaveLength(2));
     unmount();
     window.removeEventListener("leads:changed", reloads);
+    window.removeEventListener("appointments:changed", bookingReloads);
   });
 
   it("turns on the website form link", async () => {
