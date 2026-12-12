@@ -107,6 +107,7 @@ class WebsiteIntakeTests(unittest.TestCase):
         self.assertTrue(ana["notes"].startswith("Website request"))
         self.assertIn("Weekly clean", ana["notes"])
         self.assertEqual(len(ana["website_requests"]), 1)
+        self.assertIn("new request", ana["tags"])
 
     def test_accepts_the_juvalie_website_field_names(self):
         form_id = self.enable()["form_id"]

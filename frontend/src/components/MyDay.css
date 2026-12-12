@@ -249,3 +249,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.myday-note {
+  margin: -4px 0 14px;
+  font-size: 0.85rem;
+}

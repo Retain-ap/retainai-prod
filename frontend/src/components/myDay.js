@@ -84,16 +84,27 @@ function unixToDate(value) {
   return Number.isFinite(n) && n > 0 ? new Date(n * 1000) : null;
 }
 
-// Stripe invoices as serialized by /api/stripe/invoices.
+// Stripe invoices as serialized by /api/stripe/invoices. Amounts in different
+// currencies are never added together: the totals use the currency most
+// invoices are in, and `otherCurrencies` names the rest.
+export const INVOICE_PAGE_LIMIT = 100;
+
 export function moneySummary(invoices, now = new Date()) {
   const list = Array.isArray(invoices) ? invoices : [];
-  const currency = String(list.find((i) => i?.currency)?.currency || "cad").toUpperCase();
+  const counts = {};
+  list.forEach((inv) => {
+    const c = String(inv?.currency || "").toUpperCase();
+    if (c) counts[c] = (counts[c] || 0) + 1;
+  });
+  const ranked = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
+  const currency = ranked[0] || "CAD";
   const sameMonth = (d) => d && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
   let paidThisMonth = 0;
   let waiting = 0;
   let waitingCount = 0;
   const overdue = [];
   list.forEach((inv) => {
+    if (String(inv?.currency || currency).toUpperCase() !== currency) return;
     const status = String(inv?.status || "").toLowerCase();
     if (status === "paid") {
       const paidAt = unixToDate(inv.paid_at) || unixToDate(inv.created);
@@ -106,7 +117,15 @@ export function moneySummary(invoices, now = new Date()) {
     }
   });
   const round = (n) => Math.round(n * 100) / 100;
-  return { currency, paidThisMonth: round(paidThisMonth), waiting: round(waiting), waitingCount, overdue };
+  return {
+    currency,
+    otherCurrencies: ranked.slice(1),
+    partial: list.length >= INVOICE_PAGE_LIMIT,
+    paidThisMonth: round(paidThisMonth),
+    waiting: round(waiting),
+    waitingCount,
+    overdue,
+  };
 }
 
 export function formatMoney(amount, currency = "CAD") {

@@ -57,6 +57,17 @@ describe("myDay summaries", () => {
     expect(m.overdue.map((i) => i.id)).toEqual(["in3"]);
   });
 
+  it("never adds amounts in different currencies together", () => {
+    const m = moneySummary([
+      ...invoices,
+      { id: "usd1", status: "open", currency: "usd", amount_due: 100, due_date: sec("2026-12-20T12:00:00Z") },
+    ], NOW);
+    expect(m.currency).toBe("CAD");
+    expect(m.waiting).toBe(200);
+    expect(m.otherCurrencies).toEqual(["USD"]);
+    expect(m.partial).toBe(false);
+  });
+
   it("marking a request handled removes only the new-request tag", () => {
     expect(withoutNewRequestTag(leads[1], NOW)).toEqual({ tags: ["website"], request_handled_at: NOW.toISOString() });
   });

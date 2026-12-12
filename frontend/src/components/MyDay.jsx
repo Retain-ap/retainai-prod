@@ -62,7 +62,21 @@ export default function MyDay({
   const [copied, setCopied] = useState(false);
   const [formBusy, setFormBusy] = useState(false);
 
-  const now = useMemo(() => new Date(), []);
+  // Refreshed every minute and when the installed app comes back to the
+  // foreground, so an app left open overnight shows the new day.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const timer = setInterval(tick, 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
   const bookings = useMemo(() => bookingSummary(appointments, zone, now), [appointments, zone, now]);
   const clients = useMemo(() => clientSummary(leads, now), [leads, now]);
   const money = useMemo(() => moneySummary(invoices || [], now), [invoices, now]);
@@ -240,6 +254,14 @@ export default function MyDay({
           </>
         ) : null}
       </div>
+      {invoiceState === "ready" && (money.otherCurrencies.length || money.partial) ? (
+        <p className="myday-empty myday-note">
+          {money.otherCurrencies.length
+            ? `Totals are in ${money.currency}. Invoices in ${money.otherCurrencies.join(", ")} are in Invoices. `
+            : ""}
+          {money.partial ? "Based on your latest 100 invoices." : ""}
+        </p>
+      ) : null}
 
       {invoiceState === "not_connected" ? (
         <section className="myday-card">

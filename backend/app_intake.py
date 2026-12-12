@@ -235,8 +235,9 @@ def merge_request(leads, fields, received_at):
         existing = str(match.get("notes") or "").strip()
         match["notes"] = f"{note}\n{existing}".strip()[:5000]
         tags = [tag for tag in (match.get("tags") or []) if isinstance(tag, str)]
-        if "website" not in tags:
-            tags.append("website")
+        for tag in ("website", "new request"):
+            if tag not in tags:
+                tags.append(tag)
         match["tags"] = tags
         match["updated_at"] = received_at
         return match, False
