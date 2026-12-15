@@ -16,6 +16,7 @@ import {
   FaUserPlus,
   FaTimes,
   FaHome,
+  FaSun,
   FaAddressBook,
   FaCrown,
   FaSearch,
@@ -273,6 +274,14 @@ export default function Sidebar({
           </>
         )}
         {!collapsed && <div className="sidebar-nav-label">Today</div>}
+        <button
+          type="button"
+          className={section === "myday" ? "active" : ""}
+          onClick={() => goTo("myday")}
+        {...railLabel("My day")}
+        >
+          <FaSun /> {!collapsed && "My day"}
+        </button>
         <button
           type="button"
           className={section === "overview" ? "active" : ""}

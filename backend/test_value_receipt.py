@@ -484,7 +484,8 @@ class ValueReceiptApiTests(unittest.TestCase):
         event = {"id": "evt_connect", "type": "invoice.paid", "account": "acct_owner", "created": 1,
                  "data": {"object": {"object": "invoice", "customer_email": "ana@example.com",
                                      "metadata": {"user_email": self.owner}}}}
-        with patch.object(retainai.stripe.Webhook, "construct_event", return_value=event), \
+        with patch.object(retainai, "STRIPE_WEBHOOK_SECRET", "platform-fixture"), \
+                patch.object(retainai.stripe.Webhook, "construct_event", return_value=event), \
                 patch.object(retainai, "save_users") as saved:
             response = retainai.app.test_client().post("/api/stripe/webhook", data=json.dumps(event),
                                                        headers={"stripe-signature": "t=1,v1=x"})

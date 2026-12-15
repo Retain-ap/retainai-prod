@@ -23,12 +23,14 @@ import { apiUrl } from "../apiBase";
 import { conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
 import { FaBars } from "react-icons/fa";
 import RetentionCommandCenter from "./RetentionCommandCenter";
+import MyDay from "./MyDay.jsx";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
 import OnboardingGuide from "./OnboardingGuide";
 import "./AppSectionShell.css";
-import { getWorkspaceCapabilities } from "../workspaceIdentity";
+import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
+import useAppointmentFeed from "./useAppointmentFeed";
 import { clearClientCache } from "../clientCache";
 import { readLocal, writeLocal } from "../browserStorage";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
@@ -44,6 +46,7 @@ import {
 
 const SECTION_LABELS = {
   overview: "Overview",
+  myday: "My day",
   dashboard: "Contacts",
   analytics: "Insights",
   calendar: "Calendar",
@@ -346,8 +349,9 @@ function CrmDashboard({ authenticatedUser }) {
 
   const [leads, setLeads] = useState([]);
   const leadsRef = useRef([]);
-  const [backendAppointments, setBackendAppointments] = useState([]);
-  const [appointmentsTimezone, setAppointmentsTimezone] = useState("");
+  const appointmentWorkspace = getWorkspaceEmail(user);
+  const appointmentFeed = useAppointmentFeed(appointmentWorkspace, section === "calendar" && calendarView === "calendar");
+  const { appointments: backendAppointments, timezone: appointmentsTimezone } = appointmentFeed;
   const [userTags, setUserTags] = useState([]);
   const [tags, setTags] = useState([]);
 
@@ -1027,51 +1031,16 @@ function CrmDashboard({ authenticatedUser }) {
     } catch {}
   }, [effectiveEmail, user, setUser]);
 
-  const appointmentsRequest = useRef(0);
+  // A late save must never refresh or close another workspace’s form.
   const appointmentsMounted = useRef(false);
   const appointmentsLifetime = useRef(0);
-  const refreshAppointments = useCallback(async () => {
-    if (!appointmentsMounted.current) return;
-    const sequence = ++appointmentsRequest.current;
-    if (!effectiveEmail) {
-      setBackendAppointments([]);
-      setAppointmentsTimezone("");
-      return;
-    }
-    const response = await fetch(
-      apiUrl(`appointments/${encodeURIComponent(effectiveEmail)}`),
-      { credentials: "include", headers: { Accept: "application/json" } }
-    );
-    if (!response.ok) throw new Error(`Appointments request failed (${response.status})`);
-    const payload = await response.json().catch(() => ({}));
-    if (!appointmentsMounted.current || sequence !== appointmentsRequest.current) return;
-    setBackendAppointments(Array.isArray(payload?.appointments) ? payload.appointments : []);
-    setAppointmentsTimezone(payload?.timezone || "");
-  }, [effectiveEmail]);
-
   useEffect(() => {
     appointmentsMounted.current = true;
-    appointmentsLifetime.current += 1;
-    setBackendAppointments([]);
-    setAppointmentsTimezone("");
-    let cancelled = false;
-    const load = async () => {
-      try {
-        if (!cancelled) await refreshAppointments();
-      } catch {
-        // Keep the last known list visible; child pages surface their own retry state.
-      }
-    };
-    load();
-    window.addEventListener("appointments:changed", load);
     return () => {
       appointmentsMounted.current = false;
       appointmentsLifetime.current += 1;
-      appointmentsRequest.current += 1;
-      cancelled = true;
-      window.removeEventListener("appointments:changed", load);
     };
-  }, [refreshAppointments]);
+  }, [appointmentWorkspace]);
 
   const crmAppointments = useMemo(() => {
     const backend = (backendAppointments || [])
@@ -1222,7 +1191,7 @@ function CrmDashboard({ authenticatedUser }) {
       const appointmentTime = buildAppointmentTimestamp(date, time);
       if (!appointmentTime) throw new Error("Choose a valid appointment date and time.");
       const response = await fetch(
-        apiUrl(`appointments/${encodeURIComponent(effectiveEmail)}`),
+        apiUrl(`appointments/${encodeURIComponent(appointmentWorkspace)}`),
         {
           method: "POST",
           credentials: "include",
@@ -1239,8 +1208,6 @@ function CrmDashboard({ authenticatedUser }) {
       );
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload?.error || "Could not create the appointment.");
-      if (!stillCurrent()) return;
-      await refreshAppointments();
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
       if (payload.confirmation_reason) alert(payload.message);
@@ -1378,6 +1345,19 @@ function CrmDashboard({ authenticatedUser }) {
               } catch {}
               openSection("automations");
             }}
+          />
+        )}
+
+        {section === "myday" && (
+          <MyDay
+            key={effectiveEmail}
+            user={user}
+            leads={leads}
+            appointments={crmAppointments}
+            timeZone={appointmentsTimezone || getBrowserTimeZone()}
+            onUpdateLead={handleUpdateLead}
+            onOpenSection={openSection}
+            onOpenAppointments={openAppointments}
           />
         )}
 
@@ -1556,7 +1536,7 @@ function CrmDashboard({ authenticatedUser }) {
               <Calendar
                 user={user}
                 leads={leads}
-                events={crmAppointments}
+                appointmentFeed={appointmentFeed}
                 googleEvents={googleEvents}
                 selectedDate={selectedDate}
                 setSelectedDate={setSelectedDate}
