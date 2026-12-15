@@ -61,6 +61,10 @@ export default function MyDay({
   const [form, setForm] = useState(null);
   const [copied, setCopied] = useState(false);
   const [formBusy, setFormBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [requestError, setRequestError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [formRetry, setFormRetry] = useState(0);
 
   // Refreshed every minute and when the installed app comes back to the
   // foreground, so an app left open overnight shows the new day.
@@ -105,8 +109,8 @@ export default function MyDay({
     };
   }, []);
   const bookings = useMemo(() => bookingSummary(appointments, zone, now), [appointments, zone, now]);
-  const clients = useMemo(() => clientSummary(leads, now), [leads, now]);
-  const money = useMemo(() => moneySummary(invoices || [], now), [invoices, now]);
+  const clients = useMemo(() => clientSummary(leads, now, zone), [leads, now, zone]);
+  const money = useMemo(() => moneySummary(invoices || [], now, zone), [invoices, now, zone]);
   const business = user?.business || user?.businessName || user?.business_name || "";
   const firstName = String(user?.name || user?.first_name || "").split(" ")[0];
 
@@ -138,16 +142,20 @@ export default function MyDay({
   useEffect(() => {
     if (!canManageBilling) return undefined;
     let live = true;
+    setFormError("");
     getJson(`${api}/api/intake/settings`)
       .then((data) => live && setForm(data))
-      .catch(() => live && setForm(null));
+      .catch(() => {
+        if (live) setFormError("Couldn't check whether the form is on.");
+      });
     return () => {
       live = false;
     };
-  }, [api, canManageBilling]);
+  }, [api, canManageBilling, formRetry]);
 
   const turnOnForm = useCallback(async () => {
     setFormBusy(true);
+    setFormError("");
     try {
       const data = await getJson(`${api}/api/intake/settings`, {
         method: "POST",
@@ -156,7 +164,7 @@ export default function MyDay({
       });
       setForm(data);
     } catch {
-      // Leave the card as it was; the owner can try again.
+      setFormError("Couldn't turn on the form. Please try again.");
     } finally {
       setFormBusy(false);
     }
@@ -164,19 +172,26 @@ export default function MyDay({
 
   const copyLink = useCallback(async () => {
     if (!form?.endpoint) return;
+    setFormError("");
     try {
       await navigator.clipboard.writeText(form.endpoint);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
+      setFormError("Copy failed. Select the link and copy it manually.");
     }
   }, [form]);
 
   const markHandled = useCallback(
-    (lead) => {
+    async (lead) => {
+      setRequestError("");
       const patch = withoutNewRequestTag(lead);
-      onUpdateLead?.({ ...lead, ...patch }, patch);
+      try {
+        await onUpdateLead({ ...lead, ...patch }, patch);
+      } catch {
+        setRequestError("Couldn't mark the request as done. Please try again.");
+      }
     },
     [onUpdateLead]
   );
@@ -237,6 +252,7 @@ export default function MyDay({
         )}
       </section>
 
+      {requestError && <p role="alert">{requestError}</p>}
       {clients.requests.length > 0 ? (
         <section className="myday-card myday-card--alert" aria-labelledby="myday-requests">
           <div className="myday-card-head">
@@ -244,11 +260,11 @@ export default function MyDay({
             <span className="myday-pill">{clients.requests.length}</span>
           </div>
           <ul className="myday-list">
-            {clients.requests.slice(0, 5).map((lead) => (
+            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead) => (
               <li key={lead.id || lead.email}>
                 <span className="myday-who">
                   <strong>{lead.name || lead.email || lead.phone}</strong>
-                  <span>{String(lead.notes || "").split("\n")[0].replace(/^Website request \S+ \| ?/, "")}</span>
+                  <span>{String(lead.website_requests?.[0]?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
                   <span className="myday-contact">
                     {lead.phone ? <a href={`tel:${lead.phone}`}>Call</a> : null}
                     {lead.email ? <a href={`mailto:${lead.email}`}>Email</a> : null}
@@ -260,6 +276,11 @@ export default function MyDay({
               </li>
             ))}
           </ul>
+          {!showAll && clients.requests.length > 5 && (
+            <button type="button" className="myday-small" onClick={() => setShowAll(true)}>
+              Show all {clients.requests.length} requests
+            </button>
+          )}
         </section>
       ) : null}
 
@@ -281,11 +302,12 @@ export default function MyDay({
           </>
         ) : null}
       </div>
-      {invoiceState === "ready" && (money.otherCurrencies.length || money.partial) ? (
+      {invoiceState === "ready" && (money.otherCurrencies.length || money.missingPaidAt || money.partial) ? (
         <p className="myday-empty myday-note">
           {money.otherCurrencies.length
             ? `Totals are in ${money.currency}. Invoices in ${money.otherCurrencies.join(", ")} are in Invoices. `
             : ""}
+          {money.missingPaidAt ? "Paid invoices without a payment date are excluded. " : ""}
           {money.partial ? "Based on your latest 100 invoices." : ""}
         </p>
       ) : null}
@@ -308,10 +330,17 @@ export default function MyDay({
           <h2 id="myday-form">
             <FaGlobe aria-hidden="true" /> Website booking form
           </h2>
-          {form?.enabled ? (
+          {formError && <p role="alert">{formError}</p>}
+          {!form ? (
+            formError ? (
+              <button type="button" className="myday-small" onClick={() => setFormRetry((n) => n + 1)}>
+                Try again
+              </button>
+            ) : <p role="status">Checking form settings…</p>
+          ) : form.enabled ? (
             <>
               <p className="myday-empty">
-                Requests from your website land here and in Clients. Give this link to whoever manages your website form.
+                Give this link to whoever manages your website. Once connected, requests appear here and in Clients.
               </p>
               <div className="myday-link">
                 <code>{form.endpoint}</code>

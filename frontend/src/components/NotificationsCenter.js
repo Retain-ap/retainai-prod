@@ -73,6 +73,8 @@ function labelForNotification(notif) {
 }
 
 function actionForNotification(notif) {
+  if (notif.kind === "website_request") return { label: "Open My day", section: "myday", category: "Website request" };
+  if (notif.channel === "invoice") return { label: "Open invoices", section: "invoices", category: "Invoice or payment" };
   const text = `${notif.subject || ""} ${notif.message || ""} ${notif.channel || ""}`.toLowerCase();
   if (text.includes("unmatched")) return { label: "Match reply", section: "messages", category: "WhatsApp reply unmatched" };
   if (text.includes("whatsapp") || text.includes("reply")) return { label: "Open conversation", section: "messages", category: "Needs reply" };

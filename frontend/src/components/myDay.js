@@ -64,18 +64,19 @@ export function withoutNewRequestTag(lead, now = new Date()) {
   return { tags, request_handled_at: now.toISOString() };
 }
 
-export function clientSummary(leads, now = new Date()) {
+function latestRequestTime(lead) {
+  const at = parseAppointmentDateTime(lead?.website_requests?.[0]?.at);
+  return (at || leadCreated(lead))?.getTime() || 0;
+}
+
+export function clientSummary(leads, now = new Date(), timeZone) {
   const list = (leads || []).filter((l) => l && (l.name || l.email || l.phone));
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const month = dayKeyNow(timeZone, now).slice(0, 7);
   const newThisMonth = list.filter((l) => {
     const created = leadCreated(l);
-    if (!created) return false;
-    const key = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, "0")}`;
-    return key === month;
+    return created && dayKeyNow(timeZone, created).startsWith(month);
   }).length;
-  const requests = list
-    .filter(isNewWebsiteRequest)
-    .sort((a, b) => (leadCreated(b)?.getTime() || 0) - (leadCreated(a)?.getTime() || 0));
+  const requests = list.filter(isNewWebsiteRequest).sort((a, b) => latestRequestTime(b) - latestRequestTime(a));
   return { total: list.length, newThisMonth, requests };
 }
 
@@ -89,7 +90,7 @@ function unixToDate(value) {
 // invoices are in, and `otherCurrencies` names the rest.
 export const INVOICE_PAGE_LIMIT = 100;
 
-export function moneySummary(invoices, now = new Date()) {
+export function moneySummary(invoices, now = new Date(), timeZone) {
   const list = Array.isArray(invoices) ? invoices : [];
   const counts = {};
   list.forEach((inv) => {
@@ -98,7 +99,8 @@ export function moneySummary(invoices, now = new Date()) {
   });
   const ranked = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
   const currency = ranked[0] || "CAD";
-  const sameMonth = (d) => d && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  const month = dayKeyNow(timeZone, now).slice(0, 7);
+  let missingPaidAt = 0;
   let paidThisMonth = 0;
   let waiting = 0;
   let waitingCount = 0;
@@ -107,8 +109,10 @@ export function moneySummary(invoices, now = new Date()) {
     if (String(inv?.currency || currency).toUpperCase() !== currency) return;
     const status = String(inv?.status || "").toLowerCase();
     if (status === "paid") {
-      const paidAt = unixToDate(inv.paid_at) || unixToDate(inv.created);
-      if (!paidAt || sameMonth(paidAt)) paidThisMonth += Number(inv.amount_paid || inv.amount_total || 0);
+      // Creation is not a payment date. A credit can settle an invoice at zero.
+      const paidAt = unixToDate(inv.paid_at);
+      if (!paidAt) missingPaidAt += 1;
+      else if (dayKeyNow(timeZone, paidAt).startsWith(month)) paidThisMonth += Number(inv.amount_paid ?? 0);
     } else if (status === "open") {
       // Only what is still owed: a partly paid invoice counts its balance.
       waiting += Math.max(0, Number(inv.amount_due || 0) - Number(inv.amount_paid || 0));
@@ -122,6 +126,7 @@ export function moneySummary(invoices, now = new Date()) {
     currency,
     otherCurrencies: ranked.slice(1),
     partial: list.length >= INVOICE_PAGE_LIMIT,
+    missingPaidAt,
     paidThisMonth: round(paidThisMonth),
     waiting: round(waiting),
     waitingCount,

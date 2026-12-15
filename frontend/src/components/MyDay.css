@@ -149,6 +149,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  overflow-wrap: anywhere;
   gap: 2px;
   min-width: 0;
 }
@@ -241,13 +242,13 @@
 .myday-link code {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
+  user-select: all;
   padding: 10px;
   border-radius: 10px;
   background: var(--ra-surface-3, #1d2028);
   font-size: 0.85rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .myday-note {

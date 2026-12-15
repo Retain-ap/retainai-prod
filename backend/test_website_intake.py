@@ -27,6 +27,9 @@ class WebsiteIntakeTests(unittest.TestCase):
         if os.path.exists(app_intake.INTAKE_FILE):
             os.remove(app_intake.INTAKE_FILE)
         rate_limit._MEMORY.clear()
+        schema = patch.object(rate_limit, "_SCHEMA_READY", False)
+        schema.start()
+        self.addCleanup(schema.stop)
         limiter = patch.object(rate_limit, "RATE_LIMIT_DB", os.path.join(_TEST_DATA.name, f"rl-{uuid.uuid4().hex}.db"))
         limiter.start()
         self.addCleanup(limiter.stop)
@@ -176,6 +179,105 @@ class WebsiteIntakeTests(unittest.TestCase):
     def test_other_routes_still_reject_untrusted_origins(self):
         response = self.client(self.owner).post("/api/intake/settings", json={"action": "enable"}, headers=WEBSITE)
         self.assertEqual(response.status_code, 403)
+
+    def test_owner_queue_done_and_repeat_stay_in_the_routed_workspace(self):
+        form_id = self.enable()["form_id"]
+        owner = self.client(self.owner)
+        other = self.client(self.other)
+        payload = {"name": "Fixture", "email": "fixture@example.invalid", "area": "Sample",
+                   "size": "Studio", "preferredDate": "2027-01-04", "service": "Regular"}
+        with patch.object(retainai, "send_email_with_template") as mail:
+            self.assertEqual(self.submit(form_id, payload).status_code, 200)
+            snapshot = owner.get("/api/leads").get_json()
+            lead = next(row for row in snapshot["leads"] if row.get("source") == "website")
+            self.assertIn("new request", lead["tags"])
+            self.assertIn("Sample", lead["website_requests"][0]["note"])
+            lead["tags"].remove("new request")
+            lead["request_handled_at"] = app_intake._iso(app_intake._now())
+            done = owner.post("/api/leads", headers=ORIGIN, json={
+                "leads": snapshot["leads"], "base_revision": snapshot["revision"],
+            })
+            self.assertEqual(done.status_code, 200)
+            self.assertFalse(any("new request" in row.get("tags", []) for row in owner.get("/api/leads").get_json()["leads"]))
+            self.assertEqual(self.submit(form_id, dict(payload, service="Office")).status_code, 200)
+            queue = [row for row in owner.get("/api/leads").get_json()["leads"] if "new request" in row.get("tags", [])]
+            self.assertEqual([row["id"] for row in queue], [lead["id"]])
+            self.assertEqual(len(queue[0]["website_requests"]), 2)
+            self.assertIn("Office", queue[0]["website_requests"][0]["note"])
+            self.assertEqual(other.get("/api/leads").get_json()["leads"], [])
+            self.assertEqual(self.notifications(self.other), [])
+            self.assertEqual([note["lead_id"] for note in self.notifications()], [lead["id"]] * 2)
+            mail.assert_not_called()
+
+    def test_shared_phone_with_different_email_does_not_misdirect_a_reply(self):
+        contacts = [{"name": "Original", "phone": "4165550100", "email": "original@example.invalid"}]
+        fields = app_intake._fields({"name": "New", "phone": "4165550100", "email": "new@example.invalid"})
+        saved, created = app_intake.merge_request(contacts, fields, "2026-12-12T02:00:00Z")
+        self.assertTrue(created)
+        self.assertEqual(saved["email"], fields["email"])
+        self.assertNotIn("website_requests", contacts[0])
+
+    def test_invalid_input_does_not_use_the_workspace_quota(self):
+        form_id = self.enable()["form_id"]
+        with patch.object(app_intake, "FORM_LIMIT", 1):
+            self.assertEqual(self.submit(form_id, {"name": "Invalid"}).status_code, 400)
+            valid = {"name": "Test", "phone": "4165550100"}
+            self.assertEqual(self.submit(form_id, valid).status_code, 200)
+            self.assertEqual(self.submit(form_id, valid).status_code, 429)
+        self.assertFalse(rate_limit._MEMORY)
+
+    def test_website_contacts_do_not_start_unsolicited_follow_up(self):
+        now = app_intake._now()
+        lead, _ = app_intake.merge_request([], app_intake._fields({
+            "name": "Fixture", "email": "fixture@example.invalid",
+        }), app_intake._iso(now))
+        self.assertFalse(retainai.trigger_met({"type": "new_lead"}, lead))
+        with patch.object(retainai, "now_utc", return_value=now + app_intake.dt.timedelta(days=7)):
+            self.assertFalse(retainai.trigger_met({"type": "no_reply"}, lead))
+        self.assertTrue(retainai.trigger_met({"type": "new_lead"}, dict(lead, source="manual")))
+
+    def test_inactive_workspace_cannot_accept_a_request(self):
+        form_id = self.enable()["form_id"]
+        self.users[self.owner]["status"] = "inactive"
+        response = self.submit(form_id, {"name": "Test", "email": "test@example.invalid"})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(len(storage.load_user_leads(self.owner)), 1)
+        self.assertEqual(self.notifications(), [])
+
+    def test_disabled_link_is_rechecked_before_writing(self):
+        form_id = self.enable()["form_id"]
+        find = app_intake._find_workspace
+
+        def disable_after_lookup(key):
+            owner = find(key)
+            app_intake.revoke_workspace(owner)
+            return owner
+
+        with patch.object(app_intake, "_find_workspace", side_effect=disable_after_lookup):
+            response = self.submit(form_id, {"name": "Test", "email": "test@example.invalid"})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(len(storage.load_user_leads(self.owner)), 1)
+
+    def test_preserves_full_contact_notes_when_the_combined_text_would_be_too_long(self):
+        existing = "a" * 4990 + "keep this"
+        lead = {"name": "Example", "phone": "4165550100", "notes": existing}
+        fields = app_intake._fields({"name": "Example", "phone": "4165550100", "service": "Office"})
+        saved, created = app_intake.merge_request([lead], fields, "2026-12-12T02:00:00Z")
+        self.assertFalse(created)
+        self.assertEqual(saved["notes"], existing)
+        self.assertIn("Office", saved["website_requests"][0]["note"])
+
+    def test_alert_failure_does_not_ask_for_a_second_copy_of_a_saved_request(self):
+        form_id = self.enable()["form_id"]
+        with patch.object(retainai, "add_notification", side_effect=OSError("fixture")):
+            response = self.submit(form_id, {"name": "Test", "email": "test@example.invalid"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("new request", storage.load_user_leads(self.owner)[-1]["tags"])
+
+    def test_rejects_unusable_contact_details(self):
+        for fields in ({"phone": "-------"}, {"email": "a" * 245 + "@example.invalid"},
+                       {"phone": "+1 416 555 0199" + "2" * 30}):
+            self.assertTrue(app_intake.validate(app_intake._fields({"name": "Fixture", **fields})))
 
     def test_account_purge_list_includes_form_link(self):
         import app_account

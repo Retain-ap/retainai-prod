@@ -20,6 +20,7 @@ def workspace_for_account(users, account_id):
     account_id = str(account_id or "").strip()
     if not account_id or not isinstance(users, dict):
         return ""
+    matches = set()
     for key, record in users.items():
         if str(key).startswith("user::") or not isinstance(record, dict):
             continue
@@ -27,8 +28,13 @@ def workspace_for_account(users, account_id):
             continue
         if str(record.get("role") or "owner").lower() != "owner":
             continue
-        return str(record.get("email") or key).strip().lower()
-    return ""
+        workspace = str(key).strip().lower()
+        if str(record.get("org_id") or workspace).strip().lower() != workspace:
+            continue
+        matches.add(workspace)
+    # A shared account cannot identify a single recipient. Never choose the
+    # first workspace based on incidental database order.
+    return next(iter(matches)) if len(matches) == 1 else ""
 
 
 def _money(minor, currency, from_minor):
@@ -40,8 +46,8 @@ def _money(minor, currency, from_minor):
     return f"${value:,.2f} {currency}".strip()
 
 
-def handle(event, *, users, notifications, add_notification, from_minor):
-    """Return a short outcome code; the webhook answers 200 for every outcome."""
+def handle(event, *, users, add_notification, from_minor):
+    """Let storage errors propagate so delivery can be retried."""
     event_type = str(event.get("type") or "")
     if event_type not in ALERTS:
         return "ignored"
@@ -49,9 +55,7 @@ def handle(event, *, users, notifications, add_notification, from_minor):
     if not workspace:
         return "unknown_account"
     event_id = str(event.get("id") or "")
-    for note in (notifications or {}).get(workspace) or []:
-        if isinstance(note, dict) and event_id and note.get("stripe_event_id") == event_id:
-            return "duplicate"
+    # add_notification checks the event ID under the notification write lock.
     invoice = (event.get("data") or {}).get("object") or {}
     minor = invoice.get("amount_paid") if event_type == "invoice.paid" else invoice.get("amount_due")
     customer = (

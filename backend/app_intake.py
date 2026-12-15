@@ -1,6 +1,6 @@
 """Website booking requests: a business's own website form adds a contact.
 
-The owner turns on a form link in Settings and pastes it into their website's
+The owner turns on a form link in My day and pastes it into their website's
 booking or contact form. A visitor's submission becomes (or updates) a
 contact tagged ``website`` in that workspace and raises an in-app
 notification. Nothing is sent to the visitor, no automation starts and no
@@ -172,7 +172,8 @@ def _fields(raw):
         for alias in ALIASES.get(key, ()):
             if not value:
                 value = raw.get(alias)
-        fields[key] = _clean(value, limit)
+        # Avoid silently turning a long reply address into a different address.
+        fields[key] = _clean(value, limit + 1 if key in {"email", "phone"} else limit)
     fields["email"] = fields["email"].lower()
     return fields
 
@@ -183,9 +184,9 @@ def validate(fields):
         return "Please add your name."
     if not fields["email"] and not fields["phone"]:
         return "Please add an email address or phone number so we can reply."
-    if fields["email"] and not EMAIL_RE.match(fields["email"]):
+    if fields["email"] and (len(fields["email"]) > LIMITS["email"] or not EMAIL_RE.fullmatch(fields["email"])):
         return "Please check the email address."
-    if fields["phone"] and not PHONE_RE.match(fields["phone"]):
+    if fields["phone"] and (not PHONE_RE.fullmatch(fields["phone"]) or len(_digits(fields["phone"])) < 7):
         return "Please check the phone number."
     return ""
 
@@ -200,7 +201,7 @@ def request_note(fields, received_at):
 
 
 def _digits(phone):
-    return re.sub(r"\D", "", phone or "")[-10:]
+    return re.sub(r"\D", "", str(phone or ""))[-10:]
 
 
 def merge_request(leads, fields, received_at):
@@ -221,10 +222,14 @@ def merge_request(leads, fields, received_at):
             break
     if match is None and fields["phone"]:
         wanted = _digits(fields["phone"])
-        for lead in leads:
-            if isinstance(lead, dict) and len(wanted) >= 7 and _digits(lead.get("phone")) == wanted:
-                match = lead
-                break
+        # A shared number is not sufficient to redirect a reply to a
+        # different address or to choose between several saved contacts.
+        candidates = [lead for lead in leads if isinstance(lead, dict)
+                      and len(wanted) >= 7 and _digits(lead.get("phone")) == wanted]
+        if len(candidates) == 1:
+            saved_email = str(candidates[0].get("email") or "").strip().lower()
+            if not (saved_email and fields["email"] and saved_email != fields["email"]):
+                match = candidates[0]
     if match is not None:
         for key in ("email", "phone"):
             if fields[key] and not str(match.get(key) or "").strip():
@@ -232,8 +237,11 @@ def merge_request(leads, fields, received_at):
         history = [entry for entry in (match.get("website_requests") or []) if isinstance(entry, dict)]
         history.insert(0, {"at": received_at, "note": note})
         match["website_requests"] = history[:MAX_NOTE_ENTRIES]
-        existing = str(match.get("notes") or "").strip()
-        match["notes"] = f"{note}\n{existing}".strip()[:5000]
+        # Keep long owner notes intact. My day reads the latest request directly.
+        existing = str(match.get("notes") or "")
+        combined = f"{note}\n{existing}" if existing else note
+        if len(combined) <= 5000:
+            match["notes"] = combined
         tags = [tag for tag in (match.get("tags") or []) if isinstance(tag, str)]
         for tag in ("website", "new request"):
             if tag not in tags:
@@ -288,45 +296,50 @@ def submit(form_id):
         return _reply({"ok": False, "error": "Please try again in a minute."}, 503)
     if not workspace:
         return _reply({"ok": False, "error": "This booking form is not active."}, 404)
-    if rate_limit.hit([("intake_form", workspace, FORM_LIMIT)], FORM_WINDOW):
-        return _reply({"ok": False, "error": "Too many requests. Please try again later or call us."}, 429)
-
     fields = _fields(raw)
     problem = validate(fields)
     if problem:
         return _reply({"ok": False, "error": problem}, 400)
+    if rate_limit.hit([("intake_form", workspace, FORM_LIMIT)], FORM_WINDOW):
+        return _reply({"ok": False, "error": "Too many requests. Please try again later or call us."}, 429)
 
     received_at = _iso(_now())
     try:
-        with leads_lock():
-            core_users = core.load_users() or {}
-            owner = core_users.get(workspace) if isinstance(core_users, dict) else None
-            if not isinstance(owner, dict) or str(owner.get("status") or "active") in {"deleted", "suspended"}:
+        with leads_lock(), vr._locked(INTAKE_FILE):
+            # Recheck after waiting for both locks. A disable, rotation or
+            # deletion may have completed since the public lookup.
+            data = vr._read(INTAKE_FILE)
+            entry = data.get(workspace) or {}
+            if not entry.get("enabled") or entry.get("form_id") != form_id:
+                return _reply({"ok": False, "error": "This booking form is not active."}, 404)
+            role, org, owner, _ = core._resolve_org_and_role(workspace, core.load_users() or {})
+            if role != "owner" or org != workspace or not core._org_is_active(owner):
                 return _reply({"ok": False, "error": "This booking form is not active."}, 404)
             leads = load_user_leads(workspace)
             lead, created = merge_request(leads, fields, received_at)
             save_user_leads(workspace, leads)
+
+            # The request is now durable and visible in My day. Do not invite
+            # a duplicate submission if secondary bookkeeping fails.
+            try:
+                entry["last_request_at"] = received_at
+                vr._write(INTAKE_FILE, data)
+            except (OSError, vr.EvidenceStoreError):
+                core.app.logger.warning("[INTAKE] Last request time could not be saved")
+            try:
+                summary = fields["service"] or "a booking"
+                core.add_notification(
+                    workspace,
+                    f"New website request from {fields['name']}",
+                    f"{fields['name']} asked about {summary}."
+                    + (f" Preferred date: {fields['preferred_date']}." if fields["preferred_date"] else ""),
+                    channel="website",
+                    lead_email=fields["email"],
+                    extra={"lead_id": lead.get("id"), "kind": "website_request", "new_contact": created},
+                )
+            except Exception:
+                core.app.logger.warning("[INTAKE] Request saved without a notification")
     except Exception:
         core.app.logger.warning("[INTAKE] Could not save a website request")
         return _reply({"ok": False, "error": "Please try again in a minute."}, 503)
-
-    try:
-        with vr._locked(INTAKE_FILE):
-            data = vr._read(INTAKE_FILE)
-            if isinstance(data.get(workspace), dict):
-                data[workspace]["last_request_at"] = received_at
-                vr._write(INTAKE_FILE, data)
-    except vr.EvidenceStoreError:
-        pass
-
-    summary = fields["service"] or "a booking"
-    core.add_notification(
-        workspace,
-        f"New website request from {fields['name']}",
-        f"{fields['name']} asked about {summary}."
-        + (f" Preferred date: {fields['preferred_date']}." if fields["preferred_date"] else ""),
-        channel="website",
-        lead_email=fields["email"],
-        extra={"lead_id": lead.get("id"), "kind": "website_request", "new_contact": created},
-    )
     return _reply({"ok": True}, 200)

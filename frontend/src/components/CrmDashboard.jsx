@@ -23,7 +23,7 @@ import { apiUrl } from "../apiBase";
 import { conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
 import { FaBars } from "react-icons/fa";
 import RetentionCommandCenter from "./RetentionCommandCenter";
-import MyDay from "./MyDay";
+import MyDay from "./MyDay.jsx";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
@@ -1385,6 +1385,7 @@ function CrmDashboard({ authenticatedUser }) {
 
         {section === "myday" && (
           <MyDay
+            key={effectiveEmail}
             user={user}
             leads={leads}
             appointments={crmAppointments}

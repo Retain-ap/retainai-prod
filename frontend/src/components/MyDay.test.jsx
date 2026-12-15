@@ -1,7 +1,8 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import MyDay from "./MyDay";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import MyDay from "./MyDay.jsx";
+import { applyLeadChanges, diffLeads } from "../leadSync";
 import { bookingSummary, clientSummary, moneySummary, withoutNewRequestTag } from "./myDay";
 
 const NOW = new Date("2026-12-12T15:00:00Z");
@@ -46,6 +47,36 @@ describe("myDay summaries", () => {
     expect(s.total).toBe(3);
     expect(s.newThisMonth).toBe(2);
     expect(s.requests.map((l) => l.id)).toEqual(["l2"]);
+  });
+
+  it("prioritizes fresh requests even for long-standing contacts", () => {
+    const repeat = { ...leads[2], tags: ["new request"], website_requests: [{ at: NOW.toISOString() }] };
+    expect(clientSummary([...leads, repeat], NOW).requests[0]).toBe(repeat);
+  });
+
+  it("does not close a newer request or overwrite unrelated tags during a save retry", () => {
+    const before = { ...leads[1], website_requests: [{ at: "2026-12-11T12:00:00Z" }] };
+    const done = { ...before, ...withoutNewRequestTag(before, NOW) };
+    const changes = diffLeads([before], [done]);
+    const tagged = { ...before, tags: [...before.tags, "weekly"] };
+    const newer = { ...tagged, website_requests: [{ at: NOW.toISOString() }, ...before.website_requests] };
+    expect(applyLeadChanges([newer], changes).leads).toEqual([newer]);
+    expect(applyLeadChanges([tagged], changes).leads[0].tags).toEqual(["website", "weekly"]);
+    expect(applyLeadChanges([], changes).leads).toEqual([]);
+  });
+
+  it("uses the workspace month and never treats a zero payment as full revenue", () => {
+    const now = new Date("2026-12-01T03:30:00Z");
+    const rows = [
+      { status: "paid", paid_at: sec("2026-11-20T12:00:00Z"), amount_paid: 40 },
+      { status: "paid", paid_at: sec(now), amount_paid: 0, amount_total: 800 },
+      { status: "paid", created: sec(now), amount_paid: 90 },
+    ];
+    const m = moneySummary(rows, now, ZONE);
+    expect(m.paidThisMonth).toBe(40);
+    expect(m.missingPaidAt).toBe(1);
+    expect(clientSummary(leads, now, ZONE).newThisMonth).toBe(0);
+    expect(clientSummary(leads, now, "Asia/Kolkata").newThisMonth).toBe(2);
   });
 
   it("adds money paid this month and what is still owed", () => {
@@ -125,6 +156,26 @@ describe("MyDay screen", () => {
     expect(screen.getByText("1 overdue")).toBeInTheDocument();
   });
 
+  it("shows the latest request without needing to replace long contact notes", async () => {
+    const repeat = { ...leads[1], notes: "Private owner notes", website_requests: [
+      { at: NOW.toISOString(), note: "Website request 2026-12-12 | Service: Windows" },
+    ] };
+    const onUpdateLead = vi.fn().mockRejectedValue(new Error("offline"));
+    render(<MyDay user={owner} leads={[repeat]} appointments={[]} timeZone={ZONE} onUpdateLead={onUpdateLead} />);
+    expect(screen.getByText("Service: Windows")).toBeInTheDocument();
+    expect(screen.queryByText("Private owner notes")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't mark/i);
+  });
+
+  it("lets the owner see pending requests beyond the first five", async () => {
+    const many = Array.from({ length: 6 }, (_, id) => ({ ...leads[1], id: String(id), name: "Test " + id }));
+    render(<MyDay user={owner} leads={many} appointments={[]} timeZone={ZONE} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 6 requests" }));
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(6);
+    await screen.findByText("Paid this month");
+  });
+
   it("reloads contacts and invoices when the app returns to the foreground", async () => {
     const reloads = vi.fn();
     const bookingReloads = vi.fn();
@@ -132,13 +183,23 @@ describe("MyDay screen", () => {
     window.addEventListener("appointments:changed", bookingReloads);
     const { unmount } = render(<MyDay user={owner} leads={[]} appointments={[]} timeZone={ZONE} />);
     expect(reloads).toHaveBeenCalledTimes(1);
-    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(reloads).toHaveBeenCalledTimes(2);
     expect(bookingReloads).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(calls.filter((c) => c.url.includes("/api/stripe/invoices"))).toHaveLength(2));
     unmount();
     window.removeEventListener("leads:changed", reloads);
     window.removeEventListener("appointments:changed", bookingReloads);
+  });
+
+  it("does not offer to enable a form whose status failed to load", async () => {
+    global.fetch.mockRejectedValueOnce(new Error("offline"));
+    render(<MyDay user={{ ...owner, stripe_connected: false }} leads={[]} appointments={[]} timeZone={ZONE} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't check/i);
+    expect(screen.queryByRole("button", { name: "Turn on" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Turn on" })).toBeInTheDocument();
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
   });
 
   it("turns on the website form link", async () => {
@@ -150,6 +211,7 @@ describe("MyDay screen", () => {
 
   it("asks to connect Stripe when it isn't connected", async () => {
     render(<MyDay user={{ ...owner, stripe_connected: false }} leads={[]} appointments={[]} timeZone={ZONE} />);
+    expect(await screen.findByRole("button", { name: "Turn on" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect Stripe" })).toBeInTheDocument();
     expect(calls.some((c) => c.url.includes("/api/stripe/invoices"))).toBe(false);
     expect(screen.getByText(/Nothing booked today/)).toBeInTheDocument();

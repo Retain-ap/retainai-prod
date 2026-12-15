@@ -1141,6 +1141,16 @@ def _upsert_user(email: str, patch: dict) -> dict:
             pass
     return merged
 
+def _notification_writer(view):
+    """Serialize read/modify/write with other writers and workspace deletion."""
+    @functools.wraps(view)
+    def locked(*args, **kwargs):
+        with dispatch_safety.exclusive(NOTIFICATIONS_FILE, blocking=True):
+            return view(*args, **kwargs)
+    return locked
+
+
+@_notification_writer
 def add_notification(
     user_email: str,
     subject: str,
@@ -1153,13 +1163,19 @@ def add_notification(
     if not user_email:
         return None
 
-    all_notes = load_notifications() or {}
-    if not isinstance(all_notes, dict):
-        all_notes = {}
+    # Never replace unreadable data with an empty inbox.
+    all_notes = dispatch_safety.read_state(NOTIFICATIONS_FILE)
 
     user_notes = all_notes.get(user_email, []) or []
     if not isinstance(user_notes, list):
         user_notes = []
+
+    # Check inside the write lock so simultaneous webhook retries agree.
+    event_id = extra.get("stripe_event_id") if isinstance(extra, dict) else None
+    if channel == "invoice" and event_id:
+        for prior in user_notes:
+            if isinstance(prior, dict) and prior.get("stripe_event_id") == event_id:
+                return prior
 
     note = {
         "id": f"note_{uuid4().hex[:12]}",
@@ -2908,6 +2924,12 @@ def api_mark_lead_contacted():
 
 # Notifications
 
+def _visible_notification(note, workspace):
+    # The session guard has already resolved and verified the actor's current
+    # workspace. Only its owner signs in with the workspace address.
+    return note.get("channel") != "invoice" or _session_email() == workspace
+
+
 @app.route("/api/notifications/<path:user_email>", methods=["GET"])
 def get_notifications(user_email):
     user_email = _session_org_email()
@@ -2931,7 +2953,8 @@ def get_notifications(user_email):
     for idx, n in enumerate(notes):
         if not isinstance(n, dict):
             continue
-        normalized.append(_normalize_notification_item(n, idx))
+        if _visible_notification(n, user_email):
+            normalized.append(_normalize_notification_item(n, idx))
 
     # Merge in derived appointment notifications
     derived = _build_upcoming_appointment_notifications(user_email)
@@ -2951,6 +2974,7 @@ def get_notifications(user_email):
 
 
 @app.route("/api/notifications/<path:user_email>/<notif_id>/mark_read", methods=["POST"])
+@_notification_writer
 def mark_notification_read(user_email, notif_id):
     user_email = _session_org_email()
     notif_id = str(notif_id or "").strip()
@@ -2977,7 +3001,7 @@ def mark_notification_read(user_email, notif_id):
         if not isinstance(n, dict):
             continue
         nid = str(n.get("id") or n.get("_id") or n.get("uuid") or idx)
-        if nid == notif_id:
+        if nid == notif_id and _visible_notification(n, user_email):
             n["read"] = True
             found = True
             break
@@ -2985,7 +3009,8 @@ def mark_notification_read(user_email, notif_id):
     # backward-compatible numeric fallback
     if not found and notif_id.isdigit():
         idx = int(notif_id)
-        if 0 <= idx < len(user_notes) and isinstance(user_notes[idx], dict):
+        if (0 <= idx < len(user_notes) and isinstance(user_notes[idx], dict)
+                and _visible_notification(user_notes[idx], user_email)):
             user_notes[idx]["read"] = True
             found = True
 
@@ -4322,10 +4347,9 @@ def stripe_webhook():
     sig_header = request.headers.get("stripe-signature")
     endpoint_secret = STRIPE_WEBHOOK_SECRET
 
-    event = None
     # A Connect endpoint (events from merchants' connected accounts) has its
     # own signing secret in Stripe; accept either endpoint's signature.
-    secrets_to_try = [endpoint_secret]
+    secrets_to_try = [endpoint_secret] if endpoint_secret else []
     if STRIPE_CONNECT_WEBHOOK_SECRET and STRIPE_CONNECT_WEBHOOK_SECRET != endpoint_secret:
         secrets_to_try.append(STRIPE_CONNECT_WEBHOOK_SECRET)
     for secret in secrets_to_try:
@@ -4334,7 +4358,10 @@ def stripe_webhook():
             break
         except Exception:
             continue
-    if event is None:
+    else:
+        return "", 400
+    # A signature for the Connect endpoint cannot authorize platform billing.
+    if not event or (secret != endpoint_secret and not event.get("account")):
         return "", 400
 
     # Events from a merchant's connected account carry a top-level "account".
@@ -4347,12 +4374,12 @@ def stripe_webhook():
             merchant_invoice_alerts.handle(
                 event,
                 users=load_users() or {},
-                notifications=load_notifications() or {},
                 add_notification=add_notification,
                 from_minor=from_minor,
             )
         except Exception as exc:
-            app.logger.warning("[STRIPE] Merchant invoice alert skipped: %s", exc.__class__.__name__)
+            app.logger.warning("[STRIPE] Merchant invoice alert failed: %s", exc.__class__.__name__)
+            return "", 503
         return "", 200
 
     from flask import g
@@ -8959,6 +8986,9 @@ def imported_without_consent(lead: Dict[str, Any]) -> bool:
     return bool(lead.get("imported_at")) and str(lead.get("email_consent_status") or "").lower() != "confirmed"
 
 def trig_no_reply(lead: Dict[str, Any], days: int) -> bool:
+    # A website quote request alone is not permission for automatic follow-up.
+    if str(lead.get("source") or "").lower() == "website" and not marketing_consent.confirmed(lead):
+        return False
     if imported_without_consent(lead):
         return False
     last_inbound = dt_parse(lead.get("last_inbound_at"))
@@ -8972,6 +9002,9 @@ def trig_no_reply(lead: Dict[str, Any], days: int) -> bool:
     return now_utc() - last_any >= _td(days=days)
 
 def trig_new_lead(lead: Dict[str, Any], within_hours: int = 24) -> bool:
+    # Website inquiries go to the owner for a manual reply.
+    if str(lead.get("source") or "").lower() == "website":
+        return False
     # Contacts brought in by an import are existing relationships, not new
     # inquiries: never start "new lead" automations (and their sends) for them.
     if lead.get("imported_at") or str(lead.get("source") or "").lower() in ("csv", "vcard", "google"):
