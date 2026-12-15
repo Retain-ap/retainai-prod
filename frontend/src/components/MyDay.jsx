@@ -77,7 +77,8 @@ export default function MyDay({
     let first = true;
     const reloadContacts = () => {
       window.dispatchEvent(new Event("leads:changed"));
-      window.dispatchEvent(new Event("appointments:changed"));
+      // The dashboard may already be loading this workspace on direct entry.
+      window.dispatchEvent(new CustomEvent("appointments:changed", { detail: { reusePending: first } }));
       // Invoices load on mount by themselves; later refreshes reload them too.
       if (!first) setRefreshTick((n) => n + 1);
       first = false;

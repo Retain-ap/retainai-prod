@@ -8,7 +8,6 @@ vi.mock("./SettingsContext", () => { const value = { settings: {}, setUser: vi.f
 vi.mock("./Sidebar", () => ({ default: () => null }));
 vi.mock("./LeadsDashboard", () => ({ default: () => null }));
 vi.mock("./LeadModal", () => ({ default: () => null }));
-vi.mock("./Calendar", () => ({ default: ({ onDayClick }) => <button onClick={() => onDayClick(new Date(2026, 10, 14))}>Choose appointment day</button> }));
 vi.mock("./Appointments", () => ({ default: () => null }));
 vi.mock("./Messages", () => ({ default: () => null }));
 vi.mock("./NotificationsCenter", () => ({ default: () => null }));
@@ -35,7 +34,7 @@ beforeEach(() => {
   window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   global.fetch = vi.fn((url, options = {}) => {
     if (String(url).includes("/appointments/")) {
-      const pending = { url: String(url), ...deferred() };
+      const pending = { url: String(url), signal: options.signal, ...deferred() };
       (options.method === "POST" ? writes : reads).push(pending); return pending.promise;
     }
     return Promise.resolve({ ok: true, json: async () => ({ leads: [{ id: "sample", name: "Fictional client" }], revision: "r1", connected: false }) });
@@ -45,6 +44,28 @@ afterEach(() => { global.fetch = originalFetch; delete window.matchMedia; delete
 const dashboard = (user = member, path = "/app") => <MemoryRouter initialEntries={[path]}><CrmDashboard authenticatedUser={user} /></MemoryRouter>;
 const changed = () => act(() => window.dispatchEvent(new Event("appointments:changed")));
 async function mount() { const view = render(dashboard()); await waitFor(() => expect(reads).toHaveLength(1)); return view; }
+
+test("the real Calendar shares one workspace load and one replaceable refresh with Overview", async () => {
+  const team = { ...member, orgOwnerEmail: "workspace@example.test" };
+  const view = render(dashboard(team, "/app?section=calendar"));
+  await screen.findByRole("button", { name: "Add appointment" });
+  expect(reads).toHaveLength(1);
+  expect(reads[0].url).toContain("workspace%40example.test");
+  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  expect(reads).toHaveLength(1);
+  changed();
+  expect(reads).toHaveLength(2);
+  expect(reads[0].signal.aborted).toBe(true);
+  await act(async () => reads[1].reject(new Error("Offline")));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(reads).toHaveLength(3);
+  await act(async () => reads[2].resolve(response([])));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  changed();
+  view.unmount();
+  expect(reads[3].signal.aborted).toBe(true);
+});
 
 test("a slow initial appointment list cannot replace a newer appointments-changed result", async () => {
   await mount(); changed(); expect(reads).toHaveLength(2);
@@ -99,7 +120,7 @@ test.each(["success", "failure"])("late quick-add %s after unmount does not refr
   const view = render(dashboard(member, "/app?section=calendar"));
   await waitFor(() => expect(reads).toHaveLength(1));
   await act(async () => reads[0].resolve(response([])));
-  fireEvent.click(screen.getByRole("button", { name: "Choose appointment day" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add appointment" }));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "sample" } });
   fireEvent.change(screen.getByPlaceholderText("Appointment title"), { target: { value: "Fictional appointment" } });
   fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
@@ -109,4 +130,15 @@ test.each(["success", "failure"])("late quick-add %s after unmount does not refr
   expect(reads).toHaveLength(1);
   expect(dispatch.mock.calls.some(([event]) => event.type === "appointments:changed")).toBe(false);
   expect(alert).not.toHaveBeenCalled();
+});
+
+test("My day reuses the initial dashboard read but still refreshes on a change", async () => {
+  render(dashboard(member, "/app?section=myday&source=pwa"));
+  await screen.findByRole("heading", { name: "Today's bookings" });
+  expect(reads).toHaveLength(1);
+  changed();
+  expect(reads).toHaveLength(2);
+  expect(reads[0].signal.aborted).toBe(true);
+  await act(async () => reads[1].resolve(response([])));
+  expect(screen.getByText(/Nothing booked today/)).toBeInTheDocument();
 });
