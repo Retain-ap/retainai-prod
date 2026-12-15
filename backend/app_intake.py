@@ -14,6 +14,8 @@ strict field length limits.
 """
 
 import datetime as dt
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -204,6 +206,40 @@ def _digits(phone):
     return re.sub(r"\D", "", str(phone or ""))[-10:]
 
 
+def _delivery_id(form_id, raw, fields):
+    """Recognize a replay of the same timestamped form payload, not a new quote.
+
+    Untimestamped forms have no reliable delivery identity. Never guess from a
+    time window or from the customer's email, phone or message alone.
+    """
+    stamp = raw.get("submittedAt")
+    if not isinstance(stamp, str) or not 16 <= len(stamp) <= 48:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    payload = json.dumps([form_id, stamp, fields], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _already_delivered(leads, delivery_id):
+    # Check all retained website histories in this workspace under leads_lock.
+    # The matching contact can change when several people share a number.
+    if not delivery_id:
+        return False
+    for lead in leads:
+        history = lead.get("website_requests") if isinstance(lead, dict) else None
+        if isinstance(history, list) and any(
+            isinstance(item, dict) and item.get("delivery_id") == delivery_id
+            for item in history[:MAX_NOTE_ENTRIES]
+        ):
+            return True
+    return False
+
+
 def merge_request(leads, fields, received_at):
     """Add the request to a matching contact, or append a new one.
 
@@ -316,7 +352,12 @@ def submit(form_id):
             if role != "owner" or org != workspace or not core._org_is_active(owner):
                 return _reply({"ok": False, "error": "This booking form is not active."}, 404)
             leads = load_user_leads(workspace)
+            delivery_id = _delivery_id(form_id, raw, fields)
+            if _already_delivered(leads, delivery_id):
+                return _reply({"ok": True}, 200)
             lead, created = merge_request(leads, fields, received_at)
+            if delivery_id:
+                lead["website_requests"][0]["delivery_id"] = delivery_id
             save_user_leads(workspace, leads)
 
             # The request is now durable and visible in My day. Do not invite

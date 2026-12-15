@@ -217,6 +217,82 @@ class WebsiteIntakeTests(unittest.TestCase):
         self.assertEqual(saved["email"], fields["email"])
         self.assertNotIn("website_requests", contacts[0])
 
+    def test_household_stays_separate_when_phone_shared_and_contacts_return(self):
+        form_id = self.enable()["form_id"]
+        def request(name, email, service):
+            return self.submit(form_id, {"name": name, "email": email, "service": service,
+                                         "phone": "416-555-0100"}).status_code
+        self.assertEqual(request("Alex", "alex@example.invalid", "First"), 200)
+        self.assertEqual(request("Blair", "blair@example.invalid", "Second"), 200)
+        self.assertEqual(request("Blair", "BLAIR@example.invalid", "Third"), 200)
+        self.assertEqual(request("Alex", "alex@example.invalid", "Fourth"), 200)
+        self.assertEqual(request("Casey", "", "Ambiguous"), 200)
+        saved = {row["name"]: row for row in storage.load_user_leads(self.owner) if row.get("source") == "website"}
+        self.assertEqual(set(saved), {"Alex", "Blair", "Casey"})
+        for name, expected in (("Alex", ["Fourth", "First"]), ("Blair", ["Third", "Second"]), ("Casey", ["Ambiguous"])):
+            row = saved[name]
+            self.assertEqual([entry["note"].split("Service: ")[1] for entry in row["website_requests"]], expected)
+            self.assertEqual(row["email"], "" if name == "Casey" else name.lower() + "@example.invalid")
+        self.assertEqual(storage.load_user_leads(self.other), [])
+
+    def test_stale_done_and_late_browser_retry_do_not_hide_a_newer_message(self):
+        form_id = self.enable()["form_id"]
+        owner = self.client(self.owner)
+        first = {"name": "Ana", "email": "ana@example.com", "service": "First", "submittedAt": "2026-12-15T13:00:00.000Z"}
+        second = dict(first, service="Second", submittedAt="2026-12-15T13:01:00.000Z")
+        self.assertEqual(self.submit(form_id, first).status_code, 200)
+        stale = owner.get("/api/leads").get_json()
+        stale["leads"][0]["tags"].remove("new request")
+        stale["leads"][0]["request_handled_at"] = "2026-12-15T13:02:00Z"
+        self.assertEqual(self.submit(form_id, second).status_code, 200)
+        result = owner.post("/api/leads", headers=ORIGIN, json={"leads": stale["leads"], "base_revision": stale["revision"]})
+        self.assertEqual(result.status_code, 409)
+        current = owner.get("/api/leads").get_json()
+        self.assertIn("new request", current["leads"][0]["tags"])
+        self.assertEqual(len(current["leads"][0]["website_requests"]), 2)
+        self.assertEqual(self.submit(form_id, first).status_code, 200)
+        refreshed = owner.get("/api/leads").get_json()
+        requests = refreshed["leads"][0]["website_requests"]
+        self.assertEqual(len(requests), 2)
+        self.assertIn("Second", requests[0]["note"])
+        self.assertEqual(refreshed["revision"], current["revision"])
+        self.assertEqual(len(self.notifications()), 2)
+
+    def test_simultaneous_delivery_of_one_timestamped_request_is_idempotent(self):
+        import concurrent.futures
+        form_id = self.enable()["form_id"]
+        body = {"name": "Ana", "email": "ana@example.com", "service": "Single", "submittedAt": "2026-12-15T13:00:00.000Z"}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.submit(form_id, body).status_code, range(2)))
+        self.assertEqual(results, [200, 200])
+        self.assertEqual(len(storage.load_user_leads(self.owner)[0]["website_requests"]), 1)
+        self.assertEqual(len(self.notifications()), 1)
+
+    def test_deliberate_repeat_and_modified_details_are_distinct(self):
+        form_id = self.enable()["form_id"]
+        first = {"name": "Ana", "email": "ana@example.com", "service": "Same", "submittedAt": "2026-12-15T13:00:00.000Z"}
+        for message in (first, dict(first, submittedAt="2026-12-15T13:02:00.000Z"), dict(first, service="Different"),
+                        dict(first, submittedAt=""), dict(first, submittedAt="")):
+            self.assertEqual(self.submit(form_id, message).status_code, 200)
+        self.assertEqual(len(storage.load_user_leads(self.owner)[0]["website_requests"]), 5)
+
+    def test_retry_after_done_is_silent_but_a_new_request_reopens_the_queue(self):
+        form_id = self.enable()["form_id"]
+        owner = self.client(self.owner)
+        first = {"name": "Ana", "email": "ana@example.com", "service": "Same", "submittedAt": "2026-12-15T13:00:00Z"}
+        self.assertEqual(self.submit(form_id, first).status_code, 200)
+        snapshot = owner.get("/api/leads").get_json()
+        snapshot["leads"][0]["tags"].remove("new request")
+        snapshot["leads"][0]["request_handled_at"] = "2026-12-15T13:03:00Z"
+        done = owner.post("/api/leads", headers=ORIGIN, json={"leads": snapshot["leads"], "base_revision": snapshot["revision"]})
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual(self.submit(form_id, first).status_code, 200)
+        self.assertNotIn("new request", storage.load_user_leads(self.owner)[0]["tags"])
+        self.assertEqual(len(self.notifications()), 1)
+        self.assertEqual(self.submit(form_id, dict(first, submittedAt="2026-12-15T14:00:00Z")).status_code, 200)
+        self.assertIn("new request", storage.load_user_leads(self.owner)[0]["tags"])
+        self.assertEqual(len(self.notifications()), 2)
+
     def test_invalid_input_does_not_use_the_workspace_quota(self):
         form_id = self.enable()["form_id"]
         with patch.object(app_intake, "FORM_LIMIT", 1):
