@@ -46,6 +46,12 @@ or the diff becomes the whole file.
   Render separately alerts on "a running service becomes unhealthy" (backend
   `/healthz`, Closet Muse `/api/health`) if the workspace notification default is
   on; that covers process health only, not readiness or the static frontend.
+- `.github/workflows/public-route-html.yml` runs `tools/check-public-route-html.cjs`
+  once a day (best-effort, like the uptime cron): it reads every public page without JavaScript, with and without a
+  trailing slash, and fails (emailing the owner) if one serves another page's
+  title, canonical or social URL. A new public route needs its own Rewrite on the
+  Render frontend (`/route` to `/route/index.html`, above the `/*` catch-all);
+  the rules exist only in the Render dashboard.
 - Launch checks done 2026-11-02: `retainai.ca` redirects to www; SendGrid
   birthday and AI follow-up templates carry `{{unsubscribe_url}}`; real test
   signups passed on both apps (renewals cancelled, Closet Muse CA$9.99 refunded).
