@@ -130,13 +130,13 @@ describe("MyDay screen", () => {
     delete global.fetch;
   });
 
-  const owner = { email: "mum@example.com", name: "Valerie Smith", business: "JuValie Fresh and Clean", role: "owner", stripe_connected: true };
+  const owner = { email: "owner@example.com", name: "Jordan Lee", business: "Example Services", role: "owner", stripe_connected: true };
 
   it("shows today's bookings, website requests and money for the owner", async () => {
     const onUpdateLead = vi.fn();
     render(<MyDay user={owner} leads={leads} appointments={appointments} timeZone={ZONE} onUpdateLead={onUpdateLead} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good");
-    expect(screen.getByText("JuValie Fresh and Clean")).toBeInTheDocument();
+    expect(screen.getByText("Example Services")).toBeInTheDocument();
     const today = screen.getByRole("region", { name: "Today's bookings" });
     expect(within(today).getByText("Bea")).toBeInTheDocument();
     expect(within(today).queryByText("Gone")).not.toBeInTheDocument();
@@ -218,7 +218,7 @@ describe("MyDay screen", () => {
   });
 
   it("hides money and the form link from team members", () => {
-    render(<MyDay user={{ email: "helper@example.com", role: "member", org_id: "mum@example.com" }} leads={leads} appointments={appointments} timeZone={ZONE} />);
+    render(<MyDay user={{ email: "helper@example.com", role: "member", org_id: owner.email }} leads={leads} appointments={appointments} timeZone={ZONE} />);
     expect(screen.queryByText("Paid this month")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New invoice" })).not.toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();

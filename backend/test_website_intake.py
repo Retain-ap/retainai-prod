@@ -19,7 +19,7 @@ import rate_limit  # noqa: E402
 import storage  # noqa: E402
 
 ORIGIN = {"Origin": "http://localhost:3000"}
-WEBSITE = {"Origin": "https://juvalie.example"}
+WEBSITE = {"Origin": "https://booking.example"}
 
 
 class WebsiteIntakeTests(unittest.TestCase):
@@ -112,7 +112,7 @@ class WebsiteIntakeTests(unittest.TestCase):
         self.assertEqual(len(ana["website_requests"]), 1)
         self.assertIn("new request", ana["tags"])
 
-    def test_accepts_the_juvalie_website_field_names(self):
+    def test_accepts_camel_case_website_fields(self):
         form_id = self.enable()["form_id"]
         body = {"name": "Fay", "phone": "416 555 0177", "email": "fay@example.com", "service": "Regular clean",
                 "size": "2 bed condo", "preferredDate": "2026-12-20", "area": "Oakville", "message": "Has a cat",
