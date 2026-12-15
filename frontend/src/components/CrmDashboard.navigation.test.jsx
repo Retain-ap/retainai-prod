@@ -256,12 +256,12 @@ test("the chosen contact source survives navigation and unknown values use the g
 test("the setup checklist's Add appointment opens the appointment list; contact import stays separate", async () => {
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "Setup add appointment" }));
-  expect(screen.getByText("Appointment list")).toBeInTheDocument();
+  expect(await screen.findByText("Appointment list")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\?section=calendar&view=appointments$/);
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
   expect(screen.getByText("Retention overview")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Setup import contacts" }));
-  expect(screen.getByText("Settings imports")).toBeInTheDocument();
+  expect(await screen.findByText("Settings imports")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\/import$/);
 });
 
@@ -312,4 +312,10 @@ test("a refused mark-contacted reports a clear error", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Rebook mark contacted" }));
   await waitFor(() => expect(global.__marked).toBe("This customer is no longer in your contacts. Reload and try again."));
   delete global.__marked;
+});
+
+test("the installed My day shortcut opens the owner screen", async () => {
+  await mount("/app?section=myday&source=pwa");
+  expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Website booking form" })).toBeInTheDocument();
 });

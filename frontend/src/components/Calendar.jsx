@@ -1,6 +1,6 @@
 // src/components/Calendar.jsx
 import React, { useEffect, useMemo, useState } from "react";
-import { API_BASE } from "../apiBase";
+import useAppointmentFeed from "./useAppointmentFeed";
 import {
   FaChevronLeft,
   FaChevronRight,
@@ -278,7 +278,17 @@ function itemMeta(item) {
   };
 }
 
-export default function Calendar({
+export default function Calendar(props) {
+  return props.appointmentFeed ? <CalendarView {...props} /> : <StandaloneCalendar {...props} />;
+}
+
+function StandaloneCalendar(props) {
+  const appointmentFeed = useAppointmentFeed(getWorkspaceEmail(props.user), true);
+  return <CalendarView {...props} appointmentFeed={appointmentFeed} />;
+}
+
+function CalendarView({
+  appointmentFeed,
   user,
   leads = [],
   googleEvents = [],
@@ -291,12 +301,13 @@ export default function Calendar({
     return base || new Date();
   });
 
-  const [backendAppointments, setBackendAppointments] = useState([]);
-  const [backendAppointmentsWorkspace, setBackendAppointmentsWorkspace] = useState("");
-  const [workspaceTimezone, setWorkspaceTimezone] = useState("");
-  const [backendAppointmentsError, setBackendAppointmentsError] = useState("");
-  const [loadingBackendAppointments, setLoadingBackendAppointments] = useState(false);
-  const [appointmentsReloadToken, setAppointmentsReloadToken] = useState(0);
+  const {
+    appointments: visibleBackendAppointments,
+    timezone: workspaceTimezone,
+    error: backendAppointmentsError,
+    loading: loadingBackendAppointments,
+    reload,
+  } = appointmentFeed;
   const [notesMap, setNotesMap] = useState({});
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
@@ -311,80 +322,6 @@ export default function Calendar({
   useEffect(() => {
     saveJSON(noteStorageKey(userEmail), notesMap);
   }, [notesMap, userEmail]);
-
-  useEffect(() => {
-    setBackendAppointmentsWorkspace("");
-    setWorkspaceTimezone("");
-    setBackendAppointmentsError("");
-  }, [userEmail]);
-
-  useEffect(() => {
-    let activeRequest = null;
-
-    async function loadBackendAppointments() {
-      if (!userEmail) {
-        setBackendAppointments([]);
-        setBackendAppointmentsWorkspace("");
-        setBackendAppointmentsError("");
-        setLoadingBackendAppointments(false);
-        return;
-      }
-
-      activeRequest?.abort();
-      const request = new AbortController();
-      activeRequest = request;
-      setLoadingBackendAppointments(true);
-      try {
-        const res = await fetch(`${API_BASE}/api/appointments/${encodeURIComponent(userEmail)}`, {
-          credentials: "include",
-          headers: { Accept: "application/json" },
-          signal: request.signal,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data?.error || `Appointments request failed (${res.status})`);
-        }
-        if (!Array.isArray(data?.appointments)) {
-          throw new Error("Appointments response was incomplete");
-        }
-        if (!request.signal.aborted) {
-          setBackendAppointments(data.appointments);
-          setBackendAppointmentsWorkspace(userEmail);
-          setWorkspaceTimezone(data?.timezone || "");
-          setBackendAppointmentsError("");
-        }
-      } catch (error) {
-        if (!request.signal.aborted) {
-          setBackendAppointmentsError(error?.message || "Appointments could not be loaded");
-        }
-      } finally {
-        if (!request.signal.aborted) {
-          activeRequest = null;
-          setLoadingBackendAppointments(false);
-        }
-      }
-    }
-
-    loadBackendAppointments();
-
-    const refresh = () => loadBackendAppointments();
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible" && !activeRequest) loadBackendAppointments();
-    };
-    window.addEventListener("appointments:changed", refresh);
-    document.addEventListener("visibilitychange", refreshWhenVisible);
-
-    return () => {
-      activeRequest?.abort();
-      window.removeEventListener("appointments:changed", refresh);
-      document.removeEventListener("visibilitychange", refreshWhenVisible);
-    };
-  }, [appointmentsReloadToken, userEmail]);
-
-  const visibleBackendAppointments = useMemo(
-    () => (backendAppointmentsWorkspace === userEmail ? backendAppointments : []),
-    [backendAppointments, backendAppointmentsWorkspace, userEmail]
-  );
 
   const normalizedBackendAppointments = useMemo(
     () => (visibleBackendAppointments || [])
@@ -615,7 +552,7 @@ export default function Calendar({
               <span>Appointments could not be loaded. Existing calendar notes and Google events are still shown.</span>
               <button
                 type="button"
-                onClick={() => setAppointmentsReloadToken((token) => token + 1)}
+                onClick={reload}
                 disabled={loadingBackendAppointments}
                 style={{
                   flex: "0 0 auto",

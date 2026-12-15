@@ -53,7 +53,8 @@ class InvoiceWebhookTests(unittest.TestCase):
         # Stripe does not guarantee delivery order, and distinct events can share
         # a created timestamp, so most fixtures here deliberately use the same one.
         event = {"id": event_id, "type": event_type, "created": created, "data": {"object": invoice}}
-        with patch.object(retainai.stripe.Webhook, "construct_event", return_value=event):
+        with patch.object(retainai, "STRIPE_WEBHOOK_SECRET", "platform-fixture"), \
+                patch.object(retainai.stripe.Webhook, "construct_event", return_value=event):
             return retainai.app.test_client().post("/api/stripe/webhook", data=json.dumps(event),
                                                    headers={"stripe-signature": "t=1,v1=x"})
 

@@ -44,3 +44,19 @@ test("uses workspace identity and rolls back a failed optimistic read", async ()
   expect(await screen.findByRole("button", { name: "Mark as Read" })).toBeInTheDocument();
   expect(global.fetch.mock.calls[1][0]).toContain("owner%40example.com");
 });
+
+test("booking alerts route to My day regardless of the service text", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [
+    { id: "n", timestamp: new Date().toISOString(), kind: "website_request", channel: "website", subject: "New website request", message: "Appointment" },
+  ] }));
+  const openSection = vi.fn();
+  const original = window.RetainAI;
+  try {
+    window.RetainAI = { openSection };
+    render(<NotificationsCenter user={{ email: "owner@example.invalid", role: "owner" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open My day" }));
+    expect(openSection).toHaveBeenCalledWith("myday");
+  } finally {
+    window.RetainAI = original;
+  }
+});

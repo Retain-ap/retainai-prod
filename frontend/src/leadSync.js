@@ -54,6 +54,13 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
 
   changes.upserts.forEach(({ key, base, next, patchOnly }) => {
     const index = position.get(key);
+    // Done acknowledges the website request the owner actually saw. A retry
+    // must not recreate a deleted contact, close a later request, or replace
+    // tags added from another device.
+    const handlingRequest = base && next.request_handled_at &&
+      next.request_handled_at !== base.request_handled_at;
+    if (handlingRequest && (index === undefined ||
+        !sameValue(base.website_requests, leads[index].website_requests))) return;
     if (index === undefined && patchOnly) {
       conflicts.push({ key, name: label(next), reason: "missing" });
       return;
@@ -72,7 +79,11 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
     const merged = { ...current };
     new Set([...Object.keys(base), ...Object.keys(next)]).forEach((field) => {
       if (sameValue(base[field], next[field])) return;
-      if (next[field] === undefined) delete merged[field];
+      if (handlingRequest && field === "tags") {
+        merged.tags = (Array.isArray(current.tags) ? current.tags : []).filter(
+          (tag) => String(tag).toLowerCase() !== "new request"
+        );
+      } else if (next[field] === undefined) delete merged[field];
       else merged[field] = next[field];
     });
     leads[index] = merged;

@@ -4,6 +4,7 @@ import os, re, json, uuid, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Dict, List, Optional
 from storage import DATA_ROOT, load_leads
+from dispatch_safety import exclusive
 
 # =========================================================
 # Blueprint
@@ -61,6 +62,12 @@ def _digits(s: str) -> str:
 # Notifications (stored for UI)
 # =========================================================
 def _notify(user_email: str, title: str, body: str):
+    # Share the notification lock with intake, invoice alerts and read receipts.
+    with exclusive(FILE_NOTIFS, blocking=True):
+        _notify_locked(user_email, title, body)
+
+
+def _notify_locked(user_email: str, title: str, body: str):
     user_email = (user_email or "").lower()
     db = _read_json(FILE_NOTIFS, {})
     # Recover data created by the retired nested schema before writing the
