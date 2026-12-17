@@ -6,9 +6,27 @@ This audits the dependency set resolved from the requirements on that run. It is
 
 The frontend CI separately checks production dependencies at moderate severity and above, and development tools at critical severity. Historically, on November 13, PR68 updated compatible development dependencies Express, qs and node-forge, reducing the full frontend audit from 37 to 34 findings (16 low, 5 moderate, 13 high, zero critical); the production audit remained zero. Those counts describe that dated audit, not the current vulnerability database. Do not use the misleading `react-scripts@0.0.0` major audit fix or override incompatible dependency majors to make the count disappear.
 
-The November 18 refresh of the [frontend toolchain migration](FRONTEND_TOOLCHAIN_MIGRATION.md) removes the vulnerable CRA build/dev-server chains while retaining all 333 current application tests, existing lint rules and 105 runtime package versions. It does not eliminate every development advisory: [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) affects picomatch through the newest published version 4.0.7, with no patched version listed at verification. The remaining affected copies process repository-controlled build/test globs and are absent from the production dependency inventory. Keep both existing audit gates active and track the upstream fix; do not describe a passing critical-only development gate as a clean full audit. Deprecated CRA-derived ESLint configuration packages also remain pending a separate rule-preserving migration.
+The November 18 refresh of the [frontend toolchain migration](FRONTEND_TOOLCHAIN_MIGRATION.md) removed the vulnerable CRA build/dev-server chains while retaining the 333 baseline tests, existing lint rules and 105 runtime package versions. GitHub subsequently marked the [picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) as withdrawn. Keep both existing audit gates active. The critical-only development gate can still pass with lower-severity findings. Deprecated CRA-derived ESLint configuration packages remain pending a separate rule-preserving migration.
+
+The December 16 lockfile refresh updates development-only `semver` copies to
+6.3.2 and 7.8.6 for [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+Each update stays within the requesting package's declared range. Verify the
+resolved versions with `npm ls semver` after a clean install.
 
 A separate Windows/Python 3.13 requirements audit found zero known vulnerabilities across 46 resolved backend dependencies on November 13. Linux CI is the acceptance check for this workflow change; that Windows result alone does not establish the deployed environment's inventory.
+
+## Temporary ESLint cache override
+
+The frontend pins `flat-cache@4.0.1` only under `file-entry-cache@6.0.1`.
+The default ESLint 8 cache chain pulls in `rimraf@3`, which requires `glob@7`.
+Changing the cache implementation removes both packages without forcing a
+different glob API into rimraf. This deliberately crosses the cache package's
+declared major range. Node 24 meets its engine requirement, and
+`npm run test:tooling` counts rule runs to verify cache hits across fresh
+ESLint instances and checks that edits with identical size and modification
+time invalidate the content cache.
+CI still lints with caching disabled. Remove the override when the ESLint
+toolchain is upgraded and verify the result with `npm ls flat-cache rimraf glob`.
 
 ## Ongoing security update proposals
 
