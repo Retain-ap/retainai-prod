@@ -6,6 +6,7 @@
 
 const SITE = "https://www.retainai.ca";
 const publicContent = require("../publicContent.json");
+const defaultPreview = require("../routeMeta.json")["/"].preview;
 
 // Indexable public pages, and pages that must never be indexed.
 const PUBLIC_ROUTES = ["/partners", "/lost-revenue-scan", "/signup", "/privacy-policy", "/terms-of-service", "/refund-policy", ...Object.keys(publicContent.pages)];
@@ -80,12 +81,14 @@ function faqSchema() {
 /**
  * @param {string} html  the built homepage HTML
  * @param {string} path  a key of routeMeta, e.g. "/partners"
- * @param {{title: string, description: string}} meta
+ * @param {{title: string, description: string, preview?: {url: string, alt: string}}} meta
  * @param {{indexable: boolean}} options
  */
 function renderRouteHtml(html, path, meta, { indexable }) {
   if (!meta || !meta.title || !meta.description) throw new Error(`prerender: no metadata for ${path}`);
   const canonical = indexable ? `${SITE}${path === "/" ? "/" : path}` : `${SITE}/`;
+  const preview = meta.preview ?? defaultPreview;
+  if (!preview?.url || !preview.alt?.trim()) throw new Error(`prerender: incomplete preview for ${path}`);
   let out = html;
   out = replaceOnce(out, /<title>[^<]*<\/title>/, () => `<title>${escapeHtml(meta.title)}</title>`, "<title>");
   const tags = [
@@ -95,6 +98,10 @@ function renderRouteHtml(html, path, meta, { indexable }) {
     [/<meta property="og:title"[^>]*>/, "content", meta.title, "og:title"],
     [/<meta property="og:description"[^>]*>/, "content", meta.description, "og:description"],
     [/<meta property="og:url"[^>]*>/, "content", canonical, "og:url"],
+    [/<meta property="og:image"[^>]*>/, "content", preview.url, "og:image"],
+    [/<meta property="og:image:alt"[^>]*>/, "content", preview.alt, "og:image:alt"],
+    [/<meta name="twitter:image"[^>]*>/, "content", preview.url, "twitter:image"],
+    [/<meta name="twitter:image:alt"[^>]*>/, "content", preview.alt, "twitter:image:alt"],
     [/<meta name="twitter:title"[^>]*>/, "content", meta.title, "twitter:title"],
     [/<meta name="twitter:description"[^>]*>/, "content", meta.description, "twitter:description"],
   ];

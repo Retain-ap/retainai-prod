@@ -2,15 +2,14 @@ name: Public page link previews
 
 # Once a day, reads each public RetainAI page the way a link-preview crawler does
 # (no JavaScript) and fails if a page serves another page's title, description,
-# canonical or social URL. The usual cause is a new public route without its
+# canonical, social card or image. The usual cause is a new public route without its
 # Render Rewrite (`/route` -> `/route/index.html`, above the `/*` catch-all).
 # A failed run makes GitHub email the repository owner. It only sends anonymous
 # GET requests; nothing here changes production. Kept apart from uptime.yml so a
 # metadata mismatch never looks like an outage.
 # GitHub runs schedules best-effort, so a run can start late or be skipped; run it
-# by hand after adding a public route. On a pull request it runs only when this
-# file or the script changes; a pull request that also changes page titles will
-# fail here until that change is live.
+# by hand after adding a public route. Pull requests test their own rendered
+# HTML locally, then compare the live site with the base revision.
 on:
   schedule:
     - cron: "23 11 * * *"
@@ -19,6 +18,12 @@ on:
     paths:
       - .github/workflows/public-route-html.yml
       - tools/check-public-route-html.cjs
+      - tools/check-public-route-html.test.cjs
+      - frontend/public/index.html
+      - frontend/public/og-*.png
+      - frontend/src/routeMeta.json
+      - frontend/src/publicContent.json
+      - frontend/src/seo/routeHtml.js
 
 concurrency:
   group: public-route-html-${{ github.ref }}
@@ -31,7 +36,7 @@ jobs:
   check:
     name: Initial HTML of public pages
     runs-on: ubuntu-latest
-    # Two passes of 29 requests at up to 20 s each, plus the wait between them.
+    # Two passes of 29 pages and two images at up to 20 s per request, plus the wait.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -40,6 +45,17 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: frontend/.node-version
+      - name: Test proposed preview tags and failure cases on loopback
+        if: github.event_name == 'pull_request'
+        run: node --test tools/check-public-route-html.test.cjs
+      # The proposed images and metadata cannot be live until after deployment.
+      # Use the existing release checker and its own expectations as a pair.
+      - name: Use the pull request base for the live check
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
       - name: Check every public route, with and without a trailing slash
         shell: bash
         run: |
@@ -51,5 +67,5 @@ jobs:
           echo "::notice::First pass failed; retrying in 7 minutes"
           sleep 420
           if node tools/check-public-route-html.cjs; then exit 0; fi
-          echo "::error title=Public page link previews::A public page served the wrong initial HTML twice. See the FAIL lines above; a new route usually needs its Render Rewrite."
+          echo "::error title=Public page link previews::Both preview checks failed. See the FAIL lines for the affected page, tag or image."
           exit 1

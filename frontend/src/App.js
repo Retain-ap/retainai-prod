@@ -159,6 +159,11 @@ export function RouteMetadata() {
     setMeta('meta[property="og:url"]', "content", canonicalUrl);
     setMeta('meta[name="twitter:title"]', "content", meta.title);
     setMeta('meta[name="twitter:description"]', "content", meta.description);
+    const preview = meta.preview ?? ROUTE_META["/"].preview;
+    setMeta('meta[property="og:image"]', "content", preview.url);
+    setMeta('meta[property="og:image:alt"]', "content", preview.alt);
+    setMeta('meta[name="twitter:image"]', "content", preview.url);
+    setMeta('meta[name="twitter:image:alt"]', "content", preview.alt);
     setMeta('link[rel="canonical"]', "href", canonicalUrl);
     // Keep one FAQ schema, only on routes that visibly include these answers.
     let faqScript = document.head.querySelector("#retainai-faq-schema");
