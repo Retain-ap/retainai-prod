@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { MAX_BYTES, pixels } = require("./preview-png.cjs");
 const meta = require("../frontend/src/routeMeta.json");
 const { PUBLIC_ROUTES, PRIVATE_ROUTES, SITE, escapeHtml } = require("../frontend/src/seo/routeHtml");
 
@@ -70,17 +71,16 @@ async function checkImage(base, url) {
   assert.match(pathname, /^\/og-[a-z0-9-]+\.png$/);
   assert.equal(url, SITE + pathname);
   const expected = fs.readFileSync(path.join(__dirname, "../frontend/public", pathname.slice(1)));
-  assert.equal(expected.subarray(0, 16).toString("hex"), "89504e470d0a1a0a0000000d49484452", "invalid PNG header");
-  assert.equal(expected.readUInt32BE(16), 1200, "wrong PNG width");
-  assert.equal(expected.readUInt32BE(20), 630, "wrong PNG height");
   const response = await get(new URL(pathname, base), "image/png");
-  // Checking bytes catches an old or generic card even at the right dimensions.
-  let offset = 0;
+  const chunks = [];
+  let length = 0;
   for await (const chunk of response.body) {
-    assert.ok(expected.subarray(offset, offset + chunk.length).equals(chunk), "PNG differs from the release");
-    offset += chunk.length;
+    length += chunk.length;
+    assert.ok(length <= MAX_BYTES, "PNG exceeds size limit");
+    chunks.push(chunk);
   }
-  assert.equal(offset, expected.length, "truncated PNG");
+  // Lossless CDN optimization can change file bytes but must preserve every pixel.
+  assert.ok(pixels(expected).equals(pixels(Buffer.concat(chunks))), "PNG differs from the release");
 }
 
 async function main() {

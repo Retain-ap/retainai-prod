@@ -5,6 +5,8 @@ const http = require("node:http");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const { crc32, deflateSync } = require("node:zlib");
+const { pixels, MAX_BYTES } = require("./preview-png.cjs");
 const { checkPage, checkImage } = require("./check-public-route-html.cjs");
 const { PUBLIC_ROUTES, PRIVATE_ROUTES, SITE, renderRouteHtml } = require("../frontend/src/seo/routeHtml");
 const meta = require("../frontend/src/routeMeta.json");
@@ -57,6 +59,48 @@ async function listen(t, handler) {
   t.after(() => { server.close(); server.closeAllConnections(); });
   return "http://127.0.0.1:" + server.address().port;
 }
+
+// Re-encode the shipped image with different filters and a single IDAT chunk.
+function reencode(rgb, filter = 0) {
+  const stride = 1200 * 3;
+  const rows = Buffer.alloc(630 * (stride + 1));
+  for (let y = 0; y < 630; y++) {
+    const offset = y * (stride + 1);
+    rows[offset] = filter;
+    for (let x = 0; x < stride; x++) {
+      const i = y * stride + x;
+      const left = filter === 1 && x >= 3 ? rgb[i - 3] : 0;
+      rows[offset + 1 + x] = rgb[i] - left;
+    }
+  }
+  const body = deflateSync(rows, { level: 1 });
+  const chunk = Buffer.alloc(body.length + 12);
+  chunk.writeUInt32BE(body.length);
+  chunk.write("IDAT", 4);
+  body.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(-12)]);
+}
+
+test("the same pixels pass after CDN filtering, but one changed channel fails", async (t) => {
+  const rgb = pixels(png);
+  let body = reencode(rgb, 1);
+  assert.ok(!png.equals(body));
+  const base = await listen(t, (req, res) => res.writeHead(200, { "Content-Type": "image/png" }).end(body));
+  await checkImage(base, meta[scan].preview.url);
+  rgb[rgb.length - 1] ^= 1;
+  body = reencode(rgb);
+  await assert.rejects(checkImage(base, meta[scan].preview.url), /PNG differs/);
+});
+
+test("preview decoder rejects corruption, unsupported filters, oversized and incomplete files", () => {
+  const badCRC = Buffer.from(png);
+  badCRC[45] ^= 1;
+  assert.throws(() => pixels(badCRC), /checksum/);
+  assert.throws(() => pixels(reencode(pixels(png), 5)), /row filter/);
+  assert.throws(() => pixels(Buffer.alloc(MAX_BYTES + 1)), /size limit/);
+  assert.throws(() => pixels(png.subarray(0, -12)), /truncated/);
+});
 
 test("a valid image URL cannot conceal HTML, a redirect, a stale image or a truncated PNG", async (t) => {
   const url = meta[scan].preview.url;
