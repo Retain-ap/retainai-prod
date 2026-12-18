@@ -19,6 +19,7 @@ on:
       - .github/workflows/public-route-html.yml
       - tools/check-public-route-html.cjs
       - tools/check-public-route-html.test.cjs
+      - tools/preview-png.cjs
       - frontend/public/index.html
       - frontend/public/og-*.png
       - frontend/src/routeMeta.json
@@ -41,6 +42,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # The PR merge commit has the target branch commit as its first parent.
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
@@ -48,14 +51,13 @@ jobs:
       - name: Test proposed preview tags and failure cases on loopback
         if: github.event_name == 'pull_request'
         run: node --test tools/check-public-route-html.test.cjs
-      # The proposed images and metadata cannot be live until after deployment.
-      # Use the existing release checker and its own expectations as a pair.
-      - name: Use the pull request base for the live check
+      # Exercise checker changes against production without requiring a PR's
+      # unpublished frontend assets. Scheduled and manual runs use their own ref.
+      - name: Use deployed frontend files with the proposed checker
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git restore --source="$BASE_SHA" --worktree -- frontend/
       - name: Check every public route, with and without a trailing slash
         shell: bash
         run: |
