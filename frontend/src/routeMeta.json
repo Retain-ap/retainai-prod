@@ -4,6 +4,10 @@
     "description": "Explore a RetainAI referral partnership for agencies, business coaches and advisors who help local businesses follow up and build customer relationships."
   },
   "/": {
+    "preview": {
+      "url": "https://www.retainai.ca/og-retainai.png",
+      "alt": "RetainAI cloud logo and the words “The CRM that keeps clients coming back.”"
+    },
     "title": "RetainAI — Keep More Customers and Miss Fewer Follow-Ups",
     "description": "Bring WhatsApp conversations, customer follow-ups, appointments, invoices, and retention priorities into one clear workspace with RetainAI."
   },
@@ -52,6 +56,10 @@
     "description": "Turn scattered customer notes into a clear next step. RetainAI helps salons, home services and coaches follow up and rebook, from C$20 CAD a month."
   },
   "/lost-revenue-scan": {
+    "preview": {
+      "url": "https://www.retainai.ca/og-lost-revenue-scan.png",
+      "alt": "RetainAI calendar under a magnifying glass. Who stopped rebooking? Free lost revenue scan. No signup required."
+    },
     "title": "Free lost revenue scan for salons and service businesses — RetainAI",
     "description": "Upload a bookings or customer export and see which regulars stopped coming back and what they were worth each year. Free, no signup, and your file never leaves your browser."
   },

@@ -10,6 +10,10 @@ const HEAD = `
   <meta property="og:title" content="">
   <meta property="og:description" content="">
   <meta property="og:url" content="">
+  <meta property="og:image" content="">
+  <meta property="og:image:alt" content="">
+  <meta name="twitter:image" content="">
+  <meta name="twitter:image:alt" content="">
   <meta name="twitter:title" content="">
   <meta name="twitter:description" content="">
   <link rel="canonical" href="">`;
@@ -30,6 +34,30 @@ function metadataAt(path) {
 }
 
 afterEach(() => { document.head.innerHTML = ""; });
+
+test("scan preview changes on navigation and never leaks to other routes", () => {
+  document.head.innerHTML = HEAD;
+  render(<MemoryRouter initialEntries={["/lost-revenue-scan/?utm_source=share"]}>
+    <RouteMetadata /><Link to="/">Home</Link><Link to="/lost-revenue-scan">Scan</Link>
+  </MemoryRouter>);
+  function expectCard(route) {
+    const { url, alt } = routeMeta[route].preview;
+    for (const [key, network] of [["property", "og"], ["name", "twitter"]]) {
+      // Head elements have no accessible role.
+      // eslint-disable-next-line testing-library/no-node-access
+      const content = (field) => document.head.querySelector(`meta[${key}="${network}:${field}"]`).content;
+      expect(content("image")).toBe(url);
+      expect(content("image:alt")).toBe(alt);
+      expect(content("title")).toBe(routeMeta[route].title);
+      expect(content("description")).toBe(routeMeta[route].description);
+    }
+  }
+  expectCard("/lost-revenue-scan");
+  fireEvent.click(screen.getByRole("link", { name: "Home" }));
+  expectCard("/");
+  fireEvent.click(screen.getByRole("link", { name: "Scan" }));
+  expectCard("/lost-revenue-scan");
+});
 
 test.each(["/partners", "/partners/", "/partners//"])("%s keeps the partner page's own metadata and canonical", (path) => {
   expect(metadataAt(path)).toEqual({
