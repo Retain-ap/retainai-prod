@@ -1,22 +1,20 @@
 {
   "bookingUrl": "https://calendly.com/mateozufic1/retainai-setup-10-minutes",
   "faqs": [
-    ["What happens during the 14-day trial?", "Eligible new customers get the full RetainAI workspace for 14 days after completing checkout. A card is required and kept on file by Stripe. The C$20 monthly subscription starts automatically after the trial unless you cancel. Cancel in Settings → Billing before the trial end shown in your account to avoid the subscription charge. You can import contacts, try follow-ups, and connect supported services during the trial; those services may have their own fees or approval requirements."],
+    ["What happens during the 14-day trial?", "Eligible new customers get the full RetainAI workspace for 14 days after completing checkout. A card is required and kept on file by Stripe. The C$20 monthly subscription starts automatically after the trial unless you cancel. Cancel in Settings, under Billing, before the trial end shown in your account to avoid the subscription charge. You can import contacts, try follow-ups, and connect supported services during the trial; those services may have their own fees or approval requirements."],
     ["Does RetainAI send messages without my approval?", "You control how messages are sent. AI drafts can be reviewed and edited, while automations show their triggers and actions before you activate them."],
     ["Can I use my existing WhatsApp Business account?", "RetainAI connects through Meta’s WhatsApp Business platform. Your account must meet Meta’s connection and approval requirements. Approved templates are used when a conversation is outside WhatsApp’s customer-service window. Meta’s messaging charges are separate from your RetainAI subscription."],
-    ["Can I cancel or download my data?", "Yes. Cancel from Settings → Billing or the Stripe billing portal. Workspace export and account-deletion controls are also available in Settings. Account deletion is separate from cancelling your subscription and includes a recovery window."],
+    ["Can I cancel or download my data?", "Yes. Cancel in Settings, under Billing, or in the Stripe billing portal. Workspace export and account-deletion controls are also available in Settings. Account deletion is separate from cancelling your subscription and includes a recovery window."],
     ["Is RetainAI only for large teams?", "No. It is designed for owner-led and growing service businesses that want a clear system without enterprise CRM complexity."],
     ["Will AI sound exactly like me?", "RetainAI uses your business context and tone preferences to prepare a useful draft. You can review and adjust the final message before sending."]
   ],
   "pages": {
     "/pricing": {
-      "eyebrow": "One monthly plan",
       "heading": "C$20 a month. One complete workspace.",
       "intro": "Keep customer conversations, follow-ups, appointments and invoices together. Try the full workspace for 14 days before the monthly subscription begins.",
       "sections": []
     },
     "/about": {
-      "eyebrow": "About RetainAI",
       "heading": "Know who you’re trusting with your customer relationships.",
       "intro": "RetainAI is a customer retention CRM for Canadian service businesses. It brings customer conversations, follow-ups, appointments, invoices and retention priorities into one calm workspace.",
       "sections": [
@@ -25,7 +23,6 @@
       ]
     },
     "/features": {
-      "eyebrow": "The RetainAI workspace",
       "heading": "One clear customer history. A next step you can act on.",
       "intro": "Bring the details of the relationship together so you can start the day knowing which regulars need attention, instead of trying to remember every follow-up.",
       "sections": [
@@ -34,7 +31,6 @@
       ]
     },
     "/customers": {
-      "eyebrow": "Who RetainAI is for",
       "heading": "For owners who win through trust and repeat visits.",
       "intro": "RetainAI is most useful where relationships, responsiveness and repeat visits drive growth. Find the day-to-day work that sounds like yours below.",
       "sections": [
@@ -42,7 +38,6 @@
       ]
     },
     "/retention-crm-for-service-businesses": {
-      "eyebrow": "A retention CRM for Canadian service businesses",
       "heading": "Who is ready to rebook? Start with the customers you already have.",
       "intro": "A customer retention CRM keeps each customer’s history and next action together. For a salon, home-service business or coach, that means fewer follow-ups left to memory and a clearer plan for repeat business.",
       "sections": [
@@ -53,14 +48,13 @@
       ]
     },
     "/find-customers-who-stopped-rebooking": {
-      "eyebrow": "Guide for service businesses",
       "heading": "How to find customers who stopped rebooking",
       "intro": "Most regulars don’t announce that they’ve stopped coming. Their next visit just never gets booked. This guide shows a simple way to spot them from records you already keep, with or without software, and how to follow up without pressure.",
       "sections": [
         {"heading": "1. Gather every customer’s completed visits", "copy": "Start from what actually happened, not what was booked: completed appointments from your booking tool, calendar or receipts. Cancelled and no-show bookings tell a different story, so keep them apart. For each customer you need their name, how to contact them, and the dates of their completed visits."},
         {"heading": "2. Work out each customer’s usual rhythm", "copy": "Customers come back on their own schedule: one client books every three weeks, another every two months. With three or more completed visits, take the typical gap between them; the middle value is steadier than an average, because one late visit won’t skew it. With only one or two visits, use the usual interval for that service as a starting point."},
         {"heading": "3. Flag who is past their usual time", "copy": "Add the customer’s usual gap to their last completed visit. Anyone whose expected date has passed, and who has nothing booked, belongs on your list. Allow a little slack before acting so you don’t message people who are simply a few days late."},
-        {"heading": "4. Treat long-quiet customers separately", "copy": "Someone who visited once and has been quiet for months is a different case from a regular who is a week overdue. Put long-quiet customers in their own win-back group so they get a gentler, less frequent message."},
+        {"heading": "4. Treat long-quiet customers separately", "copy": "Someone who visited once and has been quiet for months is a different case from a regular who is a week late. Put long-quiet customers in their own win-back group so they get a gentler, less frequent message."},
         {"heading": "5. Reach out personally, then record what happened", "copy": "Send a short, personal note that mentions their last visit and makes rebooking easy, for example with a link to your booking page. Message only customers who have agreed to hear from you, include a way to opt out, and honour it. Note each reply, booking or ‘not now’ so the list stays accurate next week."},
         {"heading": "How RetainAI does this for you", "copy": "RetainAI works out rebooking dates from each customer’s completed visits, using the usual time between them, and lists customers whose usual interval has nearly passed. Customers with no completed visit who have been inactive for 90 days or more appear as win-back candidates. AI can draft the follow-up; you review the words and decide what to send. Start by importing a CSV or vCard of the contacts you already have."}
       ]

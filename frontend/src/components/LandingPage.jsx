@@ -60,7 +60,7 @@ export function ProductTour() {
         <figure className="lp-letter">
           <figcaption>Example draft to Lily Pham, 23 days late</figcaption>
           <blockquote>Hi Lily, it’s Riley at Northside Hair. It’s been about 7 weeks since your last trim, so you’re due for a visit. Would you like me to find you a time this week?</blockquote>
-          <p>Nothing is sent until you press Send.</p>
+          <p>A draft goes out only when you press Send.</p>
         </figure>
       </div>
 

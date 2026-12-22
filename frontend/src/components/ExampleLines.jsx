@@ -35,10 +35,10 @@ function lineOf(id, { visits = [], booked = true, contacted = false } = {}) {
 
 const LILY = lineOf("lily");
 const OTHERS = ["samir", "omar", "maya", "theo", "ava"].map((id) => lineOf(id));
-/* On a phone the small rows say only "every 35 days", so the words stop before Today. */
+/* On a phone the small rows say only "Every 35 days", so the words stop before Today. */
 const rhythmDetail = (item) => {
   const words = rhythmWords(item);
-  return words.startsWith("Usually ") ? <><span className="lp-usually">Usually </span>{words.slice(8)}</> : words;
+  return words.startsWith("usually ") ? <><span className="lp-usually">usually </span>{words.slice(8)}</> : words;
 };
 const lateBy = (item) => plural(-item.daysUntilDue, "day");
 

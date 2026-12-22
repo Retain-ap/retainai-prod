@@ -24,6 +24,8 @@
 .lp-page a.ui-link { display: inline-flex; align-items: center; }
 .lp-page .lp-big-button { min-height: 50px; padding-inline: 20px; font-size: 1.0625rem; }
 .lp-page [id] { scroll-margin-top: var(--lp-head); }
+/* What the keyboard reaches is scrolled clear of the header. */
+.lp-page :is(main, .lp-foot) :is(a, button, summary) { scroll-margin-block: calc(var(--lp-head) + 12px) 12px; }
 @media (hover: hover) {
   .lp-page p a:not(.product-button, .ui-link):hover { color: var(--ui-ink); }
 }
@@ -45,6 +47,10 @@
   font-weight: 600;
 }
 .lp-skip:not(:focus) { clip-path: inset(50%); }
+
+/* The page in public/index.html, before React starts or without JavaScript. */
+.in-app .lp-page[data-static] { visibility: hidden; }
+.lp-page .lp-noscript { padding: 12px var(--lp-m); border-bottom: 1px solid var(--ui-line); background: var(--ui-field); font-size: 0.9375rem; }
 
 /* ---------- header ---------- */
 .lp-head {
@@ -304,7 +310,7 @@
 /* ---------- price ---------- */
 .lp-pricing { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px 96px; align-items: start; }
 .lp-pricing h2 { max-width: 13em; }
-.lp-price { display: flex; align-items: flex-end; gap: 16px; margin: 40px 0 28px -0.02em; }
+.lp-price { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px 16px; margin: 40px 0 28px -0.02em; }
 .lp-price strong { font-family: var(--ui-font-head); font-size: clamp(5.5rem, 12vw, 10rem); font-weight: 700; letter-spacing: -0.055em; line-height: 0.74; }
 .lp-price span { font-size: 1.375rem; font-weight: 600; line-height: 1.15; }
 .lp-pricing-main p { max-width: 54ch; color: var(--ui-ink-2); }
@@ -401,11 +407,17 @@
 @container visits (max-width: 900px) {
   .va.lp-lines { --late: 164px; --d: calc((var(--tx) - var(--pad)) / 176); }
   .lp-lines .va-row { padding-block: 9px 4px; row-gap: 0; }
-  .lp-lines .va-row:not(.lp-large) .va-who { display: flex; align-items: baseline; gap: 10px; }
+  /* The words stop before the Today rule, on two rows if they have to. */
+  :is(.lp-lines, .lp-try) .va-who { max-width: calc(var(--tx) - var(--pad) - 6px); }
+  .lp-lines .va-row:not(.lp-large) .va-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+  :is(.lp-lines, .lp-try) :is(.va-name, .va-detail) { overflow: visible; white-space: normal; }
+  .lp-lines .va-month { font-size: min(var(--ui-text-s), 4cqw); }
+  .lp-lines .va-now { font-size: min(0.9375rem, 4.2cqw); }
+  .lp-large-line .vl-date { font-size: min(0.9375rem, 4.6cqw); }
   .lp-lines .va-row > .vl { height: 30px; }
   .lp-large-line { --dot: 22px; --ring: 30px; --bar: 76px; height: 128px; }
   .lp-large-line > p { font-size: min(2.75rem, 5.6cqw); }
-  .lp-lines .va-row > .vl .vl-label { font-size: min(1rem, 4.4cqw); }
+  :is(.lp-lines, .lp-try) .va-row > .vl .vl-label { font-size: min(1rem, 4.4cqw); }
 
   /* The whole rhythm fits: nothing has to be written beside Today here. */
   .va.lp-rhythm { --late: 8px; --d: calc((var(--tx) - var(--pad)) / 232); }
@@ -419,7 +431,7 @@
 @media (max-width: 700px) {
   .lp-split,
   .lp-index { grid-template-columns: minmax(0, 1fr); }
-  .lp-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-foot { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); column-gap: 24px; }
 }
 @media (max-width: 620px) {
   .lp-page { --lp-m: 20px; --lp-head: 57px; font-size: 1rem; }

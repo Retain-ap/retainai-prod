@@ -48,7 +48,10 @@ test.each(PRIVATE_ROUTES)("%s is noindex from the first byte", (route) => {
 test("the homepage keeps its full summary and gets the app's homepage metadata", () => {
   const page = head(buildRouteHtml(homepage, "/", routeMeta["/"], { indexable: true }));
   expect(page).toMatchObject({ title: routeMeta["/"].title, description: routeMeta["/"].description, canonical: "https://www.retainai.ca/" });
-  expect(page.h1).toBe("The AI CRM that keeps customers coming back.");
+  // The same headline before and after React starts.
+  const landing = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../components/LandingPage.jsx"), "utf8");
+  expect(page.h1).toBe(landing.match(/<h1[^>]*>([^<]+)<\/h1>/)[1]);
+  expect(homepage).toContain(`href="${publicContent.bookingUrl}"`);
 });
 
 test("values are HTML-escaped and a missing tag fails instead of shipping wrong metadata", () => {
@@ -80,8 +83,8 @@ test.each(["/", "/pricing"])("%s serves the exact visible FAQ answers and schema
   const doc = new DOMParser().parseFromString(html, "text/html");
   const schema = JSON.parse(doc.querySelector("#retainai-faq-schema").textContent);
   expect(doc.querySelectorAll("h1")).toHaveLength(1);
-  expect(doc.querySelectorAll("details")).toHaveLength(6);
-  expect(doc.querySelector("details").hasAttribute("open")).toBe(true);
+  expect(doc.querySelectorAll("main details")).toHaveLength(6); // the header's menu is one too
+  expect(doc.querySelector("main details").hasAttribute("open")).toBe(true);
   expect(schema.mainEntity).toHaveLength(6);
   publicContent.faqs.forEach(([question, answer], index) => {
     expect(schema.mainEntity[index]).toMatchObject({ name: question, acceptedAnswer: { text: answer } });
