@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AiPromptsDashboard from "./AiPromptsDashboard";
+import sendAiEmail from "./aiEmail";
 import { NoticeProvider } from "./Notices";
 import { heldDraftScope, holdDraft } from "../businessProfile";
 
@@ -617,6 +618,60 @@ describe("a letter and the screens around it", () => {
     expect([second, third]).toEqual([first, first]);
     // The server refused that one, so this is a new send.
     expect(fourth).not.toBe(first);
+  });
+
+  describe("what is one send", () => {
+    const user = { email: "owner@example.com" };
+    const refused = { ok: false, status: 409, json: async () => ({ ok: false, delivery_held: true, error: "Not known." }) };
+    const accepted = { ok: true, status: 200, json: async () => ({ ok: true, sent: true }) };
+    const bodies = () => global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
+    const send = async (fields) => {
+      await sendAiEmail(user, { leadId: "lead-1", leadEmail: "jordan@example.com", subject: "Hi", promptType: "followup", ...fields }).catch(() => {});
+      return bodies().at(-1).idempotency_key;
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    test("words tried or sent in between do not cost an unconfirmed send its key", async () => {
+      global.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      const first = await send({ message: "Words one." });
+      const changed = await send({ message: "Words one, changed." });
+      expect(changed).not.toBe(first);
+      global.fetch.mockResolvedValueOnce(accepted);
+      await send({ message: "Something else." });
+      expect(await send({ message: "Words one." })).toBe(first);
+      expect(await send({ message: "Words one, changed." })).toBe(changed);
+      // Only the one the server settles is forgotten.
+      global.fetch.mockResolvedValueOnce(accepted);
+      expect(await send({ message: "Words one." })).toBe(first);
+      expect(await send({ message: "Words one." })).not.toBe(first);
+      expect(await send({ message: "Words one, changed." })).toBe(changed);
+    });
+
+    test("another client or another address is another send, and another subject is not", async () => {
+      global.fetch = vi.fn().mockResolvedValue(refused);
+      const first = await send({ message: "Hello." });
+      expect(await send({ message: "Hello.", leadId: "lead-2" })).not.toBe(first);
+      expect(await send({ message: "Hello.", leadEmail: "new@example.com" })).not.toBe(first);
+      expect(await send({ message: "Hello.", leadEmail: "Jordan@Example.com", subject: "Another subject" })).toBe(first);
+    });
+
+    test("twenty unconfirmed sends are remembered, for twelve hours", async () => {
+      global.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      const start = Date.now();
+      const clock = vi.spyOn(Date, "now");
+      const keys = [];
+      for (let index = 0; index < 21; index += 1) {
+        clock.mockReturnValue(start + index);
+        keys.push(await send({ message: `Words ${index}` }));
+      }
+      expect(sessionStorage).toHaveLength(20);
+      expect(await send({ message: "Words 1" })).toBe(keys[1]);
+      expect(await send({ message: "Words 0" })).not.toBe(keys[0]);
+      clock.mockReturnValue(start + 13 * 60 * 60 * 1000);
+      expect(await send({ message: "Words 20" })).not.toBe(keys[20]);
+      expect(sessionStorage).toHaveLength(1);
+    });
   });
 
   test("a refusal that comes before the send leaves an earlier try unknown", async () => {
