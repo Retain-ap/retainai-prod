@@ -1945,7 +1945,7 @@ def _workspace_sender_details(record: Any, fallback_contact: str = "") -> Dict[s
 
 def _business_profile_required(*, with_ok: bool = False, message: str = ""):
     body = {
-        "error": message or "Add your business name in Settings before creating or sending customer messages.",
+        "error": message or "Add your business name in Settings before creating or sending client messages.",
         "code": "business_profile_required",
         "settings_path": "/app?tab=profile",
     }

@@ -8,7 +8,7 @@ export const BUSINESS_PROFILE_REQUIRED = "business_profile_required";
 // Settings > Profile holds the business name (same URL as openSection("settings")).
 export const BUSINESS_SETTINGS_PATH = "/app?tab=profile";
 export const BUSINESS_PROFILE_MESSAGE =
-  "Add your business name in Settings before creating or sending customer messages.";
+  "Add your business name in Settings before creating or sending client messages.";
 
 export function isBusinessProfileRequired(value) {
   return Boolean(value) && value.code === BUSINESS_PROFILE_REQUIRED;

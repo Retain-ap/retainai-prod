@@ -108,7 +108,7 @@ describe("business name required before customer messages", () => {
     ok: false,
     code: "business_profile_required",
     settings_path: "/app?tab=profile",
-    error: "Add your business name in Settings before creating or sending customer messages.",
+    error: "Add your business name in Settings before creating or sending client messages.",
   };
   const owner = { email: "owner@example.com" };
   const ownerScope = () => heldDraftScope("ai-studio", owner);

@@ -193,7 +193,7 @@ export async function saveLeadChanges({ send, load, server, changeSets, maxAttem
       server.leads = Array.isArray(data.leads) ? data.leads : body.leads;
       return { leads: server.leads, conflicts: body.conflicts };
     }
-    throw new Error(data?.error || `Could not save customer changes (${status})`);
+    throw new Error(data?.error || `Your client changes could not be saved (${status})`);
   }
   throw new Error("Contacts kept changing while saving. Reload the page and try again.");
 }

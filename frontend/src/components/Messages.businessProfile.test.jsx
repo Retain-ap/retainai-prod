@@ -8,7 +8,7 @@ const lead = { id: "lead-1", name: "Jordan Lee", email: "jordan@example.com", ph
 const refusal = {
   code: "business_profile_required",
   settings_path: "/app?tab=profile",
-  error: "Add your business name in Settings before creating or sending customer messages.",
+  error: "Add your business name in Settings before creating or sending client messages.",
 };
 
 beforeAll(() => {
