@@ -76,7 +76,7 @@ test("only manual bookings offer cancellation, with delete still available", asy
   });
   render(<Appointments user={user} leads={[]} setLeads={vi.fn()} />);
   // One in the row, and the same offer again when the booking is open.
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel booking" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel booking for Client" }));
   const question = within(await screen.findByRole("dialog", { name: "Cancel this booking?" }));
   expect(question.getByText(/won't get an email/)).toBeInTheDocument();
   expect(writes).toEqual([]);
@@ -178,7 +178,7 @@ describe("appointments saved before keys were stored", () => {
 
   test("reschedule moves only the clicked appointment", async () => {
     const saveLeads = await showLegacyAppointments();
-    fireEvent.click(screen.getAllByRole("button", { name: "Reschedule" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Reschedule Ana" })[0]);
     const dialog = within(await screen.findByRole("dialog", { name: "Ana" }));
     fireEvent.click(dialog.getByRole("button", { name: "1 week later" }));
     expect(dialog.getByLabelText("Day")).toHaveValue("2099-01-22");
@@ -344,16 +344,16 @@ describe("visits that have passed", () => {
     render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
     const group = within(await screen.findByRole("region", { name: "Needs an outcome" }));
     expect(group.getAllByRole("article")).toHaveLength(1);
-    expect(group.getByRole("button", { name: "Complete" })).toBeEnabled();
-    expect(group.getByRole("button", { name: "No-show" })).toBeEnabled();
-    expect(row("Colour").queryByRole("button", { name: "Complete" })).not.toBeInTheDocument();
+    expect(group.getByRole("button", { name: "Complete Jamie" })).toBeEnabled();
+    expect(group.getByRole("button", { name: "No-show Jamie" })).toBeEnabled();
+    expect(row("Colour").queryByRole("button", { name: "Complete Jamie" })).not.toBeInTheDocument();
     expect(screen.queryByText(/overdue/i)).not.toBeInTheDocument();
   });
 
   test("a completed visit never comes back while the list is read again", async () => {
     const api = server([visit("a", "Cut")]);
     render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
-    fireEvent.click((await screen.findByRole("article", { name: "Cut" })) && row("Cut").getByRole("button", { name: "Complete" }));
+    fireEvent.click((await screen.findByRole("article", { name: "Cut" })) && row("Cut").getByRole("button", { name: "Complete Jamie" }));
     api.held.reads = true;
     // Gone at once, before the server has answered anything.
     expect(screen.queryByRole("article", { name: "Cut" })).not.toBeInTheDocument();
@@ -373,8 +373,8 @@ describe("visits that have passed", () => {
     render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
     await screen.findByRole("article", { name: "Cut" });
     api.held.puts = true;
-    fireEvent.click(row("Cut").getByRole("button", { name: "No-show" }));
-    fireEvent.click(row("Colour").getByRole("button", { name: "No-show" }));
+    fireEvent.click(row("Cut").getByRole("button", { name: "No-show Jamie" }));
+    fireEvent.click(row("Colour").getByRole("button", { name: "No-show Jamie" }));
     expect(api.writes).toEqual([["a", "no_show"], ["b", "no_show"]]);
     await api.release();
     expect(await screen.findByText("Nothing booked ahead")).toBeInTheDocument();
@@ -385,17 +385,51 @@ describe("visits that have passed", () => {
     render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
     await screen.findByRole("article", { name: "Cut" });
     global.fetch.mockImplementationOnce(async () => ({ ok: false, status: 503, json: async () => ({ error: "Storage is busy." }) }));
-    fireEvent.click(row("Cut").getByRole("button", { name: "Complete" }));
+    fireEvent.click(row("Cut").getByRole("button", { name: "Complete Jamie" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Not saved. Storage is busy.");
-    expect(row("Cut").getByRole("button", { name: "Complete" })).toBeEnabled();
+    expect(row("Cut").getByRole("button", { name: "Complete Jamie" })).toBeEnabled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("an outcome that could not be saved keeps the keyboard, and brings it back with the visit", async () => {
+    server([visit("a", "Cut"), visit("b", "Colour", { appointment_time: "2026-11-14T12:00:00" })]);
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    await screen.findByRole("article", { name: "Cut" });
+    const refusals = [];
+    const refuseNext = () => global.fetch.mockImplementationOnce(() => new Promise((resolve) => {
+      refusals.push(() => resolve({ ok: false, status: 503, json: async () => ({ error: "Storage is busy." }) }));
+    }));
+    const refuse = () => act(async () => { refusals.splice(0).forEach((go) => go()); });
+    const press = (title) => {
+      const button = row(title).getByRole("button", { name: "Complete Jamie" });
+      button.focus();
+      fireEvent.click(button);
+    };
+    const name = (title) => row(title).getByRole("button", { name: "Jamie" });
+
+    refuseNext();
+    press("Cut");
+    await waitFor(() => expect(name("Colour")).toHaveFocus());
+    await refuse();
+    await waitFor(() => expect(name("Cut")).toHaveFocus());
+
+    // Someone who has gone on to something else meanwhile stays there.
+    refuseNext();
+    press("Cut");
+    await waitFor(() => expect(name("Colour")).toHaveFocus());
+    const elsewhere = screen.getByRole("button", { name: "Add booking" });
+    elsewhere.focus();
+    await refuse();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved. Storage is busy.");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
+    expect(elsewhere).toHaveFocus();
   });
 
   test("a no-show can be undone from the line that reports it", async () => {
     const api = server([visit("a", "Cut")]);
     render(<NoticeProvider><Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} /></NoticeProvider>);
     await screen.findByRole("article", { name: "Cut" });
-    fireEvent.click(row("Cut").getByRole("button", { name: "No-show" }));
+    fireEvent.click(row("Cut").getByRole("button", { name: "No-show Jamie" }));
     expect(await screen.findByText("Jamie marked as a no-show.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByRole("article", { name: "Cut" })).toBeInTheDocument();
@@ -512,7 +546,7 @@ describe("a button pressed again while its dialog leaves", () => {
   test("cancels the booking and does not delete it as well", async () => {
     const { writes } = stampedServer([later()]);
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel booking" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel booking for Jamie" }));
     const answer = within(await screen.findByRole("dialog", { name: "Cancel this booking?" })).getByRole("button", { name: "Cancel booking" });
     fireEvent.click(answer);
     expect(await screen.findByText("Jamie's booking is cancelled.")).toBeInTheDocument();
@@ -571,7 +605,7 @@ describe("undo", () => {
       fireEvent.change(screen.getByLabelText("Service"), { target: { value: "Colour" } });
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
     }],
-    ["a no-show", earlier(), async () => fireEvent.click(await screen.findByRole("button", { name: "No-show" }))],
+    ["a no-show", earlier(), async () => fireEvent.click(await screen.findByRole("button", { name: "No-show Jamie" }))],
   ])("of %s never writes over what someone else saved since", async (_what, row, change) => {
     const { rows, elsewhere } = stampedServer([row]);
     show();
@@ -684,6 +718,57 @@ describe("what the client is told", () => {
   });
 });
 
+describe("a dialog that could not be saved", () => {
+  /** Refuses the next save once `refuse` is called. */
+  const refuseSaves = () => {
+    const answer = global.fetch.getMockImplementation();
+    let refuse;
+    const sent = [];
+    global.fetch.mockImplementation((url, options = {}) => {
+      if (!options.method || options.method === "GET") return answer(url, options);
+      sent.push(options.method);
+      return new Promise((resolve) => {
+        refuse = () => act(async () => resolve({ ok: false, status: 503, json: async () => ({ error: "Storage is busy." }) }));
+      });
+    });
+    return { sent, refuse: () => refuse() };
+  };
+
+  test.each([
+    ["the booking form", async () => fillBooking(), "Add booking"],
+    ["the visit note", async () => {
+      show({ saveLeads: vi.fn(async (_user, change) => change([{ ...lead, appointments: [] }])) });
+      fireEvent.click(await screen.findByRole("button", { name: "Complete Jamie" }));
+      return within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
+    }, "Save to client"],
+  ])("%s keeps the keyboard on its button, and a second press sends nothing", async (_what, open, words) => {
+    stampedServer([earlier()]);
+    const dialog = await open();
+    const { sent, refuse } = refuseSaves();
+    const save = dialog.getByRole("button", { name: words });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(save).toHaveFocus();
+    await refuse();
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Storage is busy.");
+    expect(save).toHaveFocus();
+    expect(save).not.toHaveAttribute("aria-disabled");
+    expect(sent).toHaveLength(1);
+  });
+});
+
+test("the buttons in a row say whose booking they are for", async () => {
+  stampedServer([earlier(), later({ id: "b", title: "Colour", lead_id: "nia" })]);
+  show({ leads: [{ ...lead, appointments: [] }, { id: "nia", name: "Nia Example", appointments: [] }] });
+  const names = async (title) => within(await screen.findByRole("article", { name: title })).getAllByRole("button").map((button) => button.getAttribute("aria-label") || button.textContent);
+  expect(await names("Cut")).toEqual(["Jamie", "Complete Jamie", "No-show Jamie"]);
+  expect(await names("Colour")).toEqual(["Nia Example", "Reschedule Nia Example", "Cancel booking for Nia Example"]);
+});
+
 describe("finding a client", () => {
   const chloe = { id: "chloe", name: "Chlo\u00e9 B\u00e9langer", appointments: [] };
 
@@ -697,6 +782,22 @@ describe("finding a client", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
     fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "chloe" } });
     expect(dialog.getByRole("option", { name: /Chlo\u00e9/ })).toBeInTheDocument();
+  });
+
+  test("what a search of the list finds is said aloud", async () => {
+    stampedServer([later(), later({ id: "b", title: "Colour" })]);
+    show();
+    await screen.findByRole("article", { name: "Cut" });
+    // The line is there before its words: one that arrives with them is not read.
+    const lines = screen.getAllByRole("status");
+    const saidFor = (value) => {
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+      return lines.map((line) => line.textContent).join("");
+    };
+    expect(saidFor("jamie")).toBe("2 bookings found.");
+    expect(saidFor("colour")).toBe("1 booking found.");
+    expect(saidFor("zz")).toBe("No matching bookings.");
+    expect(saidFor("")).toBe("");
   });
 
   test("a name nobody has is said aloud", async () => {
@@ -721,9 +822,9 @@ test("the list starts with the bookings the page already has", () => {
 test("a double-click on Complete does not reach the visit that moves up", async () => {
   const { writes } = stampedServer([earlier(), earlier({ id: "b", title: "Colour", appointment_time: "2026-11-14T12:00:00" })]);
   show();
-  const first = (await screen.findAllByRole("button", { name: "No-show" }))[0];
+  const first = (await screen.findAllByRole("button", { name: "No-show Jamie" }))[0];
   fireEvent.click(first, { detail: 1 });
-  fireEvent.click(screen.getAllByRole("button", { name: "No-show" })[0], { detail: 2 });
+  fireEvent.click(screen.getAllByRole("button", { name: "No-show Jamie" })[0], { detail: 2 });
   expect(await screen.findByText(/marked as a no-show\.$/)).toBeInTheDocument();
   expect(writes).toHaveLength(1);
 });
@@ -739,7 +840,7 @@ describe("the next visit suggested in a visit note", () => {
   ])("%s, and is written in words", async (_how, visited, offer, day, words) => {
     const { writes } = stampedServer([later({ appointment_time: visited })]);
     show({ saveLeads: vi.fn(async (_user, change) => change([{ ...lead, appointments: [] }])) });
-    fireEvent.click(await screen.findByRole("button", { name: "Complete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Complete Jamie" }));
     const dialog = within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
     fireEvent.click(dialog.getByRole("button", { name: offer }));
     expect(dialog.getByLabelText("Suggest their next visit around")).toHaveValue(day);

@@ -416,6 +416,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
 
   /* ---------- where the keyboard goes when a row leaves ---------- */
   const list = useRef(null);
+  const landed = useRef(null);
   const pressOnce = usePressOnce();
   // A dialog hands the focus back when it has left, so this waits for that.
   const focusRow = (id) => {
@@ -431,6 +432,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
         const row = [...(list.current?.querySelectorAll("[data-flip]") || [])].find((item) => item.dataset.flip === `${view}-${id}`);
         const target = row?.querySelector("button") || list.current?.parentElement.querySelector('.appts-views [aria-pressed="true"]');
         target?.focus({ preventScroll: true });
+        landed.current = target;
         // The page only moves for someone who is on the keyboard.
         if (target?.matches(":focus-visible")) target.scrollIntoView?.({ block: "nearest" });
       });
@@ -567,7 +569,11 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
   const reportOn = (booking) => (error) => {
     const problem = `Not saved. ${error?.message || "Please try again."}`;
     if (onlyDialogs) notify(problem, { tone: "bad" });
-    else setProblems((current) => ({ ...current, [booking.id]: problem }));
+    else {
+      setProblems((current) => ({ ...current, [booking.id]: problem }));
+      // The keyboard comes back with it, unless the person has gone on meanwhile.
+      if ([document.body, landed.current].includes(document.activeElement)) focusRow(booking.id);
+    }
     return false;
   };
   // Undo leaves with its button, so the keyboard goes to the booking it brought back.
@@ -596,6 +602,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
 
   async function complete(booking) {
     const next = rowAfter(booking, "completed");
+    focusRow(next);
     setFresh(booking.id);
     const saved = await saveStatus(booking, "completed").catch(reportOn(booking));
     if (!saved) return;
@@ -865,13 +872,13 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
         state={open ? null : <BookingState status={booking.status} />}
         actions={started(booking) ? (
           <>
-            <button type="button" className="product-button" onClick={() => complete(booking)}>Complete</button>
-            <button type="button" className="product-button quiet" onClick={() => missed(booking)}>No-show</button>
+            <button type="button" className="product-button" aria-label={`Complete ${booking.clientName}`} onClick={() => complete(booking)}>Complete</button>
+            <button type="button" className="product-button quiet" aria-label={`No-show ${booking.clientName}`} onClick={() => missed(booking)}>No-show</button>
           </>
         ) : (
           <>
-            <button type="button" className="product-button quiet" onClick={() => openBooking(booking, "day")}>Reschedule</button>
-            {canCancel ? <button type="button" className="product-button quiet bk-wide bk-lesser" onClick={() => setDialog({ kind: "cancel", booking })}>Cancel booking</button> : null}
+            <button type="button" className="product-button quiet" aria-label={`Reschedule ${booking.clientName}`} onClick={() => openBooking(booking, "day")}>Reschedule</button>
+            {canCancel ? <button type="button" className="product-button quiet bk-wide bk-lesser" aria-label={`Cancel booking for ${booking.clientName}`} onClick={() => setDialog({ kind: "cancel", booking })}>Cancel booking</button> : null}
           </>
         )}
       />
@@ -1041,6 +1048,9 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
       ) : null}
       {groups.length && zoneWords ? <p className="appts-zone" title={zone}>Times are in {zoneWords}.</p> : null}
 
+      <p className="ui-sr" role="status">
+        {!query || (loading && !bookings.length) ? "" : inView.length ? `${plural(inView.length, "booking")} found.` : "No matching bookings."}
+      </p>
       {groups.length ? null : loading && !bookings.length ? <p className="ui-loading" role="status">Loading bookings</p>
         : loadError && !bookings.length ? null : (
           <div className="bk-empty">

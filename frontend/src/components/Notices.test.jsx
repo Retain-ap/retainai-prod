@@ -103,6 +103,33 @@ test("someone without a pointer gets longer, and lands on the row that came back
   expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
 });
 
+test("Control Z leaves the keyboard on what came back when that pushes out the row that had it", async () => {
+  let putBack;
+  function ShortList() {
+    const [rows, setRows] = React.useState(["Lola Reyes"]);
+    putBack = () => setRows(["Ivy Example"]);
+    return <ul>{rows.map((name) => <li key={name} data-flip={name}><button type="button">{name}</button></li>)}</ul>;
+  }
+  render(<NoticeProvider><Page /><ShortList /></NoticeProvider>);
+  show("Ivy marked as contacted.", { undo: async () => { putBack(); return "Ivy is no longer marked as contacted."; }, row: "Ivy Example" });
+  const lola = screen.getByRole("button", { name: "Lola Reyes" });
+  lola.focus();
+  fireEvent.keyDown(lola, { key: "z", ctrlKey: true });
+  await pass(50);
+  expect(lola).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Ivy Example" })).toHaveFocus();
+});
+
+test("Control Z leaves the keyboard where it is when that is still there", async () => {
+  render(<NoticeProvider><Page /><ul><li data-flip="c-ivy"><button type="button">Ivy Example</button></li></ul><button type="button">Elsewhere</button></NoticeProvider>);
+  show("Ivy marked as contacted.", { undo: async () => "Ivy is no longer marked as contacted.", row: "c-ivy" });
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  elsewhere.focus();
+  fireEvent.keyDown(elsewhere, { key: "z", ctrlKey: true });
+  await pass(50);
+  expect(elsewhere).toHaveFocus();
+});
+
 test("a pointer that leaves an old notice does not cut the next one short", async () => {
   open();
   show("First.", { undo: async () => undefined });

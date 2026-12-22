@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { LuCheck, LuSearch } from "react-icons/lu";
 import { API_BASE } from "../config";
+import { plural } from "../visitState";
 import { getWorkspaceEmail } from "../workspaceIdentity";
 import { workspaceRequest } from "../workspaceRequest";
 import { getBrowserTimeZone } from "./appointmentDateTime";
 import { fold } from "./clientText";
-import FlipScope from "./FlipScope";
+import FlipScope, { focusInPlace, rowNamed } from "./FlipScope";
 import { namedNotifications } from "./notificationClients";
 import { actionForNotification, clientOf, groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
 import plainFailure from "./plainFailure";
@@ -255,6 +257,13 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
     setKept(new Set());
   };
 
+  // The last press takes the button away: the keyboard goes on to the first row it showed.
+  const showMore = () => {
+    const next = news[visibleCount]._id;
+    flushSync(() => setVisibleCount((count) => count + PAGE_SIZE));
+    focusInPlace(rowNamed(next)?.querySelector("button"));
+  };
+
   const row = (notif, line, when) => (
     <NotificationRow
       key={workspaceEmail + notif._id}
@@ -316,6 +325,10 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
         )
       ) : null}
 
+      <p className="ui-sr" role="status">
+        {!loaded || !query.trim() ? "" : filtered.length ? `${plural(filtered.length, "notification")} found.` : "No matching notifications."}
+      </p>
+
       <FlipScope dep={order}>
         {groups.map((group) => (
           <section key={group.key} className="news-group" aria-labelledby={`news-${group.key}`}>
@@ -324,7 +337,7 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
           </section>
         ))}
         {visibleCount < news.length ? (
-          <button type="button" className="product-button news-more" onClick={() => setVisibleCount((v) => v + PAGE_SIZE)}>Show more</button>
+          <button type="button" className="product-button news-more" onClick={showMore}>Show more</button>
         ) : null}
         {upcoming.length ? (
           <section className="news-group" aria-labelledby="news-upcoming">

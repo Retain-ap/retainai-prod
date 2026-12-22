@@ -256,9 +256,11 @@ function CalendarView({
     const day = selected;
     const list = Array.isArray(notes[day]) ? notes[day] : [];
     const place = list.findIndex((note) => note.id === id);
+    landOn.current = { note: (list[place + 1] || list[place - 1])?.id };
     changeDayNotes(day, (current) => current.filter((note) => note.id !== id));
     notify("Note deleted.", {
       undo: async () => {
+        if (!document.activeElement?.closest(".cal")) landOn.current = { note: id };
         changeDayNotes(day, (current) => [...current.slice(0, place), list[place], ...current.slice(place)]);
         return "Note restored.";
       },
@@ -388,6 +390,14 @@ function CalendarView({
   const canOpen = Boolean(setLeads || saveLeads);
   const [opened, setOpened] = useState(null);
   const dayTitle = useRef(null);
+  // Where the keyboard goes once the control that was pressed has gone: a note, or the day's title.
+  const landOn = useRef(null);
+  useEffect(() => {
+    if (!landOn.current) return;
+    const { note } = landOn.current;
+    landOn.current = null;
+    ((note && document.getElementById(`cal-note-${note}`)) || dayTitle.current)?.focus();
+  });
   const row = (item) => {
     const when = item.timeKey ? clockTime(item.timeKey) : item.kind === "booking" ? "Any time" : item.kind === "note" ? "Note" : "All day";
     const zone = zones.length > 1 && item.timeKey ? item.timeZone : "";
@@ -401,7 +411,7 @@ function CalendarView({
           className="is-note"
           actions={(
             <>
-              <button type="button" className="cal-icon" aria-label={`Edit note: ${firstWords(item.title)}`} onClick={() => openNote(item)}><LuPencil aria-hidden="true" /></button>
+              <button type="button" id={`cal-note-${item.id}`} className="cal-icon" aria-label={`Edit note: ${firstWords(item.title)}`} onClick={() => openNote(item)}><LuPencil aria-hidden="true" /></button>
               <button type="button" className="cal-icon" aria-label={`Delete note: ${firstWords(item.title)}`} onClick={() => deleteNote(item.id)}><LuTrash2 aria-hidden="true" /></button>
             </>
           )}
@@ -496,7 +506,7 @@ function CalendarView({
           ) : !bookedToday && next && !error ? (
             <p className="cal-hint">
               <span>Next is {next.client || next.title}{next.timeKey ? ` at ${clockTime(next.timeKey)}` : ""}.</span>
-              <button type="button" className="ui-link" onClick={() => select(next.dayKey)}>
+              <button type="button" className="ui-link" onClick={() => { landOn.current = {}; select(next.dayKey); }}>
                 Go to {formatDateKey(next.dayKey, { weekday: "long", month: "long", day: "numeric" })}
               </button>
             </p>

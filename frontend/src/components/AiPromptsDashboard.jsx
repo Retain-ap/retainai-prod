@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
-import { daysFromToday, visitState, visitWords } from "../visitState";
+import { daysFromToday, plural, visitState, visitWords } from "../visitState";
 import { dayKeyNow, formatDateKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { fold } from "./clientText";
 import { clientVisits } from "./clientVisits";
@@ -495,6 +495,9 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
             <button type="button" className="product-button" onClick={() => setSearch("")}>Clear search</button>
           </div>
         )}
+        <p className="ui-sr" role="status">
+          {waiting || !search.trim() ? "" : filteredLeads.length ? `${plural(filteredLeads.length, "client")} found.` : "No matching clients."}
+        </p>
         {!waiting && filteredLeads.length > clientsShown ? (
           <button type="button" className="product-button studio-more" onClick={() => setClientsShown((count) => count + CLIENTS_SHOWN)}>Show more</button>
         ) : null}

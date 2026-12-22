@@ -38,6 +38,7 @@ export function useOpening(open) {
 /**
  * Runs a form's save and keeps what went wrong. `busy` stays on once it is
  * saved: the dialog is leaving, and pressing its button again must not save twice.
+ * That button is never `disabled`, which would take the keyboard away from it.
  */
 function useSave(saving, setSaving, onSave, fallback) {
   const [saved, setSaved] = useState(false);
@@ -166,7 +167,7 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
         {children}
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" disabled={busy}>{saveWords[busy ? 1 : 0]}</button>
+        <button type="submit" className="product-button primary bk-save" aria-disabled={busy || undefined}>{saveWords[busy ? 1 : 0]}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>{closeWord}</button>
       </div>
     </form>
@@ -273,7 +274,7 @@ function VisitNoteForm({ visited, saving, setSaving, timeZone, weeks, onSave, on
         </div>
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" disabled={busy}>{busy ? "Saving" : "Save to client"}</button>
+        <button type="submit" className="product-button primary bk-save" aria-disabled={busy || undefined}>{busy ? "Saving" : "Save to client"}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>Skip for now</button>
       </div>
     </form>

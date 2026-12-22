@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LuArrowDown, LuSearch } from "react-icons/lu";
 import { EASE_OUT, MOTION, prefersCalm } from "../motion";
+import { plural } from "../visitState";
 import { fold, formatPhone } from "./clientText";
 import { emailPermission, mayDraft } from "./emailPermission";
 import FlipScope from "./FlipScope";
@@ -150,11 +151,14 @@ export function ClientList({ clients, talks, chosenId, covered, search, onSearch
           {others.length ? <ul aria-label={talking.length ? "Other clients" : "Clients"}>{others.map(row)}</ul> : null}
         </FlipScope>
         {wanted && !shown.length ? (
-          <div className="msg-none" role="status">
+          <div className="msg-none">
             <p>No client matches “{search.trim()}”.</p>
             <button type="button" className="product-button" onClick={() => { onSearch(""); field.current?.focus(); }}>Clear search</button>
           </div>
         ) : null}
+        <p className="ui-sr" role="status">
+          {!wanted ? "" : shown.length ? `${plural(shown.length, "client")} found.` : "No matching clients."}
+        </p>
       </div>
     </section>
   );
