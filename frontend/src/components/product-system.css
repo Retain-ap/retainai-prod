@@ -523,6 +523,8 @@ section.owner-locked p { margin: 8px 0 18px; }
 }
 .ui-dialog-panel[data-closed] { opacity: 0; transform: translateY(12px); }
 .ui-dialog-panel[data-leave] { transition-duration: var(--t-fast); transition-timing-function: var(--e-in); }
+/* On its way out it has been answered: a second press must not reach it. */
+.ui-dialog [data-leave], .ui-dialog [data-leave] *, .client-drawer[data-leave], .client-drawer[data-leave] * { pointer-events: none; }
 .ui-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .ui-dialog-head h2, .ui-dialog-head h3 { margin: 0; padding-top: 9px; font-size: var(--ui-h2); line-height: 1.2; }
 .ui-close {
