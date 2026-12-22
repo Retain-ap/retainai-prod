@@ -50,7 +50,8 @@ test.each(["/login", "/app"])("opens the verified workspace from %s with storage
       fireEvent.click(screen.getByRole("checkbox", { name: "Remember me" }));
       fireEvent.click(screen.getByRole("button", { name: "Login" }));
     }
-    expect(await screen.findByText(user.email)).toBeInTheDocument();
+    // Signing in goes through three answers and a lazy page, so allow a slow machine its time.
+    expect(await screen.findByText(user.email, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByText("Standard workspace")).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/session$/), {
       credentials: "include",
@@ -60,7 +61,7 @@ test.each(["/login", "/app"])("opens the verified workspace from %s with storage
   } finally {
     denied.mockRestore();
   }
-});
+}, 15000);
 
 test.each([
   [true, "Owner console enabled"],

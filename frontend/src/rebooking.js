@@ -134,7 +134,7 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     if (Number.isFinite(override) && override >= MIN_INTERVAL_DAYS && override <= MAX_INTERVAL_DAYS) {
       interval = Math.round(override);
       basis = "override";
-      reason = `You set a ${interval}-day rebooking interval for this customer.`;
+      reason = `You set a ${interval}-day rebooking interval for this client.`;
     } else if (own && own.count >= 2) {
       interval = clampInterval(own.days);
       basis = "personal";
@@ -146,7 +146,7 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     } else if (workspaceInterval) {
       interval = workspaceInterval;
       basis = "workspace";
-      reason = `Only 1 completed visit recorded, so this uses your customers' typical ${interval}-day interval.`;
+      reason = `Only 1 completed visit recorded, so this uses your clients' typical ${interval}-day interval.`;
     } else {
       interval = DEFAULT_INTERVALS[kind].days;
       basis = "default";

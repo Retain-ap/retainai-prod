@@ -690,10 +690,10 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
         "rules": {
             "window_days": window.days,
             "linked_means": (
-                "A RetainAI follow-up was sent to this customer, then within "
+                "A RetainAI follow-up was sent to this client, then within "
                 f"{window.days} days the paid invoice was issued or the booking tied to "
-                "this payment was made, and the customer paid after that. Other bookings "
-                "of the same customer are never used."
+                "this payment was made, and the client paid after that. Other bookings "
+                "of the same client are never used."
             ),
             "not_causal": "A link shows the order of events. It does not prove the follow-up caused the payment.",
             "excluded": ("RetainAI membership charges, test-mode payments, refunded amounts and Stripe payments "

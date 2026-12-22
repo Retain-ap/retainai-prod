@@ -24,9 +24,11 @@ import routeMeta from "./routeMeta.json";
 
 const CHUNK_RELOAD_KEY = "retainai:chunk-reload";
 
+const loadWorkspace = () => import("./components/CrmDashboard");
+
 /** Load the signed-in workspace on demand; reload once if a deploy replaced its chunk. */
 const CrmDashboard = lazy(() =>
-  import("./components/CrmDashboard")
+  loadWorkspace()
     .then((module) => {
       try {
         window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
@@ -51,6 +53,12 @@ const CrmDashboard = lazy(() =>
 
 export class WorkspaceBoundary extends React.Component {
   state = { failed: false };
+
+  // Fetch the workspace's code while the session is still being checked. If this
+  // fails, the lazy load below asks again and says so.
+  componentDidMount() {
+    loadWorkspace().catch(() => {});
+  }
 
   static getDerivedStateFromError() {
     return { failed: true };

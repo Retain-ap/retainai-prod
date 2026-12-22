@@ -5,10 +5,6 @@
 .ov-hero h1 { margin: 0; font-size: var(--ui-h1); line-height: 1.1; }
 .ov-hero p { max-width: 58ch; margin: 4px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 .retention-overview > .product-tabs { scroll-margin-top: calc(var(--ui-top, 0px) + 12px); }
-/* The chosen tab is set bolder. Room for that is always kept, so choosing one
-   never nudges the others. */
-.retention-overview > .product-tabs .product-tab-label { display: inline-grid; }
-.retention-overview .product-tab-label::after { content: attr(data-label); height: 0; overflow: hidden; font-weight: 650; visibility: hidden; }
 .ov-panel { container: panel / inline-size; animation: ov-fade var(--t-press) linear; }
 @keyframes ov-fade { from { opacity: 0; } }
 
@@ -180,20 +176,6 @@
 /* On the narrowest phones both buttons still share a line. */
 @container visits (max-width: 21.5rem) {
   .due .va-actions .product-button:not(.quiet) { padding-inline: 10px; }
-}
-
-/* Large text in the list of lines. VisitLine.css does this for every list once
-   the areas are joined; this block goes then. */
-@container visits (max-width: 56.25rem) {
-  .due .va-row > .vl { height: max(38px, 2.375rem); }
-}
-@container visits (max-width: 38.75rem) {
-  .due .va { --room: 7.625rem; }
-  .due .va-row > .vl { height: max(36px, 2.25rem); }
-  .due :is(.va-name, .va-detail) { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
-  .due .va-who, .due .va-who > * { background: inherit; }
-  .due .va-who > * { width: fit-content; max-width: 100%; }
-  .due .va-actions .product-button.quiet { padding-inline: 6px; }
 }
 
 /* ---------- One client's relationship ---------- */

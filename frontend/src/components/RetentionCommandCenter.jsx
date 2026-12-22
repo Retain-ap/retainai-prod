@@ -188,7 +188,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
             aria-label={label}
             tabIndex={tab === key ? 0 : -1}
           >
-            <span className="product-tab-label" data-label={label}>{label}</span>
+            <span className="product-tab-label">{label}</span>
           </button>
         ))}
       </div>
