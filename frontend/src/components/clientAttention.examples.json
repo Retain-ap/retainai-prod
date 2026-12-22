@@ -1,0 +1,103 @@
+[
+  {
+    "what": "one visit each in a salon, where six weeks is assumed",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "in-this-week", "visits": ["2026-11-14 10:00 completed"] },
+      { "id": "not-due", "visits": ["2026-10-19 10:00 completed"] },
+      { "id": "due-today", "visits": ["2026-10-07 10:00 completed"] },
+      { "id": "a-day-late", "visits": ["2026-10-06 10:00 completed"] },
+      { "id": "booked", "visits": ["2026-09-01 10:00 completed", "2026-11-25 10:00 scheduled"] },
+      { "id": "booked-today", "visits": ["2026-09-01 10:00 completed", "2026-11-18 09:00 scheduled"] },
+      { "id": "first-visit-ahead", "last_contacted": "2026-08-01T12:00:00Z", "visits": ["2026-12-02 10:00 scheduled"] },
+      { "id": "cancelled-the-next", "visits": ["2026-09-01 10:00 completed", "2026-11-25 10:00 cancelled"] },
+      { "id": "did-not-come", "visits": ["2026-09-01 10:00 completed", "2026-11-16 10:00 no-show"] },
+      { "id": "never-closed", "visits": ["2026-09-01 10:00 completed", "2026-10-30 10:00 scheduled"] },
+      { "id": "written-to-nine-days-ago", "last_outreach_at": "2026-11-09T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "one-visit-in-two-parts", "visits": ["2026-10-22 10:00 completed", "2026-10-24 10:00 completed"] },
+      { "id": "too-short-to-be-an-interval", "rebook_interval_days": 3, "visits": ["2026-10-24 10:00 completed"] },
+      { "id": "only-ever-contacted", "last_contacted": "2026-10-01T12:00:00Z" }
+    ],
+    "attention": ["a-day-late", "cancelled-the-next", "did-not-come", "never-closed", "written-to-nine-days-ago", "only-ever-contacted"],
+    "attentionAfter14": ["a-day-late", "cancelled-the-next", "did-not-come", "never-closed", "only-ever-contacted"]
+  },
+  {
+    "what": "any contact the app records counts",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "wrote", "last_inbound_at": "2026-11-15T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "replied", "last_reply_at": "2026-11-15T12:00:00", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "was-written-to", "last_outbound_at": "2026-11-15T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "was-marked", "last_outreach_at": "2026-11-15T12:00:00Z", "last_contacted": "2026-08-01T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "was-contacted", "last_contacted": "2026-11-15", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "older-name", "lastContacted": "2026-11-15T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "oldest-name", "last_contact": "2026-11-15T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "only-edited", "updatedAt": "2026-11-15T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] },
+      { "id": "dated-ahead", "last_contacted": "2027-11-15T12:00:00Z", "visits": ["2026-09-01 10:00 completed"] }
+    ],
+    "attention": ["only-edited", "dated-ahead"],
+    "attentionAfter14": ["only-edited", "dated-ahead"]
+  },
+  {
+    "what": "a list brought in this week",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "setup_preset": "salon_barber" },
+    "clients": [
+      { "id": "new-no-visits", "createdAt": "2026-11-18T14:00:00Z" },
+      { "id": "new-and-late", "createdAt": "2026-11-18T14:00:00Z", "visits": ["2026-07-28 10:00 completed", "2026-09-01 10:00 completed"] },
+      { "id": "new-not-due", "createdAt": "2026-11-18T14:00:00Z", "visits": ["2026-10-20 10:00 completed"] },
+      { "id": "new-late-booked", "createdAt": "2026-11-18T14:00:00Z", "visits": ["2026-09-01 10:00 completed", "2026-11-20 10:00 scheduled"] },
+      { "id": "eight-days-no-visits", "createdAt": "2026-11-10T14:00:00Z", "last_contacted": "2026-11-10T14:00:00Z" }
+    ],
+    "attention": ["new-and-late", "eight-days-no-visits"],
+    "attentionAfter14": ["new-and-late"]
+  },
+  {
+    "what": "each client's own rhythm, and the one the owner sets",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "every-ten-weeks", "visits": ["2026-05-12 10:00 completed", "2026-07-21 10:00 completed", "2026-09-29 10:00 completed"] },
+      { "id": "every-three-weeks", "visits": ["2026-09-12 10:00 completed", "2026-10-03 10:00 completed", "2026-10-24 10:00 completed"] },
+      { "id": "owner-says-ninety", "rebook_interval_days": 90, "visits": ["2026-09-12 10:00 completed", "2026-10-03 10:00 completed", "2026-10-24 10:00 completed"] },
+      { "id": "owner-says-twenty", "rebook_interval_days": "20", "visits": ["2026-10-24 10:00 completed"] },
+      { "id": "one-gap-of-twenty", "visits": ["2026-10-04 10:00 completed", "2026-10-24 10:00 completed"] },
+      { "id": "half-days-round-up", "visits": ["2026-09-17 10:00 completed", "2026-10-07 10:00 completed", "2026-10-28 10:00 completed"] }
+    ],
+    "attention": ["every-three-weeks", "owner-says-twenty", "one-gap-of-twenty"],
+    "attentionAfter14": ["every-three-weeks", "owner-says-twenty", "one-gap-of-twenty"]
+  },
+  {
+    "what": "one visit, where this shop's regulars come every two weeks",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "regular-1", "visits": ["2026-10-17 10:00 completed", "2026-10-31 10:00 completed", "2026-11-14 10:00 completed"] },
+      { "id": "regular-2", "visits": ["2026-10-18 10:00 completed", "2026-11-01 10:00 completed", "2026-11-15 10:00 completed"] },
+      { "id": "came-once", "visits": ["2026-10-29 10:00 completed"] }
+    ],
+    "formerClientsVisits": ["2026-06-01 10:00 completed", "2026-06-15 10:00 completed", "2026-06-29 10:00 completed"],
+    "attention": ["came-once"],
+    "attentionAfter14": ["came-once"]
+  },
+  {
+    "what": "half past ten in the evening in Vancouver, already tomorrow in UTC",
+    "now": "2026-11-18T06:30:00Z", "timeZone": "America/Vancouver", "user": { "businessType": "Barber" },
+    "clients": [
+      { "id": "due-today-there", "visits": ["2026-10-20 10:00 completed"] },
+      { "id": "late-there", "visits": ["2026-10-19 10:00 completed"] },
+      { "id": "booked-today-there", "visits": ["2026-09-01 10:00 completed", "2026-11-17 21:00 scheduled"] },
+      { "id": "seven-days-tomorrow", "rebook_interval_days": 7, "last_outreach_at": "2026-11-11T07:00:00Z", "visits": ["2026-11-01 10:00 completed"] }
+    ],
+    "attention": ["late-there"],
+    "attentionAfter14": ["late-there"]
+  },
+  {
+    "what": "bookings kept on the client from before they had a list of their own",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": {},
+    "clients": [
+      { "id": "old-record-late", "appointments": [{ "date": "2026-09-01", "time": "10:00", "done": true }] },
+      { "id": "old-record-recent", "appointments": [{ "date": "2026-11-14", "time": "10:00", "done": true }] },
+      { "id": "old-record-booked", "last_contacted": "2026-08-01T12:00:00Z", "appointments": [{ "date": "2026-12-01", "time": "10:00" }] }
+    ],
+    "attention": ["old-record-late"],
+    "attentionAfter14": ["old-record-late"]
+  }
+]

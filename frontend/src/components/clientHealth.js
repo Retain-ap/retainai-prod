@@ -13,16 +13,22 @@ export const HEALTH_RULES = {
   risk: "14 to 90 days since the last contact or visit",
   inactive: "More than 90 days, or nothing recorded",
   vip: "In touch in the last 7 days, with $1,000 or more recorded",
-  steady: "Booked, not due yet, or added in the last 7 days",
+  steady: "Booked, not due yet, or added in the last 7 days and not past due",
 };
 
 /**
  * True for a client there is nothing to do about, however long ago the last
  * contact was: booked, not due yet, or only just added. `item` is their line
- * of visits.
+ * of visits, and it outranks the day they were added: a list brought in today
+ * can hold people who are weeks late.
+ *
+ * The reminder email to the owner follows the same rule on the server, in
+ * backend/client_attention.py. Both are tested on clientAttention.examples.json.
  */
 export function onSchedule(lead, item, now = Date.now()) {
-  return ["booked", "soon", "ok"].includes(visitState(item))
+  const state = visitState(item);
+  if (state === "late") return false;
+  return ["booked", "soon", "ok"].includes(state)
     || now - Date.parse(lead.createdAt || lead.created_at || "") < 7 * DAY;
 }
 

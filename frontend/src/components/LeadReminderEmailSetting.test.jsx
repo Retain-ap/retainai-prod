@@ -45,6 +45,14 @@ test("loads server preference and confirms a disable without changing browser pr
   expect(localStorage.getItem("retainai:notification-preferences")).toBe("unchanged");
 });
 
+test("says who the reminder email counts and who it leaves out", async () => {
+  fetch.mockResolvedValueOnce(response(true));
+  render(<WorkspaceEmailSettings ownerEmail={ownerEmail} />);
+  await waitFor(() => expect(leadCheckbox()).not.toBeDisabled());
+  expect(leadCheckbox()).toHaveAccessibleDescription(/no contact or completed visit in the last 14 days/);
+  expect(leadCheckbox()).toHaveAccessibleDescription(/booked, not due yet, or newly added and not past due is left out/);
+});
+
 test("blocks duplicate saves while waiting for server confirmation", async () => {
   let finish;
   fetch.mockResolvedValueOnce(response(true)).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

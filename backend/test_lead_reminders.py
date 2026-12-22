@@ -4,7 +4,9 @@ import datetime as dt
 import json
 import multiprocessing
 import os
+import re
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -39,6 +41,62 @@ def concurrent_sender(path, ready, results):
     ready.wait(5)
     sent = reminders.send_if_due(path, OWNER, now=NOW, prepare=prepared, send=lambda *_: True)
     results.put(sent)
+
+
+EXAMPLES = json.loads((Path(__file__).parents[1] / "frontend/src/components/clientAttention.examples.json").read_text(encoding="utf-8"))
+
+
+def visit(lead_id, written, zone):
+    """A row as GET /api/appointments returns it, from "2026-11-14 10:00 completed"."""
+    day, time, status = written.split()
+    return {"lead_id": lead_id, "date": day, "time": time, "status": status, "timezone": zone,
+            "appointment_time": f"{day}T{time}:00", "done": status != "scheduled"}
+
+
+class WhoNeedsAttentionTests(unittest.TestCase):
+    """The email names the people the app lists; clientHealth.test.js runs the same examples."""
+
+    def named(self, example, interval):
+        zone, clients = example["timeZone"], example["clients"]
+        rows = [visit(lead["id"], written, zone) for lead in clients for written in lead.get("visits", [])]
+        rows += [visit("no-longer-here", written, zone) for written in example.get("formerClientsVisits", [])]
+        now = reminders.utc(example["now"])
+        return [lead["id"] for lead in reminders.overdue_leads(clients, interval, now, rows, example["user"], ZoneInfo(zone))]
+
+    def test_email_names_the_clients_the_app_lists(self):
+        for example in EXAMPLES:
+            with self.subTest(example["what"]):
+                self.assertEqual(self.named(example, 7), example["attention"])
+
+    def test_a_longer_period_only_leaves_people_out(self):
+        for example in EXAMPLES:
+            with self.subTest(example["what"]):
+                self.assertEqual(self.named(example, 14), example["attentionAfter14"])
+
+    def test_the_last_visit_is_dated_by_the_calendar_it_was_booked_on(self):
+        lead = {"id": "lead-1", "last_contacted": "2026-08-01T12:00:00Z"}
+        rows = [visit("lead-1", "2026-09-01 21:30 completed", "America/Vancouver")]
+        named = reminders.overdue_leads([lead], 14, NOW, rows, {}, ZoneInfo("America/Vancouver"))
+        self.assertEqual((named[0]["last_seen_on"], named[0]["days_since_contact"]), ("2026-09-01", 77))
+        never = reminders.overdue_leads(LEADS, 14, NOW)
+        self.assertEqual((never[0]["last_seen_on"], never[0]["days_since_contact"]), ("", 48))
+
+    def test_a_booking_with_an_unreadable_date_does_not_stop_the_email(self):
+        rows = [{"lead_id": "lead-1", "date": "soon", "status": "completed"}, {"lead_id": "lead-1", "appointment_time": None}, None]
+        self.assertEqual(len(reminders.overdue_leads(LEADS, 14, NOW, rows)), 1)
+
+    def test_thousands_of_clients_are_read_in_one_pass(self):
+        # Ten times the clients may not take a hundred times as long.
+        def seconds(count):
+            clients = [{"id": f"c{at}", "email": f"c{at}@example.invalid", "createdAt": "2025-01-01T00:00:00Z"} for at in range(count)]
+            rows = [visit(f"c{at}", f"2026-{month:02}-0{1 + at % 9} 10:00 completed", "America/Toronto")
+                    for at in range(count) for month in range(1, 9)]
+            started = time.process_time()
+            self.assertEqual(len(reminders.overdue_leads(clients, 14, NOW, rows, {}, ZONE)), count)
+            return time.process_time() - started
+
+        small = min(seconds(300) for _ in range(3))
+        self.assertLess(seconds(3000), small * 40)
 
 
 class LeadReminderPolicyTests(unittest.TestCase):
@@ -231,6 +289,48 @@ class LeadReminderSchedulerTests(unittest.TestCase):
             self.assertFalse(self.core.send_warning_summary_email(OWNER, LEADS, 14))
         with patch.object(self.core, "load_users", return_value={}), patch.object(self.core, "send_email_with_template", return_value=True):
             self.assertTrue(self.core.send_warning_summary_email(OWNER, LEADS, 14))
+
+    def test_email_says_what_it_counts_and_opens_that_list(self):
+        rows = [visit("lead-1", "2026-09-01 10:00 completed", "America/Toronto")]
+        never = {"id": "lead-2", "name": "Synthetic <b>two</b>", "createdAt": "2026-10-01T12:00:00Z"}
+        named = reminders.overdue_leads(LEADS + [never], 14, NOW, rows, {}, ZONE)
+        with patch.object(self.core, "load_users", return_value={}), patch.object(self.core, "send_email_with_template", return_value=True) as mail:
+            self.core.send_warning_summary_email(OWNER, named, 14)
+            self.core.send_warning_summary_email(OWNER, named[:1], 7)
+        both, one = (call.kwargs for call in mail.call_args_list)
+        self.assertEqual(both["subject"], "2 clients have had no contact or visit in 14 days")
+        self.assertEqual(one["subject"], "1 client has had no contact or visit in 7 days")
+        self.assertTrue(both["dynamic_data"]["crm_link"].endswith("/app?section=dashboard&filter=attention"))
+        text = re.sub(r"<[^>]+>|&nbsp;", "", both["dynamic_data"]["lead_list"])
+        self.assertIn("Last contact or visit: 2026-09-01 (78 days ago)", text)
+        self.assertIn("No contact or visit recorded. Added 48 days ago.", text)
+        self.assertIn("booked, not due yet, or newly added and not past due is left out", text)
+        self.assertNotIn("<b>two</b>", both["dynamic_data"]["lead_list"])
+
+    def test_scheduler_leaves_out_the_booked_and_reads_the_calendars_own_clock(self):
+        core = self.core
+        active = {"email": OWNER, "org_id": OWNER, "role": "owner", "status": "active", "businessType": "Barber"}
+        class VancouverMorning(FixedDateTime):  # 09:30 there
+            moment = dt.datetime(2026, 11, 18, 17, 30, tzinfo=dt.timezone.utc)
+        people = [{"id": name, "name": name, "createdAt": "2026-01-01T00:00:00Z"} for name in ("booked", "due-today", "late")]
+        saved = [
+            {"id": "1", "lead_id": "booked", "appointment_time": "2026-09-01T10:00:00", "status": "completed"},
+            {"id": "2", "lead_id": "booked", "appointment_time": "2026-11-19T04:00:00Z", "status": "scheduled"},  # the 18th there
+            {"id": "3", "lead_id": "due-today", "appointment_time": "2026-10-21T10:00:00", "done": True},
+            {"id": "4", "lead_id": "late", "appointment_time": "2026-10-21T03:00:00Z", "status": "completed"},  # the 20th there
+            {"id": "5", "lead_id": "late", "appointment_time": "not a time", "status": "scheduled"},
+        ]
+        with tempfile.TemporaryDirectory() as directory, patch.object(core, "DATA_ROOT", directory), \
+             patch.object(core.datetime, "datetime", VancouverMorning), \
+             patch.object(core, "load_users", return_value={OWNER: active}), \
+             patch.object(core, "load_user_profile", return_value={"timezone": "America/Vancouver"}), \
+             patch.object(core, "load_user_leads", return_value=people), \
+             patch.object(core, "load_appointments", return_value={OWNER: saved}), \
+             patch.object(core, "send_warning_summary_email", return_value=True) as provider:
+            core.check_for_lead_reminders()
+        provider.assert_called_once()
+        workspace, named, interval = provider.call_args.args
+        self.assertEqual((workspace, [lead["id"] for lead in named], interval), (OWNER, ["late"], 14))
 
     def test_inactive_account_quiet_hours_and_current_guard_block_sends(self):
         core = self.core
