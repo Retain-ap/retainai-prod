@@ -133,6 +133,12 @@ test("undoing a mark says what is recorded then: no contact, or the one before i
   // Late in the evening in Toronto, already the next day in UTC.
   await undone("2026-12-20T03:00:00Z");
   expect(await screen.findByText("Undone. Lily Pham is still recorded as contacted on Dec 19.")).toBeInTheDocument();
+  // A day without a time is that day, also in a browser that is hours ahead of the business.
+  vi.stubEnv("TZ", "UTC");
+  try {
+    await undone("2026-12-16");
+    expect(await screen.findByText("Undone. Lily Pham is still recorded as contacted on Dec 16.")).toBeInTheDocument();
+  } finally { vi.unstubAllEnvs(); }
 });
 
 test("a change someone else made first is kept, and handed back to whoever tried to save another", async () => {
@@ -146,6 +152,69 @@ test("a change someone else made first is kept, and handed back to whoever tried
   expect(stored).toMatchObject({ id: "lily", rebook_interval_days: 28 });
   expect(server.leads).toEqual(theirs);
   expect(screen.getAllByText("Someone else changed Lily Pham\u2019s rebooking interval. We kept their change. Review the client and edit again if needed.")[0]).toBeInTheDocument();
+});
+
+test("a change to a client deleted on another device is refused, and does not bring them back", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  act(() => { drawer.props.setLead(drawer.props.leads[0]); });
+  server.on = (path, method, body) => (path === "leads" && method === "POST" && body.base_revision !== "r9"
+    ? json({ error: "leads_changed", revision: "r9", leads: [theo] }, 409) : null);
+  let refused;
+  await act(async () => { refused = await drawer.props.onUpdateLead({ ...lily, rebook_interval_days: 21 }, { rebook_interval_days: 21 }).catch((error) => error.message); });
+  expect(refused).toBe("Lily Pham is no longer in your client list, so the change was not saved.");
+  expect(server.leads).toEqual([theo]);
+  expect(drawer.props.leads).toEqual([theo]);
+  // Their details stay open, without the change.
+  expect(drawer.props.lead).toEqual(lily);
+  expect(screen.getAllByText(refused)[0]).toBeInTheDocument();
+});
+
+test("after a delete the keyboard goes to the next client, unless another was opened meanwhile", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  server.leads = [lily, theo, { id: "vera", name: "Vera Quinn" }, { id: "wes", name: "Wes Moss" }, { id: "yara", name: "Yara Voss" }];
+  server.visits = ["2026-10-01", "2026-11-01"].map((day) => ({ id: day, lead_id: "lily", title: "Cut", appointment_time: `${day}T16:00:00Z`, timezone: "America/Toronto", status: "completed", done: true }));
+  await mount("/app?section=dashboard");
+  const name = (text) => screen.findByRole("button", { name: text });
+  await name("Theo Park");
+  const remove = async (id, meanwhile) => {
+    let finish;
+    server.on = (path, method, body) => (path === "leads" && method === "POST"
+      ? new Promise((resolve) => { finish = () => resolve(json({ ok: true, count: body.leads.length, leads: body.leads, revision: `after ${id}` })); }) : null);
+    act(() => { drawer.props.setLead(drawer.props.leads.find((lead) => lead.id === id)); });
+    let deleting;
+    act(() => { deleting = drawer.props.onDeleteLead(id); });
+    await waitFor(() => expect(finish).toBeTruthy());
+    await meanwhile?.();
+    await act(async () => { finish(); await deleting; });
+    act(() => { drawer.props.setLead(null); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  };
+  await remove("theo");
+  expect(await name("Vera Quinn")).toHaveFocus();
+  // Opened from their row, which gets the keyboard back when they are closed.
+  await remove("vera", async () => {
+    act(() => { drawer.props.setLead(drawer.props.leads.find((lead) => lead.id === "lily")); });
+    (await name("Lily Pham")).focus();
+  });
+  expect(await name("Lily Pham")).toHaveFocus();
+  // Their own panel closed while it ran: its row has gone, so the title was given the keyboard.
+  const close = async () => {
+    act(() => { drawer.props.setLead(null); });
+    const title = screen.getByRole("heading", { level: 1 });
+    title.tabIndex = -1;
+    title.focus();
+  };
+  await remove("wes", close);
+  expect(await name("Yara Voss")).toHaveFocus();
+  // Not from the title of another page, which can list the same clients.
+  await remove("yara", async () => {
+    await close();
+    act(() => window.RetainAI.openSection("myday"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+  });
+  expect(await name("Lily Pham")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
 });
 
 test("a booking that carries only an email address is given to the one client who has it", async () => {

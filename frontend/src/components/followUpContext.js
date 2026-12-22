@@ -12,7 +12,7 @@ export function followUpContext(rebook) {
   const unknown = rebook.completedVisits === 1 ? "only one completed visit recorded" : `no usual gap known from their ${rebook.completedVisits} completed visits`;
   const basis = {
     personal: `they usually return about every ${days} days (measured from their completed visits)`,
-    personal_single: `one gap of ${days} days between their two completed visits so far`,
+    personal_single: `one gap of ${days} days between ${rebook.completedVisits > 2 ? `two of their ${rebook.completedVisits}` : "their two"} completed visits so far`,
     override: `the owner set a ${days}-day rebooking interval for this client`,
     workspace: `${unknown}; planning uses this business's typical ${days}-day interval, not a habit of this client`,
     default: `${unknown}; planning uses a standard ${days}-day interval, not a habit of this client`,

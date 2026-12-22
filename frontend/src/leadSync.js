@@ -256,11 +256,12 @@ export function rebaseOnReload({ serverLeads, unsaved = [], pendingBase = null, 
 
 export function conflictMessage(conflicts = []) {
   if (!conflicts.length) return "";
-  const fields = conflicts.filter(item => item.reason === "field_changed");
-  if (fields.length) {
-    return fields.map(item =>
-      `Someone else changed ${item.name}’s ${item.field}. We kept their change. Review the client and edit again if needed.`
-    ).join(" ");
+  const refused = conflicts.filter(item => ["field_changed", "missing"].includes(item.reason));
+  if (refused.length) {
+    return [...new Set(refused.map(item => (item.reason === "missing"
+      ? `${item.name} is no longer in your client list, so the change was not saved.`
+      : `Someone else changed ${item.name}’s ${item.field}. We kept their change. Review the client and edit again if needed.`)
+    ))].join(" ");
   }
   const kept = conflicts.filter((item) => item.reason === "changed_elsewhere").map((item) => item.name);
   const restored = conflicts.filter((item) => item.reason === "restored").map((item) => item.name);

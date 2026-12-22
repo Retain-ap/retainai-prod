@@ -94,8 +94,9 @@ class WhoNeedsAttentionTests(unittest.TestCase):
                             {"lead_id": "lead-1", "appointment_time": edge, "status": "completed"}]
                     contacted = {**LEADS[0], "last_contacted": edge, "last_inbound_at": edge}
                     named = reminders.overdue_leads([contacted, {"id": "added", "createdAt": edge}], 14, NOW, rows, {}, ZoneInfo(zone))
-                    # Nor was anyone added two thousand years ago.
-                    self.assertEqual([(lead["id"], lead["last_seen_on"]) for lead in named], [("lead-1", "")])
+                    # Year one, and a moment after year 9999, are no date: with nothing else recorded they are named.
+                    dateless = [("added", "")] if edge.startswith("0001") or edge.endswith("59-12:00") else []
+                    self.assertEqual([(lead["id"], lead["last_seen_on"]) for lead in named], [("lead-1", ""), *dateless])
 
     def test_a_day_whose_midnight_the_clocks_skipped_is_still_that_day(self):
         lead = {**LEADS[0], "last_contacted": "2026-04-24"}  # Cairo went from 00:00 to 01:00
@@ -188,7 +189,7 @@ class LeadReminderPolicyTests(unittest.TestCase):
         before = json.dumps(LEADS)
         leads = LEADS + [{"id": "new", "createdAt": NOW.isoformat()}, {"id": "broken", "last_contacted": "invalid"}, None]
         selected = reminders.overdue_leads(leads, 14, NOW)
-        self.assertEqual([item["id"] for item in selected], ["lead-1"])
+        self.assertEqual([item["id"] for item in selected], ["lead-1", "broken"])
         self.assertGreater(selected[0]["days_since_contact"], 16)
         self.assertEqual(json.dumps(LEADS), before)
 
@@ -346,6 +347,14 @@ class LeadReminderSchedulerTests(unittest.TestCase):
         self.assertIn("No contact or visit recorded. Added 48 days ago.", text)
         self.assertIn("booked, not due yet, or newly added and not past due is left out", text)
         self.assertNotIn("<b>two</b>", both["dynamic_data"]["lead_list"])
+
+    def test_email_does_not_guess_when_a_client_without_a_date_was_added(self):
+        named = reminders.overdue_leads([{"id": "lead-1", "name": "Synthetic contact", "createdAt": "0001-01-01"}], 14, NOW)
+        with patch.object(self.core, "load_users", return_value={}), patch.object(self.core, "send_email_with_template", return_value=True) as mail:
+            self.core.send_warning_summary_email(OWNER, named, 14)
+        text = re.sub(r"<[^>]+>|&nbsp;", " ", mail.call_args.kwargs["dynamic_data"]["lead_list"])
+        self.assertIn("No contact or visit recorded.", text)
+        self.assertNotIn("days ago", text)
 
     def test_no_type_of_business_is_told_about_someone_the_app_calls_in_touch(self):
         self.assertGreaterEqual(min(self.core.BUSINESS_TYPE_INTERVALS.values()), 7)

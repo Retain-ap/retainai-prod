@@ -21,7 +21,8 @@ export const HEALTH_RULES = {
  * True for a client there is nothing to do about, however long ago the last
  * contact was: booked, not due yet, or only just added. `item` is their line
  * of visits, and it outranks the day they were added: a list brought in today
- * can hold people who are weeks late.
+ * can hold people who are weeks late. Without a date they were added, no one
+ * counts as new: with no contact or visit either, they need attention.
  *
  * The reminder email to the owner follows the same rule on the server, in
  * backend/client_attention.py. Both are tested on clientAttention.examples.json.

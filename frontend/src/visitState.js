@@ -71,7 +71,8 @@ export function rhythmWords(item) {
   const days = plural(item.intervalDays, "day");
   switch (item.basis) {
     case "personal": return `usually every ${days}`;
-    case "personal_single": return `${days} between 2 visits`;
+    // Other gaps were too short or too long to go by.
+    case "personal_single": return `${days} between ${item.completedVisits > 2 ? `2 of ${item.completedVisits}` : "2"} visits`;
     case "override": return `every ${days}, set by you`;
     case "workspace": return `${plural(item.completedVisits, "visit")}, ${days} is typical here`;
     default: return `${plural(item.completedVisits, "visit")}, ${days} assumed`;

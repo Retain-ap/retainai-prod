@@ -56,11 +56,13 @@ const joined = (first, second, between = "\n") => [first, second].filter((text) 
 
 const newId = (kind) => `${kind}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
-function normalizeReminder(r) {
+// Older reminders are stored without an id. Theirs has to be the same each time the client is read.
+function normalizeReminder(r, index) {
+  const id = r?.id || `rem-${index}`;
   if (typeof r === "string") {
-    return { id: newId("rem"), text: r, date: new Date().toISOString(), done: false };
+    return { id, text: r, date: new Date().toISOString(), done: false };
   }
-  return { id: r?.id || newId("rem"), text: r?.text || "", date: r?.date || new Date().toISOString(), done: !!r?.done };
+  return { id, text: r?.text || "", date: r?.date || new Date().toISOString(), done: !!r?.done };
 }
 
 const remindersOf = (lead) => (Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
@@ -165,7 +167,7 @@ const PERMISSION = {
 const noGapYet = (item) => (item.completedVisits === 1 ? "Only 1 completed visit so far" : "Their completed visits show no usual gap yet");
 const GAP_FROM = {
   personal: (item) => `Measured over ${plural(item.completedVisits, "completed visit")}.`,
-  personal_single: () => "From the one gap between 2 completed visits. More visits make it more reliable.",
+  personal_single: (item) => `From the one gap between 2 ${item.completedVisits > 2 ? `of ${item.completedVisits} ` : ""}completed visits. More visits make it more reliable.`,
   override: () => "You set this gap for this client.",
   workspace: (item) => `${noGapYet(item)}, so this is the gap that's typical for your clients.`,
   default: (item) => `${noGapYet(item)}, so this gap is assumed until there are more.`,
@@ -330,7 +332,22 @@ function Client({
   const [removed, setRemoved] = useState(null);
   const undoButton = useRef(null);
   const reminderList = useRef(null);
-  useEffect(() => { if (removed) undoButton.current?.focus({ preventScroll: true }); }, [removed]);
+  const lastGone = useRef(null);
+  const restoring = useRef(false);
+  // Either the reminder is in the list or its Undo is, also when a save fails and puts the list back.
+  const gone = removed && !reminders.some((item) => item.id === removed.reminder.id) ? removed : null;
+  useEffect(() => {
+    const pressed = gone && gone !== lastGone.current;
+    if (gone) lastGone.current = gone;
+    // In the list again without Undo: the delete was refused.
+    else if (!restoring.current) setRemoved(null);
+    // Otherwise only where the keyboard's place went with the one that left.
+    if (!pressed && !document.activeElement?.matches("body, [role=dialog]")) return;
+    const rows = [...(reminderList.current?.children || [])];
+    const target = gone ? undoButton.current
+      : rows.find((row) => row.dataset.reminder === lastGone.current?.reminder.id)?.querySelector("input");
+    target?.focus({ preventScroll: true });
+  }, [gone]);
 
   const persistReminders = async (next, later = `The change to the reminders for ${name} was not saved.`) => {
     const before = reminders;
@@ -371,19 +388,17 @@ function Client({
     else keep(reminderKey, text);
   };
 
-  const removeReminder = async (reminder) => {
-    const at = reminders.indexOf(reminder);
-    setRemoved({ reminder, at });
-    if (!(await persistReminders(reminders.filter((item) => item !== reminder)))) setRemoved(null);
+  const removeReminder = (reminder) => {
+    setRemoved({ reminder, at: reminders.indexOf(reminder) });
+    persistReminders(reminders.filter((item) => item !== reminder));
   };
 
-  const restoreReminder = () => {
-    const { reminder, at } = removed;
+  const restoreReminder = async () => {
     const next = [...reminders];
-    next.splice(at, 0, reminder);
-    setRemoved(null);
-    persistReminders(next);
-    requestAnimationFrame(() => reminderList.current?.querySelectorAll("input")[at]?.focus({ preventScroll: true }));
+    next.splice(removed.at, 0, removed.reminder);
+    restoring.current = true;
+    if (await persistReminders(next)) setRemoved((now) => (now === removed ? null : now));
+    restoring.current = false;
   };
 
   const toggleReminder = (reminder) =>
@@ -632,13 +647,13 @@ function Client({
         </Section>
 
         <Section title="Reminders" note={reminderNote}>
-          {reminders.length || removed ? (
+          {reminders.length || gone ? (
             <ul className="client-reminders" ref={reminderList}>
-              {reminders.length === 0 && removed ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+              {reminders.length === 0 && gone ? <Removed removed={gone} button={undoButton} onUndo={restoreReminder} /> : null}
               {reminders.map((reminder, index) => (
                 <React.Fragment key={reminder.id}>
-                  {removed?.at === index ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
-                  <li className={reminder.done ? "is-done" : ""}>
+                  {gone?.at === index ? <Removed removed={gone} button={undoButton} onUndo={restoreReminder} /> : null}
+                  <li className={reminder.done ? "is-done" : ""} data-reminder={reminder.id}>
                     <label>
                       <input type="checkbox" checked={reminder.done} onChange={() => toggleReminder(reminder)} />
                       <span>
@@ -650,8 +665,8 @@ function Client({
                       <LuTrash2 aria-hidden="true" />
                     </button>
                   </li>
-                  {removed && removed.at >= reminders.length && index === reminders.length - 1
-                    ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+                  {gone && gone.at >= reminders.length && index === reminders.length - 1
+                    ? <Removed removed={gone} button={undoButton} onUndo={restoreReminder} /> : null}
                 </React.Fragment>
               ))}
             </ul>

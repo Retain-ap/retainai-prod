@@ -70,6 +70,8 @@ test("a date says its year only when that would be unclear", () => {
 test("only a measured pattern is called the client's habit", () => {
   expect(rhythmWords(item({ basis: "personal", intervalDays: 28 }))).toBe("usually every 28 days");
   expect(rhythmWords(item({ basis: "personal_single", intervalDays: 1 }))).toBe("1 day between 2 visits");
+  // One of their two gaps was too short or too long to go by.
+  expect(rhythmWords(item({ basis: "personal_single", completedVisits: 3 }))).toBe("31 days between 2 of 3 visits");
   expect(rhythmWords(item({ basis: "override" }))).toBe("every 31 days, set by you");
   expect(rhythmWords(item({ basis: "workspace", completedVisits: 1 }))).toBe("1 visit, 31 days is typical here");
   expect(rhythmWords(item({ basis: "default", completedVisits: 1 }))).toBe("1 visit, 31 days assumed");

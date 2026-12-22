@@ -395,6 +395,19 @@ test("bookings synced from Calendly tick the booking step and are counted, not n
   expect(panel).not.toHaveTextContent("Ana Rivera");
 });
 
+test("a booking under an address two clients share is no one's next booking", () => {
+  const family = ["Mo", "Jo"].map((name) => ({ id: name, name, email: "family@example.com" }));
+  const next = { id: "n", lead_email: "family@example.com", date: daysAgo(-3), time: "10:00", status: "scheduled", _backend: {} };
+  const counted = (leads) => {
+    const { unmount } = render(<RetentionCommandCenter leads={leads} appointments={[next]} user={{ timezone: "UTC" }} />);
+    const { textContent } = screen.getByTestId("salon-metric-withNextBooking");
+    unmount();
+    return textContent;
+  };
+  expect(counted(family)).toBe("0Clients with a next booking");
+  expect(counted(family.slice(0, 1))).toBe("1Clients with a next booking");
+});
+
 test("the salon preset adds a checklist, count-only metrics and review-only playbooks", () => {
   const onOpenAutomations = vi.fn();
   const imported = { id: "i", name: "Imported Iris", email: "iris@example.com", imported_at: "2026-11-01T00:00:00Z" };

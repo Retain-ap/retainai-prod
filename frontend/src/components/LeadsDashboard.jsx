@@ -224,7 +224,7 @@ export default function LeadsDashboard({
   const once = usePressOnce();
   const nextFocus = useRef("");
   const latest = useRef({});
-  useLayoutEffect(() => { latest.current = { rows, listed, onContactedLead, onDraftFollowUp, setDrawerLead }; });
+  useLayoutEffect(() => { latest.current = { rows, listed, drawerLead, onContactedLead, onDraftFollowUp, setDrawerLead }; });
 
   // The rows keep these for their whole life; what they need is looked up when pressed.
   const find = (key) => latest.current.rows.find((row) => row.key === key);
@@ -270,7 +270,8 @@ export default function LeadsDashboard({
       const row = [...(list.current?.querySelectorAll("[data-flip]") || [])].find((item) => next && item.dataset.flip === rowId(next.key));
       requestAnimationFrame(() => focusInPlace(row?.querySelector(".va-name") || list.current));
     };
-    if (gone) settle();
+    // Not once someone else has been opened: that hands the keyboard back to their own row.
+    if (gone && String(latest.current.drawerLead?.id) === String(id)) settle();
     return gone;
   };
 

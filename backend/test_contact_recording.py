@@ -138,10 +138,41 @@ class ContactRecordingTests(unittest.TestCase):
                 self.assertEqual((response.status_code, response.get_json().get("error")), (409, "contact_changed"))
                 self.assertEqual(self._lead(lead_id), after)
 
+    def test_undo_sees_a_reply_dated_to_the_second_the_mark_was_made_in(self):
+        def reply(second):
+            retainai._wa_append_inbound(self.owner, "due", [], "14165550100", {"id": uuid.uuid4().hex, "timestamp": str(second)}, "Yes please")
+
+        second = int(datetime.now(timezone.utc).timestamp())
+        pressed = datetime.fromtimestamp(second, timezone.utc) + timedelta(milliseconds=200)
+        press = {"leadId": "due", "at": pressed.isoformat().replace("+00:00", "Z")}
+        mark = lambda: self.client.post("/api/leads/contacted", json=press, headers=ORIGIN).get_json()
+        # One that was already there when the button was pressed is not news.
+        reply(second)
+        self.assertEqual(self._undo(mark()).status_code, 200)
+        marked = mark()
+        reply(second)
+        after = self._lead("due")
+        response = self._undo(marked)
+        self.assertEqual((response.status_code, response.get_json().get("error")), (409, "contact_changed"))
+        self.assertEqual(self._lead("due"), after)
+
+    def test_a_press_answered_before_the_messages_were_marked_can_still_be_undone(self):
+        def old_press():
+            marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+            del marked["previous"]["exchanges"]
+            return marked
+
+        self.assertEqual(self._undo(old_press()).status_code, 200)
+        self.assertNotIn("last_outreach_at", self._lead("due"))
+        marked = old_press()
+        later = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z")
+        retainai.append_chat_message(self.owner, "due", {"id": uuid.uuid4().hex, "direction": "outbound", "text": "Hi", "time": later})
+        self.assertEqual(self._undo(marked).status_code, 409)
+
     def test_undo_rejects_anything_but_the_recorded_fields(self):
         marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
         after, previous = self._lead("due"), marked["previous"]
-        for wrong in ({**previous, "status": {"$ne": ""}}, {"status": "cold"}, {**previous, "last_contacted": "x" * 65}):
+        for wrong in ({**previous, "status": {"$ne": ""}}, {"status": "cold"}, {**previous, "last_contacted": "x" * 65}, {**previous, "exchanges": 1}):
             marked["previous"] = wrong
             self.assertEqual(self._undo(marked).status_code, 400)
         self.assertEqual(self._lead("due"), after)

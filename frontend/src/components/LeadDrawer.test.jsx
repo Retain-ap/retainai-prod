@@ -274,6 +274,13 @@ describe("what can be done for one client", () => {
     expect(screen.getByText("Their completed visits show no usual gap yet, so this gap is assumed until there are more.")).toBeInTheDocument();
   });
 
+  test("the one gap there is to go by is told with the number of visits there were", () => {
+    const { rerender } = render(<LeadDrawer lead={lily} visits={{ ...late, basis: "personal_single", completedVisits: 2 }} today={today} />);
+    expect(screen.getByText("From the one gap between 2 completed visits. More visits make it more reliable.")).toBeInTheDocument();
+    rerender(<LeadDrawer lead={lily} visits={{ ...late, basis: "personal_single" }} today={today} />);
+    expect(screen.getByText("From the one gap between 2 of 3 completed visits. More visits make it more reliable.")).toBeInTheDocument();
+  });
+
   test("a contact recorded as a day is shown as that day, without a time", () => {
     vi.stubEnv("TZ", "America/Toronto");
     try {
@@ -358,6 +365,77 @@ describe("what can be done for one client", () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1][1].reminders).toEqual(reminders);
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+  });
+
+  describe("a reminder's delete or Undo that is not stored", () => {
+    const [first, second] = ["First", "Second"].map((text) => ({ id: text, text, date: "2026-12-01T12:00:00Z", done: false }));
+    const theirs = { ...second, id: "Theirs", text: "Theirs" };
+    let answer;
+    // As the dashboard does it: shown at once, and put back a moment after the refusal is told.
+    function Live({ reminders = [first, second] }) {
+      const [client, setClient] = React.useState({ ...lily, reminders });
+      return <LeadDrawer lead={client} visits={late} today={today} onUpdateLead={async (_whole, patch) => {
+        setClient((now) => ({ ...now, ...patch }));
+        const stored = await new Promise((resolve) => { answer = resolve; });
+        if (stored === "saved") return { ...client, ...patch };
+        setTimeout(() => setClient(stored || client));
+        if (stored) return stored;
+        throw new Error("offline");
+      }} />;
+    }
+    const press = (name) => { const button = screen.getByRole("button", { name }); button.focus(); fireEvent.click(button); };
+    beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); });
+    afterEach(() => { console.warn.mockRestore(); });
+
+    test.each([["fails", null], ["meets a change from another device", { ...lily, reminders: [first, theirs] }]])("Undo that %s can be pressed again", async (_case, stored) => {
+      render(<Live />);
+      press("Delete reminder: Second");
+      expect(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
+      await act(async () => answer("saved"));
+      press("Undo");
+      expect(screen.getByRole("checkbox", { name: /Second/ })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      await act(async () => answer(stored));
+      expect(await screen.findByText("Deleted “Second”.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
+      press("Undo");
+      await act(async () => answer("saved"));
+      expect(screen.getByRole("checkbox", { name: /Second/ })).toHaveFocus();
+      expect(screen.queryByText("Deleted “Second”.")).toBeNull();
+    });
+
+    test.each([["fails", null], ["meets a change from another device", { ...lily, reminders: [theirs, first, second] }]])("a delete that %s gives the keyboard to the reminder that came back", async (_case, stored) => {
+      render(<Live />);
+      press("Delete reminder: Second");
+      await act(async () => answer(stored));
+      expect(await screen.findByRole("checkbox", { name: /Second/ })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
+    test.each([["with its date", [{ text: "First", date: first.date }, { text: "Second", date: second.date }]], ["as plain text", ["First", "Second"]]])("an older reminder, stored without an id %s, comes back once from a refused delete", async (_case, reminders) => {
+      render(<Live reminders={reminders} />);
+      press("Delete reminder: First");
+      expect(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
+      await act(async () => answer(null));
+      expect(await screen.findByRole("checkbox", { name: /First/ })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+      press("Delete reminder: First");
+      await act(async () => answer("saved"));
+      press("Undo");
+      await act(async () => answer("saved"));
+      expect(screen.getByRole("checkbox", { name: /First/ })).toHaveFocus();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    });
+
+    test("the keyboard is left where it is when it has moved on", async () => {
+      render(<Live />);
+      press("Delete reminder: Second");
+      screen.getByRole("textbox", { name: "New reminder" }).focus();
+      await act(async () => answer(null));
+      expect(await screen.findByRole("checkbox", { name: /Second/ })).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "New reminder" })).toHaveFocus();
+    });
   });
 
   test("a note is added after the ones already saved, and comes back if it isn't", async () => {
