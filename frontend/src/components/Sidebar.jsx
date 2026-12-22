@@ -234,8 +234,8 @@ export default function Sidebar({
             new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
           );
         }}
-        aria-label="Quick search: jump to a page"
-        title="Jump to a page (Ctrl+K)"
+        aria-label="Quick search: find a page or a client"
+        title="Find a page or a client (Ctrl+K)"
       >
         <LuSearch aria-hidden="true" />
         {!collapsed && <span>Quick search</span>}

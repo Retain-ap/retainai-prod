@@ -29,13 +29,16 @@ export default function PartnerLedger({ endpoint, linkBase }) {
     return {...result, checkedAt: Date.now() / 1000};
   }, [endpoint]);
   useEffect(() => { request().then(setData).catch(e => setProblem(e.message)); }, [request]);
+  // The buttons keep the keyboard while they work, so a second press is stopped here.
   async function act(body) {
+    if (busy) return false;
     setBusy(true); setMessage(""); setProblem("");
     try { setData(await request(body)); setMessage(body?.op === "record" ? "External payment recorded. No money was transferred by this app." : "Ledger updated."); return true; }
     catch (error) { setProblem(error.message); return false; }
     finally { setBusy(false); }
   }
   async function refresh() {
+    if (busy) return;
     setBusy(true); setProblem(""); setMessage("Checking Stripe payments and refunds…");
     try {
       const latest = await request();
@@ -63,7 +66,7 @@ export default function PartnerLedger({ endpoint, linkBase }) {
         <p className="product-card-copy">30% of paid base membership revenue for the first 12 months. Taxes and add-ons excluded. Refunds reduce the balance.</p>
         <p className="product-card-copy">New accounts use the first valid partner link within 60 days. Commissions have a 30-day hold. Refresh before paying; check review holds and self-referrals. Payments are sent separately, then recorded here.</p>
       </div>
-      <button type="button" className="product-button" disabled={busy} onClick={refresh}>{busy ? "Working…" : "Refresh from Stripe"}</button>
+      <button type="button" className="product-button" aria-disabled={busy || undefined} onClick={refresh}>{busy ? "Working…" : "Refresh from Stripe"}</button>
     </div>
     {problem && <p role="alert" className="ui-notice bad">{problem}</p>}
     <p role="status" className={message ? "ui-notice" : undefined}>{message}</p>
@@ -81,7 +84,7 @@ export default function PartnerLedger({ endpoint, linkBase }) {
           <label>Business email<input className="product-input" name="email" type="email" required maxLength={254} /></label>
           <label>Link code<input className="product-input" name="code" required pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="example-stylist" /><small>3 to 40 lowercase letters, numbers or hyphens.</small></label>
           <label className="ledger-accepted"><input name="accepted" type="checkbox" required /><span>The partner accepted our written terms, including attribution, commission, refunds, disclosures and monthly payout timing.</span></label>
-          <button className="product-button primary" disabled={busy}>Create partner link</button>
+          <button className="product-button primary" aria-disabled={busy || undefined}>Create partner link</button>
         </form>
       </details>
 
@@ -92,7 +95,7 @@ export default function PartnerLedger({ endpoint, linkBase }) {
           <p><a className="ui-link" href={`${linkBase}${partner.code}`}>{`${linkBase}${partner.code}`}</a></p>
         </div>
         <span className={`status-pill${partner.active ? " active" : ""}`}>{partner.active ? "Accepting new referrals" : "New referrals paused"}</span>
-        <button type="button" className="product-button" aria-label={`${partner.active ? "Pause" : "Resume"} link for ${partner.name}`} disabled={busy} onClick={() => act({op: "toggle", code: partner.code, active: !partner.active})}>{partner.active ? "Pause link" : "Resume link"}</button>
+        <button type="button" className="product-button" aria-label={`${partner.active ? "Pause" : "Resume"} link for ${partner.name}`} aria-disabled={busy || undefined} onClick={() => act({op: "toggle", code: partner.code, active: !partner.active})}>{partner.active ? "Pause link" : "Resume link"}</button>
       </li>)}</ul> : <p>No partners enrolled yet. Add a partner after they accept the offer; prospects are not enrolled automatically.</p>}
 
       <h3>Balances after recorded payments</h3>
@@ -105,7 +108,7 @@ export default function PartnerLedger({ endpoint, linkBase }) {
           <form onSubmit={event => { event.preventDefault(); act({op: "record", ...balance, reference: references[key] || ""}); }}>
             <h4>{balance.code}: {amount}</h4>
             <label>External payment reference<input className="product-input" required maxLength={120} value={references[key] || ""} onChange={e => setReferences({...references, [key]: e.target.value})} /></label>
-            <button className="product-button" disabled={busy || blocked || balance.amountMinor <= 0}>Record {amount} already sent</button>
+            <button className="product-button" disabled={blocked || balance.amountMinor <= 0} aria-disabled={busy || undefined}>Record {amount} already sent</button>
             {blocked && <p>Refresh all customers and resolve review holds first.</p>}
           </form>
         </li>;

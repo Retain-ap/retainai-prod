@@ -409,7 +409,7 @@ export default function LeadsDashboard({
 
           {!waiting && current === "attention" && listed.length ? (
             <p className="clients-why">
-              <strong>Needs attention.</strong> {plural(listed.length, "client")} with no contact or completed visit in the last 7 days. Anyone who is booked, not due yet or newly added is left out.
+              <strong>Needs attention.</strong> {plural(listed.length, "client")} with no contact or completed visit in the last 7 days. Anyone who is booked, not due yet, or newly added and not past due is left out.
             </p>
           ) : null}
         </>

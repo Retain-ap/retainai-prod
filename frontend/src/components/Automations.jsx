@@ -1818,7 +1818,7 @@ function SharedSettings({ userEmail, form, setForm, onSaved, atLink, backTo, onB
           </select>
         </Field>
         <div className="au-settings-save">
-          <button type="submit" className="product-button primary" disabled={state === "saving"}>
+          <button type="submit" className="product-button primary" aria-disabled={state === "saving" || undefined}>
             {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "Save"}
           </button>
           <span className="ui-sr" role="status">{state === "saved" ? "Settings saved." : ""}</span>
