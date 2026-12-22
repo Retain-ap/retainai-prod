@@ -231,7 +231,7 @@ test("the owner can choose the optional salon and barber preset; general is the 
 
   await waitFor(() => expect(global.fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
   const [, options] = global.fetch.mock.calls.find(([, call]) => call?.method === "POST");
-  expect(JSON.parse(options.body)).toMatchObject({ setup_preset: "salon_barber", businessType: "Salon" });
+  expect(JSON.parse(options.body)).toEqual({ email: user.email, setup_preset: "salon_barber" });
 });
 
 function googleCard() {
@@ -502,4 +502,26 @@ test("beside the list of sections, the list's own address shows Profile", async 
   renderRouted("/app?tab=menu");
   expect(await screen.findByRole("heading", { level: 1, name: "Profile" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Profile" })).toHaveAttribute("aria-current", "page");
+});
+
+test("saving one field never sends the ones that were not read", async () => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  localStorage.clear();
+  global.fetch = vi.fn((_url, options = {}) => Promise.resolve(options.method === "POST" ? response({ ok: true }) : response({ error: "unavailable" }, 500)));
+  render(<MemoryRouter><Settings user={user} refreshUser={vi.fn()} /></MemoryRouter>);
+  fireEvent.change(await screen.findByDisplayValue("Owner"), { target: { value: "Olive" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(global.fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
+  const [, options] = global.fetch.mock.calls.find(([, call]) => call?.method === "POST");
+  // The mailing address and contact could not be read, so they are not sent as blank.
+  expect(JSON.parse(options.body)).toEqual({ email: user.email, name: "Olive" });
+  warning.mockRestore();
+});
+
+test("the export says what is in it, and deleting says to download it first", async () => {
+  renderRouted("/app?tab=account");
+  expect(await screen.findByText(/^Your profile, team, clients, bookings and automations in one file\. Messages are not in it/)).toBeInTheDocument();
+  expect(screen.getByText(/This cannot be undone, so download your data before you delete\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Delete now/ }));
+  expect(await screen.findByText(/deletes the workspace, team access, clients, messages, bookings, automations and account data\. This cannot be undone\. Download your data first\./)).toBeInTheDocument();
 });
