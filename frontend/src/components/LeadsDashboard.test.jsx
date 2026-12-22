@@ -144,6 +144,22 @@ test("Clients offers the same unsearched attention count and clears search befor
   expect(screen.getByRole("textbox")).toHaveValue("");
 });
 
+test("words from quick search start the search, on this page too, and are only used once", () => {
+  const started = vi.fn();
+  const leads = [{ id: "1", name: "Ellie", tags: ["VIP"] }, { id: "2", name: "Sam" }];
+  const page = (startSearch) => <LeadsDashboard leads={leads} startSearch={startSearch} onSearchStarted={started} />;
+  const { rerender } = render(page("Sam"));
+  expect(screen.getByRole("textbox")).toHaveValue("Sam");
+  expect(screen.queryByText("Ellie")).toBeNull();
+  expect(started).toHaveBeenCalledTimes(1);
+  rerender(page(""));
+  expect(screen.getByRole("textbox")).toHaveValue("Sam");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "VIP" } });
+  rerender(page("Sa"));
+  expect(screen.getByRole("textbox")).toHaveValue("Sa");
+  expect(screen.getByText("Sam")).toBeInTheDocument();
+});
+
 describe("the list of clients", () => {
   const zone = "America/Toronto";
   const day = (offset) => new Date(Date.parse("2026-12-22T00:00:00Z") + offset * 86400000).toISOString().slice(0, 10);

@@ -96,14 +96,21 @@ const ClientRow = memo(function ClientRow({ row, today, attention, lines, onOpen
  * changed through onFilter.
  */
 export default function LeadsDashboard({
-  leads, appointments = NO_VISITS, user, clientFeed, appointmentFeed, loading,
+  leads, appointments = NO_VISITS, user, clientFeed, appointmentFeed, loading, startSearch = "", onSearchStarted,
   filter = "", onFilter, attentionOnly, onAttention, onShowAll,
   drawerLead, setDrawerLead,
   onAddLead, onEditLead, onDeleteLead, onUpdateLead, onImportLeads,
   onEmailPermissionChange, onContactedLead, onDraftFollowUp, onAddBooking, onOpenAppointments,
 }) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(startSearch);
   const [tag, setTag] = useState("");
+  // Words typed in quick search, which can also be opened from this page.
+  useEffect(() => {
+    if (!startSearch) return;
+    setSearch(startSearch);
+    setTag("");
+    onSearchStarted?.();
+  }, [startSearch, onSearchStarted]);
   const [choosingImportSource, setChoosingImportSource] = useState(false);
 
   const zone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
