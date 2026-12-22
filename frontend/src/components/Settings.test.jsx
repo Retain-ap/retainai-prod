@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -424,6 +425,32 @@ test("Save says so when nothing changed, and sends nothing", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Save" }));
   expect(await screen.findByRole("button", { name: "Saved" })).toBeInTheDocument();
   expect(posts()).toHaveLength(0);
+});
+
+test("the save bar stays in reach until it has said Saved", async () => {
+  renderRouted("/app?tab=profile");
+  fireEvent.change(await screen.findByDisplayValue("Acme"), { target: { value: "Acme Two" } });
+  // eslint-disable-next-line testing-library/no-node-access -- the bar has no role; settings.css holds it in view by this class
+  const bar = screen.getByRole("button", { name: "Save" }).closest(".set-save");
+  expect(bar).toHaveClass("is-held");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByRole("button", { name: "Saved" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Discard changes" })).toBeNull();
+    expect(bar).toHaveClass("is-held");
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(bar).not.toHaveClass("is-held");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the save bar is held while it is needed and for as long as the keyboard is in it", () => {
+  const styles = fs.readFileSync("src/components/settings.css", "utf8");
+  expect(styles).toMatch(/form > \.set-save:is\(\.is-held, :has\(:focus-visible\)\) \{[^}]*position: sticky/);
 });
 
 test("a draft survives a look at another section, and can be discarded", async () => {

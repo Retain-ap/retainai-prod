@@ -737,7 +737,7 @@ export default function Settings({
                 {field("businessContact", "How clients reach you", `A phone number, email or website. Left blank, emails show ${profile.orgOwnerEmail || profile.email}.`)}
               </div>
             </section>
-            <div className={`set-save${dirty ? " is-dirty" : ""}`}>
+            <div className={`set-save${dirty || saving !== "idle" ? " is-held" : ""}`}>
               <Said id="profile-problem" {...messages.profile} />
               <StateButton type="submit" className="primary" state={saving} words={["Save", "Saving", "Saved"]} />
               {dirty && saving !== "busy" ? (
