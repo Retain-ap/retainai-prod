@@ -246,7 +246,7 @@ form > .set-save.is-dirty { position: sticky; bottom: var(--ui-bottom); z-index:
 .set-list li + li { margin-top: 6px; }
 
 /* Dialog text */
-.set-ask { margin: 0 0 18px; line-height: 1.5; white-space: pre-line; }
+.set-ask { margin: 0 0 18px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
 .set-phrase { overflow-wrap: anywhere; font-weight: 700; }
 
 @media (hover: hover) {

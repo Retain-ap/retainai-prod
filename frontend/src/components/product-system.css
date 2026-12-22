@@ -520,10 +520,12 @@ section.owner-locked p { margin: 8px 0 18px; }
 .ui-dialog-scrim[data-closed] { opacity: 0; }
 .ui-dialog-layout { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; overflow-y: auto; }
 .ui-dialog-panel {
+  --dialog-pad: 22px;
+  --dialog-gap: 32px; /* what the panel leaves free of the screen's height */
   width: 100%;
   max-width: 520px;
-  max-height: calc(100dvh - 32px);
-  padding: 20px 22px 22px;
+  max-height: calc(100dvh - var(--dialog-gap));
+  padding: 20px var(--dialog-pad) 22px;
   overflow-y: auto;
   border-radius: var(--ui-radius-dialog);
   background: var(--ui-page);
@@ -556,6 +558,30 @@ section.owner-locked p { margin: 8px 0 18px; }
 .ui-hint { margin: 0; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.45; }
 .invite-link { margin: 0; padding: 12px; background: var(--ui-field); overflow-wrap: anywhere; user-select: all; }
 .ui-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+
+/* On a phone every dialog, a question too, is a sheet from the bottom edge. Its
+   buttons share the width and stay in view while the rest scrolls. A panel with
+   a scrolling part of its own only turns off this row's margin. */
+@media (max-width: 620px) {
+  .ui-dialog-layout { place-items: end stretch; padding: 24px 0 0; }
+  .ui-dialog-panel {
+    --dialog-pad: 16px;
+    --dialog-gap: 24px;
+    max-width: none;
+    border-radius: var(--ui-radius-dialog) var(--ui-radius-dialog) 0 0;
+  }
+  .ui-dialog-panel:has(.ui-actions) { padding-bottom: 0; }
+  :where(.ui-dialog-panel) .ui-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 18px calc(var(--dialog-pad) * -1) 0;
+    padding: 12px var(--dialog-pad) max(14px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-page);
+  }
+  :where(.ui-dialog-panel) .ui-actions > .product-button { flex: 1 1 40%; min-width: fit-content; }
+}
 
 /* Trial and billing notice, in the page flow on every section */
 .trial-command-bar {

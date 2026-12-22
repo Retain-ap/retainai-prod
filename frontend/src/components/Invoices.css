@@ -110,16 +110,16 @@
 
 /* New invoice: the title and the buttons stay put, the fields scroll. */
 .inv-panel { display: flex; padding: 0; overflow: hidden; container: invoice-form / inline-size; }
-.inv-form { flex: 1; display: flex; flex-direction: column; min-width: 0; max-height: calc(100dvh - 32px); }
-.inv-form > .ui-dialog-head { flex: none; margin: 0; padding: 16px 22px 10px; }
-.inv-fields { flex: 1; min-height: 0; padding: 6px 22px 2px; overflow-y: auto; overscroll-behavior: contain; }
+.inv-form { flex: 1; display: flex; flex-direction: column; min-width: 0; max-height: calc(100dvh - var(--dialog-gap)); }
+.inv-form > .ui-dialog-head { flex: none; margin: 0; padding: 16px var(--dialog-pad) 10px; }
+.inv-fields { flex: 1; min-height: 0; padding: 6px var(--dialog-pad) 2px; overflow-y: auto; overscroll-behavior: contain; }
 .inv-numbers { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(5.5rem, 1fr); gap: 0 14px; }
 .inv-currency { margin: -6px 0 16px; }
-.inv-foot { flex: none; padding: 12px 22px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); }
+.inv-foot { flex: none; padding: 12px var(--dialog-pad) max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); }
 .inv-foot .inv-error { margin-bottom: 8px; }
 .inv-total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-weight: 600; }
 .inv-total strong { font-family: var(--ui-font-head); font-size: var(--ui-h2); font-weight: 650; }
-.inv-foot .ui-actions { margin-top: 12px; }
+.inv-foot .ui-actions { margin: 12px 0 0; padding: 0; border: 0; }
 .inv-send { min-width: 8.5rem; }
 
 /* Large text or a short screen: the whole form scrolls instead. */
@@ -131,6 +131,7 @@
 @media (max-height: 520px) {
   .inv-form { overflow-y: auto; }
   .inv-fields { flex: none; overflow: visible; }
+  .inv-foot { position: sticky; bottom: 0; background: var(--ui-page); }
 }
 
 .inv-picker { position: relative; }
@@ -155,13 +156,3 @@
 .inv-options li small { color: var(--ui-ink-2); font-size: var(--ui-text-s); overflow-wrap: anywhere; }
 .inv-options li.is-active { background: var(--ui-field); }
 @media (hover: hover) { .inv-options li:hover { background: var(--ui-field); } }
-
-@media (max-width: 620px) {
-  .ui-dialog-layout:has(.inv-panel) { place-items: end stretch; padding: 24px 0 0; }
-  .inv-panel { max-width: none; max-height: calc(100dvh - 24px); border-radius: var(--ui-radius-dialog) var(--ui-radius-dialog) 0 0; }
-  .inv-form { max-height: calc(100dvh - 24px); }
-  .inv-form > .ui-dialog-head,
-  .inv-fields,
-  .inv-foot { padding-inline: 16px; }
-  .inv-foot .ui-actions > * { flex: 1; }
-}

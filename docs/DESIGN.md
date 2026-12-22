@@ -48,6 +48,9 @@ Colour never carries a meaning alone: a late client also has a bar and the words
 - Breakpoints for lists are container queries in rem (56.25rem and 38.75rem), so
   larger text gets the narrow layout. Today and Clients (`is-list`) keep one row for
   each client down to 46.25rem, so an iPad shows the whole day. Check 320, 390, 820, 1280 and 200% text.
+- A dialog is `components/AppDialog.jsx`: a panel in the middle of the page, on a
+  phone a sheet from the bottom edge with its `.ui-actions` pinned. Anything else that
+  opens over the page calls `useBackToClose(open, close)`, so Back closes it first.
 - `CLAUDE.md` has the stacking rules for drawers, dialogs and the fixed bars.
 
 ## Product pictures

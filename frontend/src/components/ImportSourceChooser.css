@@ -1,7 +1,7 @@
 /* Choose where contacts come from: rows on hairlines, the title stays put. */
 .import-chooser-panel { display: flex; flex-direction: column; max-width: 720px; padding: 0; overflow: hidden; }
-.import-chooser-panel > .ui-dialog-head { flex: none; margin: 0; padding: 16px 22px 4px; }
-.import-chooser-body { flex: 1; min-height: 0; padding: 0 22px max(20px, env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+.import-chooser-panel > .ui-dialog-head { flex: none; margin: 0; padding: 16px var(--dialog-pad) 4px; }
+.import-chooser-body { flex: 1; min-height: 0; padding: 0 var(--dialog-pad) max(20px, env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
 .import-chooser-lead { max-width: 60ch; margin: 0; color: var(--ui-ink-2); line-height: 1.5; }
 .import-chooser-group { margin-top: 20px; }
 .import-chooser-group h3 { margin: 0 0 6px; font-size: var(--ui-h3); line-height: 1.3; }
@@ -29,10 +29,3 @@
 .import-chooser-option small { display: block; margin-top: 2px; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.4; }
 .import-chooser-note { margin: 18px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 @media (hover: hover) { .import-chooser-option:hover { background: var(--ui-field); } }
-
-@media (max-width: 620px) {
-  .ui-dialog-layout:has(.import-chooser-panel) { place-items: end stretch; padding: 24px 0 0; }
-  .import-chooser-panel { max-width: none; max-height: calc(100dvh - 24px); border-radius: var(--ui-radius-dialog) var(--ui-radius-dialog) 0 0; }
-  .import-chooser-panel > .ui-dialog-head,
-  .import-chooser-body { padding-inline: 16px; }
-}
