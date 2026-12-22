@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import OwnerConsole from "./OwnerConsole";
 
 function response(body, status = 200) {
@@ -14,8 +14,8 @@ function response(body, status = 200) {
 test("accepts a strong tester password and rejects passwords missing a required character class", async () => {
   global.fetch = vi.fn().mockResolvedValue(response({ accounts: [], recorded_mrr: {}, integrations: {} }));
   render(<OwnerConsole />);
-  fireEvent.click(await screen.findByRole("tab", { name: "Customer Accounts" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add complimentary account" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add free account" }));
   const password = screen.getByLabelText("Temporary password");
 
   // Exercise the rendered input's browser validation, including JSX attribute escaping.
@@ -59,6 +59,8 @@ test("keeps available owner-console data visible when one section fails", async 
 
   expect(await screen.findByText(/Some owner data is temporarily unavailable: audit log/i)).toBeInTheDocument();
   expect(screen.getByText("9")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Audit log" }));
+  expect(screen.getByText("The audit log could not be loaded. Refresh to try again.")).toBeInTheDocument();
 });
 
 test("explains the MFA requirement and links to Security instead of reporting an outage", async () => {
@@ -91,7 +93,7 @@ test("hides owner data when one response requires MFA even if other requests suc
 
   expect(await screen.findByText("Two-factor authentication required")).toBeInTheDocument();
   expect(screen.queryByText("999")).not.toBeInTheDocument();
-  expect(screen.queryByRole("tab", { name: "Customer Accounts" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Accounts" })).not.toBeInTheDocument();
 });
 
 test("verifies a stored backup on request and says plainly that archives are not encrypted on the disk", async () => {
@@ -134,7 +136,7 @@ test("checks, then updates, the customer email templates on the server", async (
   });
 
   render(<OwnerConsole />);
-  fireEvent.click(await screen.findByRole("tab", { name: /System Health|Health/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "System health" }));
   fireEvent.click(await screen.findByRole("button", { name: "Check templates" }));
   expect(await screen.findByText(/Needs the address footer/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Update templates" }));
@@ -145,7 +147,81 @@ test("checks, then updates, the customer email templates on the server", async (
 test("unused feature switches are neither requested nor shown", async () => {
   global.fetch = vi.fn().mockResolvedValue(response({ accounts: [], recorded_mrr: {}, integrations: {} }));
   render(<OwnerConsole />);
-  await screen.findByRole("tab", { name: "Customer Accounts" });
+  await screen.findByRole("tab", { name: "Accounts" });
   expect(screen.queryByRole("tab", { name: "Feature Controls" })).toBeNull();
   expect(global.fetch.mock.calls.some(([url]) => url.includes("owner/features"))).toBe(false);
+});
+
+const shop = (over) => ({
+  email: "shop@example.com", business: "Shop", name: "Sam", status: "active", plan: "Pro", billing_status: "active",
+  lead_count: 12, team_count: 1, onboarding_score: 75, onboarding_checks: { profile: true, team: false }, integrations: { google: true },
+  risk_reasons: [], created_at: "2026-10-01T12:00:00Z", last_login: "2026-12-01T12:00:00Z", email_verified: true, ...over,
+});
+
+/** Every read answered from `accounts`; what the console sends is kept in `sent`. */
+function serve(accounts, sent = []) {
+  global.fetch = vi.fn().mockImplementation((url, options = {}) => {
+    if (options.method === "POST") {
+      sent.push([decodeURIComponent(String(url)).split("owner/")[1], JSON.parse(options.body)]);
+      return Promise.resolve(response({ ok: true }));
+    }
+    const queue = accounts.filter((item) => item.risk_reasons.length).map((item) => ({ ...item, reasons: item.risk_reasons }));
+    return Promise.resolve(response({ accounts, queue, accounts_total: accounts.length, trials: 1, recorded_mrr: {}, integrations: {} }));
+  });
+  return sent;
+}
+
+test("a number on Overview opens the accounts it counts", async () => {
+  serve([shop(), shop({ email: "new@example.com", business: "New place", status: "trial", trial_days_remaining: 9 })]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("button", { name: /On trial/ }));
+  expect(screen.getByRole("tab", { name: "Accounts" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "New place" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Shop" })).not.toBeInTheDocument();
+  expect(screen.getByText("9 days of trial left")).toBeInTheDocument();
+});
+
+test("the follow-up list says why and opens the account", async () => {
+  serve([shop({ status: "past_due", risk_reasons: ["Payment is past due"] })]);
+  render(<OwnerConsole />);
+  expect(await screen.findByRole("heading", { name: "1 account to follow up" })).toBeInTheDocument();
+  expect(screen.getByText("Payment is past due.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Shop" }));
+  const panel = await screen.findByRole("dialog", { name: "Shop" });
+  expect(within(panel).getByText("75%, still missing a teammate")).toBeInTheDocument();
+});
+
+test("suspending is confirmed in the account's panel", async () => {
+  const sent = serve([shop()]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+  expect(await screen.findByText("Suspended. Everyone on this account is signed out.")).toHaveAttribute("role", "status");
+  expect(sent).toEqual([["accounts/shop@example.com/action", { action: "suspend" }]]);
+});
+
+test("deleting an account needs its exact words typed first", async () => {
+  const sent = serve([shop()]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete now" }));
+  const confirm = screen.getByRole("button", { name: "Delete for good" });
+  const typed = screen.getByRole("textbox", { name: "Type DELETE shop@example.com to confirm" });
+  fireEvent.change(typed, { target: { value: "DELETE" } });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(typed, { target: { value: "DELETE shop@example.com" } });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(sent).toEqual([["accounts/shop@example.com/action", { action: "delete_now", confirmation: "DELETE shop@example.com" }]]));
+});
+
+test("the platform owner's own account offers no way to lock itself out", async () => {
+  serve([shop({ platform_owner: true })]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+  const panel = await screen.findByRole("dialog", { name: "Shop" });
+  expect(within(panel).getByRole("button", { name: "Download" })).toBeInTheDocument();
+  for (const name of ["Suspend", "Archive", "Delete now", "Schedule deletion"]) expect(within(panel).queryByRole("button", { name })).toBeNull();
 });

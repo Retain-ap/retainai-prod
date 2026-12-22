@@ -114,12 +114,12 @@ test("Insights shows one attention total and keeps the same list through a faile
     {id:"recent",name:"Recent",last_contacted:"2020-02-02",last_inbound_at:new Date().toISOString()}];
   const open = vi.fn();
   const {rerender} = render(<Insights leads={leads} clientFeed={{loading:true}} />);
-  expect(screen.queryByText("Needs attention")).toBeNull();
+  expect(screen.queryByText(/had no contact/)).toBeNull();
   rerender(<Insights leads={leads} clientFeed={{error:true,updated:Date.now()}} onAttention={open} />);
   expect(screen.getByText(/Last updated/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button",{name:"Needs attention 2"}));
+  fireEvent.click(screen.getByRole("button",{name:"See these 2 clients"}));
   expect(open).toHaveBeenCalled();
-  expect(screen.getAllByText("Needs attention")).toHaveLength(1);
+  expect(screen.getAllByText(/had no contact or visit in the last 7 days/)).toHaveLength(1);
   expect(screen.queryByText("Recent")).toBeNull();
 });
 
