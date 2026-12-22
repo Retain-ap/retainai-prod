@@ -311,7 +311,7 @@ export default function Invoices({ user, leads }) {
       }
     } catch (e2) {
       console.error(e2);
-      setFormError(plainFailure(e2, "Trying again with the same details will not send a second invoice."));
+      setFormError(plainFailure(e2, "We could not confirm that the invoice was sent. Trying again with the same details will not send a second one."));
     } finally {
       setSending(false);
     }
@@ -460,7 +460,7 @@ export default function Invoices({ user, leads }) {
       ) : null}
       {!formOpen && formError ? (
         <div className="ui-notice bad">
-          <span role="alert">Sending the invoice did not finish. {formError}</span>
+          <span role="alert">Invoice for {form.customer_name}: {formError}</span>
           <button type="button" className="product-button" onClick={() => setFormOpen(true)}>Open the invoice</button>
         </div>
       ) : null}

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import { fold } from "./clientText";
 import "./product-system.css";
 import "./Invoices.css";
 
@@ -17,10 +18,10 @@ function ClientName({ leads, value, onType, onChoose }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const list = useRef(null);
-  const query = value.trim().toLowerCase();
-  const starts = (lead) => (` ${(lead.name || lead.email).toLowerCase()}`.includes(` ${query}`) ? 0 : 1);
+  const query = fold(value.trim());
+  const starts = (lead) => (` ${fold(lead.name || lead.email)}`.includes(` ${query}`) ? 0 : 1);
   const shown = (query
-    ? leads.filter((lead) => `${lead.name || ""} ${lead.email || ""}`.toLowerCase().includes(query)).sort((a, b) => starts(a) - starts(b))
+    ? leads.filter((lead) => fold(`${lead.name || ""} ${lead.email || ""}`).includes(query)).sort((a, b) => starts(a) - starts(b))
     : leads).slice(0, MATCHES_SHOWN);
   const listed = open && shown.length > 0;
 
