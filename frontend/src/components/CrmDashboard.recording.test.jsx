@@ -148,6 +148,51 @@ test("a change someone else made first is kept, and handed back to whoever tried
   expect(screen.getAllByText("Someone else changed Lily Pham\u2019s rebooking interval. We kept their change. Review the client and edit again if needed.")[0]).toBeInTheDocument();
 });
 
+test("a change to a client deleted on another device is refused, and does not bring them back", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  act(() => { drawer.props.setLead(drawer.props.leads[0]); });
+  server.on = (path, method, body) => (path === "leads" && method === "POST" && body.base_revision !== "r9"
+    ? json({ error: "leads_changed", revision: "r9", leads: [theo] }, 409) : null);
+  let refused;
+  await act(async () => { refused = await drawer.props.onUpdateLead({ ...lily, rebook_interval_days: 21 }, { rebook_interval_days: 21 }).catch((error) => error.message); });
+  expect(refused).toBe("Lily Pham is no longer in your client list, so the change was not saved.");
+  expect(server.leads).toEqual([theo]);
+  expect(drawer.props.leads).toEqual([theo]);
+  // Their details stay open, without the change.
+  expect(drawer.props.lead).toEqual(lily);
+  expect(screen.getAllByText(refused)[0]).toBeInTheDocument();
+});
+
+test("after a delete the keyboard goes to the next client, unless another was opened meanwhile", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  server.leads = [lily, theo, { id: "vera", name: "Vera Quinn" }, { id: "wes", name: "Wes Moss" }];
+  await mount("/app?section=dashboard");
+  const name = (text) => screen.findByRole("button", { name: text });
+  await name("Theo Park");
+  const remove = async (id, meanwhile) => {
+    let finish;
+    server.on = (path, method, body) => (path === "leads" && method === "POST"
+      ? new Promise((resolve) => { finish = () => resolve(json({ ok: true, count: body.leads.length, leads: body.leads, revision: `after ${id}` })); }) : null);
+    act(() => { drawer.props.setLead(drawer.props.leads.find((lead) => lead.id === id)); });
+    let deleting;
+    act(() => { deleting = drawer.props.onDeleteLead(id); });
+    await waitFor(() => expect(finish).toBeTruthy());
+    await meanwhile?.();
+    await act(async () => { finish(); await deleting; });
+    act(() => { drawer.props.setLead(null); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  };
+  await remove("theo");
+  expect(await name("Vera Quinn")).toHaveFocus();
+  // Opened from their row, which gets the keyboard back when they are closed.
+  await remove("vera", async () => {
+    act(() => { drawer.props.setLead(drawer.props.leads.find((lead) => lead.id === "lily")); });
+    (await name("Lily Pham")).focus();
+  });
+  expect(await name("Lily Pham")).toHaveFocus();
+});
+
 test("a booking that carries only an email address is given to the one client who has it", async () => {
   const slot = { appointment_time: "2026-12-15T16:00:00Z", timezone: "America/Toronto", title: "Cut" };
   server.leads = [

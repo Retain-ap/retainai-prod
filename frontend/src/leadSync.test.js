@@ -206,6 +206,7 @@ test("a field patch never recreates a contact deleted elsewhere", async () => {
   const { leads, conflicts } = applyLeadChanges([cara], leadPatchChanges(ana, { notes: "Hi" }));
   expect(leads).toEqual([cara]);
   expect(conflicts).toEqual([{ key: "a", name: "Ana", reason: "missing" }]);
+  expect(conflictMessage(conflicts)).toBe("Ana is no longer in your client list, so the change was not saved.");
 });
 
 test("a contact touched by another writer keeps the later clock without a false warning", async () => {

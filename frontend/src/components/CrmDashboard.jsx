@@ -28,7 +28,7 @@ import { useSettings } from "./SettingsContext";
 import Automations from "./Automations";
 import InviteTeamModal from "./InviteTeamModal";
 import { apiUrl } from "../apiBase";
-import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, leadKey, lostOnLogoutWords, notSavedWords, rebaseOnReload, sameValue, savedWords, saveLeadChanges } from "../leadSync";
+import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, leadKey, leadPatchChanges, lostOnLogoutWords, notSavedWords, rebaseOnReload, sameValue, savedWords, saveLeadChanges } from "../leadSync";
 import { LuRefreshCw, LuSearch, LuX } from "react-icons/lu";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
@@ -893,12 +893,11 @@ function CrmDashboard({ authenticatedUser }) {
   };
 
   const persistLeadsImmediately = useCallback(
-    async (newLeads, previousLeads = leadsRef.current, keepAction = () => false) => {
+    async (newLeads, previousLeads = leadsRef.current, keepAction = () => false, action = diffLeads(previousLeads, newLeads)) => {
       const email = effectiveEmail;
       if (!email) throw new Error("Missing workspace email");
 
       const carried = takePendingChanges(previousLeads);
-      const action = diffLeads(previousLeads, newLeads);
 
       try {
         localStorage.setItem(leadsKey(email), JSON.stringify(newLeads));
@@ -965,7 +964,8 @@ function CrmDashboard({ authenticatedUser }) {
       const previous = leadsRef.current;
       const match = (a, b) => String(a?.id ?? a?.email) === String(b?.id ?? b?.email);
       // Deleted on another device while it was open here: saving would bring it back.
-      if (!previous.some((lead) => match(lead, updated))) {
+      const before = previous.find((lead) => match(lead, updated));
+      if (!before) {
         throw new Error("This client is no longer in your client list, so this was not saved.");
       }
       const next = previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead));
@@ -984,8 +984,13 @@ function CrmDashboard({ authenticatedUser }) {
       });
 
       try {
-        const result = await persistLeadsImmediately(next, previous, () => (kept = place !== placesLeft.current));
+        const result = await persistLeadsImmediately(next, previous, () => (kept = place !== placesLeft.current), leadPatchChanges(before, patch));
         tellNotSaved(conflictMessage(result?.conflicts));
+        const gone = result?.conflicts.find((item) => item.reason === "missing" && item.key === leadKey(before));
+        if (gone) {
+          setDrawerLead((prev) => (prev && match(prev, updated) ? before : prev));
+          throw new Error(conflictMessage([gone]));
+        }
         // As it was stored: a change someone else made first may have been kept instead.
         return result?.leads?.find((lead) => match(lead, updated)) || updated;
       } catch (error) {
@@ -1082,6 +1087,7 @@ function CrmDashboard({ authenticatedUser }) {
     // The keyboard goes to the client beside this one in the list it was opened from.
     const rows = [...document.querySelectorAll('.crm-main-content [data-flip^="c-"]')].map((row) => row.dataset.flip);
     const at = rows.indexOf(`c-${id}`);
+    const place = placesLeft.current;
 
     const newLeads = leads.filter((lead) => String(lead?.id) !== String(id));
     const carried = takePendingChanges(leads);
@@ -1104,7 +1110,9 @@ function CrmDashboard({ authenticatedUser }) {
       // Not deleted when someone changed the contact at the same time.
       const gone = !result.leads.some((lead) => String(lead?.id) === String(id));
       if (gone && !result.conflicts.length) notify(`${leadToDelete?.name || leadToDelete?.email || leadToDelete?.phone || "Client"} deleted.${staying}`);
-      if (gone && at >= 0) afterDialogs(() => focusRow(rows[at + 1] || rows[at - 1]));
+      // Another client opened since hands the keyboard back to their own row.
+      const stayed = place === placesLeft.current;
+      if (gone && at >= 0) afterDialogs(() => { if (stayed || lostPlace()) focusRow(rows[at + 1] || rows[at - 1]); });
       return gone;
     } catch (error) {
       if (normEmail(effectiveEmail) === normEmail(email)) {
