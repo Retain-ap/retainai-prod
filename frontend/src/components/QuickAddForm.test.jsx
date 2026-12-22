@@ -79,3 +79,20 @@ test("says what is missing and why a save failed, and keeps what was written", a
   expect(screen.getByLabelText("Service")).toHaveValue("Cut");
   expect(screen.getByRole("button", { name: "Add booking" })).toBeEnabled();
 });
+
+test("Escape while it saves neither closes it nor takes the keyboard from the button", async () => {
+  let refuse;
+  const { onCancel } = open({ onSave: vi.fn(() => new Promise((_resolve, reject) => { refuse = () => reject(new Error("That time is not valid.")); })) });
+  pick("ana", /Ana Fictional/);
+  fireEvent.change(screen.getByLabelText("Service"), { target: { value: "Cut" } });
+  const save = screen.getByRole("button", { name: "Add booking" });
+  save.focus();
+  fireEvent.click(save);
+  fireEvent.keyDown(save, { key: "Escape" });
+  expect(save).toHaveFocus();
+  await act(async () => refuse());
+  expect(await screen.findByRole("alert")).toHaveTextContent("That time is not valid.");
+  expect(onCancel).not.toHaveBeenCalled();
+  fireEvent.keyDown(save, { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledTimes(1);
+});

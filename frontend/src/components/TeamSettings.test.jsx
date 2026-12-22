@@ -67,7 +67,12 @@ test("removing someone asks first and says what happens", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Remove Sam" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Remove Sam?" }));
   expect(sent("team/remove")).toHaveLength(0);
-  fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+  const remove = dialog.getByRole("button", { name: "Remove" });
+  remove.focus();
+  fireEvent.click(remove);
+  // It stays until the server has answered, and so does the keyboard.
+  fireEvent.keyDown(remove, { key: "Escape" });
+  expect(remove).toHaveFocus();
   expect(await screen.findByText("Sam was removed from the workspace.")).toBeInTheDocument();
   expect(sent("team/remove")).toEqual([{ email: "sam@example.test" }]);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -130,7 +135,15 @@ describe("sending an invitation again", () => {
 test("a teammate is found without typing the accent", async () => {
   team = [...members, ...["\u00c9lodie", "Bea", "Cal", "Dev", "Eve", "Flo", "Gus", "Hal"].map((name, index) => ({ email: `m${index}@example.test`, name, role: "member", status: "active", last_login: "" }))];
   show();
-  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "elodie" } });
+  const search = await screen.findByRole("searchbox");
+  // The line is there before its words: a live region that arrives with them is not read.
+  const said = screen.getAllByRole("status").find((line) => !line.textContent);
+  fireEvent.change(search, { target: { value: "elodie" } });
   expect(screen.getByRole("combobox", { name: "Role for \u00c9lodie" })).toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: "Role for Bea" })).toBeNull();
+  expect(said).toHaveTextContent("1 team member found.");
+  fireEvent.change(search, { target: { value: "zz" } });
+  expect(said).toHaveTextContent("Nobody on the team matches.");
+  fireEvent.change(search, { target: { value: "" } });
+  expect(said).toBeEmptyDOMElement();
 });

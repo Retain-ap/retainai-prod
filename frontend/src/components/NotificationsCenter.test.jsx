@@ -219,3 +219,53 @@ test("news is found without typing the accent, and by the words on the page", as
   fireEvent.change(search, { target: { value: "booking updated" } });
   expect(await screen.findByText("Booking updated for Bo Lee.")).toBeInTheDocument();
 });
+
+test("Show more takes the keyboard to the first notification it brought", async () => {
+  const at = (index) => new Date(Date.now() - index * 60e3).toISOString();
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: Array.from({ length: 20 }, (_, index) => (
+    { id: `n${index}`, timestamp: at(index), subject: `Alert ${index}`, lead_name: `Client ${index}` })) }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  const more = await screen.findByRole("button", { name: "Show more" });
+  expect(screen.queryByRole("button", { name: /Client 12/ })).toBeNull();
+  more.focus();
+  fireEvent.click(more);
+  expect(more).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open Overview (Client 12)" })).toHaveFocus();
+});
+
+test("the ways out of an empty list leave the keyboard on All", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [{ id: "one", subject: "Alert", lead_name: "Ana Roy", timestamp: new Date().toISOString() }] }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  const all = await screen.findByRole("button", { name: "All" });
+  const press = (name) => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  };
+  press("Read");
+  press("Show all");
+  expect(all).toHaveFocus();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zz" } });
+  press("Clear search");
+  expect(all).toHaveFocus();
+  expect(screen.getByRole("searchbox")).toHaveValue("");
+});
+
+test("what a search finds is said aloud", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: ["Ana Roy", "Ana Lee"].map((name, index) => (
+    { id: `r${index}`, type: "inbound", channel: "email", subject: "Email received", message: "Hello", lead_name: name, timestamp: new Date().toISOString() })) }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  await screen.findByText("Ana Roy");
+  // The line is there before its words: one that arrives with them is not read.
+  const said = screen.getByRole("status");
+  const search = (value) => fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+  expect(said).toBeEmptyDOMElement();
+  search("ana");
+  expect(said).toHaveTextContent("2 notifications found.");
+  search("roy");
+  expect(said).toHaveTextContent("1 notification found.");
+  search("zz");
+  expect(said).toHaveTextContent("No matching notifications.");
+  search("");
+  expect(said).toBeEmptyDOMElement();
+});

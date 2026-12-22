@@ -322,3 +322,69 @@ test("a day note is written in a dialog, kept in this browser, and can be delete
   // Said too, for someone who does not see it come back.
   expect(await screen.findByText("Note restored.")).toHaveAttribute("role", "status");
 });
+
+/** The calendar with its own chosen day, as the app keeps it. */
+function ChosenDay({ start, ...props }) {
+  const [day, setDay] = React.useState(start);
+  return <NoticeProvider><Calendar user={{ email: "owner@example.com" }} leads={[{ id: "l1", name: "Nia" }]} selectedDate={day} setSelectedDate={setDay} {...props} /></NoticeProvider>;
+}
+
+test("deleting a note moves the keyboard to the next one, and undo brings it back", async () => {
+  localStorage.clear();
+  render(<ChosenDay start={new Date(2026, 8, 3, 12)} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} />);
+  for (const text of ["Order towels", "Call the plumber"]) {
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add note" }));
+    fireEvent.change(dialog.getByLabelText("Note for the day"), { target: { value: text } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  }
+  const press = (name) => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  };
+  press("Delete note: Order towels");
+  expect(screen.getByRole("button", { name: "Edit note: Call the plumber" })).toHaveFocus();
+  press("Undo");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit note: Order towels" })).toHaveFocus());
+  // The last in the list hands over to the one before it, the only one to the day.
+  press("Delete note: Call the plumber");
+  expect(screen.getByRole("button", { name: "Edit note: Order towels" })).toHaveFocus();
+  press("Delete note: Order towels");
+  const day = screen.getByRole("heading", { name: "Thursday, September 3" });
+  expect(day).toHaveFocus();
+  // Undone by its keys, the note comes back and the keyboard stays where it was.
+  fireEvent.keyDown(day, { key: "z", ctrlKey: true });
+  expect(await screen.findByRole("button", { name: "Edit note: Order towels" })).toBeInTheDocument();
+  expect(day).toHaveFocus();
+});
+
+test("a deleted note comes back from Undo on another page, and to a calendar opened since", async () => {
+  localStorage.clear();
+  const page = (open) => <NoticeProvider>{open ? <Calendar key={open} user={{ email: "owner@example.com" }} leads={[]} selectedDate={new Date(2026, 8, 3, 12)} setSelectedDate={() => {}} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} /> : null}</NoticeProvider>;
+  const { rerender } = render(page("first"));
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add note" }));
+  fireEvent.change(dialog.getByLabelText("Note for the day"), { target: { value: "Order towels" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  for (const next of ["", "second"]) {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete note: Order towels" }));
+    rerender(page(next));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Note restored.")).toBeInTheDocument();
+    if (!next) rerender(page("first again"));
+    expect(screen.getByRole("button", { name: "Delete note: Order towels" })).toBeInTheDocument();
+  }
+});
+
+test("Go to a day takes the keyboard to that day", () => {
+  render(<ChosenDay start={new Date(2098, 8, 2, 12)} appointmentFeed={{ timezone: "America/Toronto", appointments: [
+    { id: "next", title: "Colour", lead_id: "l1", appointment_time: "2098-09-09T14:15:00", status: "scheduled" },
+  ] }} />);
+  const go = screen.getByRole("button", { name: "Go to Tuesday, September 9" });
+  go.focus();
+  fireEvent.click(go);
+  expect(screen.getByRole("heading", { name: "Tuesday, September 9" })).toHaveFocus();
+});

@@ -24,7 +24,8 @@ vi.mock("./Sidebar", () => ({
   ),
 }));
 const clientsPage = vi.hoisted(() => ({ props: null }));
-vi.mock("./LeadsDashboard", () => ({ default: (props) => { clientsPage.props = props; return <><h1>Clients</h1><div>Contact records</div></>; } }));
+const clientRows = vi.hoisted(() => ({ names: ["Ava", "Ben"] }));
+vi.mock("./LeadsDashboard", () => ({ default: (props) => { clientsPage.props = props; return <><h1>Clients</h1><div>Contact records</div><ul>{clientRows.names.map((name) => <li key={name} data-flip={`c-${name}`}><button>{`Open ${name}`}</button><button>{`Mark ${name}`}</button></li>)}</ul></>; } }));
 vi.mock("./LeadModal", () => ({ default: () => null }));
 vi.mock("./Calendar", () => ({ default: () => <div>Calendar grid</div> }));
 vi.mock("./Appointments", () => ({ default: () => <div>Appointment list</div> }));
@@ -466,6 +467,130 @@ test("Back returns a page to where it was left, whatever the shorter page after 
     root.remove();
     window.history.replaceState(null, "", "/");
   }
+});
+
+describe("the keyboard after Back", () => {
+  let root;
+  let height;
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/app?section=dashboard");
+    root = document.createElement("div");
+    root.id = "root";
+    document.body.append(root);
+    height = 4000;
+    let top = 0;
+    Object.defineProperty(root, "scrollHeight", { get: () => height });
+    Object.defineProperty(root, "clientHeight", { value: 800 });
+    Object.defineProperty(root, "scrollTop", { get: () => top, set: (wanted) => { top = Math.max(0, Math.min(wanted, height - 800)); } });
+  });
+  afterEach(() => {
+    root.remove();
+    clientRows.names = ["Ava", "Ben"];
+    window.history.replaceState(null, "", "/");
+  });
+  const button = (name) => screen.getByRole("button", { name });
+  const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+  const outOfView = (item) => { item.getBoundingClientRect = () => ({ top: -900 }); };
+  const leaveFrom = async (from, { scrolledPast = false } = {}) => {
+    render(<BrowserRouter><HistoryControls /><CrmDashboard authenticatedUser={member} /></BrowserRouter>, { container: root });
+    await settled();
+    act(() => button(from).focus());
+    if (scrolledPast) outOfView(button(from));
+    root.scrollTop = 1500;
+    fireEvent.scroll(root);
+    fireEvent.click(button("calendar"));
+    expect(await screen.findByText("Calendar grid")).toBeInTheDocument();
+    await settled();
+  };
+  const goBack = async () => {
+    fireEvent.click(button("Browser back"));
+    expect(await screen.findByText("Contact records")).toBeInTheDocument();
+    await settled();
+  };
+
+  test("is in the row that was left, not on the title far above it", async () => {
+    await leaveFrom("Mark Ben");
+    await goBack();
+    expect(root.scrollTop).toBe(1500);
+    expect(button("Open Ben")).toHaveFocus();
+  });
+
+  test("finds that row at the same height on screen, however tall the rows above it are drawn this time", async () => {
+    let above = 1900;
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+      if (!this.matches('[data-flip="c-Ben"], [data-flip="c-Ben"] *')) return { top: 0 };
+      // Once scrolled to, the rows above get their real height after that frame.
+      if (above === 2100 && root.scrollTop === 1700) queueMicrotask(() => { above = 2700; });
+      return { top: above - root.scrollTop };
+    });
+    await leaveFrom("Open Ben");
+    above = 2100;
+    await goBack();
+    await waitFor(() => expect(button("Open Ben")).toHaveFocus());
+    expect(root.scrollTop).toBe(2300);
+    rects.mockRestore();
+  });
+
+  test("waits for that row when the list is drawn late", async () => {
+    await leaveFrom("Open Ben");
+    clientRows.names = [];
+    await goBack();
+    expect(document.body).toHaveFocus();
+    const late = document.createElement("div");
+    late.dataset.flip = "c-Ben";
+    late.innerHTML = "<button>Late Ben</button>";
+    screen.getByRole("main").append(late);
+    await waitFor(() => expect(button("Late Ben")).toHaveFocus());
+    late.remove();
+  });
+
+  test("does not pull the page to a row that had been scrolled out of view", async () => {
+    await leaveFrom("Open Ben", { scrolledPast: true });
+    await goBack();
+    expect(root.scrollTop).toBe(1500);
+    expect(screen.getByRole("heading", { name: "Clients" })).toHaveFocus();
+  });
+
+  test("does not hold the page up when that row has gone", async () => {
+    await leaveFrom("Open Ben");
+    clientRows.names = ["Ava"];
+    height = 800;
+    await goBack();
+    height = 4000;
+    await settled();
+    expect(root.scrollTop).toBe(1500);
+  });
+
+  test("goes on from what is in view when a key is pressed before that row is there", async () => {
+    await leaveFrom("Open Ben");
+    clientRows.names = [];
+    await goBack();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(screen.getByRole("heading", { name: "Clients" })).toHaveFocus();
+  });
+
+  test("leaves a control that stays on every page only when that is out of view", async () => {
+    await leaveFrom("Open Ben");
+    const bar = document.createElement("button");
+    screen.getByRole("main").append(bar);
+    act(() => bar.focus());
+    await goBack();
+    expect(bar).toHaveFocus();
+    fireEvent.click(button("Browser forward"));
+    expect(await screen.findByText("Calendar grid")).toBeInTheDocument();
+    await settled();
+    outOfView(bar);
+    await goBack();
+    expect(button("Open Ben")).toHaveFocus();
+    bar.remove();
+  });
+
+  test("stays with someone who has taken it somewhere else", async () => {
+    await leaveFrom("Open Ben");
+    act(() => button("settings").focus());
+    await goBack();
+    expect(button("settings")).toHaveFocus();
+  });
 });
 
 test("quick search says that it finds pages, not clients, and leads to Clients", async () => {

@@ -510,6 +510,24 @@ test("phone overview wraps tabs with readable labels and touch targets", () => {
   expect(overviewStyles).toMatch(/\.retention-overview \.product-tab\s*\{[^}]*min-height: 44px/);
 });
 
+describe("contrast themes", () => {
+  const [, block] = overviewStyles.split("@media (forced-colors: active) {");
+  const rule = (part) => block.split("}").find((text) => text.split("{")[0].includes(part));
+
+  test.each(['[aria-pressed="true"]:not(.product-tab)', '[role="option"].is-active', '.command-result[aria-current="true"]'])("%s is filled, and what is written in it can be read", (chosen) => {
+    const filled = rule(chosen);
+    expect(filled).toMatch(/background: Highlight;/);
+    expect(filled).toMatch(/[^-]color: HighlightText;/);
+    expect(filled).toMatch(/forced-color-adjust: none;/);
+    expect(filled).toMatch(/--ui-ink: HighlightText;/);
+    expect(filled).toMatch(/--ui-focus: CanvasText;/);
+  });
+
+  test.each([".bk-now", ".client-line .va", ".letter-line .va", ".msg-visits > div", ".au-switch input"])("%s keeps its drawing", (drawing) => {
+    expect(rule(drawing)).toMatch(/--ui-ink: CanvasText;/);
+  });
+});
+
 test("no healthy verdict or win-back claim for a new workspace without recorded activity", () => {
   const {rerender} = render(<RetentionCommandCenter />);
   expect(screen.queryByText(/relationships look healthy/)).toBeNull();

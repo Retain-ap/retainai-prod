@@ -5,12 +5,13 @@ import { addDaysToDateKey, dayKeyNow, formatDateKey } from "./appointmentDateTim
 import {
   BookingFields, BookingState, ConfirmationHint, clockTime, firstNameOf, focusFirstMissing, isAhead, lengthWords, missingFields, noEmailTo,
 } from "./BookingParts";
+import { keepOnEscape } from "./FlipScope";
 
 // Every dialog here stays mounted and is told `open`, so it can leave the way it came.
 
-function Shell({ open, onClose, title, line, children }) {
+function Shell({ open, saving, onClose, title, line, children }) {
   return (
-    <Dialog open={open} className="ui-dialog" onClose={onClose}>
+    <Dialog open={open} className="ui-dialog" onClose={onClose} onKeyDown={keepOnEscape(saving)}>
       <DialogBackdrop transition className="ui-dialog-scrim" />
       <div className="ui-dialog-layout">
         <DialogPanel transition className="ui-dialog-panel bk-panel">
@@ -38,6 +39,7 @@ export function useOpening(open) {
 /**
  * Runs a form's save and keeps what went wrong. `busy` stays on once it is
  * saved: the dialog is leaving, and pressing its button again must not save twice.
+ * That button is never `disabled`, which would take the keyboard away from it.
  */
 function useSave(saving, setSaving, onSave, fallback) {
   const [saved, setSaved] = useState(false);
@@ -57,6 +59,9 @@ function useSave(saving, setSaving, onSave, fallback) {
   return { busy: saving || saved, problem, setProblem, save };
 }
 
+// The form may have been scrolled away from its top, where this is written.
+const intoView = (problem) => problem?.scrollIntoView?.({ block: "nearest" });
+
 const longDay = (dateKey) => formatDateKey(dateKey, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
 /**
@@ -72,6 +77,7 @@ export function BookingDialog({ open, booking, start, focus, leads, user, timeZo
   return (
     <Shell
       open={open}
+      saving={saving}
       onClose={close}
       title={booking ? booking.clientName : "Add booking"}
       line={booking && booking.status !== "scheduled" ? <BookingState status={booking.status} /> : null}
@@ -154,7 +160,7 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
   return (
     <form ref={element} onSubmit={submit} noValidate>
       <div className="bk-body">
-        {problem ? <p className="bk-error" role="alert">{problem}</p> : null}
+        {problem ? <p className="bk-error" role="alert" ref={intoView}>{problem}</p> : null}
         <BookingFields form={form} onChange={change} leads={leads} errors={errors} taken={takenOn?.(form.date) || []} {...fields} untold={moved && ahead ? noEmailTo(lead?.name) : ""} />
         {sendsConfirmation ? (
           <ConfirmationHint
@@ -166,7 +172,7 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
         {children}
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" disabled={busy}>{saveWords[busy ? 1 : 0]}</button>
+        <button type="submit" className="product-button primary bk-save" aria-disabled={busy || undefined}>{saveWords[busy ? 1 : 0]}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>{closeWord}</button>
       </div>
     </form>
@@ -206,6 +212,7 @@ export function VisitNoteDialog({ open, booking, timeZone, weeks, onSave, onClos
   return (
     <Shell
       open={open}
+      saving={saving}
       onClose={close}
       title={`How did it go with ${firstNameOf(booking?.clientName) || booking?.clientName || "your client"}?`}
       line="What you write is saved to the client and to this booking. Nothing is sent."
@@ -234,7 +241,7 @@ function VisitNoteForm({ visited, saving, setSaving, timeZone, weeks, onSave, on
       }}
     >
       <div className="bk-body">
-        {problem ? <p className="bk-error" role="alert">{problem}</p> : null}
+        {problem ? <p className="bk-error" role="alert" ref={intoView}>{problem}</p> : null}
         <div className="ui-field" role="group" aria-label="How the visit ended">
           <div className="bk-choices">
             {OUTCOMES.map((outcome) => (
@@ -273,7 +280,7 @@ function VisitNoteForm({ visited, saving, setSaving, timeZone, weeks, onSave, on
         </div>
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" disabled={busy}>{busy ? "Saving" : "Save to client"}</button>
+        <button type="submit" className="product-button primary bk-save" aria-disabled={busy || undefined}>{busy ? "Saving" : "Save to client"}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>Skip for now</button>
       </div>
     </form>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import { keepOnEscape } from "./FlipScope";
 
 // The few pieces every settings section is made of.
 
@@ -169,9 +170,9 @@ export function StateButton({ state = "idle", words, about, className = "", type
 }
 
 /** The dialog frame. Keep it mounted and tell it `open`, so it can leave the way it came. */
-export function SettingsDialog({ open, onClose, title, children }) {
+export function SettingsDialog({ open, saving, onClose, title, children }) {
   return (
-    <Dialog open={open} onClose={onClose} className="ui-dialog">
+    <Dialog open={open} onClose={onClose} onKeyDown={keepOnEscape(saving)} className="ui-dialog">
       <DialogBackdrop transition className="ui-dialog-scrim" />
       <div className="ui-dialog-layout">
         <DialogPanel transition className="ui-dialog-panel">
@@ -200,7 +201,7 @@ export function ConfirmDialog({ ask, onClose }) {
   if (ask && ask !== shown.ask) setShown({ ask, count: shown.count + 1, pressed: document.activeElement });
   const close = () => { if (!busy) onClose(); };
   return (
-    <SettingsDialog open={Boolean(ask)} onClose={close} title={shown.ask?.title}>
+    <SettingsDialog open={Boolean(ask)} saving={busy} onClose={close} title={shown.ask?.title}>
       {shown.ask ? <Question key={shown.count} ask={shown.ask} pressed={shown.pressed} busy={busy} setBusy={setBusy} onClose={onClose} /> : null}
     </SettingsDialog>
   );

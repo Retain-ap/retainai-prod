@@ -646,7 +646,8 @@ section.owner-locked p { margin: 8px 0 18px; }
    its shape in the theme's own colours. Only the drawings: on anything that
    holds text these colours would put a box behind the words. */
 @media (forced-colors: active) {
-  .vl, .va-rule, .va-section::before, .va-ruler::after, .ui-marker, .rl-mark {
+  .vl, .va-rule, .va-section::before, .va-ruler::after, .ui-marker, .rl-mark,
+  .bk-now, .client-line .va, .letter-line .va, .msg-visits > div, .au-switch input {
     --ui-ink: CanvasText;
     --ui-ink-2: CanvasText;
     --ui-page: Canvas;
@@ -654,7 +655,24 @@ section.owner-locked p { margin: 8px 0 18px; }
     --ui-on-action: HighlightText;
   }
   .va-ruler::after, .ui-marker, .rl-mark { forced-color-adjust: none; }
+  .au-switch input { --ui-line-strong: CanvasText; }
   svg { forced-color-adjust: auto; }
-  .cal-date[aria-pressed="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* What is chosen or highlighted is filled, unless the sliding marker shows it.
+     The roles change with it, so everything written in it can still be read. */
+  :is([aria-pressed="true"]:not(.product-tab), [role="option"].is-active, .command-result[aria-current="true"]) {
+    --ui-ink: HighlightText;
+    --ui-ink-2: HighlightText;
+    --ui-action: HighlightText;
+    --ui-page: Highlight;
+    --ui-field: Highlight;
+    --ui-field-2: Highlight;
+    --ui-action-soft: Highlight;
+    --ui-focus: CanvasText;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  [aria-pressed="true"]:not(.product-tab):focus-visible { outline-offset: 2px; }
+  [role="option"][aria-selected="true"] span { text-decoration: underline; }
   .ui-toast, .ui-dialog-panel, .command-panel, .client-drawer { border: 1px solid; }
 }

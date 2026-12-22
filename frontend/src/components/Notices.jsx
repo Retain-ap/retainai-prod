@@ -73,7 +73,8 @@ export function NoticeProvider({ children }) {
     busy.current = true;
     clearTimeout(timer.current);
     setUndoing(true);
-    if (button.current && button.current === document.activeElement) landing.current = { row: taking.row };
+    // Pressed or by its keys: what comes back can also push out the row that has the keyboard.
+    landing.current = { row: taking.row };
     try {
       const said = await taking.undo();
       if (count.current !== taking.id) return;

@@ -14,13 +14,44 @@ export function focusInPlace(target) {
   }, prefersCalm() ? 0 : MOTION.travel + 30);
 }
 
+export const rowNamed = (name) => name && [...document.querySelectorAll("[data-flip]")].find((item) => item.dataset.flip === name);
+
 /** Gives the keyboard to one row, by its data-flip name, or to the page's title when that row has gone. */
 export function focusRow(name) {
-  const row = name && [...document.querySelectorAll("[data-flip]")].find((item) => item.dataset.flip === name);
+  const row = rowNamed(name);
   const heading = document.querySelector(".crm-main-content h1");
   heading?.setAttribute("tabindex", "-1");
   focusInPlace(row?.querySelector("button, a") || heading);
 }
+
+export function onScreen(item) {
+  const top = document.querySelector(".crm-mobile-header")?.offsetHeight || 0;
+  const at = item.getBoundingClientRect();
+  return item.isConnected && at.top >= top && at.top < window.innerHeight;
+}
+
+/**
+ * After Back: gives the keyboard to the row it was in or, when that has gone, to
+ * the first title or row on screen, or else the first button or link there. The
+ * page's own title can be far above.
+ */
+export function focusPlaceLeft(name) {
+  if (rowNamed(name)) {
+    focusRow(name);
+    return;
+  }
+  const first = (kinds) => [...document.querySelectorAll(`.crm-main-content :is(${kinds})`)]
+    .find((item) => !item.closest(".ui-sr") && onScreen(item));
+  const place = first("h1, h2, h3, [data-flip] button, [data-flip] a") || first("button:enabled, a[href]");
+  if (!place) return;
+  if (/^H/.test(place.tagName)) place.setAttribute("tabindex", "-1");
+  place.focus({ preventScroll: true });
+}
+
+/** onKeyDown for a dialog that stays open while it saves: on Escape, Headless UI blurs the control in use before it asks to close. */
+export const keepOnEscape = (saving) => (event) => {
+  if (saving && event.key === "Escape") event.preventDefault();
+};
 
 /**
  * Rows glide from where they were to where they are now.

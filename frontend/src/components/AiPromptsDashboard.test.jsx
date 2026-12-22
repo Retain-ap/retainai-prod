@@ -79,7 +79,7 @@ test("shows progress on the send action and leaves the generate action correctly
   fireEvent.click(sending);
   expect(send).toHaveBeenCalledTimes(1);
   await act(async () => finish(true));
-  expect(screen.getByRole("status")).toHaveTextContent("Message sent successfully.");
+  expect(screen.getByText("Message sent successfully.")).toHaveAttribute("role", "status");
 });
 
 test("keeps the draft on clipboard denial and confirms a successful retry", async () => {
@@ -97,7 +97,7 @@ test("keeps the draft on clipboard denial and confirms a successful retry", asyn
     expect(draft).toHaveValue("A fictional appointment");
     fireEvent.click(copy);
     expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Copied to clipboard.");
+    expect(screen.getByText("Copied to clipboard.")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(writeText).toHaveBeenLastCalledWith("A fictional appointment");
   } finally {
@@ -341,6 +341,33 @@ test("empty studio and empty search each offer a way forward", () => {
   fireEvent.change(screen.getByRole("textbox",{name:/Search/}),{target:{value:"xyz"}});
   fireEvent.click(screen.getByRole("button",{name:"Clear search"}));
   expect(screen.getByText("Jordan")).toBeInTheDocument();
+  expect(screen.getByRole("textbox",{name:/Search/})).toHaveFocus();
+});
+
+test("Show more takes the keyboard to the first client it brought", () => {
+  render(<AiPromptsDashboard leads={Array.from({ length: 45 }, (_, index) => ({ ...lead, id: `lead-${index}`, name: `Client ${index + 1}`, email: `client${index + 1}@example.com` }))} />);
+  const shown = screen.getAllByRole("button", { name: /^Client / });
+  const more = screen.getByRole("button", { name: "Show more" });
+  more.focus();
+  fireEvent.click(more);
+  expect(more).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: /^Client / })[shown.length]).toHaveFocus();
+});
+
+test("what a search of the clients finds is said aloud", () => {
+  render(<AiPromptsDashboard leads={[lead, { ...lead, id: "lead-2", name: "Jo", email: "jo@example.com" }]} />);
+  // The line is there before its words: one that arrives with them is not read.
+  const said = screen.getByRole("status");
+  const search = (value) => fireEvent.change(screen.getByRole("textbox", { name: /Search/ }), { target: { value } });
+  expect(said).toBeEmptyDOMElement();
+  search("jo");
+  expect(said).toHaveTextContent("2 clients found.");
+  search("jordan");
+  expect(said).toHaveTextContent("1 client found.");
+  search("zz");
+  expect(said).toHaveTextContent("No matching clients.");
+  search("");
+  expect(said).toBeEmptyDOMElement();
 });
 
 describe("with the clients' visits", () => {

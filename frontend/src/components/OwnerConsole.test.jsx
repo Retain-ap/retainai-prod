@@ -181,6 +181,15 @@ test("a number on Overview opens the accounts it counts", async () => {
   expect(screen.getByText("9 days of trial left")).toBeInTheDocument();
 });
 
+test("a search with no match is said as well as shown", async () => {
+  serve([shop()]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  const said = await screen.findByText(/^1 account with/);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search accounts" }), { target: { value: "zz" } });
+  expect(said).toHaveTextContent("No accounts match.");
+});
+
 test("the follow-up list says why and opens the account", async () => {
   serve([shop({ status: "past_due", risk_reasons: ["Payment is past due"] })]);
   render(<OwnerConsole />);

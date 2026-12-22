@@ -221,7 +221,7 @@ function Accounts({ accounts, status, onStatus, missing, loading, onOpenAccount,
         </select>
         <button type="button" className="product-button primary" aria-haspopup="dialog" onClick={onAdd}><LuPlus aria-hidden="true" /> Add free account</button>
       </div>
-      <p className="owner-account-summary" role="status">{shown.length ? `${plural(shown.length, "account")} with ${plural(clients, "client")}. ${follow === 0 ? "None need" : follow === 1 ? "1 needs" : `${follow} need`} follow-up.` : ""}</p>
+      <p className="owner-account-summary" role="status">{shown.length ? `${plural(shown.length, "account")} with ${plural(clients, "client")}. ${follow === 0 ? "None need" : follow === 1 ? "1 needs" : `${follow} need`} follow-up.` : loading || !filtered || missing.includes("accounts") ? "" : <span className="ui-sr">No accounts match.</span>}</p>
       {shown.length ? (
         <table className="owner-table owner-accounts">
           <thead>

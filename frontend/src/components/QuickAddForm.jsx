@@ -4,6 +4,7 @@ import { LuX } from "react-icons/lu";
 import { appointmentDateTimeParts, formatDateKey, localDateKey, timeKeyFromParts } from "./appointmentDateTime";
 import { BookingForm, useOpening } from "./BookingDialogs";
 import { DEFAULT_LENGTH } from "./BookingParts";
+import { keepOnEscape } from "./FlipScope";
 import "./product-system.css";
 
 /**
@@ -20,7 +21,7 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
   const date = day ? localDateKey(day) : "";
 
   return (
-    <Dialog open={open} className="ui-dialog" onClose={cancel}>
+    <Dialog open={open} className="ui-dialog" onClose={cancel} onKeyDown={keepOnEscape(saving)}>
       <DialogBackdrop transition className="ui-dialog-scrim" />
       <div className="ui-dialog-layout">
         <DialogPanel transition className="ui-dialog-panel bk-panel">

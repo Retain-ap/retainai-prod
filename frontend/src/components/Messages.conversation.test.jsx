@@ -265,6 +265,22 @@ test("a client is found by a name typed without its accents", async () => {
   expect(screen.queryByRole("button", { name: /^Ada Example/ })).toBeNull();
 });
 
+test("what a search of the clients finds is said aloud", async () => {
+  render(<Messages user={owner} leads={[ada, ben]} />);
+  const field = await screen.findByRole("searchbox", { name: "Search clients" });
+  await screen.findByRole("button", { name: /^Ada Example/ });
+  // The line is there before its words: one that arrives with them is not read.
+  const said = within(screen.getByRole("region", { name: "Clients" })).getByRole("status");
+  const saidFor = (value) => {
+    fireEvent.change(field, { target: { value } });
+    return said.textContent;
+  };
+  expect(saidFor("example")).toBe("2 clients found.");
+  expect(saidFor("ada")).toBe("1 client found.");
+  expect(saidFor("zz")).toBe("No matching clients.");
+  expect(saidFor("")).toBe("");
+});
+
 test("a phone number is written the same way however it was saved", async () => {
   server.chats = {};
   render(<Messages user={owner} leads={[{ ...ada, phone: "4165550101" }, ben]} />);
