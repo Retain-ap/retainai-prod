@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { jwtDecode } from "jwt-decode";
 import { API_BASE } from "../apiBase";
+import { PRIVACY_VERSION, TERMS_VERSION } from "../policyVersions";
 import { cad, forgetScanRecap, scanRecapFromSearch, signupPathWithoutTotals } from "../scanHandoff";
 import AuthPage, { AuthHelp, GoogleButton, PasswordInput, fieldNote, useKeepPlace } from "./AuthPage";
 import "./signup.css";
@@ -42,7 +43,7 @@ export default function Signup() {
   const [name, setName] = useState("");
   const [googleCredential, setGoogleCredential] = useState("");
   const chosenGoogle = useRef(""); // for Forward, after Back to the email step
-  const [agree, setAgree] = useState(false);
+  const [agreedFor, setAgreedFor] = useState(""); // the account the box was ticked for
   const [error, setError] = useState("");
   const [wrong, setWrong] = useState(""); // the step whose field the error is about
   const [submitting, setSubmitting] = useState(false);
@@ -50,6 +51,9 @@ export default function Signup() {
   const previousStep = useRef(step);
   const steps = googleCredential ? GOOGLE_STEPS : EMAIL_STEPS;
   const position = steps.indexOf(step);
+  // Another email or Google account, or a password in place of Google, has to agree again.
+  const account = `${googleCredential ? "google" : "email"}:${email.trim().toLowerCase()}`;
+  const agree = agreedFor === account;
   const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) && email.trim().length <= 320;
   const validName = Boolean(name.trim()) && name.trim().length <= 120;
   const noteFor = (field, helpId) => fieldNote(wrong === field, "signup-error", helpId);
@@ -182,8 +186,8 @@ export default function Signup() {
           name: name.trim(),
           ...(googleCredential ? { googleCredential } : { password }),
           termsAccepted: agree,
-          termsVersion: "2026-09-13",
-          privacyVersion: "2026-09-13",
+          termsVersion: TERMS_VERSION,
+          privacyVersion: PRIVACY_VERSION,
         }),
       });
       const data = await response.json();
@@ -270,7 +274,7 @@ export default function Signup() {
                 {!googleCredential && <p>We’ll also send a link to verify your email.</p>}
               </div>
               <label className="signup-consent">
-                <input id="signup-agree" type="checkbox" checked={agree} onChange={(event) => setAgree(event.target.checked)} {...noteFor("review")} />
+                <input id="signup-agree" type="checkbox" checked={agree} onChange={(event) => setAgreedFor(event.target.checked ? account : "")} {...noteFor("review")} />
                 <span>I agree to the <Link to="/terms-of-service" target="_blank" rel="noopener noreferrer">Terms</Link> and <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.</span>
               </label>
             </>}

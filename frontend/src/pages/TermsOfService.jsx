@@ -1,9 +1,10 @@
 import React from "react";
 import LegalPage from "./LegalPage";
+import { TERMS_VERSION, policyDate } from "../policyVersions";
 
 export default function TermsOfService() {
   return (
-    <LegalPage title="Terms of Service" dates="Effective August 21, 2026 · Updated December 11, 2026">
+    <LegalPage title="Terms of Service" dates={`Effective August 21, 2026 · Updated ${policyDate(TERMS_VERSION)}`}>
       <h2>1. Acceptance of Terms</h2>
       <p>
         By using RetainAI, you agree to these Terms of Service and our{" "}

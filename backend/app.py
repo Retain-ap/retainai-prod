@@ -5276,8 +5276,8 @@ def signup():
             "trial_eligible": not repeat_customer,
             "trial_ending_notice_sent": False,
             "terms_accepted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "terms_version": str(data.get("termsVersion") or "2026-09-13")[:32],
-            "privacy_version": str(data.get("privacyVersion") or "2026-09-13")[:32],
+            "terms_version": str(data.get("termsVersion") or "2026-12-11")[:32],
+            "privacy_version": str(data.get("privacyVersion") or "2026-12-22")[:32],
         }
         if google_identity is not None:
             account["auth_provider"] = "google"
@@ -5288,8 +5288,8 @@ def signup():
 
     if not account.get("terms_accepted_at"):
         account["terms_accepted_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        account["terms_version"] = str(data.get("termsVersion") or "2026-09-13")[:32]
-        account["privacy_version"] = str(data.get("privacyVersion") or "2026-09-13")[:32]
+        account["terms_version"] = str(data.get("termsVersion") or "2026-12-11")[:32]
+        account["privacy_version"] = str(data.get("privacyVersion") or "2026-12-22")[:32]
         users[email] = account
         save_users(users)
 
