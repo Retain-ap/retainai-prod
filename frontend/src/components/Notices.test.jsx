@@ -146,8 +146,37 @@ test("a pointer that leaves an old notice does not cut the next one short", asyn
 test("on a phone it is at the top of an open dialog, clear of the buttons below and of Close beside it", () => {
   const css = fs.readFileSync("src/components/Notices.css", "utf8");
   const phone = css.slice(css.indexOf("@media (max-width: 900px)"), css.indexOf("@media (min-width: 901px)"));
-  const over = phone.match(/body:has\(\.ui-dialog-panel:not\(\[data-closed\]\)\) \.ui-toast \{([^}]*)\}/)?.[1];
+  const over = phone.match(/body:has\(\.ui-dialog-panel:not\(\[data-closed\]\)\) \.ui-toast\.ui-toast \{([^}]*)\}/)?.[1];
   expect(over).toMatch(/top: calc\(/);
   expect(over).toMatch(/bottom: auto/);
   expect(over).toMatch(/right: max\(64px/);
+});
+
+// jsdom's window is always 1024px wide and has no safe area, so the sheets are read for the width asked.
+const sheet = (name, width) => fs.readFileSync(`src/components/${name}.css`, "utf8")
+  .replace(/\((min|max)-width: (\d+)px\)/g, (_, side, px) => ((side === "min" ? width >= px : width <= px) ? "(min-width: 0)" : "(max-width: 0)"))
+  .replace(/([\d.]+)vw/g, (_, share) => `${share * width / 100}px`)
+  .replace(/env\([^)]*\)/g, "0px");
+
+test.each([
+  [390, "28px 64px auto 16px"],
+  [820, "28px 214px auto 166px"],
+  [1280, "auto auto 16px 16px"],
+])("at %ipx an open dialog places it, not the message field on the page below", (width, sides) => {
+  const style = document.createElement("style");
+  style.textContent = sheet("Notices", width) + sheet("Messages", width);
+  document.head.appendChild(style);
+  try {
+    render(
+      <NoticeProvider>
+        <Page />
+        <div className="msg-foot"><textarea aria-label="Message" /></div>
+        <div className="ui-dialog-panel" />
+      </NoticeProvider>,
+    );
+    // eslint-disable-next-line testing-library/no-node-access -- the box has no role; only the words inside it do
+    const placed = getComputedStyle(document.querySelector(".ui-toast"));
+    expect(placed.getPropertyValue("position-anchor")).toBe("--msg-foot"); // the page's own place is in force too
+    expect([placed.top, placed.right, placed.bottom, placed.left].join(" ")).toBe(sides);
+  } finally { style.remove(); }
 });
