@@ -31,6 +31,7 @@ import {
   loadJSON,
   normApi,
   normalizeThreadMessages,
+  numberPlaceholders,
   parseApptFromText,
   ping,
   pushTemplateRenderCache,
@@ -584,13 +585,14 @@ export default function Messages({
         }
         const count = typeof found.body_param_count === "number" ? found.body_param_count : null;
         const body = (Array.isArray(found.components) ? found.components : []).find((c) => String(c.type || "").toUpperCase() === "BODY");
+        const text = numberPlaceholders(body?.text, found.body_param_keys);
         const example = body?.example?.body_text;
         setInfo({
           ...NO_INFO,
           count,
-          body: body?.text || "",
+          body: text,
           example: Array.isArray(example) && example.length ? example[0] : null,
-          kinds: count ? inferParamKindsFromBody(body?.text || "", count, templateName) : [],
+          kinds: count ? inferParamKindsFromBody(text, count, templateName) : [],
         });
       } catch {
         if (!stop) setInfo({ ...NO_INFO, error: "Could not load this template’s details." });

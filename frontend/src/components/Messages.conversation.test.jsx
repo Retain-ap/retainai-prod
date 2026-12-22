@@ -45,7 +45,7 @@ beforeEach(() => {
     }
     if (url.pathname.endsWith("/templates")) data = { data: server.templates };
     if (url.pathname.endsWith("/template-info")) {
-      data = { templates: [{ name: server.templates[0]?.name, body_param_count: 4, components: [{ type: "BODY", text: server.body }] }] };
+      data = { templates: [{ name: server.templates[0]?.name, body_param_count: 4, body_param_keys: server.paramKeys, components: [{ type: "BODY", text: server.body }] }] };
     }
     if (url.pathname.endsWith("/send")) {
       server.sends.push(JSON.parse(options.body));
@@ -204,6 +204,22 @@ test("a template shows what the client will receive and goes out with every fiel
   await waitFor(() => expect(server.sends).toHaveLength(1));
   expect(server.sends[0]).toMatchObject({ template_name: "appointment_reminder", template_params: ["Ada", "Riley Marsh", "Friday, June 5", "3:00 PM"] });
   expect(await screen.findByText(/You can write freely for 24 hours once Ada replies/)).toBeVisible();
+});
+
+test("a template with named placeholders reads as the client will get it, before and after it is sent", async () => {
+  server.chats = {};
+  server.templates = [{ name: "appointment_reminder", language: "en", status: "APPROVED" }];
+  server.body = "Hi {{first_name}}, this is {{ sender }}. Your appointment is on {{day}} at {{hour}}.";
+  server.paramKeys = ["first_name", "sender", "day", "hour"];
+  render(<Messages user={owner} leads={[ada]} />);
+  const [, , date, time] = await screen.findAllByRole("textbox", { name: /name|date|time|Field/ });
+  fireEvent.change(date, { target: { value: "Friday, June 5" } });
+  fireEvent.change(time, { target: { value: "3:00 PM" } });
+  const words = "Hi Ada, this is Riley Marsh. Your appointment is on Friday, June 5 at 3:00 PM.";
+  expect(screen.getByRole("region", { name: "Approved template" })).toHaveTextContent(words);
+  fireEvent.click(screen.getByRole("button", { name: "Send template" }));
+  expect(await within(await screen.findByRole("log")).findByText(words)).toBeVisible();
+  expect(server.sends[0]).toMatchObject({ template_params: ["Ada", "Riley Marsh", "Friday, June 5", "3:00 PM"] });
 });
 
 test("a send the server answers with a coded failure is never offered as a plain retry", async () => {
