@@ -449,6 +449,7 @@ section.owner-locked p { margin: 8px 0 18px; }
   animation: ui-fade-in var(--t-press) linear;
 }
 .command-panel {
+  container: command / inline-size;
   width: min(620px, calc(100vw - 28px));
   max-height: 78dvh;
   padding: 12px;
@@ -462,6 +463,9 @@ section.owner-locked p { margin: 8px 0 18px; }
 .command-search { position: relative; }
 .command-search svg { position: absolute; top: 12px; left: 12px; width: 20px; height: 20px; color: var(--ui-ink-2); }
 .command-search .product-input { padding-left: 42px; }
+.command-none { margin: 0; }
+.command-none:not(:empty) { padding: 16px 12px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.command-none-actions { margin: 14px 12px 12px; }
 .command-results { display: grid; gap: 2px; margin-top: 8px; }
 .command-result {
   display: flex;
@@ -478,6 +482,11 @@ section.owner-locked p { margin: 8px 0 18px; }
 .command-result svg { flex: none; width: 20px; height: 20px; color: var(--ui-ink-2); }
 .command-result[aria-current="true"], .command-result:hover { background: var(--ui-field); }
 .command-result small { color: var(--ui-ink-2); font-size: var(--ui-text-s); }
+/* With larger text the description goes under the name. */
+@container command (max-width: 20rem) {
+  .command-result { flex-wrap: wrap; gap: 2px 12px; }
+  .command-result > small { min-width: 0; margin-left: 32px; overflow-wrap: anywhere; }
+}
 @keyframes ui-fade-in { from { opacity: 0; } }
 @keyframes ui-panel-in { from { opacity: 0; transform: translateY(-8px); } }
 
@@ -495,6 +504,7 @@ section.owner-locked p { margin: 8px 0 18px; }
   line-height: 1.45;
 }
 .ui-notice > span { flex: 1 1 16rem; min-width: 0; }
+.ui-notice > .ui-close { margin: 0 0 0 auto; }
 .ui-notice.due { background: var(--ui-due-soft); }
 .ui-notice.bad { background: var(--ui-bad-soft); }
 .ui-notice.good { background: var(--ui-action-soft); }

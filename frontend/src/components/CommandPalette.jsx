@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FocusTrap } from "@headlessui/react";
+import { FocusTrap, FocusTrapFeatures } from "@headlessui/react";
 import {
   LuBell, LuCalendarDays, LuChartNoAxesColumn, LuFileText, LuLayoutDashboard, LuMessageSquare,
   LuPenLine, LuRepeat, LuSearch, LuSettings, LuSun, LuUsers, LuWorkflow,
@@ -37,11 +37,11 @@ export default function CommandPalette({ setSection, isOwner, canManageBilling =
       ["dashboard", "Clients", "Everyone you look after", LuUsers],
       ["calendar", "Calendar", "Bookings by month and as a list", LuCalendarDays],
       ["messages", "Messages", "WhatsApp conversations", LuMessageSquare],
-      ["overview", "Overview", "Retention briefing", LuRepeat],
-      ["analytics", "Insights", "Analytics and trends", LuChartNoAxesColumn],
-      ...(canManageBilling ? [["invoices", "Invoices", "Billing", LuFileText]] : []),
+      ["overview", "Overview", "How your regulars are doing", LuRepeat],
+      ["analytics", "Insights", "Who came back, month by month", LuChartNoAxesColumn],
+      ...(canManageBilling ? [["invoices", "Invoices", "What clients owe and have paid", LuFileText]] : []),
       ["ai-prompts", "AI Studio", "Draft a message with AI", LuPenLine],
-      ["automations", "Automations", "Playbooks that run for you", LuWorkflow],
+      ["automations", "Automations", "Messages that go out on their own", LuWorkflow],
       ["notifications", "Notifications", "Activity and reminders", LuBell],
       ["settings", "Settings", "Account, team and connections", LuSettings],
       ...(isOwner ? [["owner", "Owner console", "Platform", LuLayoutDashboard]] : []),
@@ -67,20 +67,32 @@ export default function CommandPalette({ setSection, isOwner, canManageBilling =
   };
   return (
     <div className="command-overlay" onMouseDown={() => setOpen(false)}>
-      <FocusTrap as="div" role="dialog" aria-modal="true" aria-label="Command palette" initialFocus={search} onKeyDown={navigate} className="command-panel" onMouseDown={(event) => event.stopPropagation()}>
+      <FocusTrap as="div" role="dialog" aria-modal="true" aria-label="Command palette" initialFocus={search}
+        features={FocusTrapFeatures.InitialFocus | FocusTrapFeatures.TabLock | FocusTrapFeatures.RestoreFocus}
+        onKeyDown={navigate} className="command-panel" onMouseDown={(event) => event.stopPropagation()}>
         <div className="command-search">
           <LuSearch aria-hidden="true" />
           <input ref={search} type="search" aria-label="Search pages" className="product-input" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} placeholder="Jump to a page" />
         </div>
-        <div className="command-results">
-          {!filtered.length && <button type="button" className="product-button" onClick={reset}>Clear search</button>}
-          {filtered.map(([section, label, group, Icon], index) => (
-            <button type="button" className="command-result" key={section} aria-current={index === selected}
-              onFocus={() => setSelected(index)} onClick={() => choose(section)}>
-              <Icon aria-hidden="true" /><strong>{label}</strong><small>{group}</small>
-            </button>
-          ))}
-        </div>
+        {/* Always here: a live region that arrives with its words is not read. */}
+        <p className="command-none" role="status">
+          {filtered.length ? "" : `No page matches “${query.trim()}”. To find a client, search in Clients.`}
+        </p>
+        {filtered.length ? (
+          <div className="command-results">
+            {filtered.map(([section, label, group, Icon], index) => (
+              <button type="button" className="command-result" key={section} aria-current={index === selected}
+                onFocus={() => setSelected(index)} onClick={() => choose(section)}>
+                <Icon aria-hidden="true" /><strong>{label}</strong><small>{group}</small>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="ui-actions command-none-actions">
+            <button type="button" className="product-button" onClick={() => choose("dashboard")}>Open Clients</button>
+            <button type="button" className="product-button" onClick={reset}>Clear search</button>
+          </div>
+        )}
       </FocusTrap>
     </div>
   );
