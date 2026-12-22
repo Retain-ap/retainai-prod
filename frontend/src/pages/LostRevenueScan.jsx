@@ -215,7 +215,7 @@ export default function LostRevenueScan() {
               <option value="dmy">Day first (3 May)</option>
             </select>
           </label>
-          <p className="pg-small" id="lrs-order">The scan reads the dates in your file {dates.order === "dmy" ? "day first" : "month first"}.</p>
+          <p className="pg-small" id="lrs-order">The scan reads your dates {dates.order === "dmy" ? "day first" : "month first"}.</p>
         </div>}
 
         {result && <div aria-live="polite" aria-atomic="true">

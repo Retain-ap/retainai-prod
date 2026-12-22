@@ -149,12 +149,12 @@ test("dates that could be read two ways are asked about above the totals, and th
   await screen.findByRole("heading", { name: "Your scan" });
   const order = screen.getByRole("combobox", { name: /^Dates like 03\/05 mean/ });
   expect(order).toHaveValue("mdy");
-  expect(order).toHaveAccessibleDescription("The scan reads the dates in your file month first.");
+  expect(order).toHaveAccessibleDescription("The scan reads your dates month first.");
   expect(order).toBeVisible(); // not folded away with the columns
   const good = screen.getByText(/No regulars have slipped/);
   expect(order.compareDocumentPosition(good) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.change(order, { target: { value: "dmy" } });
-  expect(order).toHaveAccessibleDescription("The scan reads the dates in your file day first.");
+  expect(order).toHaveAccessibleDescription("The scan reads your dates day first.");
   expect(winBackList()).toHaveTextContent("Ana");
   expect(screen.getAllByRole("combobox", { name: /^Dates like/ })).toHaveLength(1);
 });
