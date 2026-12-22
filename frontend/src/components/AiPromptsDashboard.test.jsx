@@ -5,6 +5,8 @@ import AiPromptsDashboard from "./AiPromptsDashboard";
 import { NoticeProvider } from "./Notices";
 import { heldDraftScope, holdDraft } from "../businessProfile";
 
+beforeEach(() => sessionStorage.clear());
+
 const lead = { email_consent_status: "confirmed", id: "lead-1", name: "Jordan", email: "jordan@example.com" };
 
 function prepareDraft(onSendAIPromptEmail) {
@@ -372,6 +374,41 @@ describe("with the clients' visits", () => {
     expect(screen.getAllByRole("button", { pressed: false })[0]).toHaveTextContent("Late Comer");
   });
 
+  const first = { ...lead, id: "first", name: "First Timer", email: "first@example.test" };
+  const ahead = { id: "ahead", lead_id: "first", lead_email: first.email, status: "scheduled", appointment_time: `${day(-9)}T12:00:00Z` };
+
+  test("someone whose first visit is still ahead is shown as booked, in the list and in the letter", () => {
+    show({ leads: [first], appointments: [ahead] });
+    const row = screen.getByRole("button", { name: /First Timer/ });
+    expect(row).toHaveTextContent(/Booked \w+ \d+$/);
+    fireEvent.click(row);
+    expect(screen.queryByText("No completed visits recorded.")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Extra context").value).toMatch(/^Next visit already booked for \w+ \d+\.$/);
+  });
+
+  test("the dates filled in for a follow-up do not go into a birthday or an apology", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ prompt: "A generated draft." }) });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: /Late Comer/ }));
+    const box = screen.getByLabelText("Extra context");
+    const dates = box.value;
+    fireEvent.click(screen.getByRole("button", { name: "Birthday" }));
+    expect(box).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Apology" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create message" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message draft" })).toHaveValue("A generated draft."));
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({ promptType: "apology", additionalContext: "" });
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    expect(box).toHaveValue(dates);
+  });
+
+  test("dates nobody typed are not kept as unsent work", () => {
+    const view = show();
+    fireEvent.click(screen.getByRole("button", { name: /Late Comer/ }));
+    view.unmount();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
   test("a client without recorded permission can be opened from the letter, and nothing is sent", () => {
     const onOpenClient = vi.fn();
     const send = vi.fn();
@@ -421,4 +458,114 @@ test("choosing another client starts from the whole list again", () => {
   fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
   fireEvent.click(screen.getByRole("button", { name: "Choose another client" }));
   expect(screen.getByRole("button", { name: /Sam/ })).toBeInTheDocument();
+});
+
+describe("a letter and the screens around it", () => {
+  const dana = { ...lead, id: "lead-2", name: "Dana", email: "dana@example.com" };
+  const studio = (props) => <NoticeProvider><AiPromptsDashboard leads={[lead, dana]} user={{ email: "owner@example.com" }} {...props} /></NoticeProvider>;
+  const elsewhere = <NoticeProvider><p>Another screen</p></NoticeProvider>;
+  const box = () => screen.getByRole("textbox", { name: "Message draft" });
+  const write = (name, words) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.change(box(), { target: { value: words } });
+  };
+  const said = (text) => waitFor(() => expect(screen.getAllByRole("status").some((item) => item.textContent.includes(text))).toBe(true));
+
+  test("what was written is still there after a visit to another screen, and goes once it is sent", async () => {
+    const send = vi.fn().mockResolvedValue(true);
+    const { rerender } = render(studio());
+    write(/Jordan/, "See you in March?");
+    rerender(elsewhere);
+    rerender(studio({ onSendAIPromptEmail: send }));
+    expect(box()).toHaveValue("See you in March?");
+    expect(screen.getByRole("heading", { name: "Writing for Jordan" })).toBeInTheDocument();
+    await said("What you wrote for Jordan is still here.");
+    fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    await screen.findByRole("button", { name: "Email sent" });
+    rerender(elsewhere);
+    rerender(studio());
+    expect(screen.queryByRole("textbox", { name: "Message draft" })).not.toBeInTheDocument();
+  });
+
+  test("what was written is still there after a reload", () => {
+    render(studio());
+    write(/Jordan/, "See you in March?");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)))).toMatchObject({ leadId: "lead-1", draft: "See you in March?" });
+  });
+
+  test("a draft that arrives after Undo stays out of the letter that came back", async () => {
+    let answer;
+    global.fetch = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    render(studio());
+    write(/Jordan/, "For Jordan only.");
+    fireEvent.click(screen.getByRole("button", { name: /Dana/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(box()).toHaveValue("For Jordan only."));
+    expect(screen.getByRole("button", { name: "Generate another version" })).toHaveAttribute("aria-disabled", "false");
+    await act(async () => answer({ ok: true, status: 200, json: async () => ({ prompt: "For Dana only." }) }));
+    expect(box()).toHaveValue("For Jordan only.");
+    expect(screen.getByRole("heading", { name: "Writing for Jordan" })).toBeInTheDocument();
+  });
+
+  test("a send that ends after the owner left says how it went, and a failed one is kept", async () => {
+    let finish;
+    const send = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const { rerender } = render(studio({ onSendAIPromptEmail: send }));
+    write(/Dana/, "First words.");
+    fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    rerender(elsewhere);
+    expect(sessionStorage).toHaveLength(0);
+    await act(async () => finish(true));
+    await said("Message sent to Dana.");
+    expect(sessionStorage).toHaveLength(0);
+
+    rerender(studio({ onSendAIPromptEmail: send }));
+    write(/Dana/, "Second words.");
+    fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    rerender(elsewhere);
+    await act(async () => finish(false));
+    expect(screen.getByText("The message to Dana was not sent. It is kept in AI Studio.")).toBeInTheDocument();
+    rerender(studio());
+    expect(box()).toHaveValue("Second words.");
+  });
+
+  test("a failed draft is reported next to the button that asked for it", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    const seen = vi.fn();
+    Element.prototype.scrollIntoView = seen;
+    render(studio());
+    fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create message" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("RetainAI could not create a draft.");
+    expect(alert.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(seen.mock.contexts).toContain(alert);
+    delete Element.prototype.scrollIntoView;
+  });
+
+  test("a missing mailing address is asked for by its name", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({
+      code: "business_profile_required", error: "Add your business mailing address in Settings before sending customer emails from RetainAI.",
+    }) });
+    render(studio());
+    write(/Jordan/, "Hello.");
+    fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    expect(await screen.findByRole("link", { name: "Add mailing address in Settings" })).toHaveAttribute("href", "/app?tab=profile");
+  });
+
+  test("a name is found without its accents", () => {
+    render(studio({ leads: [lead, { ...dana, name: "Nora Bélanger" }] }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search clients" }), { target: { value: "belanger" } });
+    expect(screen.getByRole("button", { name: /Nora Bélanger/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Jordan/ })).not.toBeInTheDocument();
+  });
+
+  test("with nobody to write to, the first client can be added from here", () => {
+    const add = vi.fn();
+    render(studio({ leads: [], onAddClient: add }));
+    fireEvent.click(screen.getByRole("button", { name: "Add your first client" }));
+    expect(add).toHaveBeenCalled();
+  });
 });

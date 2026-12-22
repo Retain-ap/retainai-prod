@@ -1,10 +1,13 @@
 import { shortDay } from "../visitState";
 
 /**
- * Factual context for a drafted follow-up. It says where the interval comes
- * from: only a measured visit pattern may be described as the client's habit.
+ * Factual context for a drafted follow-up, or "" when there is no visit to
+ * speak of. It says where the interval comes from: only a measured visit
+ * pattern may be described as the client's habit.
  */
 export function followUpContext(rebook) {
+  const booked = rebook.bookedFor ? `Next visit already booked for ${shortDay(rebook.bookedFor)}.` : "";
+  if (!rebook.completedVisits) return booked;
   const days = rebook.intervalDays;
   const basis = {
     personal: `they usually return about every ${days} days (measured from their completed visits)`,
@@ -13,5 +16,7 @@ export function followUpContext(rebook) {
     workspace: `only one completed visit recorded; planning uses this business's typical ${days}-day interval, not a habit of this client`,
     default: `only one completed visit recorded; planning uses a standard ${days}-day interval, not a habit of this client`,
   }[rebook.basis] || `planning uses a ${days}-day interval`;
-  return `Due to rebook: last completed visit ${shortDay(rebook.lastVisit)}; ${basis}.`;
+  const last = `completed visit ${shortDay(rebook.lastVisit)}; ${basis}.`;
+  if (booked) return `${booked} Last ${last}`;
+  return `${rebook.daysUntilDue > 7 ? "Not due yet" : "Due to rebook"}: last ${last}`;
 }

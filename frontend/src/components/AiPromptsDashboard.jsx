@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
-import { rebookingSuggestions } from "../rebooking";
 import { daysFromToday, visitState, visitWords } from "../visitState";
 import { dayKeyNow, formatDateKey, getBrowserTimeZone } from "./appointmentDateTime";
+import { fold } from "./clientText";
+import { clientVisits } from "./clientVisits";
 import { contactUpdates } from "./contactUpdates";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import { followUpContext } from "./followUpContext";
@@ -28,6 +29,11 @@ const TONES = ["Warm", "Professional", "Friendly", "Concise"];
 const LENGTHS = ["Short", "Standard", "Detailed"];
 const CLIENTS_SHOWN = 40;
 const NO_VISITS = [];
+// The kinds of message that are about coming back. The others say nothing about visits.
+const ABOUT_VISITS = ["followup", "reengage"];
+const visitFacts = (visit) => (visit ? followUpContext(visit).slice(0, 800) : "");
+// Someone who is due or already booked starts with those dates, ready to edit.
+const startFrom = (visit, kind) => (ABOUT_VISITS.includes(kind) && ["late", "soon", "booked"].includes(visitState(visit)) ? visitFacts(visit) : "");
 const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
 const SUBJECTS = {
   followup: (name) => firstName(name) ? `Checking in, ${firstName(name)}` : "Checking in",
@@ -82,7 +88,7 @@ function RecordFacts({ lead, playbook }) {
  * A letter to one client. appointments, timeZone and appointmentFeed are
  * optional: with them the screen also shows the client's line of visits.
  */
-export default function AiPromptsDashboard({ appointments = null, appointmentFeed, timeZone, onOpenClient, clientFeed, onClients, leads = [], user = {}, onSendAIPromptEmail, onOpenBusinessSettings, initialFocus = null, onFocusApplied }) {
+export default function AiPromptsDashboard({ appointments = null, appointmentFeed, timeZone, onOpenClient, clientFeed, onClients, onAddClient, leads = [], user = {}, onSendAIPromptEmail, onOpenBusinessSettings, initialFocus = null, onFocusApplied }) {
   const [search, setSearch] = useState("");
   const [focusedLead, setFocusedLead] = useState(null);
   const [activePlaybook, setActivePlaybook] = useState(PLAYBOOKS[0].key);
@@ -94,6 +100,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const loading = Boolean(pendingAction);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState(""); // what was pressed: "generate", "copy" or "send"
   const [needsBusinessName, setNeedsBusinessName] = useState(false);
   const [missingFocus, setMissingFocus] = useState(false);
   const [choosing, setChoosing] = useState(false);
@@ -103,6 +110,9 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const titleRef = useRef(null);
   const searchRef = useRef(null);
   const letterRef = useRef(null);
+  const errorRef = useRef(null);
+  const letterNow = useRef(0); // changes when another letter takes this one's place
+  const leaving = useRef(null); // what to keep if the owner leaves now
   const copied = status === "Copied to clipboard.";
 
   useEffect(() => {
@@ -110,6 +120,10 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     const timer = window.setTimeout(() => setStatus(""), 2200);
     return () => window.clearTimeout(timer);
   }, [copied]);
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
 
   // The backend uses the saved business name; no placeholder name is sent.
   const brandName = user.businessName || user.business || "";
@@ -126,7 +140,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const waiting = Array.isArray(appointments) && !visitsKnown && !bookingsFailed;
   const visits = useMemo(() => {
     const known = visitsKnown ? appointments : NO_VISITS;
-    return new Map(rebookingSuggestions({ leads, appointments: known, user, today, timeZone: zone }).map((item) => [item.lead, item]));
+    return clientVisits({ leads, appointments: known, user, today, timeZone: zone });
   }, [appointments, leads, today, user, visitsKnown, zone]);
 
   // The people longest past their usual visit come first; the rest keep their order.
@@ -139,18 +153,18 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   }, [leads, visits]);
 
   const filteredLeads = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = fold(search.trim());
     if (!query) return orderedLeads;
     return orderedLeads.filter((lead) =>
       [lead.name, lead.email, lead.status, ...(lead.tags || [])]
         .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query))
+        .some((value) => fold(value).includes(query))
     );
   }, [orderedLeads, search]);
 
-  // Put back a draft held while the owner went to Settings to add a business name.
-  // It is removed only after it is back on screen for this account's same
-  // client; while clients are still loading it stays where it is.
+  // Put back what the owner had written before leaving this screen. It is
+  // removed only once it is back on screen for this account's same client;
+  // while clients are still loading it stays where it is.
   // Set once a rebooking focus has been applied in this visit, so clearing the
   // focus afterwards cannot let an older held draft replace the chosen client.
   const focusAppliedRef = useRef(false);
@@ -169,7 +183,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     setContext(String(held.context || ""));
     setDraft(String(held.draft || ""));
     consumeHeldDraft(heldScope, held);
-  }, [heldScope, initialFocus, leads]);
+    notify(`What you wrote for ${lead.name || "this client"} is still here.`);
+  }, [heldScope, initialFocus, leads, notify]);
 
   // Open on a client chosen from the rebooking list, with factual context the
   // owner can edit. This only prepares the screen: nothing is generated or sent.
@@ -178,6 +193,9 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     // Any explicit request, even for a client who no longer exists, keeps an
     // unrelated held draft from appearing in its place.
     focusAppliedRef.current = true;
+    if (leaving.current) holdDraft(heldScope, leaving.current);
+    letterNow.current += 1;
+    setPendingAction("");
     const lead = leads.find((item) => String(item.id) === String(initialFocus.leadId));
     setMissingFocus(!lead);
     setChoosing(false);
@@ -196,16 +214,47 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       setStatus("");
     }
     if (typeof onFocusApplied === "function") onFocusApplied();
-  }, [initialFocus, leads, onFocusApplied]);
+  }, [heldScope, initialFocus, leads, onFocusApplied]);
 
-  const showError = (err, fallback) => {
+  const showError = (err, fallback, pressed = "send") => {
     setStatus("");
+    setFailed(pressed);
     setNeedsBusinessName(isBusinessProfileRequired(err));
     setError(plainFailure(err, fallback));
   };
 
+  const currentRecipient = focusedLead && leads.find((item) =>
+    item.email === focusedLead.email && (
+      focusedLead.id == null ? item === focusedLead || (item.id == null && Boolean(item.email))
+        : item.id != null && String(item.id) === String(focusedLead.id)
+    )
+  );
+  const record = currentRecipient || focusedLead;
+  const visit = record ? visits.get(record) : null;
+
+  // What the owner wrote and has not sent stays in this tab, through another
+  // screen, Settings or a reload.
+  const written = { leadId: String(focusedLead?.id ?? ""), playbook: activePlaybook, tone, length, context, draft };
+  const unsent = written.leadId && pendingAction !== "send" && (
+    (draft.trim() && draft !== sentDraft) || (!draft.trim() && context.trim() && context !== visitFacts(visit))
+  );
+  useEffect(() => { leaving.current = unsent ? written : null; });
+  useEffect(() => {
+    const hold = () => { if (leaving.current) holdDraft(heldScope, leaving.current); };
+    // A page the browser kept whole still has the letter on it.
+    const back = (event) => { if (event.persisted && leaving.current) consumeHeldDraft(heldScope, peekHeldDraft(heldScope)); };
+    window.addEventListener("pagehide", hold);
+    window.addEventListener("pageshow", back);
+    return () => {
+      window.removeEventListener("pagehide", hold);
+      window.removeEventListener("pageshow", back);
+      hold();
+    };
+  }, [heldScope]);
+  useEffect(() => () => { letterNow.current += 1; }, []);
+
   const openBusinessSettings = (event) => {
-    if (focusedLead?.id != null) holdDraft(heldScope, { leadId: String(focusedLead.id), playbook: activePlaybook, tone, length, context, draft });
+    if (written.leadId) holdDraft(heldScope, written);
     if (typeof onOpenBusinessSettings === "function") {
       event.preventDefault();
       onOpenBusinessSettings();
@@ -218,6 +267,10 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     const before = { focusedLead, activePlaybook, context, draft };
     notify(text, {
       undo: () => {
+        letterNow.current += 1;
+        setPendingAction("");
+        clearMessages();
+        setSentDraft("");
         setFocusedLead(before.focusedLead);
         setActivePlaybook(before.activePlaybook);
         setContext(before.context);
@@ -251,12 +304,10 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       return;
     }
     offerUndo(`Draft for ${focusedLead?.name || "the last client"} cleared.`);
-    // Someone due for a visit starts with the dates that say so, ready to edit.
-    const visit = visits.get(lead);
     setFocusedLead(lead);
     setDraft("");
     setSentDraft("");
-    setContext(["late", "soon"].includes(visitState(visit)) ? followUpContext(visit).slice(0, 800) : "");
+    setContext(startFrom(visits.get(lead), activePlaybook));
     clearMessages();
     showLetter();
   };
@@ -271,6 +322,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     if (playbookKey === activePlaybook) return;
     offerUndo("Draft cleared for the new kind of message.");
     setActivePlaybook(playbookKey);
+    if (!ABOUT_VISITS.includes(playbookKey) && context === visitFacts(visit)) setContext("");
+    else if (!ABOUT_VISITS.includes(activePlaybook) && !context.trim()) setContext(startFrom(visit, playbookKey));
     setDraft("");
     setSentDraft("");
     clearMessages();
@@ -278,6 +331,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
 
   const generateDraft = async () => {
     if (!focusedLead || loading) return;
+    const asked = letterNow.current;
     setPendingAction("generate");
     setError("");
     setNeedsBusinessName(false);
@@ -296,7 +350,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
         }),
       });
       const data = await response.json().catch(() => ({}));
-      if (isBusinessProfileRequired(data)) return showError(data, "RetainAI could not create a draft.");
+      if (asked !== letterNow.current) return;
+      if (isBusinessProfileRequired(data)) return showError(data, "RetainAI could not create a draft.", "generate");
       if (!response.ok || !data.prompt) throw new Error(data.error || "RetainAI could not create a draft.");
       offerUndo("New version written over the last one.");
       setDraft(String(data.prompt).replace(/^(subject:.*)$/gim, "").trim());
@@ -304,9 +359,9 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       setStatus("Draft ready. Review it before sending.");
       requestAnimationFrame(() => letterRef.current?.scrollIntoView?.({ block: "nearest" }));
     } catch (err) {
-      showError(err, "RetainAI could not create a draft.");
+      if (asked === letterNow.current) showError(err, "RetainAI could not create a draft.", "generate");
     } finally {
-      setPendingAction("");
+      if (asked === letterNow.current) setPendingAction("");
     }
   };
 
@@ -320,18 +375,12 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       await navigator.clipboard.writeText(draft);
       setStatus("Copied to clipboard.");
     } catch {
-      showError({ message: "Couldn’t copy. Select the message and copy it manually." });
+      showError({ message: "Couldn’t copy. Select the message and copy it manually." }, "", "copy");
     } finally {
       setPendingAction("");
     }
   };
 
-  const currentRecipient = focusedLead && leads.find((item) =>
-    item.email === focusedLead.email && (
-      focusedLead.id == null ? item === focusedLead || (item.id == null && Boolean(item.email))
-        : item.id != null && String(item.id) === String(focusedLead.id)
-    )
-  );
   const permissionMessage = currentRecipient?.email_opt_out
     ? "This address is unsubscribed from marketing emails."
     : currentRecipient?.email_consent_status !== "confirmed"
@@ -346,6 +395,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     if (!focusedLead?.email) return showError({ message: "This client needs an email address before you can send." });
     if (!draft.trim()) return showError({ message: "Create or write a message before sending." });
     if (draft.trim().length > DRAFT_MAX_CHARS) return showError({ message: `Shorten the message to ${DRAFT_MAX_CHARS} characters or fewer before sending.` });
+    const asked = letterNow.current;
+    const to = focusedLead.name || focusedLead.email;
     setPendingAction("send");
     setError("");
     setNeedsBusinessName(false);
@@ -368,15 +419,24 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
           body: JSON.stringify({ leadId: focusedLead.id, leadEmail: focusedLead.email, leadName: focusedLead.name || "", userEmail: user.email, userName, businessName: brandName, message: draft.trim(), promptType: activePlaybook, subject }),
         });
         const data = await response.json().catch(() => ({}));
-        if (isBusinessProfileRequired(data)) return showError(data, "Message could not be sent.");
-        if (!response.ok) throw new Error(data.error || "Message could not be sent.");
+        if (!response.ok || isBusinessProfileRequired(data)) {
+          throw Object.assign(new Error(data.error || data.message || "Message could not be sent."), { code: data.code });
+        }
+      }
+      if (asked !== letterNow.current) {
+        notify(`Message sent to ${to}.`);
+        return;
       }
       setSentDraft(draft);
       setStatus("Message sent successfully.");
     } catch (err) {
-      showError(err, "Message could not be sent.");
+      if (asked === letterNow.current) showError(err, "Message could not be sent.");
+      else {
+        const kept = holdDraft(heldScope, written);
+        notify(`The message to ${to} was not sent.${kept ? " It is kept in AI Studio." : ""}`, { tone: "bad" });
+      }
     } finally {
-      setPendingAction("");
+      if (asked === letterNow.current) setPendingAction("");
     }
   };
 
@@ -386,16 +446,19 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       <div className="studio-empty">
         <h2>No clients yet</h2>
         <p>Add a client to draft a personal message for them.</p>
-        <button type="button" className="product-button primary" onClick={onClients}>Open clients</button>
+        <button type="button" className="product-button primary" onClick={onAddClient || onClients}>{onAddClient ? "Add your first client" : "Open clients"}</button>
       </div>
     );
   }
 
   const letter = Boolean(focusedLead);
-  const record = currentRecipient || focusedLead;
-  const visit = record ? visits.get(record) : null;
   const playbook = PLAYBOOKS.find((item) => item.key === activePlaybook) || PLAYBOOKS[0];
   const canSend = Boolean(draft.trim()) && !permissionMessage && !alreadySent;
+  const problem = error ? (
+    <p className="letter-error" role="alert" ref={errorRef}>
+      {error}{needsBusinessName ? <> <a className="ui-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>{/mailing address/i.test(error) ? "Add mailing address in Settings" : "Add business name in Settings"}</a></> : null}
+    </p>
+  ) : null;
 
   return (
     <div className="studio">
@@ -470,6 +533,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
                   {pendingAction === "generate" ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}
                 </button>
               </div>
+              {failed === "generate" ? problem : null}
 
               <div className="letter-sheet" ref={letterRef} data-busy={pendingAction === "generate" || undefined}>
                 <dl>
@@ -488,11 +552,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
                 <small id="ai-draft-count" className="ui-num">{draft.length}/{DRAFT_MAX_CHARS}</small>
               </div>
 
-              {error ? (
-                <p className="letter-error" role="alert">
-                  {error}{needsBusinessName ? <> <a className="ui-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>Add business name in Settings</a></> : null}
-                </p>
-              ) : null}
+              {failed === "generate" ? null : problem}
               <div className={`letter-permission${permissionMessage ? " is-held" : ""}`} id="letter-permission">
                 <p>{permissionMessage || "Confirm the message is accurate and appropriate before sending. Avoid sensitive personal or medical details."}</p>
                 {permissionMessage && onOpenClient && currentRecipient ? (

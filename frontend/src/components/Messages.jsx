@@ -5,12 +5,14 @@ import { LuChevronLeft } from "react-icons/lu";
 import { API_BASE } from "../config";
 import { writeLocal } from "../browserStorage";
 import { EASE_IN, MOTION, prefersCalm } from "../motion";
-import { rebookingSuggestions } from "../rebooking";
 import { rhythmWords } from "../visitState";
 import { getWorkspaceEmail, getWorkspaceCapabilities, normalizeWorkspaceEmail } from "../workspaceIdentity";
 import { BUSINESS_PROFILE_MESSAGE, BUSINESS_PROFILE_REQUIRED, BUSINESS_SETTINGS_PATH, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
 import { buildAppointmentTimestamp, compareAppointmentToNow, dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { bookingConfirmationWarning } from "./appointmentStatus";
+import { formatPhone } from "./clientText";
+import { clientVisits } from "./clientVisits";
+import { mayDraft } from "./emailPermission";
 import { unavailable } from "./FeedNotice";
 import { followUpContext } from "./followUpContext";
 import { useNotify } from "./Notices";
@@ -23,7 +25,6 @@ import {
   buildSmartAutofillValues,
   cleanAIText,
   digits,
-  fmtNA,
   htmlToText,
   inferParamKindsFromBody,
   latestLeadSignal,
@@ -113,7 +114,7 @@ function useAboveKeyboard(pane, active) {
 function refusal(status, data) {
   const failed = (note, final = false) => ({ status: "failed", note, final });
   const code = Number(data?.code) || 0;
-  if (status >= 500 && !data?.code) return { status: "unknown", note: UNCONFIRMED };
+  if (status >= 500 && data?.code !== "GRAPH_LIST_TEMPLATES_FAILED") return { status: "unknown", note: UNCONFIRMED };
   if (data?.code === "TEMPLATE_REQUIRED_OUTSIDE_24H") return failed("The 24 hours to reply are over. WhatsApp requires an approved template.");
   if (data?.code === "TEMPLATE_NOT_APPROVED_ANY_LOCALE") return failed("Choose an approved template to send this message.");
   if (status === 429 || [4, 80007, 130429, 131048, 131056].includes(code)) return failed("WhatsApp is limiting messages right now. Try again in a few minutes.");
@@ -197,14 +198,14 @@ export default function Messages({
   }, [API, workspaceEmail]);
   const today = dayKeyNow(timeZone);
   const visits = useMemo(
-    () => new Map(rebookingSuggestions({ leads: clients, appointments: calendar.appointments, user, today, timeZone })
-      .map((item) => [String(item.lead.id || ""), item])),
+    () => clientVisits({ leads: clients, appointments: calendar.appointments, user, today, timeZone }),
     [clients, calendar.appointments, user, today, timeZone]
   );
 
   /* ---------- the list ---------- */
   const [search, setSearch] = useState("");
   const [listed, setTalks] = useState(null);
+  const [talksFailed, setTalksFailed] = useState(false);
   const [threads, setThreads] = useState({});
   const [unmatchedCount, setUnmatchedCount] = useState(0);
   useEffect(() => {
@@ -219,9 +220,11 @@ export default function Messages({
         const next = j?.conversations || {};
         setTalks((current) => (current && JSON.stringify(current) === JSON.stringify(next) ? current : next));
         setUnmatchedCount(Number(j?.unmatched_count || 0));
+        setTalksFailed(false);
       } catch {
-        // The open conversation says when replies can't be refreshed.
-        if (!stop) setTalks((current) => current || {});
+        if (stop) return;
+        setTalks((current) => current || {});
+        setTalksFailed(true);
       }
     };
     loadTalks();
@@ -649,7 +652,7 @@ export default function Messages({
     setBanner(key, null);
     try {
       const appointment_time = buildAppointmentTimestamp(wanted.date, wanted.time);
-      if (!appointment_time) throw new Error("The suggested appointment date or time is invalid.");
+      if (!appointment_time) throw new Error("The suggested booking date or time is invalid.");
       const res = await fetch(`${API}/api/appointments/${encodeURIComponent(workspaceEmail)}`, {
         ...JSON_POST,
         body: JSON.stringify({
@@ -669,17 +672,17 @@ export default function Messages({
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setBanner(key, { bad: true, text: "We couldn’t add the appointment. Check the details and try again." });
+        setBanner(key, { bad: true, text: "We couldn’t add the booking. Check the details and try again." });
         return;
       }
       const warning = bookingConfirmationWarning(j);
       if (warning) setBanner(key, { text: warning });
-      else notify(`Appointment added for ${formatDateKey(wanted.date, { weekday: "long", month: "long", day: "numeric" })} at ${formatTimeKey(wanted.time, { hour: "numeric" })}.`);
+      else notify(`Booking added for ${formatDateKey(wanted.date, { weekday: "long", month: "long", day: "numeric" })} at ${formatTimeKey(wanted.time, { hour: "numeric" })}.`);
       markConsumed(wanted);
       ping("appointments:changed");
       setTimeout(syncNow, 250);
     } catch {
-      setBanner(key, { bad: true, text: "We couldn’t confirm the appointment. Check your calendar before trying again." });
+      setBanner(key, { bad: true, text: "We couldn’t confirm the booking. Check your calendar before trying again." });
     } finally {
       setSuggestionSaving(false);
     }
@@ -967,14 +970,16 @@ export default function Messages({
     return (
       <div className="messages-page msg-setup">
         <h2>Message your clients</h2>
-        <p>Add your first client to start a conversation.</p>
-        <button type="button" className="product-button primary" onClick={onAddClient}>Add a client</button>
+        <p>Once you have a client, you can write to them here.</p>
+        <button type="button" className="product-button primary" onClick={onAddClient}>Add your first client</button>
       </div>
     );
   }
 
-  const visit = lead ? visits.get(openId) : null;
-  const number = fmtNA(lead?.whatsapp || lead?.phone);
+  const visit = lead ? visits.get(lead) : null;
+  const number = formatPhone(lead?.whatsapp || lead?.phone);
+  const byEmail = mayDraft(lead);
+  const carriers = [number && "the text", byEmail && "the email"].filter(Boolean).join(" or ");
   const showSent = templateSent === activeThreadKey;
   const usable = templates.length > 0;
   // Words typed here can only go out as a template's details, or in another app.
@@ -990,6 +995,11 @@ export default function Messages({
   const listNotice = oneAtATime && health?.graph_ok === false ? (
     <div className="ui-notice">
       <span>WhatsApp isn’t connected. You can still call, text or email from here.</span>
+    </div>
+  ) : oneAtATime && talksFailed ? (
+    // Side by side, the open conversation says so itself.
+    <div className="ui-notice bad" role="alert">
+      <span>We couldn’t load your WhatsApp messages. Trying again every few seconds.</span>
     </div>
   ) : oneAtATime && !disconnected && unmatchedCount > 0 ? (
     <div className="ui-notice">
@@ -1075,7 +1085,7 @@ export default function Messages({
                 </h2>
                 <p>
                   <span>{number || "No phone number"}</span>
-                  {visit ? <span>{rhythmWords(visit)}</span> : null}
+                  {visit ? <span>{visit.completedVisits ? rhythmWords(visit) : "First visit"}</span> : null}
                 </p>
               </div>
               {visit ? <div className="msg-visits"><div><VisitLine item={visit} today={today} /></div></div> : null}
@@ -1142,11 +1152,11 @@ export default function Messages({
                     "no-number": `Add a phone number to ${first}’s details to write to them here.`,
                     "opted-out": `${first} asked not to get them. To start again, ${first} has to reply START on WhatsApp.`,
                   }[blocked]}</p>
-                  <OtherWays client={lead} draft={input} lead={blocked !== "unchecked"} onDraft={draftWithStudio} />
-                  {input.trim() ? <p className="ui-hint">What you had written goes with the text or the email.</p> : null}
+                  <OtherWays client={lead} draft={input} lead={blocked !== "unchecked" && blocked !== "opted-out"} onDraft={draftWithStudio} />
+                  {input.trim() && carriers ? <p className="ui-hint">What you had written goes with {carriers}.</p> : null}
                   {blocked === "disconnected" ? (
                     <div className="msg-connect">
-                      <p>Connect WhatsApp to send appointment details and keep client replies together in one conversation.</p>
+                      <p>Connect WhatsApp to send booking details and keep client replies together in one conversation.</p>
                       {integrations}
                     </div>
                   ) : null}
@@ -1155,7 +1165,7 @@ export default function Messages({
 
               {!blocked && suggestion ? (
                 <div className="msg-suggestion">
-                  <p>Suggested appointment <strong>{formatDateKey(suggestion.date, { weekday: "short", month: "short", day: "numeric" })} at {formatTimeKey(suggestion.time, { hour: "numeric" })}</strong></p>
+                  <p>Suggested booking <strong>{formatDateKey(suggestion.date, { weekday: "short", month: "short", day: "numeric" })} at {formatTimeKey(suggestion.time, { hour: "numeric" })}</strong></p>
                   <div>
                     <BusyButton busy={suggestionSaving} busyText="Adding" disabled={suggestionSaving} onClick={onConfirmSuggestion}>Add to calendar</BusyButton>
                     <button type="button" className="product-button quiet" disabled={suggestionSaving} onClick={() => markConsumed(suggestion)}>Dismiss</button>
@@ -1196,13 +1206,13 @@ export default function Messages({
                   >
                     {showNotes ? (
                       <div className="msg-notes">
-                        {messageBox(usable ? "Optional notes for AI or autofill" : `Write to ${first} by text or email`, "msg-notes-hint")}
+                        {messageBox(usable ? "Optional notes for AI or autofill" : `Write to ${first} by text${byEmail ? " or email" : ""}`, "msg-notes-hint")}
                         <div>
                           {aiButton}
                           <p className="ui-hint" id="msg-notes-hint">
                             {usable
                               ? "This box is optional while using a template. It helps Draft with AI and Autofill, and is not sent on its own."
-                              : "What you write here goes with the text or the email. RetainAI doesn’t send these for you."}
+                              : `What you write here goes with ${carriers}. RetainAI doesn’t send it for you.`}
                           </p>
                         </div>
                         {usable ? null : <OtherWays client={lead} draft={input} />}

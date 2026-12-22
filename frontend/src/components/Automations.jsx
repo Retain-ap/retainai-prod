@@ -91,6 +91,7 @@ function Confirm({ open, ask, onClose }) {
               type="button"
               className={`product-button ${ask?.danger ? "danger" : "primary"}`}
               onClick={() => {
+                if (!open) return;
                 onClose();
                 ask.run();
               }}
@@ -258,7 +259,8 @@ function howManyOn(flows) {
 const SERVER_WORDS = [
   [/^lead[ _]not[ _]found\b.*$/i, "No client has that email address. Check the spelling, or add it to the client first."],
   [/^not_found$/, "This automation no longer exists. Reload to see the current list."],
-  [/^Flow cannot be activated until its WhatsApp templates are valid\./, "This cannot be turned on until its WhatsApp templates are ready."],
+  [/\bWhatsApp templates could not be verified\b.*$/s, "Your WhatsApp templates could not be checked. Try again shortly."],
+  [/ -> step /g, "."],
   [/^Complete the automation profile settings\.$/, "Add your business name and booking link in Automations, under Settings."],
   [/^Customer (?=has |opted )/, "The client "],
   [/\bCustomer\b/g, "Client"],
@@ -266,7 +268,11 @@ const SERVER_WORDS = [
   [/\bappointment\b/g, "booking"],
 ];
 const plain = (text) => SERVER_WORDS.reduce((words, [from, to]) => words.replace(from, to), String(text || ""));
-const reasonOf = (error) => plain(error?.message || error);
+const unfinishedWords = (before, issues) => `${before}: ${issues.map((issue, at) => (at ? asSentence(issue) : issue)).join(" ")}`;
+function reasonOf(error, before = "Before turning this on") {
+  const issues = error?.data?.validation_errors;
+  return plain(issues?.length ? unfinishedWords(before, issues) : error?.message || error);
+}
 
 // Ready-made names arrive as "Salon · Rebook after service".
 const TEMPLATE_NAMES = {
@@ -532,11 +538,39 @@ const STEP_DESCRIPTIONS = {
   add_tag: "Mark the client's record so you can find it.",
 };
 
-function publicationIssues(flow, whatsApp) {
+/** The server does not send a message that needs the booking link while there is none. */
+const BookingLink = createContext({ missing: false, add: null });
+const WANTS_LINK = /booking link in Automations, under Settings/i;
+// An AI draft includes the booking link, except after these triggers.
+const DRAFTS_WITHOUT_LINK = ["new_lead", "appointment_completed"];
+
+function needsLink(step, path, { steps = [], trigger }) {
+  if (step?.type !== "send_email" && step?.type !== "send_whatsapp") return false;
+  const words = JSON.stringify([step.subject, step.body || step.html, step.text, step.template]);
+  if (words.includes("{{booking_link}}")) return true;
+  // A WhatsApp message left empty sends the draft.
+  const sendsDraft = words.includes("{{last_ai_text}}") || (step.type === "send_whatsapp" && !step.text?.trim());
+  return sendsDraft && Boolean(trigger?.type) && !DRAFTS_WITHOUT_LINK.includes(trigger.type) && draftedBefore(steps, path);
+}
+
+const stepsNeedingLink = (flow, steps = flow.steps || [], inside = "") => steps.flatMap((step, index) => {
+  const path = `${inside}${index + 1}`;
+  return [...(needsLink(step, path, flow) ? [path] : []), ...stepsNeedingLink(flow, step?.then || [], `${path}.`)];
+});
+const stepsNamed = (places) => `Step${places.length > 1 ? "s" : ""} ${listed(places)}`;
+
+function AddLink({ className = "ui-link" }) {
+  const { add } = useContext(BookingLink);
+  return add ? <button type="button" className={className} onClick={() => add()}>Add booking link</button> : null;
+}
+
+function publicationIssues(flow, whatsApp, bookingLink) {
   const issues = [];
   if (!flow.name?.trim()) issues.push("Give this automation a name.");
   if (!flow.trigger?.type) issues.push("Choose a trigger.");
   if (!flow.steps?.length) issues.push("Add at least one step.");
+  const unlinked = bookingLink ? [] : stepsNeedingLink(flow);
+  if (unlinked.length) issues.push(`add your booking link in Automations, under Settings. ${stepsNamed(unlinked)} cannot be sent without it.`);
   return [...issues, ...collectWhatsAppTemplateIssues(flow, whatsApp)];
 }
 
@@ -635,7 +669,7 @@ function languageName(code) {
   }
 }
 
-function WhatsAppTemplate({ step, set, whatsApp }) {
+function WhatsAppTemplate({ step, set, whatsApp, unlinked }) {
   const templates = useMemo(() => normalizeWATemplates(whatsApp.items), [whatsApp.items]);
   const waTpl = step.template || {};
   const setTpl = (patch) => set({ template: { ...waTpl, ...patch } });
@@ -731,9 +765,9 @@ function WhatsAppTemplate({ step, set, whatsApp }) {
               onChange={(text) => setTpl({ params: values.map((current, at) => (at === index ? text : current)) })}
             />
           ))}
-          <p className={`au-ready${supported && filled === gaps ? " is-ready" : ""}`}>
+          <p className={`au-ready${supported && filled === gaps && !unlinked ? " is-ready" : ""}`}>
             {!supported ? "Choose another template before you turn this automation on."
-              : filled === gaps ? (gaps ? `All ${count(gaps, "gap")} filled in. This step is ready.` : "Nothing to fill in. This step is ready.")
+              : filled === gaps ? `${gaps ? `All ${count(gaps, "gap")} filled in.` : "Nothing to fill in."}${unlinked ? "" : " This step is ready."}`
                 : `${filled} of ${gaps} filled in. Finish them before you turn this automation on.`}
             {supported && filled < gaps ? (
               <button type="button" className="ui-link" onClick={() => setTpl({ params: resizeParamValues([], gaps, true) })}>Use the usual details</button>
@@ -748,6 +782,7 @@ function WhatsAppTemplate({ step, set, whatsApp }) {
 function StepFields({ step, onChange, path, trigger, whatsApp }) {
   const message = useRef(null);
   const { steps } = useContext(Sequence);
+  const unlinked = useContext(BookingLink).missing && needsLink(step, path, { steps, trigger });
   const set = (patch) => {
     const next = { ...step, ...patch };
     if (step.type === "send_email" && "body" in patch) delete next.html;
@@ -768,6 +803,9 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
   const noDraft = (text) => (String(text || "").includes("{{last_ai_text}}") && !draftedBefore(steps, path) ? (
     <p className="au-problem">[AI draft] is empty here: no “Draft with AI” step comes before this one.</p>
   ) : null);
+  const noLink = unlinked ? (
+    <p className="au-problem">This message needs your booking link, and you have not added one yet. <AddLink /></p>
+  ) : null;
   const inserts = (key) => <Inserts onInsert={(token) => insert(token, key)} booking={trigger?.type === "appointment_reminder"} />;
 
   if (step.type === "wait") {
@@ -806,6 +844,7 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
         </Field>
         {inserts("body")}
         {noDraft(step.body ?? step.html)}
+        {noLink}
         <p className="ui-hint">Only sent to clients whose permission to email is on record.</p>
       </>
     );
@@ -819,7 +858,8 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
         </Field>
         {inserts("text")}
         {noDraft(step.text)}
-        <WhatsAppTemplate step={step} set={set} whatsApp={whatsApp} />
+        {noLink}
+        <WhatsAppTemplate step={step} set={set} whatsApp={whatsApp} unlinked={unlinked} />
       </>
     );
   }
@@ -1036,9 +1076,12 @@ function SendingRules({ flow, onChange, profile }) {
   );
 }
 
-const DID = { sent: "sent", completed: "done", skipped_for_test: "skipped for this test", would_run: "", would_wait: "", would_send: "", would_push: "", would_add: "", branch_check: "" };
+// How the server prints a shared detail that has not been added.
+const NOT_ADDED = /\[missing\] add your (booking link|business name) in Automations (?:> S|s)ettings/g;
+const DID = { sent: "sent", blocked: "not sent", completed: "done", skipped_for_test: "skipped for this test", would_run: "", would_wait: "", would_send: "", would_push: "", would_add: "", branch_check: "" };
 
 function Outcomes({ title, actions, empty, live }) {
+  const bookingLink = useContext(BookingLink);
   if (!actions.length) return <p className="au-text">{empty}</p>;
   return (
     <>
@@ -1056,10 +1099,13 @@ function Outcomes({ title, actions, empty, live }) {
             plain(info.reason),
             info.template?.name && `Approved template: ${info.template.name}${info.template.language ? ` (${info.template.language})` : ""}`,
           ].filter(Boolean);
+          const without = [...new Set([...says.join("\n").matchAll(NOT_ADDED)].map(([, detail]) => detail))];
           return (
             <li key={index}>
               <strong>{stepTitle({ type: action.type, ...info })}{status ? `: ${status}` : ""}</strong>
-              {says.map((text, at) => <span key={at}>{text}</span>)}
+              {says.map((text, at) => <span key={at}>{text.replace(NOT_ADDED, "[$1]")}</span>)}
+              {without.length && action.type !== "ai_draft" ? <span className="au-problem">Not sent until you add your {listed(without)} in Automations, under Settings.</span> : null}
+              {bookingLink.missing && action.type !== "ai_draft" && (without.includes("booking link") || says.some((text) => WANTS_LINK.test(text))) ? <AddLink /> : null}
             </li>
           );
         })}
@@ -1075,9 +1121,11 @@ function TestIt({ userEmail, flow, onAsk }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const title = useId();
+  const running = useRef(false);
 
   const run = async (kind, request, show) => {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(kind);
     setError("");
     setWould(null);
@@ -1085,8 +1133,9 @@ function TestIt({ userEmail, flow, onAsk }) {
     try {
       show(await request());
     } catch (err) {
-      setError(reasonOf(err));
+      setError(reasonOf(err, "Before you test this"));
     } finally {
+      running.current = false;
       setBusy("");
     }
   };
@@ -1150,25 +1199,28 @@ function TestIt({ userEmail, flow, onAsk }) {
   );
 }
 
-function Builder({ flow, setFlow, saved, dirty, busy, saving, error, whatsApp, profile, userEmail, onBack, onSave, onTurnOff, onDelete, onAsk }) {
+function Builder({ flow, setFlow, startAt, saved, dirty, busy, saving, error, whatsApp, profile, userEmail, onBack, onSave, onTurnOff, onDelete, onAsk, onAddLink }) {
   const notify = useNotify();
   const steps = flow.steps || [];
   const trigger = flow.trigger || {};
   const [keys, setKeys] = useState(() => steps.map(newKey));
   // Nothing is open on a finished sequence, so it reads as sentences first.
-  const [open, setOpen] = useState(trigger.type ? "" : "trigger");
+  const [open, setOpen] = useState(keys[startAt] || (trigger.type ? "" : "trigger"));
   const scope = useRef(null);
   const heading = useRef(null);
   const alive = useRef(true);
   const hold = useRef(null);
-  const focusNext = useRef("");
+  const resumed = useRef(Boolean(keys[startAt]));
+  const focusNext = useRef(resumed.current ? open : "");
   const [moved, setMoved] = useState("");
 
   useEffect(() => {
     alive.current = true;
     const root = document.getElementById("root");
-    if (root) root.scrollTop = 0;
-    heading.current?.focus({ preventScroll: true });
+    if (!resumed.current) {
+      if (root) root.scrollTop = 0;
+      heading.current?.focus({ preventScroll: true });
+    }
     return () => { alive.current = false; };
   }, []);
 
@@ -1193,7 +1245,7 @@ function Builder({ flow, setFlow, saved, dirty, busy, saving, error, whatsApp, p
   // The buttons are off while it saves, which drops the keyboard's place.
   const pressed = useRef(null);
   useEffect(() => {
-    if (!busy && document.activeElement === document.body) pressed.current?.focus();
+    if (!busy && document.activeElement === document.body) pressed.current?.focus({ preventScroll: true });
   }, [busy, error]);
 
   const toggle = (key) => (event) => {
@@ -1250,7 +1302,9 @@ function Builder({ flow, setFlow, saved, dirty, busy, saving, error, whatsApp, p
     setMoved(`Now step ${index + by + 1} of ${steps.length}.`);
   };
 
-  return (
+  const bookingLink = { missing: !profile.booking_link, add: () => onAddLink(keys.indexOf(open)) };
+
+  const view = (
     <div className="au-builder" ref={scope}>
       <button type="button" className="product-button quiet au-back" disabled={busy} onClick={onBack}>
         <LuArrowLeft aria-hidden="true" /> All automations
@@ -1360,7 +1414,12 @@ function Builder({ flow, setFlow, saved, dirty, busy, saving, error, whatsApp, p
 
       {/* Always in view: the page scrolls behind it. */}
       <div className="au-bar">
-        {error ? <p className="ui-notice bad" role="alert">{error}</p> : null}
+        {error ? (
+          <div className="ui-notice bad" role="alert">
+            <span>{error}</span>
+            {bookingLink.missing && WANTS_LINK.test(error) ? <AddLink className="product-button" /> : null}
+          </div>
+        ) : null}
         <div className="au-bar-actions" onClickCapture={(event) => { pressed.current = event.target.closest("button"); }}>
           <span>{saved ? (dirty ? "You have unsaved changes." : "Everything is saved.") : "Not saved yet."}</span>
           {flow.enabled ? (
@@ -1378,12 +1437,15 @@ function Builder({ flow, setFlow, saved, dirty, busy, saving, error, whatsApp, p
       </div>
     </div>
   );
+  return <BookingLink.Provider value={bookingLink}>{view}</BookingLink.Provider>;
 }
 
 /* -------------------- LISTS -------------------- */
 function FlowRow({ flow, on, busy, canManage, issues, runs, runsKnown, paused, error, onEdit, onToggle, onRuns }) {
   const latest = runs.find((run) => run.last_run);
   const trouble = runs.filter((run) => run.status === "failed" || run.status === "held").length;
+  const { missing } = useContext(BookingLink);
+  const unlinked = missing ? stepsNeedingLink(flow) : [];
   return (
     <li className="au-row" data-flip={flow.id}>
       <h3 className="au-name">{flow.name}</h3>
@@ -1395,11 +1457,12 @@ function FlowRow({ flow, on, busy, canManage, issues, runs, runsKnown, paused, e
             <b>{trouble === 1 ? "1 run needs a look." : `${trouble} runs need a look.`}</b>{" "}
             <button type="button" className="ui-link" aria-label={`See what happened with ${flow.name}`} onClick={onRuns}>See what happened</button>
           </span>
-        ) : on ? (!latest && runsKnown && !paused ? <span>Waiting for the first client it applies to.</span> : null)
-          : error ? null : issues.length ? <span>Not ready to turn on. {issues.map(asSentence).join(" ")}</span>
+        ) : on ? (!latest && runsKnown && !paused && !unlinked.length ? <span>Waiting for the first client it applies to.</span> : null)
+          : error ? null : issues.length ? <span>Not ready to turn on. {issues.map(asSentence).join(" ")} {unlinked.length ? <AddLink /> : null}</span>
             : <span>Ready to turn on.</span>}
+        {on && unlinked.length ? <span><b>{stepsNamed(unlinked)} {unlinked.length > 1 ? "are" : "is"} not sent until you add your booking link.</b> <AddLink /></span> : null}
       </p>
-      {error ? <Problem>{error}</Problem> : null}
+      {error ? <Problem>{error} {missing && WANTS_LINK.test(error) ? <AddLink /> : null}</Problem> : null}
       {canManage ? (
         <>
           <Switch label={flow.name} checked={on} busy={busy} onChange={onToggle} />
@@ -1651,11 +1714,18 @@ const ZONES = [
 ];
 
 // `form` lives with the page, so a look at another tab does not lose what was typed.
-function SharedSettings({ userEmail, form, setForm, onSaved }) {
+function SharedSettings({ userEmail, form, setForm, onSaved, atLink, backTo, onBack }) {
   const [state, setState] = useState("");
   const [error, setError] = useState("");
   const settle = useRef(0);
+  const link = useRef(null);
   useEffect(() => () => clearTimeout(settle.current), []);
+  useEffect(() => {
+    if (!atLink) return;
+    const root = document.getElementById("root");
+    if (root) root.scrollTop = 0;
+    link.current?.focus();
+  }, [atLink]);
 
   const field = (key) => ({
     className: "product-input",
@@ -1687,6 +1757,11 @@ function SharedSettings({ userEmail, form, setForm, onSaved }) {
 
   return (
     <section aria-labelledby="au-settings">
+      {backTo ? (
+        <button type="button" className="product-button quiet au-back" onClick={onBack}>
+          <LuArrowLeft aria-hidden="true" /> Back to “{backTo}”
+        </button>
+      ) : null}
       <div className="au-top">
         <div>
           <h2 id="au-settings">Settings for every automation</h2>
@@ -1695,7 +1770,7 @@ function SharedSettings({ userEmail, form, setForm, onSaved }) {
       </div>
       <form className="au-settings" onSubmit={save} noValidate>
         <Field label="Business name"><input {...field("business_name")} autoComplete="organization" /></Field>
-        <Field label="Booking link"><input {...field("booking_link")} type="url" inputMode="url" placeholder="https://" /></Field>
+        <Field label="Booking link"><input {...field("booking_link")} ref={link} type="url" inputMode="url" placeholder="https://" /></Field>
         <div className="au-quiet">
           <Field label="Quiet hours start"><input {...field("quiet_hours_start")} type="time" /></Field>
           <Field label="Quiet hours end"><input {...field("quiet_hours_end")} type="time" /></Field>
@@ -1793,6 +1868,9 @@ export default function Automations({ user }) {
   const whatsApp = useMemo(() => ({ ...templatesNow, retry: loadWhatsApp }), [templatesNow, loadWhatsApp]);
 
   const [editing, setEditing] = useState(null);
+  // Set while the owner adds the booking link in Settings. An automation that
+  // was open waits, and opens again at the same step.
+  const [errand, setErrand] = useState(null);
   const opened = useRef("");
   const [saving, setSaving] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -1862,10 +1940,12 @@ export default function Automations({ user }) {
     opened.current = JSON.stringify({ ...flow, enabled: null });
     setSaveError("");
     setRowError(null);
+    setErrand(null);
     setEditing(flow);
   };
   const closeBuilder = (flowId) => {
     returnTo.current = flowId || "new";
+    setErrand(null);
     setEditing(null);
     setTab("flows");
   };
@@ -1987,9 +2067,10 @@ export default function Automations({ user }) {
   };
   const mustWait = (needsTemplates) => Boolean(historyRequest.current || summaryRequest.current) || (needsTemplates && whatsAppNow.current.state !== "ready");
   const sendsWhatsApp = (steps) => (steps || []).some((step) => step.type === "send_whatsapp" || sendsWhatsApp(step.then));
+  const notYet = (flow) => (flow.enabled ? "Before you save" : "Before turning this on");
   const stopUnfinished = (flow) => {
-    const issues = publicationIssues(flow, whatsAppNow.current);
-    if (issues.length) throw new Error(`Before turning this on: ${issues.join(" ")}`);
+    const issues = publicationIssues(flow, whatsAppNow.current, profile.booking_link);
+    if (issues.length) throw new Error(unfinishedWords(notYet(flow), issues));
   };
 
   const saveFlow = async (enabled) => {
@@ -2019,7 +2100,7 @@ export default function Automations({ user }) {
       notify(said);
       closeBuilder(saved.id);
     } catch (e) {
-      setSaveError(reasonOf(e));
+      setSaveError(reasonOf(e, notYet(editing)));
     } finally {
       flowMutation.current = false;
       setSaving("");
@@ -2048,7 +2129,8 @@ export default function Automations({ user }) {
       catch { said = "Status saved. The list could not refresh, so reload to check the latest status."; }
       notify(said, inBuilder ? {} : {
         undo: async () => {
-          const back = await api.enableFlow(userEmail, flow.id, !enabled);
+          const back = await api.enableFlow(userEmail, flow.id, !enabled)
+            .catch((err) => { throw new Error(reasonOf(err)); });
           recordSavedFlow(normalizeFlow(back?.flow || { ...saved, enabled: !enabled }, userEmail));
           if (document.activeElement === document.body) page.current?.querySelector(`[data-flip="${flow.id}"] [role="switch"]`)?.focus();
           setEditing((current) => current?.id === flow.id ? { ...current, enabled: !enabled } : current);
@@ -2098,6 +2180,12 @@ export default function Automations({ user }) {
     });
   };
 
+  const away = Boolean(editing && errand?.away);
+  const addLink = (at = -1) => {
+    setSaveError("");
+    setErrand({ away: true, at });
+    setTab("settings");
+  };
   const paused = Boolean(health && !health.ok && health.scheduler_enabled === false);
   const runsKnown = Boolean(history) && history.length < 100;
   const tabs = [["flows", "Automations"], ["templates", "Templates"], ["history", "History"], ...(canManage ? [["settings", "Settings"]] : [])];
@@ -2110,7 +2198,7 @@ export default function Automations({ user }) {
     />
   );
 
-  return (
+  const view = (
     <div className="au-page" ref={page}>
       {editing && !loading ? null : (
         <div className="product-tabs au-tabs" role="group" aria-label="Automations">
@@ -2124,6 +2212,7 @@ export default function Automations({ user }) {
               onClick={() => {
                 setRunsOf(null);
                 setPlaybookError("");
+                setErrand(null);
                 setTab(key);
               }}
             >
@@ -2144,11 +2233,13 @@ export default function Automations({ user }) {
 
       {loading ? <p className="ui-loading" role="status">Loading automations…</p> : null}
 
-      {!loading && editing ? (
+      {!loading && editing && !away ? (
         <Builder
           key={editing.id || "new"}
           flow={editing}
           setFlow={edit}
+          startAt={errand?.at ?? -1}
+          onAddLink={addLink}
           saved={flows.find((flow) => flow.id === editing.id)}
           dirty={dirty}
           busy={busy}
@@ -2198,7 +2289,7 @@ export default function Automations({ user }) {
                     on={turning?.id === flow.id ? turning.enabled : flow.enabled}
                     busy={busy}
                     canManage={canManage}
-                    issues={flow.enabled ? [] : publicationIssues(flow, whatsApp)}
+                    issues={flow.enabled ? [] : publicationIssues(flow, whatsApp, profile.booking_link)}
                     runs={(history || []).filter((run) => run.flow_id === flow.id)}
                     runsKnown={runsKnown}
                     paused={paused}
@@ -2242,19 +2333,29 @@ export default function Automations({ user }) {
         />
       ) : null}
 
-      {!loading && !editing && canManage && tab === "settings" ? (
+      {!loading && (away || !editing) && canManage && tab === "settings" ? (
         <SharedSettings
           userEmail={userEmail}
           form={settingsDraft || profile}
           setForm={setSettingsDraft}
+          atLink={Boolean(errand?.away)}
+          backTo={away ? editing.name || "this automation" : ""}
+          onBack={() => setErrand({ at: errand.at })}
           onSaved={(next) => {
             setProfile(next);
             setSettingsDraft(null);
+            setRowError(null);
+            if (!away) return;
+            setErrand({ at: errand.at });
+            notify("Settings saved.");
           }}
         />
       ) : null}
 
       <Confirm open={asking} ask={ask} onClose={() => setAsking(false)} />
     </div>
+  );
+  return (
+    <BookingLink.Provider value={{ missing: !profile.booking_link, add: canManage ? addLink : null }}>{view}</BookingLink.Provider>
   );
 }

@@ -8,7 +8,7 @@ import { NoticeProvider } from "./Notices";
 vi.mock("./AutomationsService", () => ({
   __esModule: true,
   default: Object.fromEntries([
-    "getTemplates", "getProfile", "getWATemplates", "getHealth", "listFlows",
+    "getTemplates", "getProfile", "saveProfile", "getWATemplates", "getHealth", "listFlows",
     "getHistory", "getDashboard", "createFlow", "updateFlow", "enableFlow",
     "deleteFlow", "dryRun", "executeNow", "retryRun",
   ].map((name) => [name, vi.fn()])),
@@ -605,4 +605,119 @@ test("a new WhatsApp step uses the AI draft only when there is one", async () =>
   addStep("Draft with AI");
   addStep("Send WhatsApp");
   expect(screen.getByLabelText("WhatsApp message")).toHaveValue("[AI draft]");
+});
+
+const linked = "Book here: {{booking_link}}";
+const settingsField = () => screen.findByLabelText("Booking link");
+const refusal = (validation_errors) => Object.assign(new Error("This automation cannot be turned on yet."), { status: 422, data: { validation_errors } });
+
+test("a message with no booking link behind it cannot be turned on, and the way to add one keeps the edits", async () => {
+  api.saveProfile.mockImplementation(async (_, profile) => ({ profile }));
+  await openNew();
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+  fireEvent.click(screen.getByRole("radio", { name: "A client goes quiet" }));
+  addStep("Send email");
+  expect(screen.getByText(/^This message needs your booking link/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Before turning this on: add your booking link in Automations, under Settings. Step 1 cannot be sent without it.");
+  expect(api.createFlow).not.toHaveBeenCalled();
+
+  fireEvent.click(within(alert).getByRole("button", { name: "Add booking link" }));
+  const field = await settingsField();
+  expect(field).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Back to “Check in”" }));
+  expect(screen.getByLabelText("Automation name")).toHaveValue("Check in");
+  expect(screen.getByLabelText("Email body")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Add booking link" }));
+  fireEvent.change(await settingsField(), { target: { value: "https://example.com/book" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await said("Settings saved.");
+  expect(screen.getByLabelText("Automation name")).toHaveValue("Check in");
+  expect(screen.queryByText(/needs your booking link/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  await said("“Check in” is on.");
+  expect(api.createFlow.mock.calls[0][1]).toMatchObject({ enabled: true, trigger: { type: "no_reply" } });
+});
+
+test("the list says which steps wait for the booking link and opens its field", async () => {
+  flows = [
+    savedFlow({ id: "off", name: "Off one", steps: [{ type: "add_tag" }, { type: "if_no_reply", then: [{ type: "send_email", body: linked }] }] }),
+    savedFlow({ id: "on", name: "On one", enabled: true, steps: [{ type: "send_email", body: linked }, { type: "send_whatsapp", text: "Hello", template: { name: "check_in", params: ["{{booking_link}}"] } }] }),
+  ];
+  show();
+  await screen.findByRole("heading", { name: "Off one" });
+  const row = (name) => screen.getAllByRole("listitem").find((item) => within(item).queryByRole("heading", { name }));
+  expect(row("Off one")).toHaveTextContent("Not ready to turn on. Add your booking link in Automations, under Settings. Step 2.1 cannot be sent without it.");
+  expect(row("On one")).toHaveTextContent("Steps 1 and 2 are not sent until you add your booking link.");
+  fireEvent.click(screen.getByRole("switch", { name: "Off one" }));
+  const alert = await screen.findByRole("alert");
+  expect(api.enableFlow).not.toHaveBeenCalled();
+  fireEvent.click(within(alert).getByRole("button", { name: "Add booking link" }));
+  expect(await settingsField()).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Automations" }));
+  expect(row("On one")).toBeInTheDocument();
+});
+
+test("an AI draft needs the booking link only after the triggers that put it in", async () => {
+  await openSaved(savedFlow({ steps: [{ type: "ai_draft" }, { type: "send_email", subject: "Hello", body: "{{last_ai_text}}" }] }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("add your booking link in Automations, under Settings. Step 2 cannot be sent without it.");
+  expect(api.updateFlow).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /^Edit when it starts/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "A new client is added" }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  await said("“Follow up” is on.");
+});
+
+test("what the server will not turn on is said in this page's words", async () => {
+  api.getProfile.mockResolvedValue({ profile: { booking_link: "https://example.com/book" } });
+  api.updateFlow.mockRejectedValueOnce(refusal([
+    "step 2 -> step 1: add your booking link in Automations, under Settings.",
+    "WhatsApp templates could not be verified with Meta. Try again before activating the flow.",
+  ]));
+  await openSaved();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /^Before turning this on: step 2\.1: add your booking link in Automations, under Settings\. Your WhatsApp templates could not be checked\. Try again shortly\.$/
+  );
+});
+
+test("a preview names the missing booking link instead of printing a code", async () => {
+  api.dryRun.mockResolvedValue({ would: [{ type: "send_email", status: "would_send", info: {
+    subject: "Hello", html: "Book here: [missing] add your booking link in Automations &gt; Settings",
+  } }] });
+  await openSaved();
+  fireEvent.change(screen.getByLabelText("Client's email"), { target: { value: "customer@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(await screen.findByText("Book here: [booking link]")).toBeInTheDocument();
+  expect(screen.getByText("Not sent until you add your booking link in Automations, under Settings.")).toBeInTheDocument();
+});
+
+test("pressing the answer twice sends one live test", async () => {
+  api.executeNow.mockReturnValue(new Promise(() => {}));
+  await openSaved();
+  fireEvent.change(screen.getByLabelText("Client's email"), { target: { value: "customer@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send live test" }));
+  const yes = within(await dialog()).getByRole("button", { name: "Send it now" });
+  fireEvent.click(yes);
+  fireEvent.click(yes);
+  expect(api.executeNow).toHaveBeenCalledTimes(1);
+});
+
+test("a refused save gives the keyboard its place back without moving the page", async () => {
+  let refuse;
+  api.updateFlow.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+  await openSaved();
+  const button = screen.getByRole("button", { name: "Turn on" });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalled());
+  button.blur();
+  const focus = vi.spyOn(button, "focus");
+  refuse(new Error("Not now"));
+  await screen.findByRole("alert");
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 });
