@@ -1,3 +1,4 @@
+import { workspaceRequest } from "../workspaceRequest";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
 
@@ -19,16 +20,16 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
       loading: true,
     }));
     try {
-      const response = await fetch(apiUrl("appointments/" + encodeURIComponent(workspace)), {
+      const response = await workspaceRequest(apiUrl("appointments/" + encodeURIComponent(workspace)), {
         credentials: "include",
         headers: { Accept: "application/json" },
         signal: request.signal,
       });
-      const data = await response.json().catch(() => ({}));
+      const data = response.data;
       if (!response.ok) throw new Error(data?.error || "Appointments could not be loaded");
       if (!Array.isArray(data?.appointments)) throw new Error("Appointments response was incomplete");
       if (!request.signal.aborted) {
-        setState({ workspace, appointments: data.appointments, timezone: data.timezone || "", error: "", loading: false });
+        setState({ workspace, updated: Date.now(), appointments: data.appointments, timezone: data.timezone || "", error: "", loading: false });
       }
     } catch (error) {
       if (!request.signal.aborted) {
@@ -68,5 +69,5 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
     return () => document.removeEventListener("visibilitychange", refreshIfIdle);
   }, [calendarVisible, workspace, reload]);
 
-  return { ...(state.workspace === workspace ? state : empty), reload };
+  return { ...(state.workspace === workspace ? state : { ...empty, loading: Boolean(workspace) }), reload };
 }

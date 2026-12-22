@@ -1,3 +1,6 @@
+import { upcomingWeek, appointmentName } from "./myDay";
+import FeedNotice, { unavailable } from "./FeedNotice";
+import { clientActivity } from "./clientActivity";
 import React, { useMemo, useState } from "react";
 import {
   FaBolt,
@@ -10,10 +13,6 @@ import {
   FaUsers,
 } from "react-icons/fa";
 import {
-  appointmentDateKey,
-  appointmentTimeKey,
-  calendarDayDistance,
-  compareAppointmentToNow,
   dayKeyNow,
   getBrowserTimeZone,
   parseAppointmentDateTime,
@@ -23,7 +22,6 @@ import ServiceSetupPanel, { SALON_PLAYBOOKS } from "./ServiceSetupPanel";
 import { dueForRebooking, rebookingSuggestions, waitingToBook } from "../rebooking";
 import "./product-system.css";
 
-const DAY = 24 * 60 * 60 * 1000;
 
 const PLAYBOOKS = [
   { key: "winback", template: "cold-recovery-7d", name: "Win back inactive clients", copy: "Check in after seven days without activity.", icon: <FaHeartbeat /> },
@@ -32,21 +30,9 @@ const PLAYBOOKS = [
   { key: "birthday", name: "Birthday outreach", copy: "Send birthday greetings to clients who agreed to email.", icon: <FaBullseye /> },
 ];
 
-function dateFromLead(lead) {
-  const raw =
-    lead.last_inbound_at ||
-    lead.last_outbound_at ||
-    lead.last_contacted ||
-    lead.last_contact ||
-    lead.updated_at ||
-    lead.createdAt ||
-    lead.created_at;
-  return parseAppointmentDateTime(raw);
-}
-
-function healthFor(lead) {
-  const last = dateFromLead(lead);
-  const days = last ? Math.max(0, Math.floor((Date.now() - last.getTime()) / DAY)) : 120;
+function healthFor(lead, activity) {
+  const {last, status} = activity;
+  const days = activity.days ?? 120;
   const spend = Number(lead.total_spend || lead.lifetime_value || lead.value || 0);
   let score = Math.max(10, 100 - Math.min(days, 100));
   if (lead.email) score += 4;
@@ -56,9 +42,9 @@ function healthFor(lead) {
   let label = "Healthy";
   let kind = "healthy";
   if (days > 90) { label = "Inactive"; kind = "inactive"; }
-  else if (score < 46) { label = "At risk"; kind = "risk"; }
-  else if (score < 70) { label = "Needs attention"; kind = "attention"; }
-  if (spend >= 1000 && score >= 70) { label = "VIP"; kind = "vip"; }
+  else if (status === "cold") { label = "At risk"; kind = "risk"; }
+  else if (status === "warning") { label = "Needs attention"; kind = "attention"; }
+  if (spend >= 1000 && status === "active") { label = "VIP"; kind = "vip"; }
   const reasons = [];
   reasons.push(last ? `${days} days since the last recorded activity` : "No recent activity is recorded");
   if (!lead.email && !(lead.phone || lead.phone_number)) reasons.push("Contact information is incomplete");
@@ -68,7 +54,7 @@ function healthFor(lead) {
 }
 
 function leadName(lead) {
-  return lead.name || [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.email || "Unnamed customer";
+  return lead.name || [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.email || "Unnamed client";
 }
 
 function money(value) {
@@ -84,7 +70,7 @@ function shortDay(dateKey) {
   return Number.isFinite(ms) ? new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : dateKey;
 }
 
-/** The value the owner recorded for this customer, or null. Never a made-up default. */
+/** The value the owner recorded for this client, or null. Never a made-up default. */
 function recordedValue(lead) {
   for (const field of ["next_value", "average_sale", "value"]) {
     const amount = Number(lead?.[field]);
@@ -95,34 +81,36 @@ function recordedValue(lead) {
 
 /**
  * Factual context for a drafted follow-up. It says where the interval comes
- * from: only a measured visit pattern may be described as the customer's habit.
+ * from: only a measured visit pattern may be described as the client's habit.
  */
 function followUpContext(rebook) {
   const days = rebook.intervalDays;
   const basis = {
     personal: `they usually return about every ${days} days (measured from their completed visits)`,
     personal_single: `one gap of ${days} days between their two completed visits so far`,
-    override: `the owner set a ${days}-day rebooking interval for this customer`,
-    workspace: `only one completed visit recorded; planning uses this business's typical ${days}-day interval, not a habit of this customer`,
-    default: `only one completed visit recorded; planning uses a standard ${days}-day interval, not a habit of this customer`,
+    override: `the owner set a ${days}-day rebooking interval for this client`,
+    workspace: `only one completed visit recorded; planning uses this business's typical ${days}-day interval, not a habit of this client`,
+    default: `only one completed visit recorded; planning uses a standard ${days}-day interval, not a habit of this client`,
   }[rebook.basis] || `planning uses a ${days}-day interval`;
   return `Due to rebook: last completed visit ${shortDay(rebook.lastVisit)}; ${basis}.`;
 }
 
-export default function RetentionCommandCenter({ leads = [], appointments = [], user, onOpenAutomations, onOpenMessages, onUpdateLead, onOpenImports, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
+export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onOpenMessages, onUpdateLead, onOpenImports, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
   const [marking, setMarking] = useState("");
   const [actionError, setActionError] = useState("");
   const [tab, setTab] = useState("briefing");
   const [timelineLead, setTimelineLead] = useState(null);
 
-  const enriched = useMemo(
-    () => leads.map((lead) => ({ lead, health: healthFor(lead) })).sort((a, b) => a.health.score - b.health.score),
-    [leads]
-  );
+  const workspaceTimeZone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
+  const enriched = useMemo(() => {
+    const activity = clientActivity(leads, appointments, workspaceTimeZone);
+    return leads.map(lead => ({ lead, health: healthFor(lead, activity.get(lead)) }))
+      .sort((a, b) => a.health.score - b.health.score);
+  }, [leads, appointments, workspaceTimeZone]);
   const atRisk = enriched.filter((item) => ["risk", "inactive"].includes(item.health.kind));
   const needsAttention = enriched.filter((item) => item.health.kind === "attention");
+  const attentionCount = atRisk.length + needsAttention.length;
   const healthy = enriched.filter((item) => ["healthy", "vip"].includes(item.health.kind));
-  const workspaceTimeZone = user?.timezone || getBrowserTimeZone();
   const rebooking = useMemo(
     () => rebookingSuggestions({ leads, appointments, user, today: dayKeyNow(workspaceTimeZone), timeZone: workspaceTimeZone }),
     [leads, appointments, user, workspaceTimeZone]
@@ -135,26 +123,26 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
   const healthByLead = new Map(enriched.map((item) => [item.lead, item.health]));
   const withVisits = new Set(rebooking.map((item) => item.lead));
   const opportunities = [
-    // Due or overdue against each customer's own completed-visit rhythm.
+    // Due or overdue against each client's own completed-visit rhythm.
     ...dueForRebooking(rebooking).map((item) => ({
       lead: item.lead,
-      health: healthByLead.get(item.lead) || healthFor(item.lead),
+      health: healthByLead.get(item.lead),
       rebook: item,
       reason: item.daysUntilDue < 0 ? `Rebooking overdue by ${-item.daysUntilDue} days` : item.daysUntilDue === 0 ? "Rebooking due today" : `Rebooking due in ${item.daysUntilDue} days`,
       value: recordedValue(item.lead),
     })),
     // No completed visit on record: only long inactivity suggests a win-back.
     ...enriched
-      .filter((item) => !withVisits.has(item.lead) && item.health.days > 90)
+      .filter((item) => !withVisits.has(item.lead) && item.health.last && item.health.days > 90)
       .map((item) => ({ ...item, reason: "Win-back: no completed visit recorded and inactive for 90+ days", value: recordedValue(item.lead) })),
   ];
   const waiting = waitingToBook(rebooking);
-  // Only values the owner recorded are added up; customers without one are counted, not guessed.
+  // Only values the owner recorded are added up; clients without one are counted, not guessed.
   const valued = opportunities.filter((item) => item.value !== null);
   const opportunityValue = valued.reduce((sum, item) => sum + item.value, 0);
   const valueSummary = valued.length
     ? `${money(opportunityValue)} recorded for ${valued.length} of ${opportunities.length}`
-    : "No customer values recorded";
+    : "No client values recorded";
   const markContacted = async (lead) => {
     setActionError("");
     setMarking(String(lead.id));
@@ -173,37 +161,26 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
     .trim()
     .split(/\s+/)[0];
 
-  const upcoming = (appointments || []).filter((item) => {
-    const status = String(item?.status || "").toLowerCase().replace(/-/g, "_");
-    if (item?.done || item?.completed || ["cancelled", "canceled", "completed"].includes(status)) return false;
-    const raw = item.appointment_time || item.start || item.date;
-    const timeZone = item.timeZone || item.timezone || user?.timezone || getBrowserTimeZone();
-    const dateKey = item.date || appointmentDateKey(raw, timeZone);
-    const timeKey = item.time || appointmentTimeKey(raw, timeZone) || "00:00";
-    const dayDistance = calendarDayDistance(dayKeyNow(timeZone), dateKey);
-    return (
-      Number.isFinite(dayDistance) &&
-      dayDistance >= 0 &&
-      dayDistance <= 7 &&
-      compareAppointmentToNow(dateKey, timeKey, timeZone) >= 0
-    );
-  });
+  const upcoming = upcomingWeek(appointments, workspaceTimeZone);
+  const [showWeek, setShowWeek] = useState(false);
 
   const tabs = [
     ["briefing", "Daily Briefing", <FaBolt />],
     ["inbox", "Action Inbox", <FaInbox />],
     ["opportunities", "Revenue Opportunities", <FaBullseye />],
-    ["customers", "Customer Health", <FaUsers />],
+    ["customers", "Client Health", <FaUsers />],
     ["playbooks", "Playbooks", <FaMagic />],
     ["pulse", "Business Pulse", <FaChartLine />],
     ["value", "Value Receipt", <FaHeartbeat />],
   ];
 
+  const notice = <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />;
+  if (unavailable(clientFeed) || unavailable(appointmentFeed)) return notice;
   return (
     <div className="product-page retention-overview">
+      {notice}
       <header className="product-hero">
         <div>
-          <div className="overview-live"><span /> Workspace intelligence live</div>
           <div className="product-eyebrow">Your daily command center</div>
           <h1>Good morning{firstName ? `, ${firstName}` : ""}.</h1>
           <p>Here is the clearest path to stronger relationships and more repeat revenue today.</p>
@@ -213,6 +190,18 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
         </button>
       </header>
 
+      {tab === "briefing" && (
+        <ServiceSetupPanel key={user?.email} user={user} onSettings={onSettings}
+          preset={salonPreset ? "salon_barber" : "general"}
+          leads={leads}
+          appointments={appointments}
+          rebooking={rebooking}
+          today={dayKeyNow(workspaceTimeZone)}
+          onOpenPlaybooks={() => setTab("playbooks")}
+          onOpenImports={onOpenImports}
+          onOpenAppointments={onOpenAppointments}
+        />
+      )}
       <div className="product-tabs" role="tablist" aria-label="Retention intelligence">
         {tabs.map(([key, label, icon]) => (
           <button
@@ -230,39 +219,40 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
         ))}
       </div>
 
+
       <div className="metric-grid">
         <div className="metric-card"><div className="metric-icon"><FaHeartbeat /></div><span>Business pulse</span><strong>{pulse || "—"}</strong><small>Average relationship health</small></div>
-        <div className="metric-card"><div className="metric-icon attention"><FaUsers /></div><span>Needs attention</span><strong>{atRisk.length + needsAttention.length}</strong><small>Relationships to protect</small></div>
-        <div className="metric-card"><div className="metric-icon opportunity"><FaChartLine /></div><span>Due to rebook</span><strong>{opportunities.length}</strong><small>{valueSummary}</small></div>
-        <div className="metric-card"><div className="metric-icon schedule"><FaRegClock /></div><span>Next 7 days</span><strong>{upcoming.length}</strong><small>Upcoming appointments</small></div>
+        <button className="metric-card" onClick={onAttention}><div className="metric-icon attention"><FaUsers /></div><span>Needs attention</span><strong>{attentionCount}</strong><small>No contact or visit in 7 days</small></button>
+        <button className="metric-card" onClick={() => setTab("opportunities")}><div className="metric-icon opportunity"><FaChartLine /></div><span>Due to rebook</span><strong>{opportunities.length}</strong><small>{valueSummary}</small></button>
+        <button className="metric-card" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}><div className="metric-icon schedule"><FaRegClock /></div><span>Next 7 days</span><strong>{upcoming.length}</strong><small>Upcoming appointments</small></button>
       </div>
+      {showWeek && <section className="product-card">
+        <h2>Next 7 days</h2>
+        {upcoming.length ? <ul aria-label="Appointments in the next 7 days">
+          {upcoming.map((row, index) => <li key={row.id || index}>
+            {shortDay(row.date)} · {row.time} · {appointmentName(row)} · {row.title || "Appointment"}
+          </li>)}
+        </ul> : <p>No appointments in the next 7 days.</p>}
+        <button className="product-button" onClick={onOpenAppointments}>Open appointments</button>
+      </section>}
 
       {tab === "briefing" && (
         <div className="product-grid">
-          <ServiceSetupPanel
-            preset={salonPreset ? "salon_barber" : "general"}
-            leads={leads}
-            appointments={appointments}
-            rebooking={rebooking}
-            today={dayKeyNow(workspaceTimeZone)}
-            onOpenPlaybooks={() => setTab("playbooks")}
-            onOpenImports={onOpenImports}
-            onOpenAppointments={onOpenAppointments}
-          />
+
           <section className="product-card">
             <div className="product-card-header"><div><h2>Today’s priorities</h2><p className="product-card-copy">The highest-impact actions to take now.</p></div></div>
             <div className="insight-list">
-              <div className="insight-row"><div className="insight-row-main"><strong>{atRisk.length} customers are at risk</strong><small>Reach out before these relationships go cold.</small></div><button className="product-button" onClick={() => setTab("customers")}>Review</button></div>
+              <div className="insight-row"><div className="insight-row-main"><strong>{attentionCount} {attentionCount === 1 ? "client needs" : "clients need"} attention</strong><small>Reach out before these relationships go cold.</small></div><button className="product-button" onClick={onAttention}>Review</button></div>
               <div className="insight-row"><div className="insight-row-main"><strong>{opportunities.length} rebooking opportunities</strong><small>{waiting.length ? `${waiting.length} contacted and waiting to book. ` : ""}{valueSummary}.</small></div><button className="product-button" onClick={() => setTab("opportunities")}>Open</button></div>
-              <div className="insight-row"><div className="insight-row-main"><strong>{upcoming.length} appointments this week</strong><small>Confirm important bookings and reduce no-shows.</small></div><button className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Automate</button></div>
+              <div className="insight-row"><div className="insight-row-main"><strong>{upcoming.length} {upcoming.length === 1 ? "appointment" : "appointments"} in the next 7 days</strong><small>Confirm important bookings and reduce no-shows.</small></div><button className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Automate</button></div>
             </div>
           </section>
           <section className="product-card">
-            <div className="product-card-header"><div><h2>AI recommendation</h2><p className="product-card-copy">Based on the current customer mix.</p></div></div>
+            <div className="product-card-header"><div><h2>AI recommendation</h2><p className="product-card-copy">Based on the current client mix.</p></div></div>
             <div className="pulse-score"><div><strong>{pulse || "—"}</strong><span>health score</span></div></div>
             <p style={{ color: "var(--ra-muted)", lineHeight: 1.65, textAlign: "center" }}>
-              {atRisk.length
-                ? `Start with the ${Math.min(atRisk.length, 5)} most at-risk customers, then review your reminder playbook.`
+              {!leads.length ? "Add your first client to see follow-up suggestions." : attentionCount
+                ? `Start with the ${Math.min(attentionCount, 5)} most at-risk clients, then review your reminder playbook.`
                 : "Your relationships look healthy. Review your appointment reminders and feedback requests."}
             </p>
           </section>
@@ -287,7 +277,7 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
 
       {tab === "opportunities" && (
         <section className="product-card" style={{ marginTop: 18 }}>
-          <div className="product-card-header"><div><h2>Due to rebook</h2><p className="product-card-copy">Rebooking dates come from each customer's completed visits. Nothing is sent automatically: draft a follow-up to review, or mark a customer contacted once you've reached them.</p></div><strong title="Values you recorded for these customers, not revenue">{valued.length ? money(opportunityValue) : "—"}</strong></div>
+          <div className="product-card-header"><div><h2>Due to rebook</h2><p className="product-card-copy">Rebooking dates come from each client's completed visits. Nothing is sent automatically: draft a follow-up to review, or mark a client contacted once you've reached them.</p></div><strong title="Values you recorded for these clients, not revenue">{valued.length ? money(opportunityValue) : "—"}</strong></div>
           {actionError && <div className="product-alert" role="alert">{actionError}</div>}
           <div className="insight-list">
             {opportunities.slice(0, 30).map(({ lead, health, reason, value, rebook }) => (
@@ -297,7 +287,7 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
                   <small>{reason}{rebook ? ` · every ${rebook.intervalDays} days` : ` · ${health.days} days since activity`}</small>
                   {rebook && <ul className="rebook-reasons">{rebook.reasons.map((text) => <li key={text}>{text}</li>)}</ul>}
                 </div>
-                <strong title="Value you recorded for this customer">{value !== null ? money(value) : <small>No value recorded</small>}</strong>
+                <strong title="Value you recorded for this client">{value !== null ? money(value) : <small>No value recorded</small>}</strong>
                 <div className="rebook-actions">
                   {lead.email_opt_out && <small className="rebook-note">Unsubscribed from email</small>}
                   {!lead.email_opt_out && !lead.email && <small className="rebook-note">No email address</small>}
@@ -306,7 +296,7 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
                   )}
                   {onMarkContacted && lead.id && (
                     <button className="product-button" disabled={marking === String(lead.id)} onClick={() => markContacted(lead)}>
-                      {marking === String(lead.id) ? "Recording…" : "Mark contacted"}
+                      {marking === String(lead.id) ? "Recording…" : "Mark as contacted"}
                     </button>
                   )}
                   {rebook && onUpdateLead && (
@@ -333,7 +323,7 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
                 </div>
               </div>
             ))}
-            {!opportunities.length && <div className="insight-row"><div className="insight-row-main"><strong>No one is due right now</strong><small>Customers appear here when their usual time between completed visits has nearly passed.</small></div></div>}
+            {!opportunities.length && <div className="insight-row"><div className="insight-row-main"><strong>No one is due right now</strong><small>Clients appear here when their usual time between completed visits has nearly passed.</small></div></div>}
           </div>
           {waiting.length > 0 && (
             <div className="rebook-waiting">
@@ -355,7 +345,7 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
 
       {tab === "customers" && (
         <section className="product-card" style={{ marginTop: 18 }}>
-          <div className="product-card-header"><div><h2>Customer Health</h2><p className="product-card-copy">Transparent scores based on relationship recency and customer data quality.</p></div></div>
+          <div className="product-card-header"><div><h2>Client Health</h2><p className="product-card-copy">Transparent scores based on relationship recency and client data quality.</p></div></div>
           <div className="insight-list">
             {enriched.map(({ lead, health }) => (
               <div className="insight-row" key={lead.id || lead.email}>
@@ -395,16 +385,16 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
           <section className="product-card">
             <div className="pulse-score"><div><strong>{pulse || "—"}</strong><span>business pulse</span></div></div>
             <p style={{ color: "var(--ra-muted)", textAlign: "center", lineHeight: 1.65 }}>
-              {pulse >= 80 ? "Customer relationships are strong. Keep your follow-up rhythm consistent." : pulse >= 60 ? "Your business is stable, with a few relationships that need attention." : "There is meaningful retention opportunity. Start with your action inbox today."}
+              {pulse >= 80 ? "Client relationships are strong. Keep your follow-up rhythm consistent." : pulse >= 60 ? "Your business is stable, with a few relationships that need attention." : "There is meaningful retention opportunity. Start with your action inbox today."}
             </p>
           </section>
           <section className="product-card">
             <div className="product-card-header"><h2>Relationship mix</h2></div>
             <div className="insight-list">
               <div className="insight-row"><span>Healthy and VIP</span><strong>{healthy.length}</strong></div>
-              <div className="insight-row"><span>Needs attention</span><strong>{needsAttention.length}</strong></div>
+              <div className="insight-row"><span>Follow up</span><strong>{needsAttention.length}</strong></div>
               <div className="insight-row"><span>At risk or inactive</span><strong>{atRisk.length}</strong></div>
-              <div className="insight-row"><span>Total customers</span><strong>{leads.length}</strong></div>
+              <div className="insight-row"><span>Total clients</span><strong>{leads.length}</strong></div>
             </div>
           </section>
         </div>
@@ -417,13 +407,13 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
             <div className="product-eyebrow">Estimates · not revenue</div>
             <h3 style={{ marginTop: 10 }}>Open rebooking opportunities</h3>
             <p className="product-card-copy">
-              Adds up only the values you recorded on these customers; customers without a value are counted, not guessed.
+              Adds up only the values you recorded on these clients; clients without a value are counted, not guessed.
               This is not money received and is never included in verified revenue.
             </p>
             <div className="insight-list">
               <div className="insight-row"><span>Recorded value of open opportunities</span><strong>{valued.length ? money(opportunityValue) : "—"}</strong></div>
               <div className="insight-row"><span>Opportunities with a recorded value</span><strong>{valued.length}</strong></div>
-              <div className="insight-row"><span>Customers with an opportunity</span><strong>{opportunities.length}</strong></div>
+              <div className="insight-row"><span>Clients with an opportunity</span><strong>{opportunities.length}</strong></div>
               <div className="insight-row"><span>Relationships monitored</span><strong>{leads.length}</strong></div>
             </div>
           </section>
@@ -466,9 +456,9 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
             </div>
             <div className="timeline">
               {[
-                ["Customer added", timelineLead.lead.createdAt || timelineLead.lead.created_at],
+                ["Client added", timelineLead.lead.createdAt || timelineLead.lead.created_at],
                 ["Last outbound message", timelineLead.lead.last_outbound_at || timelineLead.lead.last_contacted],
-                ["Last customer reply", timelineLead.lead.last_inbound_at || timelineLead.lead.last_reply_at],
+                ["Last client reply", timelineLead.lead.last_inbound_at || timelineLead.lead.last_reply_at],
                 ["Record updated", timelineLead.lead.updated_at],
               ].filter(([, date]) => date).sort((a, b) => (parseAppointmentDateTime(b[1])?.getTime() || 0) - (parseAppointmentDateTime(a[1])?.getTime() || 0)).map(([label, date]) => (
                 <div className="timeline-item" key={`${label}-${date}`}><strong>{label}</strong><small>{parseAppointmentDateTime(date)?.toLocaleString() || "Date unavailable"}</small></div>

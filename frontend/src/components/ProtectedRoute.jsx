@@ -1,3 +1,4 @@
+import { workspaceRequest } from "../workspaceRequest";
 import React, { cloneElement, useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { apiUrl } from "../apiBase";
@@ -25,7 +26,7 @@ function SessionCheck({ children }) {
       let networkError = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          response = await fetch(apiUrl("session"), {
+          response = await workspaceRequest(apiUrl("session"), {
             credentials: "include",
             cache: "no-store",
           });
@@ -33,6 +34,7 @@ function SessionCheck({ children }) {
         } catch (error) {
           networkError = error;
         }
+        if (!active) return;
         if (response?.ok) break;
         const retryable = networkError || !response || response.status >= 500;
         if (attempt === 0 && retryable) {
@@ -55,7 +57,7 @@ function SessionCheck({ children }) {
         error.kind = "unavailable";
         throw error;
       }
-      return response.json();
+      return response.data;
     };
     verify()
       .then(async (data) => {
@@ -68,12 +70,12 @@ function SessionCheck({ children }) {
         if (data?.user) {
           let ownerAllowed = Boolean(data.user.platformOwner);
           try {
-            const ownerResponse = await fetch(apiUrl("owner/access"), {
+            const ownerResponse = await workspaceRequest(apiUrl("owner/access"), {
               credentials: "include",
               cache: "no-store",
             });
             if (ownerResponse.ok) {
-              const ownerData = await ownerResponse.json();
+              const ownerData = ownerResponse.data;
               ownerAllowed = Boolean(ownerData.allowed);
             }
           } catch {}
@@ -117,7 +119,7 @@ function SessionCheck({ children }) {
           <h1>We could not reach your workspace</h1>
           <p>Your session has not been cleared. Check your connection, then try again.</p>
           <button
-            className="auth-gate-retry"
+            className="auth-gate-retry" style={{minHeight:44}}
             type="button"
             onClick={() => {
               setStatus("checking");

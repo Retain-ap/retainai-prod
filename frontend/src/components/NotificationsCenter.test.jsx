@@ -1,3 +1,4 @@
+import Notifications from "./Notifications";
 import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -83,4 +84,30 @@ test("opens the full email reply inline even if the preview mentions an appointm
   fireEvent.click(await screen.findByRole("button", { name: "Read full reply" }));
   expect(await screen.findByText(/Please cancel/)).toBeVisible();
   expect(global.fetch.mock.calls[1][0]).toContain("/api/email/replies/r1");
+});
+
+test("empty notifications point to My day", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [] }));
+  const open = vi.fn();
+  render(<NotificationsCenter user={{email:"owner@example.com"}} onMyDay={open} />);
+  fireEvent.click(await screen.findByRole("button",{name:"Open My day"}));
+  expect(open).toHaveBeenCalled();
+});
+
+test("notification addresses resolve to client names when available", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [
+    {id:"1",lead_email:"a@example.com",subject:"Reply",timestamp:new Date().toISOString()},
+    {id:"2",lead_email:"b@example.com",subject:"Reply",timestamp:new Date().toISOString()}
+  ] }));
+  render(<NotificationsCenter user={{email:"owner@example.com"}} leads={[{email:"A@example.com",name:"Ana"}]} />);
+  expect(await screen.findByText("b@example.com")).toBeInTheDocument();
+  expect(screen.getByText("Ana")).toBeInTheDocument();
+  expect(screen.queryByText("a@example.com")).toBeNull();
+});
+
+
+test("the legacy notification route uses the same client name", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({notifications:[{id:"n",lead_email:"a@example.com",subject:"Test alert"}]}));
+  render(<Notifications user={{email:"owner@example.com"}} leads={[{name:"Ana",email:"a@example.com"}]} />);
+  expect(await screen.findByText(/Ana/)).toBeInTheDocument();
 });

@@ -1,3 +1,4 @@
+import { workspaceRequest } from "./workspaceRequest";
 // Safe whole-list contact saves.
 //
 // The backend stores a workspace's contacts as one list and returns a
@@ -197,8 +198,8 @@ export function createLeadsApi(email, fetchImpl = (...args) => fetch(...args)) {
   const headers = { Accept: "application/json", ...(email ? { "X-User-Email": email } : {}) };
   return {
     async load() {
-      const res = await fetchImpl(apiUrl("leads"), { method: "GET", credentials: "include", headers });
-      const data = await res.json().catch(() => ({}));
+      const res = await workspaceRequest(apiUrl("leads"), { method: "GET", credentials: "include", headers }, fetchImpl);
+      const data = res.data;
       if (!res.ok || !Array.isArray(data?.leads)) throw new Error(data?.error || `Could not load contacts (${res.status})`);
       return { revision: data?.revision || "", leads: data.leads };
     },

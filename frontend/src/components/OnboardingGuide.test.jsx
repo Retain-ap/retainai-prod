@@ -1,58 +1,59 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import OnboardingGuide from "./OnboardingGuide";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import RetentionCommandCenter from "./RetentionCommandCenter";
+import TrialCommandBar from "./TrialCommandBar";
 
-const user = { email: "owner@example.com", role: "owner" };
+const user = { email: "owner@example.com", role: "owner", stripe_connected: true };
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async url => ({ok:true, json: async () =>
+    url.includes("invites") ? { invites:[{}] } : url.includes("stripe") ?
+      {account:{charges_enabled:true}} : {connected:true}})));
+});
+afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 
-function mockScreen(isPhone) {
-  window.matchMedia = vi.fn().mockImplementation((query) => ({
-    matches: isPhone && query.includes("max-width"),
-    media: query,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-}
-
-afterEach(() => {
-  localStorage.clear();
-  delete window.matchMedia;
+test("one setup card comes first, opens the right tabs and reflects actual connections", async () => {
+  const open = vi.fn();
+  render(<RetentionCommandCenter user={user} onSettings={open} />);
+  expect(screen.getByRole("region", {name:"Service business setup"})).toHaveClass("salon-setup");
+  expect(screen.getAllByText(/^(Service business setup|Daily Briefing)$/)[0]).toHaveTextContent("Service business setup");
+  expect(screen.getAllByText(/Optional/)).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button",{name:"Save business details"}));
+  fireEvent.click(screen.getByRole("button",{name:"Connect WhatsApp"}));
+  fireEvent.click(screen.getByRole("button",{name:"Invite a teammate"}));
+  expect(open.mock.calls).toEqual([["profile"],["integrations"],["team"]]);
+  await waitFor(() => expect(screen.getAllByText(/· Done/)).toHaveLength(4));
 });
 
-test("starts collapsed on phones and remembers when it is opened", () => {
-  mockScreen(true);
-  const { unmount } = render(
-    <OnboardingGuide user={user} leads={[]} setSection={vi.fn()} openImports={vi.fn()} />
-  );
-
-  expect(screen.queryByText("Import your customer contacts")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Setup · 0 of/ }));
-  expect(screen.getByText("Import your customer contacts")).toBeInTheDocument();
-
+test("skip and hide persist per owner and required steps alone finish setup", () => {
+  const {unmount} = render(<RetentionCommandCenter user={user} />);
+  fireEvent.click(screen.getByRole("button",{name:"Skip Connect calendar"}));
+  expect(screen.queryByRole("button",{name:"Connect calendar"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Hide setup"}));
+  expect(screen.queryByText("Bring in your bookings")).toBeNull();
   unmount();
-  render(<OnboardingGuide user={user} leads={[]} setSection={vi.fn()} openImports={vi.fn()} />);
-  expect(screen.getByText("Import your customer contacts")).toBeInTheDocument();
+  render(<RetentionCommandCenter user={user} />);
+  expect(screen.queryByText("Bring in your bookings")).toBeNull();
 });
 
-test("starts collapsed on larger screens too and can be minimized again", () => {
-  mockScreen(false);
-  render(<OnboardingGuide user={user} leads={[]} setSection={vi.fn()} openImports={vi.fn()} />);
-
-  expect(screen.queryByText("Import your customer contacts")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Setup · 0 of/ }));
-  expect(screen.getByText("Import your customer contacts")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
-  expect(screen.queryByText("Import your customer contacts")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Setup · 0 of/ })).toBeInTheDocument();
+test("completed workspaces have no setup checklist", () => {
+  render(<RetentionCommandCenter user={{...user,business:"Shop",businessType:"Salon"}} leads={[{id:"a"}]} appointments={[{lead_id:"a",date:"2026-10-10"}]} />);
+  expect(screen.queryByText("Bring in your bookings")).toBeNull();
 });
 
-test("collapses on phones after a step opens its screen", () => {
-  mockScreen(true);
-  localStorage.setItem("retainai:onboarding-collapsed:owner@example.com", "0");
-  const openImports = vi.fn();
-  render(<OnboardingGuide user={user} leads={[]} setSection={vi.fn()} openImports={openImports} />);
 
-  fireEvent.click(screen.getByText("Import your customer contacts"));
-  expect(openImports).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText("Import your customer contacts")).not.toBeInTheDocument();
+test.each([true,false])("trial uses the correct billing action with profile %s", async hasBillingProfile => {
+  const trial = {...user, trialActive:true, trialEndsAt:"2027-01-15T16:00:00Z", trialDaysRemaining:8, hasBillingProfile};
+  const {rerender} = render(<TrialCommandBar user={trial} />);
+  expect(screen.getByText(/Free trial until/)).toHaveTextContent(hasBillingProfile ? /Then C\$20 a month plus tax/ : /Free trial until [^.]+\.$/);
+  fireEvent.click(screen.getByRole("button",{name:hasBillingProfile?"Manage plan":"Choose plan"}));
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining(hasBillingProfile?"billing/portal":"billing/checkout"),expect.objectContaining({method:"POST"}));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button",{name:"Dismiss for today"}));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  rerender(<TrialCommandBar user={{...trial,trialDaysRemaining:3,cancelAtPeriodEnd:true}} />);
+  expect(screen.getByText(/Your trial ends on .* and won't renew/)).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Dismiss for today"})).toBeNull();
+  rerender(<TrialCommandBar user={{...trial,trialDaysRemaining:2,role:"member"}} />);
+  expect(screen.queryByRole("complementary")).toBeNull();
 });

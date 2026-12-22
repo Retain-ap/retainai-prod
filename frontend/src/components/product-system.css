@@ -359,7 +359,9 @@
 }
 .command-results { display: grid; gap: 5px; margin-top: 9px; }
 .command-result { display: flex; justify-content: space-between; padding: 12px; border: 0; border-radius: 10px; color: var(--ra-text); background: transparent; cursor: pointer; text-align: left; }
-.command-result:hover { background: var(--ra-surface-3); }
+.command-panel { max-height: 78dvh; overflow-y: auto; box-sizing: border-box; }
+.command-panel button, .command-panel input { min-height: 44px; }
+.command-result[aria-current="true"], .command-result:hover { background: var(--ra-surface-3); }
 .command-result small { color: var(--ra-muted); }
 
 @media (max-width: 980px) {
@@ -484,7 +486,12 @@
   background: linear-gradient(100deg, rgba(245, 216, 126, 0.1), rgba(18, 19, 22, 0.9) 55%);
 }
 .crm-section-settings > .trial-command-bar { margin: 18px 24px 0; }
-.trial-command-bar div { display: grid; gap: 2px; }
+.trial-command-bar { position: relative; z-index: 1; flex-wrap: wrap; }
+.trial-command-bar strong { flex: 1; }
+.trial-command-bar .trial-short { display: none; }
+.trial-command-bar small { width: 100%; }
+.crm-main-content .trial-command-bar button { min-height: 44px; min-width: 44px; }
+.trial-command-bar button[aria-label] { color: white; background: transparent; font-size: 20px; }
 .trial-command-bar strong { color: #f5d87e; }
 .trial-command-bar span,
 .trial-command-bar small { color: rgba(255, 255, 255, 0.66); }
@@ -500,7 +507,10 @@
 }
 .trial-command-bar.urgent { border-color: #ffb36b; }
 @media (max-width: 760px) {
-  .trial-command-bar { align-items: flex-start; margin-bottom: 14px; }
+  .trial-command-bar { gap: 2px; padding: 2px 4px; margin-bottom: 14px; font-size: 12px; }
+  .trial-command-bar .trial-full { display: none; }
+  .trial-command-bar .trial-short { display: block; }
+  .trial-command-bar button { padding: 0 5px; font-size: 12px; }
   .crm-section-settings > .trial-command-bar { margin: 12px 14px 0; }
 }
 
@@ -610,3 +620,36 @@ body:has(.onboarding-guide-pill) .crm-main-content { padding-bottom: 88px !impor
 .backup-check { font-size: 12px; }
 .backup-check.ok { color: var(--ra-green); }
 .backup-check.failed { color: var(--ra-red); }
+
+.salon-setup { margin-bottom: 16px; }
+.salon-setup button, .salon-setup summary { min-height: 44px; cursor: pointer; }
+.salon-setup summary { line-height: 44px; }
+
+.retention-overview button.metric-card { text-align: left; color: inherit; cursor: pointer; }
+.retention-overview .product-button, .retention-overview .product-tab { min-height: 44px; }
+@media (max-width: 620px) {
+  .retention-overview::before { inset-inline: 0; top: 0; }
+  .retention-overview .product-tabs { flex-wrap: wrap; overflow: visible; }
+  .retention-overview .product-tab {
+    min-height: 44px;
+    min-width: 0;
+    width: auto;
+    max-width: 100%;
+    flex: 1 1 145px;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .retention-overview .product-tab.active .product-tab-label,
+  .retention-overview .product-tab-label {
+    display: inline;
+    white-space: normal;
+    overflow: visible;
+    max-width: none;
+  }
+  .retention-overview .product-card-header { flex-wrap: wrap; }
+  .retention-overview .product-card { min-width: 0; overflow-wrap: anywhere; }
+  .salon-steps li { grid-template-columns: 20px minmax(0, 1fr); }
+  .salon-steps li > button { grid-column: 2; justify-self: start; }
+  .salon-steps li.optional { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .salon-steps li.optional > button { grid-column: auto; }
+}

@@ -2708,7 +2708,7 @@ def _org_is_active(owner_record: dict) -> bool:
         return False
     return _account_has_access(owner_record)
 
-def _lead_status_from_dates(lead: dict) -> str:
+def _lead_status_from_dates(lead: dict, visits=(), timezone="UTC") -> str:
     now = datetime.datetime.utcnow()
 
     def parse_dt(val):
@@ -2716,24 +2716,29 @@ def _lead_status_from_dates(lead: dict) -> str:
             return None
         try:
             parsed = datetime.datetime.fromisoformat(str(val).replace("Z", ""))
-        except Exception:
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            return parsed
+        except (TypeError, ValueError, OverflowError):
             return None
-        # Imports and integrations can store offsets such as "+00:00"; compare in naive UTC
-        # so one such value cannot fail the whole contact list.
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-        return parsed
 
-    last_contacted = (
-        parse_dt(lead.get("last_contacted"))
-        or parse_dt(lead.get("last_activity_at"))
-        or parse_dt(lead.get("last_inbound_at"))
-        or parse_dt(lead.get("last_outbound_at"))
-        or parse_dt(lead.get("updated_at"))
-        or parse_dt(lead.get("createdAt"))
-        or parse_dt(lead.get("created_at"))
-    )
-
+    dates = [parse_dt(lead.get(key)) for key in (
+        "last_inbound_at", "last_reply_at", "last_outbound_at", "last_outreach_at",
+        "last_contacted", "lastContacted", "last_contact",
+    )]
+    legacy = lead.get("appointments")
+    for visit in (*visits, *(legacy if isinstance(legacy, list) else [])):
+        if not isinstance(visit, dict):
+            continue
+        try:
+            done = any(visit.get(k) is True for k in ("done", "completed", "is_done"))
+            if _appointment_status(visit.get("status") or ("completed" if done else "")) != "completed":
+                continue
+            raw = visit.get("appointment_time") or f"{visit.get('date')}T{visit.get('time') or '00:00'}"
+            dates.append(parse_dt(_parse_appointment_datetime(raw, visit.get("timezone") or timezone)))
+        except (ValueError, OverflowError):
+            continue
+    last_contacted = max((dt for dt in dates if dt and dt <= now), default=None)
     if not last_contacted:
         return "cold"
 
@@ -2756,6 +2761,17 @@ def api_get_leads():
         return jsonify({"ok": False, "error": "missing_user_email"}), 400
 
     try:
+        import value_receipt as vr
+
+        visits = {}
+        timezone = _workspace_appointment_timezone(email)
+        with vr._locked(APPOINTMENTS_FILE):
+            appointments = (load_appointments() or {}).get(email, [])
+        for row in appointments:
+            if isinstance(row, dict):
+                key = str(row.get("lead_id") or "").strip() or _norm_email(str(row.get("lead_email") or ""))
+                if key:
+                    visits.setdefault(key, []).append(row)
         with leads_lock():
             leads = load_user_leads(email)
             normalized = []
@@ -2766,7 +2782,8 @@ def api_get_leads():
                     continue
 
                 item = dict(lead)
-                computed_status = _lead_status_from_dates(item)
+                matched = visits.get(str(item.get("id") or ""), []) + visits.get(_norm_email(str(item.get("email") or "")), [])
+                computed_status = _lead_status_from_dates(item, matched, timezone)
 
                 if item.get("status") != computed_status:
                     item["status"] = computed_status

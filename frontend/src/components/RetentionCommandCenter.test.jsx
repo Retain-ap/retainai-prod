@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import RetentionCommandCenter from "./RetentionCommandCenter";
+import fs from "node:fs";
 
 function daysAgo(days) {
   const date = new Date();
@@ -40,7 +41,7 @@ test("rebooking opportunities use each customer's visit rhythm and save an owner
 test("no value is invented: only values the owner recorded are shown or added up", () => {
   const valued = { ...ana, id: "v", name: "Val Recorded", email: "val@example.com", average_sale: 120 };
   const { unmount } = render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} />);
-  expect(screen.getByText("No customer values recorded")).toBeInTheDocument();
+  expect(screen.getByText("No client values recorded")).toBeInTheDocument();
   expect(screen.queryByText(/\$75/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "Revenue Opportunities" }));
   expect(screen.getByText("No value recorded")).toBeInTheDocument();
@@ -63,7 +64,7 @@ test("a due customer can be drafted for review or marked contacted; nothing is s
   expect(lead).toBe(ana);
   expect(context).toMatch(/^Due to rebook: last completed visit .+; they usually return about every 30 days \(measured from their completed visits\)\.$/);
 
-  fireEvent.click(screen.getByRole("button", { name: "Mark contacted" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
   await waitFor(() => expect(onMarkContacted).toHaveBeenCalledWith(ana));
   expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining("send-ai-message"), expect.anything());
 });
@@ -72,9 +73,9 @@ test("a failed mark-contacted shows the reason and keeps the customer on the lis
   const onMarkContacted = vi.fn().mockRejectedValue(new Error("The contact could not be recorded (HTTP 500)."));
   render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onMarkContacted={onMarkContacted} />);
   fireEvent.click(screen.getByRole("tab", { name: "Revenue Opportunities" }));
-  fireEvent.click(screen.getByRole("button", { name: "Mark contacted" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The contact could not be recorded (HTTP 500).");
-  expect(screen.getByRole("button", { name: "Mark contacted" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Mark as contacted" })).toBeEnabled();
 });
 
 test("unsubscribed or email-less customers get no email draft action", () => {
@@ -86,7 +87,7 @@ test("unsubscribed or email-less customers get no email draft action", () => {
   expect(screen.queryByRole("button", { name: "Draft follow-up" })).not.toBeInTheDocument();
   expect(screen.getByText("Unsubscribed from email")).toBeInTheDocument();
   expect(screen.getByText("No email address")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Mark contacted" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "Mark as contacted" })).toHaveLength(2);
 });
 
 test("a customer followed up this week waits to book instead of staying on the contact list", () => {
@@ -194,6 +195,7 @@ test("the salon preset adds a checklist, count-only metrics and review-only play
   expect(panel).not.toHaveTextContent("Ana Rivera"); // counts only, no names
   expect(panel).toHaveTextContent(/No bookings imported from a booking platform yet/);
 
+  fireEvent.click(within(panel).getByText("Rebooking and email tips"));
   fireEvent.click(within(panel).getByRole("button", { name: "Review" }));
   expect(screen.getByText("Day-before appointment reminder")).toBeInTheDocument();
   for (const [name, id] of [
@@ -220,14 +222,14 @@ describe("draft context only calls a measured visit pattern the customer's habit
   test("one completed visit uses a labelled standard interval, never 'usually'", () => {
     const single = { id: "s", name: "Sol Single", email: "sol@example.com" };
     const context = draftContextFor(single, [completed(single, 90)]);
-    expect(context).toMatch(/only one completed visit recorded; planning uses a standard 60-day interval, not a habit of this customer\.$/);
+    expect(context).toMatch(/only one completed visit recorded; planning uses a standard 60-day interval, not a habit of this client\.$/);
     expect(context).not.toMatch(/usually/);
   });
 
   test("an owner-set interval is attributed to the owner, not the customer", () => {
     const owned = { id: "o", name: "Oli Owner", email: "oli@example.com", rebook_interval_days: 21 };
     const context = draftContextFor(owned, [completed(owned, 90)]);
-    expect(context).toMatch(/the owner set a 21-day rebooking interval for this customer\.$/);
+    expect(context).toMatch(/the owner set a 21-day rebooking interval for this client\.$/);
     expect(context).not.toMatch(/usually/);
   });
 
@@ -257,7 +259,46 @@ test("Mark contacted right after a same-day visit moves the customer to waiting"
   render(<Host />);
   fireEvent.click(screen.getByRole("tab", { name: "Revenue Opportunities" }));
   expect(screen.getByText(/Rebooking due in 7 days/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Mark contacted" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
   expect(await screen.findByRole("heading", { name: "Contacted, waiting to book (1)" })).toBeInTheDocument();
   expect(screen.getByText("No one is due right now")).toBeInTheDocument();
+});
+
+test("Needs attention opens only clients without recent contact or a completed visit", () => {
+  const now = new Date(Date.now() - 60000).toISOString();
+  const leads = [ben, { ...ben, id: "c", last_inbound_at: now },
+    { ...ben, id: "d", last_inbound_at: "bad", last_outbound_at: now },
+    { ...ben, id: "e" }, { id: "f", updated_at: now }];
+  const onAttention = vi.fn();
+  render(<RetentionCommandCenter leads={leads} appointments={[{lead_id: "e", status: "completed", appointment_time: now}]} onAttention={onAttention} />);
+  fireEvent.click(screen.getByRole("button", {name: /Needs attention.*2/}));
+  expect(onAttention).toHaveBeenCalled();
+});
+
+test("next 7 days opens exactly the upcoming appointments, excluding terminal and eighth day", () => {
+  const events = [1,6,7,2].map((day,i) => ({id:String(i),lead:ana,title:"Visit "+i,date:daysAgo(-day),time:"12:00",status:i===3?"no-show":"scheduled"}));
+  render(<RetentionCommandCenter appointments={events} user={{timezone:"UTC"}} />);
+  fireEvent.click(screen.getByRole("button",{name:/Next 7 days.*2/}));
+  const list = screen.getByRole("list",{name:"Appointments in the next 7 days"});
+  expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  expect(list).toHaveTextContent("Visit 0");
+  expect(list).toHaveTextContent("Visit 1");
+});
+
+const overviewStyles = fs.readFileSync("src/components/product-system.css", "utf8");
+
+test("phone overview wraps tabs with readable labels and touch targets", () => {
+  render(<RetentionCommandCenter />);
+  for (const tab of screen.getAllByRole("tab")) expect(tab).toHaveTextContent(tab.getAttribute("aria-label"));
+  expect(overviewStyles).toMatch(/@media \(max-width: 620px\)[\s\S]*?\.retention-overview \.product-tabs\s*\{[^}]*flex-wrap: wrap/);
+  expect(overviewStyles).toMatch(/\.retention-overview \.product-tab-label\s*\{[^}]*display: inline/);
+  expect(overviewStyles).toMatch(/\.retention-overview \.product-tab\s*\{[^}]*min-height: 44px/);
+});
+
+test("no healthy verdict or win-back claim for a new workspace without recorded activity", () => {
+  const {rerender} = render(<RetentionCommandCenter />);
+  expect(screen.queryByText(/relationships look healthy/)).toBeNull();
+  rerender(<RetentionCommandCenter leads={[{id:"a",name:"A",updated_at:new Date().toISOString()}]} />);
+  fireEvent.click(screen.getByRole("tab", {name:"Revenue Opportunities"}));
+  expect(screen.queryByText(/inactive for 90/)).toBeNull();
 });

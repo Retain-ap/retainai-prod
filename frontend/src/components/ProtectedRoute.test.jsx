@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import ProtectedRoute from "./ProtectedRoute";
 import { SettingsProvider } from "./SettingsContext";
@@ -86,4 +86,16 @@ describe("ProtectedRoute", () => {
       storage.mockRestore();
     }
   });
+});
+
+test("a stalled session reaches retry without clearing the stored user", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.setItem("user", "{}");
+    global.fetch = vi.fn(() => new Promise(() => {}));
+    renderRoute();
+    await act(async () => { await vi.advanceTimersByTimeAsync(26000); });
+    expect(screen.getByRole("button",{name:"Try again"})).toBeInTheDocument();
+    expect(localStorage.getItem("user")).toBe("{}");
+  } finally { vi.useRealTimers(); }
 });

@@ -318,13 +318,24 @@ test("a request for a customer who was removed shows that, and an unrelated held
     return <AiPromptsDashboard leads={[lead]} user={{ email: "owner@example.com" }} initialFocus={initialFocus} onFocusApplied={() => setInitialFocus(null)} />;
   }
   render(<Host />);
-  expect(await screen.findByRole("heading", { name: "That customer is no longer in your contacts" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "That client is no longer in your client list" })).toBeInTheDocument();
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   expect(screen.queryByText("Writing for")).not.toBeInTheDocument();
   expect(screen.queryByDisplayValue("Unrelated held words.")).not.toBeInTheDocument();
   expect(sessionStorage.getItem(scope)).not.toBeNull();
   // Choosing a customer clears the notice.
   fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
-  expect(screen.queryByText("That customer is no longer in your contacts")).not.toBeInTheDocument();
+  expect(screen.queryByText("That client is no longer in your client list")).not.toBeInTheDocument();
   sessionStorage.clear();
+});
+
+test("empty studio and empty search each offer a way forward", () => {
+  const open = vi.fn();
+  const {rerender} = render(<AiPromptsDashboard onClients={open} />);
+  fireEvent.click(screen.getByRole("button",{name:"Open clients"}));
+  expect(open).toHaveBeenCalled();
+  rerender(<AiPromptsDashboard leads={[lead]} />);
+  fireEvent.change(screen.getByRole("textbox",{name:/Search/}),{target:{value:"xyz"}});
+  fireEvent.click(screen.getByRole("button",{name:"Clear search"}));
+  expect(screen.getByText("Jordan")).toBeInTheDocument();
 });

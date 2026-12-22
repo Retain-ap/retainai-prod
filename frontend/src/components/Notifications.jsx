@@ -1,3 +1,5 @@
+import { namedNotifications } from "./notificationClients";
+import { workspaceRequest } from "../workspaceRequest";
 // src/components/Notifications.jsx
 
 import React, { useEffect, useState } from "react";
@@ -20,6 +22,7 @@ const NOTIF_ICONS = {
 };
 
 function NotificationCard({ notif, onMarkRead, onOpenLead }) {
+  const client = notif.lead_name || notif.lead_email || notif.leadEmail || notif.email;
   return (
     <div
       style={{
@@ -41,10 +44,10 @@ function NotificationCard({ notif, onMarkRead, onOpenLead }) {
       </span>
       <div style={{ flex: 1 }}>
         <div style={{ color: "#f7cb53", fontWeight: 700, marginBottom: 3 }}>
-          {notif.title}
+          {notif.title || notif.subject}
         </div>
-        {notif.leadName && (
-          <div style={{ color: "#b6e355" }}>Lead: {notif.leadName}</div>
+        {client && (
+          <div style={{ color: "#b6e355" }}>Client <b>{client}</b></div>
         )}
         <div style={{ fontSize: 13, color: "#aaa", marginTop: 2 }}>
           {formatTimeAgo(notif.timestamp)}
@@ -65,7 +68,7 @@ function NotificationCard({ notif, onMarkRead, onOpenLead }) {
             }}
             onClick={() => onOpenLead(notif.leadId)}
           >
-            Open Lead
+            Open client
           </button>
         )}
         {!notif.read && (
@@ -92,18 +95,24 @@ function NotificationCard({ notif, onMarkRead, onOpenLead }) {
 export default function Notifications({ user, leads = [], setSection, afterSend }) {
   const [notifs, setNotifs] = useState([]);
   const [filter, setFilter] = useState("all");
+  const [state, setState] = useState("loading");
+  const [attempt, setAttempt] = useState(0);
   const userEmail = user?.email;
 
   useEffect(() => {
-    if (userEmail) {
-      fetch(apiUrl(`notifications/${encodeURIComponent(userEmail)}`), {
-        credentials: "include",
-        cache: "no-store",
-      })
-        .then((r) => r.json())
-        .then((data) => setNotifs(data.notifications || []));
-    }
-  }, [userEmail]);
+    if (!userEmail) return;
+    const controller = new AbortController();
+    setState("loading");
+    workspaceRequest(apiUrl(`notifications/${encodeURIComponent(userEmail)}`), {
+      credentials: "include", cache: "no-store", signal: controller.signal,
+    }).then(({ ok, data }) => {
+      if (controller.signal.aborted) return;
+      if (!ok || !Array.isArray(data?.notifications)) throw new Error();
+      setNotifs(data.notifications);
+      setState("ready");
+    }).catch(() => { if (!controller.signal.aborted) setState("error"); });
+    return () => controller.abort();
+  }, [userEmail, attempt]);
 
   function markAsRead(id) {
     fetch(apiUrl(`notifications/${encodeURIComponent(userEmail)}/read`), {
@@ -183,10 +192,13 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
       <div style={{ maxWidth: 700, margin: "0 auto" }}>
         {filteredNotifs.length === 0 ? (
           <div style={{ color: "#fff", background: "#232323", borderRadius: 10, padding: 18 }}>
-            No notifications.
+            {state === "loading" ? "Loading notifications…" : state === "error"
+              ? <button style={{minHeight:44}} onClick={() => setAttempt(value => value + 1)}>Try again</button>
+              : filter !== "all" ? <button style={{minHeight:44}} onClick={() => setFilter("all")}>Show all</button>
+              : <>Client replies and appointment reminders will appear here. <button style={{minHeight:44}} onClick={() => setSection("myday")}>Open My day</button></>}
           </div>
         ) : (
-          filteredNotifs.map((notif) => (
+          namedNotifications(filteredNotifs, leads).map((notif) => (
             <NotificationCard
               key={notif.id}
               notif={notif}

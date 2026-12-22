@@ -140,7 +140,7 @@ describe("MyDay screen", () => {
     const today = screen.getByRole("region", { name: "Today's bookings" });
     expect(within(today).getByText("Bea")).toBeInTheDocument();
     expect(within(today).queryByText("Gone")).not.toBeInTheDocument();
-    expect(within(today).getByText("3 this week")).toBeInTheDocument();
+    expect(within(today).getByText("2 today")).toBeInTheDocument();
 
     const requests = screen.getByRole("region", { name: "New requests from your website" });
     expect(within(requests).getByText("Web Wendy")).toBeInTheDocument();
@@ -241,4 +241,25 @@ describe("greeting", () => {
     expect(greeting(NOW, ZONE)).toBe("Good morning");
     expect(greeting(NOW, "Asia/Kolkata")).toBe("Good evening");
   });
+});
+
+test("a slow or failed booking feed never claims today is empty, retry keeps stale results", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  try {
+    const reload = vi.fn();
+    const view = feed => <MyDay user={{role:"member"}} leads={[]} appointments={feed.updated ? appointments : []} appointmentFeed={{reload,...feed}} timeZone={ZONE} />;
+    const {rerender} = render(view({loading:true}));
+    expect(screen.getByText(/Loading appointments/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing booked/)).toBeNull();
+    rerender(view({error:"failure"}));
+    expect(screen.queryByText(/Nothing booked/)).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Try again"}));
+    expect(reload).toHaveBeenCalled();
+    rerender(view({updated:NOW}));
+    expect(screen.getByText("Early Ann")).toBeInTheDocument();
+    rerender(view({error:"failure",updated:NOW}));
+    expect(screen.getByText(/Last updated/)).toBeInTheDocument();
+    expect(screen.getByText("Early Ann")).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
 });
