@@ -17,6 +17,27 @@ def _iso(epoch):
     return dt.datetime.fromtimestamp(int(epoch), dt.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _granted_trial_active(user):
+    """The platform owner gave this workspace free days that have not run out."""
+    until = user.get("trial_granted_until")
+    if not until and user.get("status") == "trial" and user.get("trial_eligible") is not False:
+        # Only an owner's grant sets this status. Older grants stored the start alone.
+        until, extra = user.get("trial_start"), dt.timedelta(days=14)
+    else:
+        extra = dt.timedelta()
+    try:
+        ends = dt.datetime.fromisoformat(str(until).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if ends.tzinfo is None:
+        ends = ends.replace(tzinfo=dt.timezone.utc)
+    return ends + extra > dt.datetime.now(dt.timezone.utc)
+
+
+def _closed_status(user):
+    return "trial" if _granted_trial_active(user) else "inactive"
+
+
 def _monthly_price(subscription):
     monthly, currency = 0.0, ""
     for item in (subscription.get("items") or {}).get("data") or []:
@@ -48,14 +69,14 @@ def apply_subscription(user, subscription, can_activate, now_iso):
     if can_activate and status in OPEN_STATUSES:
         user["status"] = "active"
     elif can_activate and status in CLOSED_STATUSES:
-        user["status"] = "inactive"
+        user["status"] = _closed_status(user)
 
 
 def close_subscription(user, subscription_id, can_activate):
     """Record that a subscription is over for good; a new plan gets a new id."""
     user["billing_status"] = "canceled"
     if can_activate:
-        user["status"] = "inactive"
+        user["status"] = _closed_status(user)
     user["stripe_subscription_id"] = ""
     user["cancel_at_period_end"] = False
     user["current_period_end"] = 0

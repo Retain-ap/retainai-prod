@@ -42,6 +42,8 @@ export default function LeadsDashboard({ clientFeed, appointmentFeed,
   // Filtered leads
   const zone = appointmentFeed?.timezone || user?.timezone;
   const activity = useMemo(() => clientActivity(leads, appointments, zone), [leads, appointments, zone]);
+  // Match the row's label; a saved status can be weeks old.
+  const drawerActivity = activity.get(leads.find(lead => lead.id === drawerLead?.id));
   const attention = useMemo(() => leads.filter(lead => activity.get(lead).status !== "active"), [leads, activity]);
   const filteredLeads = useMemo(() => {
     const rows = attentionOnly ? attention : leads;
@@ -248,7 +250,7 @@ export default function LeadsDashboard({ clientFeed, appointmentFeed,
                       marginTop: 2,
                     }}
                   >
-                    {lead.email}
+                    {lead.email || lead.phone}
                   </div>
                 </div>
 
@@ -308,6 +310,7 @@ export default function LeadsDashboard({ clientFeed, appointmentFeed,
         <LeadDrawer
           key={drawerLead.email || drawerLead.id}
           lead={drawerLead}
+          status={drawerActivity && (drawerActivity.last ? drawerActivity.status : "new")}
           onClose={() => setDrawerLead(null)}
           onEdit={() => {
             setDrawerLead(null);

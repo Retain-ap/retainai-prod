@@ -317,7 +317,7 @@ function keyFor(a) {
 }
 
 function getLeadDisplayName(lead) {
-  return lead?.name || lead?.email || "Lead";
+  return lead?.name || lead?.email || "Client";
 }
 
 function dateWeeksFromNow(weeks, timeZone) {
@@ -1081,7 +1081,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
       } else {
         const selectedLead = (leads || []).find((l) => String(l.id) === String(leadId));
         if (!selectedLead) {
-          throw new Error("Selected lead not found.");
+          throw new Error("Selected client not found.");
         }
 
         const fullName = String(selectedLead.name || "").trim();
@@ -1267,7 +1267,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
         >
           <FaSearch color={GOLD} style={{ marginRight: 8 }} />
           <input
-            placeholder="Search by title, lead, email, date..."
+            placeholder="Search by title, client, email, date..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{
@@ -1506,7 +1506,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                   marginBottom: 6,
                 }}
               >
-                Lead
+                Client
               </label>
               <LiveLeadSearch
                 leads={leads}
@@ -1790,6 +1790,7 @@ function AppointmentCard({ appt, onDone, onEdit, onCancel, onDelete, onResched, 
         padding: "15px 16px",
         minHeight: 112,
         display: "flex",
+        flexWrap: "wrap",
         gap: 14,
         alignItems: "center",
         boxShadow: "0 2px 18px rgba(0,0,0,0.25)",
@@ -1810,7 +1811,7 @@ function AppointmentCard({ appt, onDone, onEdit, onCancel, onDelete, onResched, 
         <FaCalendarAlt color={GOLD} />
       </div>
 
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ flex: "1 1 200px", minWidth: 0, overflowWrap: "anywhere" }}>
         <div
           style={{
             color: TEXT,
@@ -1832,7 +1833,7 @@ function AppointmentCard({ appt, onDone, onEdit, onCancel, onDelete, onResched, 
           }}
         >
           {appt.lead?.name || getLeadDisplayName(appt.lead)}
-          {appt.lead?.email ? (
+          {appt.lead?.email && getLeadDisplayName(appt.lead) !== appt.lead.email ? (
             <span style={{ marginLeft: 8, color: "#7f8a92", fontWeight: 600 }}>
               {appt.lead.email}
             </span>
@@ -2037,7 +2038,7 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
     <>
       <input
         type="text"
-        placeholder="Search lead name or email..."
+        placeholder="Search client name or email..."
         value={selected ? selected.name : search}
         onChange={(e) => {
           setSearch(e.target.value);
@@ -2058,7 +2059,7 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
         }}
       >
         {filtered.length === 0 && (
-          <div style={{ color: GOLD, padding: 10, fontWeight: 700 }}>No leads found.</div>
+          <div style={{ color: GOLD, padding: 10, fontWeight: 700 }}>No clients found.</div>
         )}
 
         {filtered.map((l) => {
@@ -2079,7 +2080,7 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
                 setSearch(l.name || "");
               }}
             >
-              {l.name || "Unnamed Lead"}
+              {l.name || "Unnamed client"}
               <span
                 style={{
                   color: active ? "#232323" : GOLD,

@@ -42,9 +42,9 @@ function getStatusMeta(status) {
       helper: "Overdue for follow up",
     };
   }
-  if (status === "warning") {
+  if (status === "warning" || status === "new") {
     return {
-      label: "Follow Up",
+      label: status === "new" ? "No contact yet" : "Follow Up",
       bg: "rgba(247,203,83,0.18)",
       border: "rgba(247,203,83,0.45)",
       color: "#f7cb53",
@@ -92,6 +92,7 @@ function getUserEmailFromStorage() {
 
 export default function LeadDrawer({
   lead: contact,
+  status,
   onClose,
   onEdit,
   onDelete,
@@ -136,7 +137,7 @@ export default function LeadDrawer({
     [reminders.length]
   );
 
-  const statusMeta = useMemo(() => getStatusMeta(lead?.status), [lead?.status]);
+  const statusMeta = getStatusMeta(status || lead?.status);
   const timeline = useMemo(() => {
     const rows = [];
     const add = (type, title, date, detail = "") => date && rows.push({ type, title, date, detail });
@@ -353,7 +354,7 @@ export default function LeadDrawer({
                 marginBottom: 4,
               }}
             >
-              {lead.name || "Unnamed Lead"}
+              {lead.name || "Unnamed client"}
             </div>
 
             <div
@@ -472,7 +473,7 @@ export default function LeadDrawer({
       >
         {activeTab === "Details" && (
           <div style={{ display: "grid", gap: 14 }}>
-            <SectionCard title="Lead Details">
+            <SectionCard title="Client details">
               <DetailRow label="Email" value={lead.email || "—"} />
               <DetailRow label="Phone" value={phone || "—"} />
               <DetailRow label="Birthday" value={lead.birthday ? formatDateOnly(lead.birthday) : "—"} />
@@ -657,7 +658,7 @@ export default function LeadDrawer({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") addReminder();
                 }}
-                placeholder="Add a reminder for this lead…"
+                placeholder="Add a reminder for this client…"
                 style={{
                   flex: 1,
                   background: "#17191b",

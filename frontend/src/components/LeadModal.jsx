@@ -209,7 +209,7 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
             letterSpacing: 0.01,
             lineHeight: 1.22
           }}>
-            {lead ? "Edit Lead" : "Add Lead"}
+            {lead ? "Edit client" : "Add client"}
           </h2>
           {/* Fields */}
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -268,9 +268,10 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
               }}
               onChange={e => setPhone(e.target.value)}
             />
+            <small style={{ color: "#aaa" }}>Add an email, a phone number or both.</small>
+            <label style={{ display: "grid", gap: 6, color: "#aaa", fontSize: 14 }}>Birthday (optional)
             <input
               type="date"
-              aria-label="Birthday"
               value={birthday}
               onChange={e => setBirthday(e.target.value)}
               style={{
@@ -282,8 +283,8 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
                 background: "#242529",
                 color: "#eee",
               }}
-              placeholder="Birthday"
             />
+            </label>
             {/* Tags */}
             <Tags
               tags={tags}

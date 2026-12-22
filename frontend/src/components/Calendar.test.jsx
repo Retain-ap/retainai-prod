@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Calendar from "./Calendar";
 
 const originalFetch = global.fetch;
@@ -199,4 +199,21 @@ test("an empty calendar without clients offers the first step", () => {
   render(<Calendar appointmentFeed={{appointments:[]}} leads={[]} onClients={open} />);
   fireEvent.click(screen.getByRole("button",{name:"Open clients"}));
   expect(open).toHaveBeenCalled();
+});
+
+test("a December page shows birthdays on the January days it includes", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ timezone: "America/Toronto", appointments: [] }));
+  const newYear = new Date(2027, 0, 1, 12);
+  const { rerender } = render(
+    <Calendar user={{ email: "owner@example.com" }} selectedDate={new Date(2026, 11, 22, 12)}
+      leads={[{ id: "l1", name: "Nia New Year", email: "nia@example.com", birthday: "1990-01-01" }]} />
+  );
+  const day = await screen.findByRole("button", { name: `Select ${newYear.toLocaleDateString()}` });
+  // One "1" is the day of the month, the other counts the birthday.
+  expect(within(day).getAllByText("1")).toHaveLength(2);
+  rerender(
+    <Calendar user={{ email: "owner@example.com" }} selectedDate={newYear}
+      leads={[{ id: "l1", name: "Nia New Year", email: "nia@example.com", birthday: "1990-01-01" }]} />
+  );
+  expect((await screen.findAllByText(/Nia New Year birthday/)).length).toBeGreaterThan(0);
 });

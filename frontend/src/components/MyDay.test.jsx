@@ -42,6 +42,14 @@ describe("myDay summaries", () => {
     expect(s.next.id).toBe("a4");
   });
 
+  it.each([{ done: true }, { status: "completed" }])("does not show a finished visit as next (%o)", (finished) => {
+    const first = bookingSummary(appointments, ZONE, NOW).next;
+    const later = { ...first, id: "later", date: "2027-01-20" };
+    const list = [...appointments.map((a) => (a.id === first.id ? { ...a, ...finished } : a)), later];
+    expect(bookingSummary(list, ZONE, NOW).next.id).not.toBe(first.id);
+    expect(bookingSummary(list, ZONE, NOW).next).toBeTruthy();
+  });
+
   it("counts clients, new this month and open website requests", () => {
     const s = clientSummary(leads, NOW);
     expect(s.total).toBe(3);

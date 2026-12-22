@@ -568,9 +568,10 @@ def owner_account_action(email):
         details["access_restored"] = True
     elif action == "extend_trial":
         days = max(1, min(int(data.get("days") or 7), 90))
-        account["trial_start"] = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=14 - days)
-        ).isoformat()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        account["trial_start"] = (now - datetime.timedelta(days=14 - days)).isoformat()
+        # Stripe closing an old plan must not end these days early.
+        account["trial_granted_until"] = (now + datetime.timedelta(days=days)).isoformat()
         # This is an explicit platform-owner override. Accounts that already
         # consumed a trial remain ineligible unless we deliberately restore
         # eligibility here, which previously made this action appear to work

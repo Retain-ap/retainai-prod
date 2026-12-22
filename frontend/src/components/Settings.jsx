@@ -245,6 +245,11 @@ export default function Settings({
     }
   }, [initialTab, tab, visibleTabKeys]);
 
+  // On phones the tabs scroll sideways, so bring the chosen one into view.
+  useEffect(() => {
+    document.querySelector(".settings-nav .active")?.scrollIntoView?.({ inline: "center", block: "nearest" });
+  }, [tab]);
+
   // In-page tab changes go through the URL (the dashboard turns ?tab= back into
   // initialTab) so reload and browser history match the visible tab. A tab this
   // role cannot see falls back to Profile, as the effect above would.
@@ -999,7 +1004,7 @@ export default function Settings({
               <div className="settings-page-security"><FaShieldAlt /> Secure billing</div>
             </div>
             <div className="integration-overview">
-              <div><span>Account status</span><strong className="ready">{profile?.status || "Active"}</strong></div>
+              <div><span>Account status</span><strong className={profile?.paymentProblem ? "muted" : "ready"}>{profile?.paymentProblem ? "Payment didn't go through" : profile?.status || "Active"}</strong></div>
               <div><span>Current plan</span><strong>{billingUsage?.plan || "Standard"}</strong></div>
               <div><span>Stripe invoicing</span><strong className={profile?.stripe_connected ? "ready" : "muted"}>{stripeLabel}</strong></div>
             </div>
@@ -1032,7 +1037,7 @@ export default function Settings({
                   <button className="account-primary-btn" onClick={openSubscriptionBilling}>
                     {profile?.hasBillingProfile ? "Manage subscription" : "Choose a plan"}
                   </button>
-                  <a className="account-primary-btn" href={supportTopicMailto("billing and subscription")}>Contact billing support</a>
+                  <a className="account-secondary-btn" href={supportTopicMailto("billing and subscription")}>Contact billing support</a>
                 </div>
               </article>
             </div>
@@ -1073,7 +1078,7 @@ export default function Settings({
               <TwoFactorSettings />
               <article className="account-card">
                 <div className="account-card-copy"><h3>Password assistance</h3><p>Request a secure password reset through RetainAI support.</p></div>
-                <div className="account-card-actions"><a className="account-primary-btn" href={supportTopicMailto("password reset")}>Request reset</a></div>
+                <div className="account-card-actions"><a className="account-secondary-btn" href={supportTopicMailto("password reset")}>Request reset</a></div>
               </article>
               <article className="account-card">
                 <div className="account-card-copy"><h3>Security recommendation</h3><p>Use a unique password and remove team members as soon as they no longer need workspace access.</p></div>
@@ -1354,7 +1359,7 @@ export default function Settings({
                   </div>
                   <div>
                     <FaCheckCircle aria-hidden="true" />
-                    <span>The affected lead or teammate email, when relevant.</span>
+                    <span>The affected client or teammate email, when relevant.</span>
                   </div>
                 </div>
               </section>
@@ -1928,8 +1933,8 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
                   </strong>
                   <span>
                     {inviteRole === "manager"
-                      ? "Can work with leads, messages, calendar, analytics, and automations."
-                      : "Can work with leads, messages, calendar, and notifications."}
+                      ? "Can work with clients, messages, calendar, analytics, and automations."
+                      : "Can work with clients, messages, calendar, and notifications."}
                   </span>
                 </div>
 

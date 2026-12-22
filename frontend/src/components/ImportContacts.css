@@ -25,6 +25,7 @@
 .import-table td{vertical-align:top;overflow-wrap:anywhere}
 .import-result{display:grid;gap:8px;justify-items:start}
 .import-result ul{margin:8px 0 0;padding-left:18px;max-height:220px;overflow:auto}
+.import-workspace .import-dropzone{min-height:150px;padding:16px}
 .import-dropzone:disabled{cursor:progress;opacity:.7}
 @media(max-width:560px){.import-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.import-summary strong{font-size:18px}}
 .status-pill.import-skip{color:var(--ra-muted);background:rgba(255,255,255,.07)}

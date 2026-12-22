@@ -54,8 +54,9 @@ export function bookingSummary(appointments, timeZone, now = new Date()) {
     const distance = calendarDayDistance(today, a.date);
     return Number.isFinite(distance) && distance >= 0 && a.date <= weekEnd;
   });
+  // A visit marked done early is over, even if its booked time is still ahead.
   const next = live
-    .filter((a) => compareAppointmentToNow(a.date, a.time, timeZone, now) > 0 && a.date !== today)
+    .filter((a) => !a.done && String(a.status || "").toLowerCase() !== "completed" && compareAppointmentToNow(a.date, a.time, timeZone, now) > 0 && a.date !== today)
     .sort((a, b) => `${a.date}T${a.time || ""}`.localeCompare(`${b.date}T${b.time || ""}`))[0] || null;
   return {
     today: todays,

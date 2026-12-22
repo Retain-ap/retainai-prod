@@ -112,7 +112,8 @@ test.each([
   ["?billing=canceled", /haven't been charged/],
   ["?canceled=1", /haven't been charged/],
   ["?billing=already_active", /already have a RetainAI plan/],
-])("returning from Stripe with %s is explained", async (query, message) => {
+  ["?account=deleted", /workspace was deleted/],
+])("returning with %s is explained", async (query, message) => {
   window.history.replaceState({}, "", `/login${query}`);
   render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
   expect(await screen.findByRole("status")).toHaveTextContent(message);

@@ -2251,7 +2251,7 @@ export default function Automations({ user }) {
         )}
 
         {!loading && tab === "flows" && (
-          <div style={{ display: "grid", gap: 18 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
             <SectionTitle
               title="My Automations"
               subtitle={canManage ? "Manage active and draft automations in one place." : "Only owners and managers can change automations."}
@@ -2270,7 +2270,7 @@ export default function Automations({ user }) {
             />
 
             {flows.length ? (
-              <div style={{ display: "grid", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
                 {flows.map((f) => (
                   <FlowCard
                     key={f.id}

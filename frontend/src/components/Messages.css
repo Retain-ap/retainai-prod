@@ -75,6 +75,10 @@
   font-size: 18px;
 }
 
+.messages-setup > button {
+  margin-top: 12px;
+}
+
 .messages-alternatives {
   display: flex;
   flex-wrap: wrap;

@@ -9,6 +9,9 @@ vi.mock("./SettingsContext", () => {
   return { useSettings: () => context };
 });
 
+// The dashboard shows its saved copy first; the first case must not hand its copy to the second.
+beforeEach(() => localStorage.clear());
+
 test.each([200, 409])("a reminder preserves the confirmed withdrawal from a %i response while the dashboard drawer reloads", async (status) => {
   const owner = { email: "fixture-owner@example.test", role: "owner" };
   const initial = { id: "lead-1", name: "Casey Fixture", email: "casey@example.test",

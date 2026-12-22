@@ -1084,13 +1084,42 @@
     padding-left: 34px;
     padding-right: 34px;
   }
+}
 
-  .team-table {
-    grid-template-columns: minmax(220px, 2fr) minmax(120px, 1fr) minmax(100px, 0.85fr) minmax(120px, 1fr) 42px;
+/* The menu and the settings tabs take about 500px, so the member table needs a wide window. */
+@media (max-width: 1400px) {
+  .team-table-header {
+    display: none;
   }
 
-  .team-icon-btn span {
-    display: none;
+  .team-member-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 18px;
+    padding: 17px;
+  }
+
+  .team-member-row > div::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 6px;
+    color: #7f7f87;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .team-member-cell {
+    grid-column: 1 / -1;
+  }
+
+  .team-member-cell::before {
+    display: none !important;
+  }
+
+  .team-actions {
+    justify-content: flex-start;
   }
 }
 
@@ -1130,44 +1159,6 @@
 
   .team-heading-row .team-primary-btn {
     align-self: flex-start;
-  }
-
-  .team-table-header {
-    display: none;
-  }
-
-  .team-member-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 14px 18px;
-    padding: 17px;
-  }
-
-  .team-member-row > div::before {
-    content: attr(data-label);
-    display: block;
-    margin-bottom: 6px;
-    color: #7f7f87;
-    font-size: 0.7rem;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  .team-member-cell {
-    grid-column: 1 / -1;
-  }
-
-  .team-member-cell::before {
-    display: none !important;
-  }
-
-  .team-actions {
-    justify-content: flex-start;
-  }
-
-  .team-icon-btn span {
-    display: inline;
   }
 
   .team-invite-row {

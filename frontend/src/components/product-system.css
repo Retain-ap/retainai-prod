@@ -246,6 +246,7 @@
   font-weight: 850;
   cursor: pointer;
 }
+p + .product-button { margin-top: 12px; }
 .product-button.primary { color: #15120a; border-color: transparent; background: var(--ra-gold); }
 .product-button.danger { color: var(--ra-red); }
 .product-button:disabled { opacity: 0.55; cursor: not-allowed; }

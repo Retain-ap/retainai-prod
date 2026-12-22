@@ -196,7 +196,9 @@ function normalizeGoogleEvents(events = [], fallbackTimezone = "") {
 
 function normalizeBirthdays(leads = [], monthDate) {
   const out = [];
-  const year = monthDate.getFullYear();
+  const shownYear = monthDate.getFullYear();
+  // A December or January page also shows days that belong to the year next to it.
+  const years = [shownYear - 1, shownYear, shownYear + 1];
 
   (leads || []).forEach((lead, idx) => {
     if (!lead?.birthday) return;
@@ -208,23 +210,25 @@ function normalizeBirthdays(leads = [], monthDate) {
     const day = Number(parts[2]);
     if (!month || !day) return;
 
-    const dt = new Date(year, month - 1, day, 12, 0, 0);
-    if (Number.isNaN(dt.getTime())) return;
+    years.forEach((year) => {
+      const dt = new Date(year, month - 1, day, 12, 0, 0);
+      if (Number.isNaN(dt.getTime())) return;
 
-    out.push({
-      kind: "birthday",
-      source: "birthday",
-      id: `birthday-${lead.id || idx}-${year}`,
-      title: `${getLeadName(lead)} birthday`,
-      leadName: getLeadName(lead),
-      leadEmail: lead?.email || "",
-      note: "",
-      dateObj: dt,
-      dayKey: dateKey(dt),
-      timeKey: "",
-      timeZone: "",
-      allDay: true,
-      done: false,
+      out.push({
+        kind: "birthday",
+        source: "birthday",
+        id: `birthday-${lead.id || idx}-${year}`,
+        title: `${getLeadName(lead)} birthday`,
+        leadName: getLeadName(lead),
+        leadEmail: lead?.email || "",
+        note: "",
+        dateObj: dt,
+        dayKey: dateKey(dt),
+        timeKey: "",
+        timeZone: "",
+        allDay: true,
+        done: false,
+      });
     });
   });
 
@@ -531,7 +535,7 @@ function CalendarView({
             <div style={{ color: SUBTEXT, marginTop: 6, lineHeight: 1.45, fontSize: 13 }}>
               {!loadingBackendAppointments && !backendAppointmentsError && !visibleBackendAppointments.length
                 ? !leads.length && onClients && !clientFeed?.loading && !clientFeed?.error
-                  ? <>Add a client to book your first appointment. <button className="product-button" style={{minHeight:44}} onClick={onClients}>Open clients</button></>
+                  ? <>Add a client to book your first appointment. <button className="product-button" style={{minHeight:44,marginTop:8}} onClick={onClients}>Open clients</button></>
                   : "Select a day and choose Add appointment to start your schedule."
                 : "View appointments, Google events, birthdays and notes in one place."}
             </div>
@@ -1014,7 +1018,7 @@ function TimelineCard({ item, onEditNote, onDeleteNote }) {
 
         {item.leadName ? (
           <div style={{ color: TEXT, fontWeight: 700, fontSize: 13, marginTop: 6 }}>
-            Lead: {item.leadName}
+            Client: {item.leadName}
             {item.leadEmail ? (
               <span style={{ color: SUBTEXT, marginLeft: 8, fontWeight: 600 }}>
                 {item.leadEmail}

@@ -517,11 +517,12 @@ video {
 .account-primary-btn {
   flex: 1 1 150px;
   border: 0;
-  color: #fff;
+  color: #17130a;
+  background: #f7cb53;
 }
 
-.account-primary-btn.google { background: #4d83e3; }
-.account-primary-btn.stripe { background: #635bff; }
+.account-primary-btn.google { background: #4d83e3; color: #fff; }
+.account-primary-btn.stripe { background: #635bff; color: #fff; }
 .account-primary-btn.whatsapp { background: #28b962; color: #07150d; }
 
 .account-secondary-btn {
@@ -712,6 +713,10 @@ video {
 
   .crm-main-content [style*="display: flex"] {
     max-width: 100%;
+  }
+
+  /* A column that wraps moves its last rows, often Save and Cancel, off screen. */
+  .crm-main-content [style*="display: flex"]:not([style*="flex-direction: column"]) {
     flex-wrap: wrap;
   }
 
@@ -731,6 +736,7 @@ video {
   .settings-layout {
     min-height: calc(100dvh - 64px);
     grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     overflow: visible;
     border: 0;
   }

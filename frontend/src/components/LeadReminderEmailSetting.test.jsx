@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import WorkspaceEmailSettings from "./WorkspaceEmailSettings";
 
 const response = (enabled, ok = true, birthdays = false) => ({ ok, json: async () => ({ preferences: { lead_reminder_emails: enabled, birthday_greeting_emails: birthdays } }) });
-const leadCheckbox = () => screen.getByRole("checkbox", { name: "Email me when leads need attention" });
+const leadCheckbox = () => screen.getByRole("checkbox", { name: "Email me when clients need attention" });
 const ownerEmail = "Owner@Example.test";
 beforeEach(() => { global.fetch = vi.fn(); });
 
@@ -32,7 +32,7 @@ test("loads server preference and confirms a disable without changing browser pr
   localStorage.setItem("retainai:notification-preferences", "unchanged");
   fetch.mockResolvedValueOnce(response(true)).mockResolvedValueOnce(response(false));
   render(<WorkspaceEmailSettings ownerEmail={ownerEmail} />);
-  const checkbox = screen.getByRole("checkbox", { name: "Email me when leads need attention" });
+  const checkbox = screen.getByRole("checkbox", { name: "Email me when clients need attention" });
   expect(checkbox).toBeDisabled();
   await waitFor(() => expect(checkbox).toBeChecked());
   fireEvent.click(checkbox);
