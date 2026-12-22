@@ -82,7 +82,7 @@ export function ProductCapture({ proof = proofContent }) {
           <img src={phone.src} alt={phone.alt} width={phone.width} height={phone.height} loading="lazy" decoding="async" />
         </a>
       )}
-      <figcaption><strong>Actual RetainAI workspace · example data</strong><span>Captured <time dateTime={capture.capturedOn}>{inWords(capture.capturedOn)}</time>. Open the image to see the details.</span></figcaption>
+      <figcaption><strong>Actual RetainAI workspace with example data</strong><span>Captured <time dateTime={capture.capturedOn}>{inWords(capture.capturedOn)}</time>. Open the image to see the details.</span></figcaption>
     </figure>
   );
 }

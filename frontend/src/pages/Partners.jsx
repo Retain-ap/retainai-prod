@@ -22,7 +22,7 @@ export default function Partners() {
   return (
     <div className="lp-page pg rp-page">
       <a className="lp-skip" href="#partner-main">Skip to content</a>
-      <MarketingNav secondaryTrial />
+      <MarketingNav />
       <main id="partner-main" className="pg-main" tabIndex={-1}>
         <section className="rp-hero" aria-labelledby="partner-title">
           <div>

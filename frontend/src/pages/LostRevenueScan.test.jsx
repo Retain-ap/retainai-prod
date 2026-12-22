@@ -21,6 +21,7 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   expect(screen.getByRole("link", { name: /Start your 14-day trial/ })).toHaveAttribute("href", "/signup");
   fireEvent.click(screen.getByRole("button", { name: "See a sample scan" }));
   expect(screen.getByRole("heading", { name: "Sample salon results" })).toHaveFocus();
+  expect(screen.getByText(/^C\$20 a month after the trial\./)).toBeInTheDocument();
   const headline = screen.getAllByRole("article").find((tile) => tile.textContent.startsWith("Revenue at risk each year"));
   expect(headline).toHaveTextContent(/each year\$[\d,]+if these regulars/);
   const rows = within(winBackList()).getAllByRole("listitem");
