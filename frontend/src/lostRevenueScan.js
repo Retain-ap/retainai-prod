@@ -156,10 +156,12 @@ function isoDay(year, month, day) {
   return dayStart(key) === null ? null : key;
 }
 
+const NUMERIC_DATE = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}/;
+
 /** Whether slash dates in this column read day-first ("dmy") or month-first ("mdy"). */
 export function detectDateOrder(values) {
   for (const value of values) {
-    const match = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}/.exec(String(value || ""));
+    const match = NUMERIC_DATE.exec(String(value || ""));
     if (!match) continue;
     if (Number(match[1]) > 12) return "dmy";
     if (Number(match[2]) > 12) return "mdy";
@@ -167,9 +169,23 @@ export function detectDateOrder(values) {
   return "mdy";
 }
 
-/** Whether any value is a numeric day/month date such as 03/05/2026, whose order is ambiguous. */
-export function hasNumericDates(values) {
-  return values.some((value) => /^\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(String(value || "")));
+/**
+ * How the file's numeric dates (03/05/2026) are read. `open` when the visits that
+ * count do not settle it, so the owner's choice counts: both orders fit every date
+ * and give different days, or neither fits them all. Until there is a choice, a
+ * cancelled row's date can still tell. A date that exists in neither order never does.
+ */
+export function readDateOrder(rows, columns) {
+  const bookings = detectMode(columns) !== "customers";
+  const read = (bookings ? [columns.date] : [columns.lastVisit, columns.firstVisit]).filter(Boolean);
+  const datesIn = (list) => read.flatMap((column) => list.map((row) => row[column]))
+    .filter((value) => NUMERIC_DATE.test(value) && (parseDay(value, "mdy") || parseDay(value, "dmy")));
+  const values = datesIn(bookings && columns.status ? rows.filter((row) => !isCancelled(columns.status, row[columns.status])) : rows);
+  const numeric = values.map((value) => NUMERIC_DATE.exec(value));
+  const monthFirst = numeric.every((match) => Number(match[1]) <= 12);
+  const dayFirst = numeric.every((match) => Number(match[2]) <= 12);
+  const open = monthFirst === dayFirst && numeric.some((match) => Number(match[1]) !== Number(match[2]));
+  return { open, order: open ? columns.dateOrder || detectDateOrder(datesIn(rows)) : detectDateOrder(values) };
 }
 
 /** A calendar day (YYYY-MM-DD) from the date formats booking tools export, or null. */
@@ -256,18 +272,23 @@ function lapseOf({ intervalDays, daysSinceLast, ticket }) {
 }
 
 function bookingClients({ rows, columns, today, businessType }) {
-  const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.date]));
+  const { order } = readDateOrder(rows, columns);
   const todayMs = dayStart(today);
   const clients = new Map();
   const appointments = [];
   let skipped = 0;
-  const identities = rows.map((row) => clientIdentity(row, columns));
-  const resolve = identityResolver(identities);
-  rows.forEach((row, index) => {
-    const who = { ...identities[index], key: resolve(identities[index]) };
+  const visits = [];
+  rows.forEach((row) => {
+    const identity = clientIdentity(row, columns);
     const date = parseDay(row[columns.date], order);
-    if (!who.key || !date) { skipped += 1; return; }
+    if (!identity.key || !date) { skipped += 1; return; }
     if (columns.status && isCancelled(columns.status, row[columns.status])) return;
+    visits.push({ row, identity, date });
+  });
+  // Only visits that count: a cancelled row can hold one client's email and another's phone.
+  const resolve = identityResolver(visits.map(({ identity }) => identity));
+  visits.forEach(({ row, identity, date }) => {
+    const who = { ...identity, key: resolve(identity) };
     const client = clients.get(who.key) || { ...who, amounts: [] };
     if (!client.email && who.email) client.email = who.email;
     if (!client.name && who.name) client.name = who.name;
@@ -290,6 +311,7 @@ function bookingClients({ rows, columns, today, businessType }) {
       name: client.name, email: client.email, phone: client.phone,
       visits: item.completedVisits,
       lastVisit: item.lastVisit,
+      visitDates: item.visitDates,
       intervalDays: item.intervalDays,
       rhythmFromOwnVisits: item.basis === "personal" || item.basis === "personal_single",
       booked: Boolean(item.bookedFor),
@@ -315,7 +337,7 @@ function customerClients({ rows, columns, today, businessType }) {
   if (!columns.visits) {
     throw new ScanError("Choose the Visit count column so the scan can identify repeat clients. If your customer list has no visit counts, use a bookings export with one row per visit.");
   }
-  const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.lastVisit]));
+  const { order } = readDateOrder(rows, columns);
   const kind = /barber/i.test(businessType) ? "barber" : /salon|hair|beauty|nail|lash|brow|spa|esthet/i.test(businessType) ? "salon" : "general";
   const todayMs = dayStart(today);
   let skipped = 0;
@@ -343,6 +365,8 @@ function customerClients({ rows, columns, today, businessType }) {
   if (!priced) parsed.forEach((client) => { client.ticket = null; });
   const clients = parsed.map((client) => ({
     name: client.name, email: client.email, phone: client.phone, visits: client.visits, lastVisit: client.lastVisit,
+    // A customer list only names its last visit, so that is the only one drawn.
+    visitDates: [client.lastVisit],
     intervalDays: client.ownInterval ? clamp(client.ownInterval) : typical,
     rhythmFromOwnVisits: Boolean(client.ownInterval), booked: false, ticket: client.ticket,
   }));
@@ -417,11 +441,12 @@ const verb = (n, one, many) => (n === 1 ? one : many);
 /** The plain-language facts under the scan totals, with singular and plural wording. */
 export function scanFacts(result) {
   const onRhythm = `${scanCount(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm`;
+  const booked = result.booked > 0 ? ` and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked` : "";
   const facts = [result.mode === "customers"
-    ? `${onRhythm}. Check upcoming bookings before following up with anyone on this list.`
-    : `${onRhythm} and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
+    ? `${onRhythm}.${result.lapsedRegulars?.length === 0 ? "" : " Check upcoming bookings before following up with anyone on this list."}`
+    : `${onRhythm}${booked}.`];
   if (result.oneTimers > 0) facts.push(result.mode === "customers"
-    ? `${scanCount(result.oneTimers, "overdue client")} ${verb(result.oneTimers, "has", "have")} only one recorded visit (excluded from the totals).`
+    ? `${scanCount(result.oneTimers, "client")} past due ${verb(result.oneTimers, "has", "have")} only one recorded visit (excluded from the totals).`
     : `${scanCount(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);
   if (result.longGone > 0) facts.push(`${scanCount(result.longGone, "client")} ${verb(result.longGone, "hasn’t", "haven’t")} visited in over 2 years (not counted above).`);
   return facts;
@@ -433,6 +458,18 @@ export function clientTotal(n) { return scanCount(n, "client"); }
 /** The skipped-rows note, or "" when nothing was skipped. */
 export function skippedRowsFact(n) {
   return n > 0 ? `${scanCount(n, "row")} had no readable client or date and ${verb(n, "was", "were")} skipped.` : "";
+}
+
+/** A lapsed client in the shape the visit line draws, from the dates the scan already worked out. */
+export function visitLineItem(client) {
+  return {
+    visitDates: client.visitDates,
+    completedVisits: client.visits,
+    intervalDays: client.intervalDays,
+    dueDate: new Date(dayStart(client.lastVisit) + client.intervalDays * DAY).toISOString().slice(0, 10),
+    daysUntilDue: -client.overdueDays,
+    bookedFor: "",
+  };
 }
 
 /** Today's calendar day in the browser's zone, as YYYY-MM-DD. */
@@ -487,4 +524,10 @@ export function sampleBookingsCsv(today) {
     lines.push([name, `${name.toLowerCase().replace(" ", ".")}@example.com`, "Cut & style", day, "Completed", "65.00"].join(","));
   });
   return lines.join("\n");
+}
+
+/** The sample export, scanned: the example the public pages show. */
+export function sampleScan(today) {
+  const { headers, rows } = parseCsv(sampleBookingsCsv(today));
+  return runScan({ rows, columns: detectColumns(headers), today, businessType: "Hair salon" });
 }

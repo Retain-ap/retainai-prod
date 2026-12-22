@@ -122,7 +122,7 @@ test("commits the reviewed rows with the chosen options and reports skipped rows
   const commit = calls.filter((call) => call.path === "import/file/commit" && !call.body.dry_run).pop().body;
   expect(commit).toMatchObject({ duplicate_mode: "merge", source: "vcard", file_name: "Contacts.vcf", tag: "Imported" });
   expect(commit.rows).toHaveLength(2);
-  expect(screen.getByText(/Contact 2: No Contact — No valid email or phone/)).toBeInTheDocument();
+  expect(screen.getByText(/Contact 2, No Contact: No valid email or phone/)).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Review import" })).not.toBeInTheDocument();
 });
 
@@ -162,4 +162,45 @@ test("reports contacts kept by undo and hides undo for older imports", async () 
   expect(screen.getByText(/1 contact was changed after the import and kept as it is/)).toBeInTheDocument();
   expect(screen.getByText("Pat Edited")).toBeInTheDocument();
   expect(calls.some((call) => call.path === "import/old1/undo")).toBe(false);
+});
+
+test("the review takes the keyboard when a file is read, and its result does when it is imported", async () => {
+  mockApi();
+  const review = await upload();
+  await waitFor(() => expect(review).toHaveFocus());
+  within(review).getByRole("button", { name: "Import 1 contact" }).focus();
+  fireEvent.click(within(review).getByRole("button", { name: "Import 1 contact" }));
+  const finished = await screen.findByText(/Import finished/);
+  await waitFor(() => expect(document.body).not.toHaveFocus());
+  expect(finished).toBeInTheDocument();
+});
+
+test("a filtered list keeps its rows while a recount runs, and importing waits for it", async () => {
+  mockApi();
+  const review = await upload();
+  fireEvent.click(within(review).getByRole("button", { name: "Will import" }));
+  fireEvent.change(within(review).getByLabelText("If a contact already exists"), { target: { value: "merge" } });
+  expect(within(review).getByRole("table")).toHaveAttribute("aria-busy", "true");
+  expect(within(review).getByText("Jordan Rivera")).toBeInTheDocument();
+  expect(within(review).getByRole("button", { name: "Import 0 contacts" })).toBeDisabled();
+  await waitFor(() => expect(within(review).getByRole("table")).toHaveAttribute("aria-busy", "false"));
+  expect(within(review).getByRole("button", { name: "Import 1 contact" })).toBeEnabled();
+});
+
+test("names the columns that are left out, and how a last visit gets in", async () => {
+  const extra = ["Last visit", "Empty", "Loyalty", "Colour", "Shade", "Size", "Shop", "Desk"];
+  const filled = Object.fromEntries(extra.map((header) => [header, header === "Empty" ? "" : "x"]));
+  mockApi({ "import/file/preview": () => json({ ...preview, headers: [...preview.headers, ...extra], rows: preview.rows.map((row) => ({ ...row, raw: { ...row.raw, ...filled } })) }) });
+  const review = await upload("clients.csv");
+  const said = () => within(review).getByText((_, node) => node.tagName === "P" && node.textContent.startsWith("Not imported:"));
+  expect(said()).toHaveTextContent(/^Not imported: Last visit, Loyalty, Colour, Shade, Size, Shop and 1 more\. RetainAI works out who is past due from completed visits\. After importing, add each client's last visit in Calendar/);
+  fireEvent.change(within(review).getByLabelText("Phone / WhatsApp"), { target: { value: "" } });
+  expect(said()).toHaveTextContent(/^Not imported: Phone, Last visit, Loyalty/);
+});
+
+test("says nothing about columns when all of them are imported", async () => {
+  mockApi();
+  const review = await upload();
+  expect(within(review).queryByText("Not imported:")).toBeNull();
+  expect(screen.getByText("3 clients in RetainAI")).toBeInTheDocument();
 });

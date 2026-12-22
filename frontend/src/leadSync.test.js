@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { applyLeadChanges, conflictMessage, diffLeads, rebaseOnReload, saveLeadChanges } from "./leadSync";
+import { applyLeadChanges, conflictMessage, diffLeads, lostOnLogoutWords, notSavedWords, rebaseOnReload, savedWords, saveLeadChanges } from "./leadSync";
 
 // A stand-in for GET/POST /api/leads with the same contract as the backend,
 // including the server keeping a customer's own unsubscribe.
@@ -206,6 +206,7 @@ test("a field patch never recreates a contact deleted elsewhere", async () => {
   const { leads, conflicts } = applyLeadChanges([cara], leadPatchChanges(ana, { notes: "Hi" }));
   expect(leads).toEqual([cara]);
   expect(conflicts).toEqual([{ key: "a", name: "Ana", reason: "missing" }]);
+  expect(conflictMessage(conflicts)).toBe("Ana is no longer in your client list, so the change was not saved.");
 });
 
 test("a contact touched by another writer keeps the later clock without a false warning", async () => {
@@ -217,4 +218,29 @@ test("a contact touched by another writer keeps the later clock without a false 
   const result = await save(server, confirmed, [diffLeads([early], [edited])]);
   expect(result.conflicts).toEqual([]);
   expect(server.leads).toEqual([edited]);
+});
+
+test("what is not saved names the client, and gives a reason only when there is something to do about it", () => {
+  const edit = diffLeads([ana], [{ ...ana, phone: "416 555 0100" }]);
+  const added = diffLeads([], [{ id: "n", name: "Dev" }]);
+  expect(notSavedWords([])).toBe("");
+  expect(notSavedWords([edit], "[Errno 28] No space left on device")).toBe("The change for Ana is not saved yet. Keep this page open and try again.");
+  expect(notSavedWords([added, diffLeads([{ id: "n", name: "Dev" }], [{ id: "n", name: "Dev Rao" }])])).toBe("Dev Rao is not saved yet. Keep this page open and try again.");
+  expect(notSavedWords([edit], "authentication_required")).toBe("The change for Ana is not saved yet. You are logged out. Log in again in another tab. Keep this page open and try again.");
+  expect(savedWords([edit, added])).toBe("The changes for 2 clients are saved.");
+  expect(lostOnLogoutWords([added])).toBe("Dev is not saved yet and will be lost. Log out anyway?");
+});
+
+test("a change for the client found by an address is not given to someone who no longer has it", () => {
+  const withNote = { ...ana, notes: "Prefers mornings" };
+  const change = diffLeads([ana], [withNote], ana.email.toLowerCase());
+  expect(applyLeadChanges([ana, cara], change)).toEqual({ leads: [withNote, cara], conflicts: [] });
+  const moved = [{ ...ana, email: "new@example.com" }, { ...cara, email: ana.email }];
+  const shared = [ana, { ...cara, email: ana.email.toUpperCase() }];
+  for (const server of [moved, shared, [cara]]) {
+    const { leads, conflicts } = applyLeadChanges(server, change);
+    expect(leads).toEqual(server);
+    expect(conflicts).toEqual([{ key: "a", name: "Ana", reason: "address_moved" }]);
+    expect(conflictMessage(conflicts)).toBe("The email address on this booking no longer belongs only to Ana, so nothing was added to their record.");
+  }
 });

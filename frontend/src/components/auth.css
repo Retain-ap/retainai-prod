@@ -1,0 +1,261 @@
+/* The ways in: log in, two-factor, a new password, sign up, an invitation,
+   signing out, and the frame the workspace opens into. Steps and terms that
+   only sign up has are in signup.css; buttons and inputs in index.css. */
+.auth-page {
+  /* The gutter and header of the public pages, so the name does not move for
+     someone who arrives from there. */
+  --ui-gutter: max(40px, calc((100vw - 1360px) / 2));
+  --auth-who: 178px;             /* names, before the lines begin */
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: clip;
+  background: var(--ui-page);
+  color: var(--ui-ink);
+}
+
+.auth-header {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 20px;
+  min-height: 64px;
+  padding: 4px var(--ui-gutter) 5px;
+}
+.auth-header p { margin: 0; color: var(--ui-ink-2); }
+.auth-header p a,
+.auth-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ui-target);
+  color: var(--ui-action);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+.auth-brand { display: inline-flex; align-items: center; min-height: var(--ui-target); color: var(--ui-ink); text-decoration: none; }
+.auth-brand .wordmark { font-size: 1.3125rem; }
+
+/* The form first for the keyboard and screen readers, at the right for the eye,
+   ending on the same gutter as the header. */
+.auth-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(43%, 440px + var(--ui-gutter));
+  padding-top: 8px;
+}
+.auth-main { grid-area: 1 / 2; min-width: 0; padding: 40px var(--ui-gutter) 48px 40px; }
+.auth-aside { grid-area: 1 / 1; min-width: 0; }
+.auth-panel { width: 100%; max-width: 400px; }
+
+.auth-panel h1 { margin: 0; font-size: var(--ui-h1); line-height: 1.12; overflow-wrap: anywhere; }
+.auth-panel h1:focus { outline: none; }
+.auth-panel h2 { margin: 0; font-size: var(--ui-h3); line-height: 1.3; }
+.auth-panel p { margin: 10px 0 0; line-height: 1.5; text-wrap: pretty; }
+.auth-panel p a { color: var(--ui-action); text-decoration: underline; text-underline-offset: 3px; }
+.auth-panel .auth-lead { color: var(--ui-ink-2); }
+.auth-panel .auth-why { font-weight: 600; }
+.auth-panel .auth-why + .auth-lead { margin-top: 6px; }
+.auth-panel .auth-help { margin-top: 24px; color: var(--ui-ink-2); }
+.auth-panel .product-button { text-wrap: balance; }
+.auth-panel .auth-hint { margin-top: 8px; color: var(--ui-ink-2); font-size: var(--ui-text-s); }
+.auth-panel [role="alert"] + .product-button { margin-top: 20px; }
+
+/* ---------- fields and buttons ---------- */
+.auth-form { display: grid; gap: 16px; min-width: 0; margin: 22px 0 0; padding: 0; border: 0; }
+.auth-panel .auth-form > p { margin: 0; }
+.auth-panel .auth-form > .auth-hint { margin-top: -8px; }
+/* A first sentence sits as close to the heading as it does outside a form. */
+.auth-panel .auth-form > .auth-lead:first-child { margin-top: -12px; }
+.auth-field { display: grid; gap: 6px; min-width: 0; }
+.auth-field > label { font-weight: 600; }
+.auth-field .auth-hint { margin: 0; }
+.auth-panel .product-input:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 1px; }
+.auth-panel .product-input[readonly] { border-color: var(--ui-line); background: var(--ui-field); }
+
+.auth-password { position: relative; }
+.auth-password.has-toggle .product-input { padding-right: 68px; }
+.auth-password button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-width: 60px;
+  min-height: var(--ui-target);
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--ui-action);
+  font-weight: 600;
+}
+.auth-password button:focus-visible { outline-offset: -3px; }
+
+.auth-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; margin-block: -6px; }
+.auth-check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; white-space: nowrap; }
+.auth-check input[type="checkbox"] { flex: none; width: 1.25rem; height: 1.25rem; margin: 0; }
+.auth-form > .auth-check { margin-block: -6px; }
+
+/* What happened, or what to fix. */
+.auth-panel .auth-message { margin: 16px 0 0; padding: 11px 14px; border-radius: var(--ui-radius); background: var(--ui-field); overflow-wrap: anywhere; }
+.auth-message.good { background: var(--ui-action-soft); }
+.auth-message.bad { background: var(--ui-bad-soft); color: var(--ui-bad); font-weight: 500; }
+
+/* ---------- Google ---------- */
+.auth-panel .auth-divider { display: flex; align-items: center; gap: 14px; margin: 18px 0; color: var(--ui-ink-2); }
+.auth-divider::before,
+.auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--ui-line); }
+.auth-google { position: relative; display: grid; align-items: center; min-height: var(--ui-target); }
+.auth-google > * { grid-area: 1 / 1; min-width: 0; }
+.auth-panel .auth-google-wait {
+  margin: 0;
+  color: var(--ui-ink-2);
+  text-align: center;
+  animation: auth-appear var(--t-fast) linear 700ms backwards;
+}
+/* Google's own button has arrived. */
+.auth-google:has(iframe, button, [role="button"]) .auth-google-wait { display: none; }
+
+/* ---------- an account whose access has ended ---------- */
+.auth-leave { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--ui-line); gap: 12px; }
+.auth-leave > p { color: var(--ui-ink-2); }
+.auth-leave > .auth-why { color: var(--ui-ink); }
+.auth-panel > .ui-link,
+.auth-panel > .auth-back { margin-top: 12px; }
+
+/* ---------- the example beside the form ---------- */
+/* VisitLine.css moves a narrow list's lines under the names. Here they stay on
+   one row, and the Today rule runs to the foot of the page. */
+.auth-aside .va-scale { height: 100%; margin: 0; }
+.auth-visits.va {
+  --pad: var(--ui-gutter);
+  --who: var(--auth-who);
+  --act: 0px;
+  --room: 148px;
+  --span: 150;
+  --from: calc(var(--pad) + var(--who) + 8px);
+  --tx: calc(100cqw - var(--room));
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+/* The column's width is a fraction of the page; the rule needs a whole pixel. */
+@supports (width: round(down, 1px, 1px)) {
+  .auth-visits.va { --tx: round(down, calc(100cqw - var(--room)), 1px); }
+}
+.auth-visits .va-section { flex: 1; }
+.auth-visits .va-ruler { flex: none; height: 40px; clip-path: inset(0 0 0 calc(var(--from) - 6px)); }
+.auth-visits .va-ruler::after { display: block; }
+.auth-visits .va-now { bottom: 21px; }
+.auth-visits .va-row {
+  grid-template-columns: var(--who) minmax(0, 1fr);
+  min-height: 64px;
+  padding: 0 var(--pad);
+  pointer-events: none;
+}
+.auth-visits .va-who { padding: 8px 0; }
+.auth-visits .va-row > .vl {
+  position: absolute;
+  inset: 0;
+  grid-area: auto;
+  height: auto;
+  margin: 0;
+  clip-path: inset(0 -400px 0 calc(var(--from) - 6px));
+}
+/* The sentence stays on its side of the rule. */
+.auth-visits .va-note { padding: 14px calc(var(--room) + 24px) 28px var(--pad); border: 0; line-height: 1.5; text-wrap: pretty; }
+/* A narrow column gives up words' room before it crowds the visits. */
+@media (max-width: 760px), (min-width: 1000px) and (max-width: 1199px) {
+  .auth-page { --auth-who: 150px; }
+  .auth-visits.va { --room: 132px; }
+}
+/* A taller screen lowers both sides and opens the rows, in whole pixels so
+   that every line keeps the same weight. */
+@media (min-width: 1000px) {
+  .auth-visits .va-row { min-height: 72px; }
+}
+@media (min-width: 1000px) and (min-height: 860px) {
+  .auth-layout { padding-top: 32px; }
+  .auth-visits .va-row { min-height: 80px; }
+}
+@media (min-width: 1000px) and (min-height: 1000px) {
+  .auth-layout { padding-top: 88px; }
+  .auth-visits .va-row { min-height: 90px; }
+}
+@media (min-width: 1000px) and (min-height: 1200px) {
+  .auth-layout { padding-top: 144px; }
+}
+
+/* ---------- the workspace before it opens ---------- */
+.auth-frame { min-height: 100vh; min-height: 100dvh; background: var(--ui-page); color: var(--ui-ink); }
+.auth-frame-side {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--ui-sidebar);
+  padding: 19.5px 20px;
+  border-right: 1px solid var(--ui-line);
+  background: var(--ui-field);
+}
+.auth-frame-side.is-rail { width: var(--ui-sidebar-rail); padding: 15.5px 0; text-align: center; }
+.auth-frame-side.is-rail .wordmark > span { display: none; }
+.auth-frame-top,
+.auth-frame-bar { display: none; }
+.auth-frame-main { min-height: 100vh; min-height: 100dvh; margin-left: var(--ui-sidebar); padding: 28px var(--ui-gutter) 40px; }
+.auth-frame-main.is-rail { margin-left: var(--ui-sidebar-rail); }
+.auth-frame-main h1 { margin: 0; font-size: var(--ui-h1); line-height: 1.1; }
+.auth-frame-main p { max-width: 62ch; margin: 6px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.auth-frame-main .product-button { margin-top: 18px; }
+.auth-frame-main .product-button + p { margin-top: 12px; }
+
+/* Words for a wait appear only when it is long enough to wonder about. */
+.auth-panel .auth-late { margin: 0; color: var(--ui-ink-2); }
+.auth-late { animation: auth-appear var(--t-fast) linear calc(400ms - var(--waited, 0ms)) backwards; }
+@keyframes auth-appear { from { opacity: 0; } }
+
+/* iPad portrait: the form at the top, standing where the lines begin, and the
+   example along the foot of the page. */
+@media (max-width: 999px) {
+  .auth-page { --ui-gutter: 32px; }
+  .auth-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; padding-top: 0; }
+  .auth-main { grid-area: 1 / 1; padding: 32px var(--ui-gutter) 40px calc(var(--ui-gutter) + var(--auth-who) + 2px); }
+  .auth-aside { grid-area: 2 / 1; align-self: end; }
+}
+
+@media (max-width: 900px) {
+  .auth-frame-side { display: none; }
+  .auth-frame-top {
+    position: fixed;
+    inset: 0 0 auto 0;
+    display: flex;
+    align-items: center;
+    height: var(--ui-top);
+    padding: env(safe-area-inset-top, 0px) 16px 0;
+    overflow: hidden;
+    border-bottom: 1px solid var(--ui-line);
+  }
+  .auth-frame-bar { position: fixed; inset: auto 0 0 0; display: block; height: var(--ui-bottom); border-top: 1px solid var(--ui-line); }
+  .auth-frame-main,
+  .auth-frame-main.is-rail { margin-left: 0; padding: calc(var(--ui-top) + 18px) var(--ui-gutter) calc(var(--ui-bottom) + 28px); }
+}
+
+/* Phones, and anything too short for both: the form alone. */
+@media (max-width: 620px), (max-width: 999px) and (max-height: 899px) {
+  .auth-aside { display: none; }
+  .auth-main { padding-inline: var(--ui-gutter); }
+  .auth-panel { margin-inline: auto; }
+}
+@media (max-width: 620px) {
+  .auth-page { --ui-gutter: 20px; }
+  .auth-header { min-height: 56px; padding-block: 6px; }
+  .auth-brand .wordmark { gap: 7px; font-size: 1.1875rem; }
+  .auth-brand .brand-mark { width: 30px; height: 20px; }
+  .auth-main { padding-block: 16px max(32px, env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 360px) {
+  .auth-page { --ui-gutter: 16px; }
+}
+@media (max-width: 480px) {
+  .auth-header p span { display: none; }
+}

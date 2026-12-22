@@ -8,7 +8,7 @@ const lead = { id: "lead-1", name: "Jordan Lee", email: "jordan@example.com", ph
 const refusal = {
   code: "business_profile_required",
   settings_path: "/app?tab=profile",
-  error: "Add your business name in Settings before creating or sending customer messages.",
+  error: "Add your business name in Settings before creating or sending client messages.",
 };
 
 beforeAll(() => {
@@ -31,14 +31,14 @@ afterEach(() => {
 
 const owner = { email: "owner@example.com" };
 const threadScope = (user = owner) => heldDraftScope("messages", user, "lead-1");
-const composer = () => screen.findByPlaceholderText(/24h|Type a message|Optional notes/);
+const composer = () => screen.findByRole("textbox", { name: "Message" });
 
 test("AI Reply without a business name keeps the typed reply and offers Settings instead of a template", async () => {
   const openSettings = vi.fn();
   render(<Messages user={owner} leads={[lead]} onOpenBusinessSettings={openSettings} />);
   const box = await composer();
   fireEvent.change(box, { target: { value: "Typed reply" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI Reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft with AI" }));
 
   const action = await screen.findByRole("link", { name: "Add business name in Settings" });
   expect(action).toHaveAttribute("href", "/app?tab=profile");
@@ -55,7 +55,7 @@ test("a reply edited after the refusal is held as last typed, with no further AI
   render(<Messages user={owner} leads={[lead]} onOpenBusinessSettings={vi.fn()} />);
   const box = await composer();
   fireEvent.change(box, { target: { value: "First words" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI Reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft with AI" }));
   const action = await screen.findByRole("link", { name: "Add business name in Settings" });
   const aiCalls = () => global.fetch.mock.calls.filter(([url]) => String(url).includes("/api/generate-message")).length;
   expect(aiCalls()).toBe(1);
@@ -110,8 +110,8 @@ test.each(["owner", "member"])("disconnected WhatsApp for %s keeps email and tex
   }) }));
   render(<Messages user={{ ...owner, role }} leads={[lead]} onOpenIntegrations={open} />);
   expect(await screen.findByText(/WhatsApp isn’t connected/i)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Email client" })).toHaveAttribute("href", "mailto:jordan@example.com");
-  expect(screen.getByRole("link", { name: "Text client" })).toHaveAttribute("href", "sms:+14165550100");
+  expect(screen.getByRole("link", { name: "Email Jordan" })).toHaveAttribute("href", "mailto:jordan@example.com");
+  expect(screen.getByRole("link", { name: "Text Jordan" })).toHaveAttribute("href", "sms:+14165550100");
   expect(screen.queryByText(/UNKNOWN|webhook|WHATSAPP_TOKEN|Render/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   const settings = screen.queryByRole("button", { name: /integrations/i });
@@ -124,7 +124,7 @@ test.each(["owner", "member"])("disconnected WhatsApp for %s keeps email and tex
 test("empty list opens add client", () => {
   const add = vi.fn();
   render(<Messages user={owner} leads={[]} onAddClient={add} />);
-  fireEvent.click(screen.getByRole("button", { name: "Add a client" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add your first client" }));
   expect(add).toHaveBeenCalled();
 });
 

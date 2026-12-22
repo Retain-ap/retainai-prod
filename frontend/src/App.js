@@ -8,6 +8,7 @@ import Login from "./components/Login";
 import Signup from "./components/Signup";
 import SignOutGate from "./components/SignOutGate";
 import ProtectedRoute from "./components/ProtectedRoute";
+import WorkspaceFrame, { LateText } from "./components/WorkspaceFrame";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
 import RefundPolicy from "./pages/RefundPolicy";
@@ -23,9 +24,11 @@ import routeMeta from "./routeMeta.json";
 
 const CHUNK_RELOAD_KEY = "retainai:chunk-reload";
 
+const loadWorkspace = () => import("./components/CrmDashboard");
+
 /** Load the signed-in workspace on demand; reload once if a deploy replaced its chunk. */
 const CrmDashboard = lazy(() =>
-  import("./components/CrmDashboard")
+  loadWorkspace()
     .then((module) => {
       try {
         window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
@@ -51,36 +54,35 @@ const CrmDashboard = lazy(() =>
 export class WorkspaceBoundary extends React.Component {
   state = { failed: false };
 
+  // Fetch the workspace's code while the session is still being checked. If this
+  // fails, the lazy load below asks again and says so.
+  componentDidMount() {
+    loadWorkspace().catch(() => {});
+  }
+
   static getDerivedStateFromError() {
     return { failed: true };
   }
 
   render() {
     if (!this.state.failed) return this.props.children;
-    return <main className="auth-gate" role="alert">
-      <h1>Your workspace couldn't open</h1>
-      <p>Check your connection and reload the page.</p>
-      <button type="button" className="auth-gate-retry" style={{ minHeight: 44 }}
-        onClick={() => window.location.reload()}>Reload</button>
-    </main>;
+    return (
+      <WorkspaceFrame>
+        <div role="alert">
+          <h1>Your workspace couldn't open</h1>
+          <p>Check your connection and reload the page.</p>
+        </div>
+        <button type="button" className="product-button primary" onClick={() => window.location.reload()}>Reload</button>
+      </WorkspaceFrame>
+    );
   }
 }
 
 function WorkspaceLoading() {
   return (
-    <div
-      role="status"
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        placeItems: "center",
-        background: "#0f1115",
-        color: "#d7d3ca",
-        fontWeight: 700,
-      }}
-    >
-      Loading your workspace…
-    </div>
+    <WorkspaceFrame>
+      <LateText>Loading your workspace…</LateText>
+    </WorkspaceFrame>
   );
 }
 

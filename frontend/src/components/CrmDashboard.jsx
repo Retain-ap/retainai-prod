@@ -1,77 +1,98 @@
 import { workspaceRequest } from "../workspaceRequest";
 // File: src/components/CrmDashboard.jsx
 import { withoutPlaceholder } from "./contactEmail";
-import { bookingConfirmationWarning } from "./appointmentStatus";
+import { appointmentStatus, bookingConfirmationWarning, clashes } from "./appointmentStatus";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import Sidebar from "./Sidebar";
+import BottomBar from "./BottomBar";
+import { Wordmark } from "./BrandMark";
+import TabMarker from "./TabMarker";
+import QuickAddForm from "./QuickAddForm";
 import LeadsDashboard from "./LeadsDashboard";
 import { importSourcePath } from "./contactImportSources";
 import LeadModal from "./LeadModal";
+import SameClientDialog from "./SameClientDialog";
+import { sameContact } from "./clientText";
 import Calendar from "./Calendar";
 import Appointments from "./Appointments";
 import Messages from "./Messages";
 import NotificationsCenter from "./NotificationsCenter";
 import Notifications from "./Notifications";
 import AiPromptsDashboard from "./AiPromptsDashboard";
+import sendAiEmail from "./aiEmail";
 import Settings from "./Settings";
-import logo from "../assets/logo.png";
 import Insights from "./Insights";
 import Invoices from "./Invoices";
-import { useNavigate, useLocation } from "react-router";
+import { useNavigate, useLocation, useNavigationType } from "react-router";
 import { useSettings } from "./SettingsContext";
 import Automations from "./Automations";
 import InviteTeamModal from "./InviteTeamModal";
 import { apiUrl } from "../apiBase";
-import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
-import { FaBars } from "react-icons/fa";
+import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, leadKey, leadPatchChanges, lostOnLogoutWords, notSavedWords, rebaseOnReload, sameValue, savedWords, saveLeadChanges } from "../leadSync";
+import { LuRefreshCw, LuSearch, LuX } from "react-icons/lu";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
+import ClientDrawer from "./ClientDrawer";
+import { unavailable } from "./FeedNotice";
+import { NoticeProvider, useNotify } from "./Notices";
+import { focusPlaceLeft, focusRow, onScreen, rowNamed } from "./FlipScope";
+import { clockTime, noAddressWords, savedBookingWords } from "./BookingParts";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
+import useBackToClose from "./useBackToClose";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import useAppointmentFeed from "./useAppointmentFeed";
+import useLeaveGuard from "./useLeaveGuard";
 import { startSignOut } from "./SignOutGate";
 import { readLocal, writeLocal } from "../browserStorage";
+import { clientsByEmail } from "../rebooking";
+import { shortDay } from "../visitState";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
+  appointmentDateKey,
   appointmentDateTimeParts,
   buildAppointmentTimestamp,
   dateKeyFromParts,
+  dayKeyNow,
+  formatDateKey,
   getBrowserTimeZone,
-  localDateKey,
   parseAppointmentDateTime,
   timeKeyFromParts,
 } from "./appointmentDateTime";
 
 const SECTION_LABELS = {
   overview: "Overview",
-  myday: "My day",
+  myday: "Today",
   dashboard: "Clients",
   analytics: "Insights",
   calendar: "Calendar",
   messages: "Messages",
   notifications: "Notifications",
-  "notification-send": "Send notification",
+  "notification-send": "Notifications",
   automations: "Automations",
   "ai-prompts": "AI Studio",
   invoices: "Invoices",
   settings: "Settings",
-  owner: "Owner Console",
+  owner: "Owner console",
 };
 
+// The title and one line at the top of a section. Today, Clients, Overview,
+// Insights, Settings and the owner console write their own.
 const SECTION_META = {
-  dashboard: ["Client workspace", "Clients", "Search, organize, and act on every client relationship."],
-  calendar: ["Schedule", "Calendar", "Keep appointments, availability, and client follow-ups aligned."],
-  messages: ["Conversations", "Messages", "Manage WhatsApp conversations and thoughtful AI-assisted replies."],
-  notifications: ["Activity centre", "Notifications", "Review client activity, reminders, and workflow updates."],
-  "notification-send": ["Client outreach", "Send notification", "Send a clear, targeted update to the right clients."],
-  "ai-prompts": ["Message intelligence", "AI Studio", "Create thoughtful client outreach using relationship context and your brand voice."],
-  invoices: ["Revenue", "Invoices", "Create invoices, track payment status, and follow up without losing context."],
-  automations: ["Playbooks", "Automations", "Build reliable client journeys with visible triggers and outcomes."],
+  calendar: ["Calendar", "Your bookings by month, or as a list."],
+  messages: ["Messages", "Your WhatsApp conversations. AI can suggest a reply; you decide what is sent."],
+  notifications: ["Notifications", "Client activity, reminders and automation results."],
+  "notification-send": ["Notifications", "Client replies, reminders and what your automations did."],
+  "ai-prompts": ["AI Studio", "Draft a message to one client from what you know about them, then edit it before it goes."],
+  invoices: ["Invoices", "Create invoices, see what has been paid and follow up on the rest."],
+  automations: ["Automations", "Messages and reminders that go out on their own, such as after a missed booking."],
 };
+
+const SIDEBAR_KEY = "retainai:sidebar-collapsed";
+// Where someone lands: today's work, or the console for the platform owner.
+const homeSection = (capabilities) => (capabilities.platformOwner ? "owner" : "myday");
 
 const DEFAULT_TAGS = [
   "VIP",
@@ -142,7 +163,7 @@ function appointmentSignature(appointment) {
   ].join("|");
 }
 
-function normalizeBackendAppointment(appointment, leads) {
+function normalizeBackendAppointment(appointment, leads, byEmail) {
   const parsed = parseAppointmentDateTime(appointment?.appointment_time || "");
   const parts = appointmentDateTimeParts(
     appointment?.appointment_time,
@@ -150,9 +171,9 @@ function normalizeBackendAppointment(appointment, leads) {
   );
   if (!parsed || !parts) return null;
   const lead =
-    (leads || []).find(
-      (candidate) => String(candidate?.id || "") === String(appointment?.lead_id || "")
-    ) || {
+    (appointment?.lead_id
+      ? (leads || []).find((candidate) => String(candidate?.id || "") === String(appointment.lead_id))
+      : byEmail.get(normEmail(appointment?.lead_email))) || {
       id: appointment?.lead_id || "",
       name:
         appointment?.lead_full_name ||
@@ -181,6 +202,36 @@ function extractTags(leads, userTags) {
   return Array.from(tagSet);
 }
 
+// Said when no answer came: the change can have been stored all the same.
+const MAYBE_SAVED = "RetainAI could not be reached. This may already be saved, so check before trying again.";
+
+// One small write to the server. What it changes is read again when no answer comes.
+async function sendJson(path, method, body) {
+  let response;
+  try {
+    response = await fetch(apiUrl(path), {
+      method,
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    window.dispatchEvent(new Event(path.startsWith("leads/") ? "leads:changed" : "appointments:changed"));
+    throw new Error(MAYBE_SAVED);
+  }
+  return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
+}
+
+// The keyboard is nowhere useful: what had it is gone. A dialog may then hand
+// it to the skip link, if that is all that is left of where it has been.
+const lostPlace = () => !document.activeElement || document.activeElement.matches("body, .crm-skip");
+
+// Once the last dialog has left it has also handed the keyboard back, or lost it.
+function afterDialogs(then, triesLeft = 90) {
+  if (triesLeft && document.querySelector(".ui-dialog")) requestAnimationFrame(() => afterDialogs(then, triesLeft - 1));
+  else setTimeout(then, 0);
+}
+
 function makeId() {
   // Backend expects string IDs. Use UUID when possible.
   try {
@@ -192,7 +243,13 @@ function makeId() {
 function CrmDashboard({ authenticatedUser }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const openAttention = () => navigate("/app?section=dashboard&filter=attention");
+  const notify = useNotify();
+  // Clients, showing one group: attention, due, quiet, booked or waiting.
+  const openClients = useCallback(
+    (filter) => navigate(`/app?section=dashboard${filter ? `&filter=${encodeURIComponent(filter)}` : ""}`),
+    [navigate]
+  );
+  const openAttention = () => openClients("attention");
   const { settings, setUser } = useSettings();
   const sessionCapabilities = useMemo(
     () => getWorkspaceCapabilities(authenticatedUser),
@@ -209,9 +266,8 @@ function CrmDashboard({ authenticatedUser }) {
 
   // When routed to /app/import, auto-open Settings → Imports
   const [settingsTab, setSettingsTab] = useState(null);
-  const [section, setSection] = useState(
-    authenticatedUser?.platformOwner ? "owner" : "overview"
-  );
+  const home = homeSection(sessionCapabilities);
+  const [section, setSection] = useState(home);
   const [calendarView, setCalendarView] = useState("calendar");
 
   // Every entry point uses the same URL so reload and browser history match
@@ -219,17 +275,19 @@ function CrmDashboard({ authenticatedUser }) {
   const openSection = useCallback(
     (nextSection) => {
       if (!Object.prototype.hasOwnProperty.call(SECTION_LABELS, nextSection) || !canOpenSection(nextSection)) return;
+      // A phone starts on the list of settings; there is no room for it beside a page.
+      const firstTab = window.matchMedia?.("(max-width: 900px)").matches ? "menu" : "profile";
       const href = nextSection === "settings"
-        ? "/app?tab=profile"
-        : nextSection === "overview" && !sessionCapabilities.platformOwner
+        ? `/app?tab=${firstTab}`
+        : nextSection === home
           ? "/app"
           : `/app?section=${encodeURIComponent(nextSection)}`;
-      setSettingsTab(nextSection === "settings" ? "profile" : null);
+      setSettingsTab(nextSection === "settings" ? firstTab : null);
       setSection(nextSection);
       if (nextSection === "calendar") setCalendarView("calendar");
       if (`${location.pathname}${location.search}` !== href) navigate(href);
     },
-    [canOpenSection, location.pathname, location.search, navigate, sessionCapabilities.platformOwner]
+    [canOpenSection, home, location.pathname, location.search, navigate]
   );
 
   useEffect(() => {
@@ -259,8 +317,108 @@ function CrmDashboard({ authenticatedUser }) {
       return;
     }
     setSettingsTab(null);
-    setSection(sessionCapabilities.platformOwner ? "owner" : "overview");
-  }, [canOpenSection, location.pathname, location.search, sessionCapabilities.platformOwner]);
+    setSection(home);
+  }, [canOpenSection, home, location.pathname, location.search]);
+
+  // #root is the page's scroller. A new section starts at its top; Back returns
+  // to where that page was left. The address and the section change in separate
+  // renders, and a long list is drawn in parts, so the wanted place is kept
+  // until the right page is up and long enough, or the person scrolls. The
+  // keyboard returns with it, to the row it was in if that was still in view.
+  const navigationType = useNavigationType();
+  const places = useRef(new Map());
+  const pageKey = useRef(location.key);
+  const wantedPlace = useRef(null);
+  const lastFocus = useRef(null);
+  const goingBack = useRef(false);
+  useEffect(() => {
+    const scroller = document.getElementById("root");
+    if (!scroller) return undefined;
+    // The browser is already at the next address while the old page is on
+    // screen, and a shorter page moves the scroller by itself.
+    const onThisPage = () => (window.history.state?.key ?? "default") === pageKey.current;
+    const remember = () => {
+      if (!onThisPage() || wantedPlace.current !== null) return;
+      const at = lastFocus.current;
+      const row = at && onScreen(at) ? at.closest("[data-flip]") : null;
+      places.current.set(pageKey.current, { top: scroller.scrollTop, row: row?.dataset.flip, y: row?.getBoundingClientRect().top });
+    };
+    // A drawer or dialog lies over the page: its row is still the one that was left.
+    const rememberRow = ({ target }) => {
+      if (!target.closest(".crm-main-content")) return;
+      lastFocus.current = target;
+      remember();
+    };
+    const takeOver = ({ type }) => {
+      // Tab goes on from what is in view, also while the row is still awaited.
+      if (type === "keydown" && goingBack.current && lostPlace()) focusPlaceLeft();
+      wantedPlace.current = null;
+      goingBack.current = false;
+    };
+    const hands = ["wheel", "touchmove", "pointerdown", "keydown"];
+    scroller.addEventListener("scroll", remember, { passive: true });
+    scroller.addEventListener("focusin", rememberRow);
+    hands.forEach((name) => window.addEventListener(name, takeOver, { passive: true, capture: true }));
+    return () => {
+      scroller.removeEventListener("scroll", remember);
+      scroller.removeEventListener("focusin", rememberRow);
+      hands.forEach((name) => window.removeEventListener(name, takeOver, { capture: true }));
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const scroller = document.getElementById("root");
+    if (!scroller) return undefined;
+    if (pageKey.current !== location.key) {
+      pageKey.current = location.key;
+      if (navigationType === "REPLACE") places.current.set(location.key, { top: scroller.scrollTop });
+      else wantedPlace.current = navigationType === "POP" ? places.current.get(location.key)?.top || 0 : 0;
+      goingBack.current = navigationType === "POP";
+    }
+    if (wantedPlace.current === null) return undefined;
+    scroller.scrollTop = wantedPlace.current;
+    const until = performance.now() + 1500;
+    const { row, y } = (goingBack.current && places.current.get(location.key)) || {};
+    let frame;
+    let last;
+    const settle = () => {
+      if (wantedPlace.current === null) return;
+      // A long list only guesses the height of rows it has not drawn, so the
+      // row goes back to where it was on screen, until it no longer moves.
+      const left = rowNamed(row);
+      const now = left?.getBoundingClientRect().top;
+      scroller.scrollTop = left ? scroller.scrollTop + now - y : wantedPlace.current;
+      const there = left ? now === last : !row && scroller.scrollHeight - scroller.clientHeight >= wantedPlace.current;
+      last = left?.getBoundingClientRect().top;
+      if (!there && performance.now() < until) {
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      wantedPlace.current = null;
+      const at = document.activeElement;
+      if (goingBack.current && (lostPlace() || (at.closest(".crm-main-content") && !onScreen(at)))) focusPlaceLeft(row);
+      goingBack.current = false;
+    };
+    frame = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(frame);
+  }, [location.key, navigationType, section]);
+
+  // The tab says which page this is. When the control that opened it has gone
+  // with the old page, the keyboard starts at the new page's title.
+  const openedSection = useRef(section);
+  useEffect(() => {
+    document.title = `${SECTION_LABELS[section] || "Today"} | RetainAI`;
+  }, [section, location.pathname]);
+  useEffect(() => {
+    if (openedSection.current === section) return undefined;
+    openedSection.current = section;
+    const frame = requestAnimationFrame(() => {
+      if (goingBack.current || !lostPlace()) return;
+      const heading = document.querySelector(".crm-main-content h1");
+      heading?.setAttribute("tabindex", "-1");
+      heading?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section]);
 
   useEffect(() => {
     const handleNavigate = (event) => {
@@ -277,8 +435,8 @@ function CrmDashboard({ authenticatedUser }) {
   }, [canOpenSection, openSection]);
 
   useEffect(() => {
-    if (!canOpenSection(section)) setSection("overview");
-  }, [canOpenSection, section]);
+    if (!canOpenSection(section)) setSection(home);
+  }, [canOpenSection, home, section]);
 
   // user state (single source of truth)
   const [user, setUserState] = useState(() => {
@@ -355,13 +513,17 @@ function CrmDashboard({ authenticatedUser }) {
   const appointmentWorkspace = getWorkspaceEmail(user);
   const appointmentFeed = useAppointmentFeed(appointmentWorkspace, section === "calendar" && calendarView === "calendar");
   const { appointments: backendAppointments, timezone: appointmentsTimezone } = appointmentFeed;
+  const workspaceTimeZone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
   const [userTags, setUserTags] = useState([]);
   const [tags, setTags] = useState([]);
 
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [editLead, setEditLead] = useState(null);
-  const [draftNotification, setDraftNotification] = useState(null);
-  const [highlightLeadIds, setHighlightLeadIds] = useState([]);
+  // Someone who already has the email address or phone number of a client being added.
+  const [alreadyHere, setAlreadyHere] = useState(null);
+  // What was typed in quick search, for the search field in Clients to start with.
+  const [clientSearch, setClientSearch] = useState("");
+  const clearClientSearch = useCallback(() => setClientSearch(""), []);
   // A customer to open in AI Studio from the rebooking list (nothing is sent until reviewed).
   const [studioFocus, setStudioFocus] = useState(null);
   // Stable, so AI Studio's focus effect does not re-run on every dashboard render.
@@ -369,7 +531,11 @@ function CrmDashboard({ authenticatedUser }) {
   const [loadState, setLoadState] = useState({ loading: true });
   const [leadPersistenceError, setLeadPersistenceError] = useState("");
   const [deletingLeadId, setDeletingLeadId] = useState(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readLocal(SIDEBAR_KEY) === "1");
+  const collapseSidebar = (collapsed) => {
+    setSidebarCollapsed(collapsed);
+    writeLocal(SIDEBAR_KEY, collapsed ? "1" : "");
+  };
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 900 : false
   );
@@ -379,6 +545,7 @@ function CrmDashboard({ authenticatedUser }) {
     setMobileNavOpen(false);
     mobileMenuButton.current?.focus({ preventScroll: true });
   }
+  useBackToClose(mobileNavOpen, dismissMobileNavigation);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
@@ -391,10 +558,33 @@ function CrmDashboard({ authenticatedUser }) {
     return () => media.removeEventListener?.("change", sync);
   }, []);
 
+  const [drawerLead, setDrawerLead] = useState(null);
+  // Goes up when the page or the open client changes: whoever asked for a save
+  // before that is no longer on screen to say that it failed.
+  const placesLeft = useRef(0);
+  const openClientKey = drawerLead ? leadKey(drawerLead) : "";
+  useLayoutEffect(() => () => { placesLeft.current += 1; }, [openClientKey, section]);
+  // Edit closes the drawer it was pressed in, so the form may have nothing left
+  // to give the keyboard back to.
+  const editedClient = useRef("");
+  const openEditor = useCallback((lead) => {
+    editedClient.current = lead?.id || "";
+    setEditLead(lead);
+    setShowLeadModal(true);
+  }, []);
+  useEffect(() => {
+    if (showLeadModal || !editedClient.current) return;
+    const row = `c-${editedClient.current}`;
+    editedClient.current = "";
+    afterDialogs(() => { if (lostPlace()) focusRow(row); });
+  }, [showLeadModal]);
   useEffect(() => {
     setMobileNavOpen(false);
+    setBookedUnsent(null);
+    setDrawerLead(null);
+    // This message has done its job on the page it was about. One with something to retry stays.
+    setLeadPersistenceError("");
   }, [section]);
-  const [drawerLead, setDrawerLead] = useState(null);
 
   // Google Calendar bits
   const [googleEvents, setGoogleEvents] = useState([]);
@@ -405,6 +595,8 @@ function CrmDashboard({ authenticatedUser }) {
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickAddDate, setQuickAddDate] = useState(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  // A booking just saved from the month, whose client was not emailed although they could be.
+  const [bookedUnsent, setBookedUnsent] = useState(null);
 
   // ---- Lead persistence strategy (fixes your issue) ----
   // 1) Load local cache immediately (fast UI)
@@ -421,10 +613,32 @@ function CrmDashboard({ authenticatedUser }) {
   // The list the debounced save's pending edits are measured from. A reload
   // re-bases it on the fresh list so pending edits are re-applied, not lost.
   const pendingBaseRef = useRef(null);
-  // Change sets whose save failed. They stay on this device, are shown on top
-  // of reloads, and are sent first with the next save or a retry.
+  // Change sets whose save failed. Only this page has them. They are shown on top
+  // of reloads of the list, and are sent first with the next save or a retry.
   const unsavedChangesRef = useRef([]);
-  const [hasUnsavedLeads, setHasUnsavedLeads] = useState(false);
+  const [notSaved, setNotSaved] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const askBeforeLeaving = useLeaveGuard();
+  const sendingRef = useRef([]);
+  const guardUnsaved = useCallback(
+    () => askBeforeLeaving(Boolean(sendingRef.current.length || pendingBaseRef.current || unsavedChangesRef.current.length)),
+    [askBeforeLeaving]
+  );
+  // What to say once the changes on their way have been stored.
+  const sayWhenSaved = useRef([]);
+  const sayStored = useCallback((words) => { if (words.length) notify(words.join(" ")); }, [notify]);
+  // The notice stays at the top of the page, which may be out of sight or
+  // behind a dialog, so it is also said where it can be seen.
+  const tellNotSaved = useCallback((words) => {
+    setLeadPersistenceError(words);
+    if (words) notify(words, { tone: "bad" });
+  }, [notify]);
+  // The same for changes that are kept to try again: their notice comes with a button.
+  const tellKept = useCallback((error) => {
+    setLeadPersistenceError("");
+    const words = notSavedWords(unsavedChangesRef.current, error?.message);
+    if (words) notify(words, { tone: "bad" });
+  }, [notify]);
   const [leadsReloadToken, setLeadsReloadToken] = useState(0);
 
   const clientFeed = {
@@ -449,9 +663,13 @@ function CrmDashboard({ authenticatedUser }) {
   // Load per-user local cache immediately when user changes
   useEffect(() => {
     serverLeadsRef.current = { email: effectiveEmail || "", revision: "", leads: [] };
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
     pendingBaseRef.current = null;
     unsavedChangesRef.current = [];
-    setHasUnsavedLeads(false);
+    sayWhenSaved.current = [];
+    setNotSaved("");
+    guardUnsaved();
     if (!effectiveEmail) {
       setLeads([]);
       setUserTags([]);
@@ -470,7 +688,7 @@ function CrmDashboard({ authenticatedUser }) {
     setLeads(lsLeads);
     setUserTags(lsTags);
     setTags(extractTags(lsLeads, lsTags));
-  }, [effectiveEmail]);
+  }, [effectiveEmail, guardUnsaved]);
 
   const fetchServerLeads = useCallback((email) => createLeadsApi(email).load(), []);
 
@@ -483,8 +701,17 @@ function CrmDashboard({ authenticatedUser }) {
 
       setLoadState(previous => ({ ...previous, loading: true }));
       try {
-        const fresh = await fetchServerLeads(effectiveEmail);
-        if (cancelled) return;
+        // A list read while a save was on its way may be older than what is on
+        // screen, and would take the saved change away again: read it once more.
+        let fresh;
+        let saves;
+        do {
+          saves = leadSaveQueueRef.current;
+          await saves;
+          if (cancelled) return;
+          fresh = await fetchServerLeads(effectiveEmail);
+          if (cancelled) return;
+        } while (saves !== leadSaveQueueRef.current);
 
         serverLeadsRef.current = { email: effectiveEmail, ...fresh };
         // Show the fresh list with this device's unsaved and pending edits on
@@ -527,30 +754,41 @@ function CrmDashboard({ authenticatedUser }) {
   }, [effectiveEmail, leadsReloadToken]);
 
   // Save the unsaved change sets plus `changeSets`. On failure the given sets
-  // (and earlier unsaved ones) stay queued on this device.
+  // (and earlier unsaved ones) stay queued in this page.
   const postLeadChanges = useCallback(
     async (email, changeSets, keepOnFailure = changeSets) => {
       if (serverLeadsRef.current.email !== email) {
         serverLeadsRef.current = { email, revision: "", leads: [] };
       }
       const earlier = unsavedChangesRef.current;
+      const words = sayWhenSaved.current;
+      sayWhenSaved.current = [];
+      sendingRef.current = [...earlier, ...changeSets];
+      guardUnsaved();
       try {
         const result = await saveLeadChanges({
           server: serverLeadsRef.current,
-          changeSets: [...earlier, ...changeSets],
+          changeSets: sendingRef.current,
           load: () => fetchServerLeads(email),
           send: createLeadsApi(email).send,
         });
-        unsavedChangesRef.current = [];
-        setHasUnsavedLeads(false);
+        unsavedChangesRef.current = unsavedChangesRef.current.filter((set) => !earlier.includes(set));
+        setNotSaved(notSavedWords(unsavedChangesRef.current));
+        if (!result.conflicts.length) sayStored(earlier.length ? [savedWords(sendingRef.current)] : words);
         return result;
       } catch (error) {
-        unsavedChangesRef.current = [...earlier, ...keepOnFailure].filter(hasChanges);
-        setHasUnsavedLeads(unsavedChangesRef.current.length > 0);
+        sayWhenSaved.current = [...words, ...sayWhenSaved.current];
+        // Decided here, before the next save in line starts, so that one sends them too.
+        const keep = typeof keepOnFailure === "function" ? keepOnFailure() : keepOnFailure;
+        unsavedChangesRef.current = [...earlier, ...keep].filter(hasChanges);
+        setNotSaved(notSavedWords(unsavedChangesRef.current, error?.message));
         throw error;
+      } finally {
+        sendingRef.current = [];
+        guardUnsaved();
       }
     },
-    [fetchServerLeads]
+    [fetchServerLeads, guardUnsaved, sayStored]
   );
 
   // After a save, show the stored list (an import, another tab, a kept
@@ -574,9 +812,6 @@ function CrmDashboard({ authenticatedUser }) {
     [userTags]
   );
 
-  const unsavedMessage = (error) =>
-    `${error?.message || "Could not save client changes."} Your changes are kept on this device; retry to save them.`;
-
   // Debounced backend save
   const saveLeadsToBackend = useCallback(
     (newLeads, previousLeads = leadsRef.current) => {
@@ -596,9 +831,13 @@ function CrmDashboard({ authenticatedUser }) {
         json = JSON.stringify(newLeads);
       } catch {}
       const saveSignature = json ? `${email}\n${json}` : "";
-      if (saveSignature && saveSignature === lastSavedJsonRef.current) return;
+      if (saveSignature && saveSignature === lastSavedJsonRef.current) {
+        sayStored(sayWhenSaved.current.splice(0));
+        return;
+      }
 
       if (!pendingBaseRef.current) pendingBaseRef.current = previousLeads;
+      guardUnsaved();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
 
       saveTimerRef.current = setTimeout(() => {
@@ -607,39 +846,44 @@ function CrmDashboard({ authenticatedUser }) {
         const shown = leadsRef.current;
         const changes = diffLeads(pendingBaseRef.current || previousLeads, shown);
         pendingBaseRef.current = null;
-        if (!hasChanges(changes) && !unsavedChangesRef.current.length) return;
+        if (!hasChanges(changes) && !unsavedChangesRef.current.length) {
+          guardUnsaved();
+          sayStored(sayWhenSaved.current.splice(0));
+          return;
+        }
         const operation = leadSaveQueueRef.current.then(async () => {
           try {
             const result = await postLeadChanges(email, [changes]);
             showSavedLeads(email, shown, result);
-            setLeadPersistenceError(conflictMessage(result.conflicts));
+            tellNotSaved(conflictMessage(result.conflicts));
           } catch (error) {
-            setLeadPersistenceError(unsavedMessage(error));
+            tellKept(error);
           }
         });
         leadSaveQueueRef.current = operation.catch(() => {});
       }, 450);
     },
-    // eslint-disable-next-line
-    [effectiveEmail, userTags, postLeadChanges, showSavedLeads]
+    [effectiveEmail, guardUnsaved, userTags, postLeadChanges, sayStored, showSavedLeads, tellKept, tellNotSaved]
   );
 
   const retryUnsavedLeads = useCallback(() => {
     const email = effectiveEmail;
-    if (!email || !unsavedChangesRef.current.length) return;
+    if (!email || retrying || !unsavedChangesRef.current.length) return;
     const shown = leadsRef.current;
+    setRetrying(true);
     const operation = leadSaveQueueRef.current.then(async () => {
       try {
         const result = await postLeadChanges(email, []);
         showSavedLeads(email, shown, result);
-        setLeadPersistenceError(conflictMessage(result.conflicts));
+        tellNotSaved(conflictMessage(result.conflicts));
       } catch (error) {
-        setLeadPersistenceError(unsavedMessage(error));
+        tellKept(error);
+      } finally {
+        setRetrying(false);
       }
     });
     leadSaveQueueRef.current = operation.catch(() => {});
-    // eslint-disable-next-line
-  }, [effectiveEmail, postLeadChanges, showSavedLeads]);
+  }, [effectiveEmail, postLeadChanges, retrying, showSavedLeads, tellKept, tellNotSaved]);
 
   // Take the debounced save's pending edits out of the timer so an immediate
   // save sends them too (and keeps them if it fails).
@@ -654,21 +898,21 @@ function CrmDashboard({ authenticatedUser }) {
   };
 
   const persistLeadsImmediately = useCallback(
-    async (newLeads, previousLeads = leadsRef.current) => {
+    async (newLeads, previousLeads = leadsRef.current, keepAction = () => false, action = diffLeads(previousLeads, newLeads)) => {
       const email = effectiveEmail;
       if (!email) throw new Error("Missing workspace email");
 
       const carried = takePendingChanges(previousLeads);
-      const action = diffLeads(previousLeads, newLeads);
 
       try {
         localStorage.setItem(leadsKey(email), JSON.stringify(newLeads));
       } catch {}
       setTags(extractTags(newLeads, userTags));
 
-      // On failure the caller rolls back `action`; carried edits stay queued.
+      // On failure the caller rolls back `action`, unless it asks to keep it;
+      // carried edits stay queued.
       const operation = leadSaveQueueRef.current.then(async () => {
-        const result = await postLeadChanges(email, [...carried, action], carried);
+        const result = await postLeadChanges(email, [...carried, action], () => (keepAction() ? [...carried, action] : carried));
         showSavedLeads(email, newLeads, result);
         return result;
       });
@@ -681,14 +925,18 @@ function CrmDashboard({ authenticatedUser }) {
   );
 
   // For other screens (appointments): show `next` at once, save only its
-  // changes through the shared path, and roll back if the save fails.
+  // changes through the shared path, and roll back if the save fails. With
+  // `change`, it is made again on the list as it is now: a screen that has been
+  // left holds an older one, and that must not take back what was saved since.
   const saveLeadList = useCallback(
-    async (next, previous = leadsRef.current) => {
+    async (asked, askedFrom = leadsRef.current, change, onlyWith) => {
+      const previous = change ? leadsRef.current : askedFrom;
+      const next = change ? change(previous) : asked;
       leadsRef.current = next;
       setLeads(next);
       try {
-        const result = await persistLeadsImmediately(next, previous);
-        setLeadPersistenceError(conflictMessage(result?.conflicts));
+        const result = await persistLeadsImmediately(next, previous, undefined, diffLeads(previous, next, onlyWith));
+        tellNotSaved(conflictMessage(result?.conflicts));
         return result;
       } catch (error) {
         if (leadsRef.current === next) {
@@ -701,7 +949,7 @@ function CrmDashboard({ authenticatedUser }) {
         throw error;
       }
     },
-    [effectiveEmail, persistLeadsImmediately]
+    [effectiveEmail, persistLeadsImmediately, tellNotSaved]
   );
 
   const handleEmailPermissionChange = useCallback((contact, permission) => {
@@ -720,10 +968,16 @@ function CrmDashboard({ authenticatedUser }) {
 
       const previous = leadsRef.current;
       const match = (a, b) => String(a?.id ?? a?.email) === String(b?.id ?? b?.email);
-      const exists = previous.some((lead) => match(lead, updated));
-      const next = exists
-        ? previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead))
-        : [updated, ...previous];
+      // Deleted on another device while it was open here: saving would bring it back.
+      const before = previous.find((lead) => match(lead, updated));
+      if (!before) {
+        throw new Error("This client is no longer in your client list, so this was not saved.");
+      }
+      const next = previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead));
+      const place = placesLeft.current;
+      // Whoever asked may be gone, and with it what was written. Then it is kept
+      // here to try again, and `kept` tells the asker not to offer it as well.
+      let kept = false;
 
       leadsRef.current = next;
       setLeads(next);
@@ -735,10 +989,20 @@ function CrmDashboard({ authenticatedUser }) {
       });
 
       try {
-        const result = await persistLeadsImmediately(next, previous);
-        setLeadPersistenceError(conflictMessage(result?.conflicts));
-        return updated;
+        const result = await persistLeadsImmediately(next, previous, () => (kept = place !== placesLeft.current), leadPatchChanges(before, patch));
+        tellNotSaved(conflictMessage(result?.conflicts));
+        const gone = result?.conflicts.find((item) => item.reason === "missing" && item.key === leadKey(before));
+        if (gone) {
+          setDrawerLead((prev) => (prev && match(prev, updated) ? before : prev));
+          throw new Error(conflictMessage([gone]));
+        }
+        // As it was stored: a change someone else made first may have been kept instead.
+        return result?.leads?.find((lead) => match(lead, updated)) || updated;
       } catch (error) {
+        if (kept) {
+          tellKept(error);
+          throw Object.assign(new Error(error?.message), { kept: true });
+        }
         if (leadsRef.current === next) {
           leadsRef.current = previous;
           setLeads(previous);
@@ -746,19 +1010,12 @@ function CrmDashboard({ authenticatedUser }) {
             localStorage.setItem(leadsKey(effectiveEmail), JSON.stringify(previous));
           } catch {}
         }
-        setLeadPersistenceError(error?.message || "Could not save client changes.");
+        // Said where the change was made; nothing is left to retry from here.
         throw error;
       }
     },
-    [effectiveEmail, persistLeadsImmediately]
+    [effectiveEmail, persistLeadsImmediately, tellKept, tellNotSaved]
   );
-
-  useEffect(() => {
-    if (highlightLeadIds.length > 0) {
-      const timer = setTimeout(() => setHighlightLeadIds([]), 3200);
-      return () => clearTimeout(timer);
-    }
-  }, [highlightLeadIds]);
 
   const persistUserTags = useCallback(
     (nextTags) => {
@@ -774,8 +1031,15 @@ function CrmDashboard({ authenticatedUser }) {
     [effectiveEmail, leads]
   );
 
-  const handleSaveLead = (lead) => {
+  // `anyway` adds a client although another one has the same email address or phone number.
+  const handleSaveLead = (lead, anyway = false) => {
+    const same = lead.id || anyway ? null : sameContact(leads, lead);
+    if (same) {
+      setAlreadyHere({ ...same, typed: lead });
+      return;
+    }
     let newLeads;
+    const said = `${lead.name || lead.email || lead.phone || "Client"} ${lead.id ? "saved" : "added"}.`;
 
     if (lead.id) {
       // A reload while the editor was open may have changed the list.
@@ -791,6 +1055,7 @@ function CrmDashboard({ authenticatedUser }) {
     }
 
     setLeads(newLeads);
+    sayWhenSaved.current = [...new Set([...sayWhenSaved.current, said])];
     saveLeadsToBackend(newLeads, leads);
 
     setShowLeadModal(false);
@@ -811,15 +1076,23 @@ function CrmDashboard({ authenticatedUser }) {
 
     const leadToDelete = leads[leadIndex];
     const leadLabel = leadToDelete?.name || leadToDelete?.email || "this client";
-    if (!window.confirm(`Delete ${leadLabel}? This permanently removes the client from this workspace.`)) {
+    const booked = crmAppointments.filter((item) => item._backend && String(item.lead?.id) === String(id)
+      && appointmentStatus(item) === "scheduled" && item.sortKey > Date.now()).length;
+    const staying = !booked ? "" : booked === 1 ? " Their upcoming booking stays in your calendar." : ` Their ${booked} upcoming bookings stay in your calendar.`;
+    if (!window.confirm(`Delete ${leadLabel}? This permanently removes the client from this workspace.${staying}`)) {
       return false;
     }
 
     const email = effectiveEmail;
     if (!email) {
-      setLeadPersistenceError("This client could not be deleted because the workspace is unavailable.");
+      tellNotSaved("This client could not be deleted because the workspace is unavailable.");
       return false;
     }
+
+    // The keyboard goes to the client beside this one in the list it was opened from.
+    const rows = [...document.querySelectorAll('.crm-main-content [data-flip^="c-"]')].map((row) => row.dataset.flip);
+    const at = rows.indexOf(`c-${id}`);
+    const place = placesLeft.current;
 
     const newLeads = leads.filter((lead) => String(lead?.id) !== String(id));
     const carried = takePendingChanges(leads);
@@ -835,12 +1108,19 @@ function CrmDashboard({ authenticatedUser }) {
       leadSaveQueueRef.current = operation.then(() => undefined, () => undefined);
       const result = await operation;
       showSavedLeads(email, newLeads, result);
-      setLeadPersistenceError(conflictMessage(result.conflicts));
+      tellNotSaved(conflictMessage(result.conflicts));
       try {
         localStorage.setItem(leadsKey(email), JSON.stringify(leadsRef.current));
       } catch {}
       // Not deleted when someone changed the contact at the same time.
-      return !result.leads.some((lead) => String(lead?.id) === String(id));
+      const gone = !result.leads.some((lead) => String(lead?.id) === String(id));
+      if (gone && !result.conflicts.length) notify(`${leadToDelete?.name || leadToDelete?.email || leadToDelete?.phone || "Client"} deleted.${staying}`);
+      // Another client opened since hands the keyboard back to their own row.
+      const stayed = place === placesLeft.current;
+      // Closing this one's own panel left it at the title of the same page.
+      const atTitle = () => openedSection.current === section && document.activeElement.matches(".crm-main-content h1");
+      if (gone && at >= 0) afterDialogs(() => { if (stayed || lostPlace() || atTitle()) focusRow(rows[at + 1] || rows[at - 1]); });
+      return gone;
     } catch (error) {
       if (normEmail(effectiveEmail) === normEmail(email)) {
         setLeads((current) => {
@@ -850,9 +1130,12 @@ function CrmDashboard({ authenticatedUser }) {
           return restored;
         });
         setTags((current) => extractTags([leadToDelete], current));
-        setLeadPersistenceError(
-          error?.message || "This client could not be deleted. No changes were saved."
-        );
+        const who = leadToDelete?.name || leadToDelete?.email || "This client";
+        // No answer came, so they can be gone all the same: the list is read again.
+        if (error?.lost) window.dispatchEvent(new Event("leads:changed"));
+        tellNotSaved(error?.lost
+          ? `RetainAI could not be reached. ${who} may already be deleted, so check before trying again.`
+          : `${who} was not deleted. ${error?.message || "Please try again."}`);
       }
       return false;
     } finally {
@@ -860,81 +1143,18 @@ function CrmDashboard({ authenticatedUser }) {
     }
   };
 
-  // Lead contacted (backend optional; we ALWAYS update locally + persist)
-  const handleLeadContacted = async (lead) => {
-    const email = effectiveEmail;
-    if (!email || !lead?.id) return;
-
-    const now = new Date().toISOString();
-
-    // instant UI update
-    setLeads((prev) => {
-      const next = prev.map((l) =>
-        String(l.id) === String(lead.id)
-          ? {
-              ...l,
-              last_contacted: now,
-              last_activity_at: now,
-              updated_at: now,
-              status: "active",
-            }
-          : l
-      );
-
-      saveLeadsToBackend(next, prev);
-      return next;
-    });
-
-    setDrawerLead((prev) => {
-      if (!prev || String(prev.id) !== String(lead.id)) return prev;
-      return {
-        ...prev,
-        last_contacted: now,
-        last_activity_at: now,
-        updated_at: now,
-        status: "active",
-      };
-    });
-
-    // optional backend endpoint if it exists
-    try {
-      await fetch(apiUrl("leads/contacted"), {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          "X-User-Email": email,
-        },
-        body: JSON.stringify({ leadId: String(lead.id), at: now }),
-      });
-    } catch {}
-  };
-
   const handleLogout = () => {
+    const pending = pendingBaseRef.current ? [diffLeads(pendingBaseRef.current, leadsRef.current)] : [];
+    const unsaved = [...sendingRef.current, ...unsavedChangesRef.current, ...pending].filter(hasChanges);
+    if (unsaved.length && !window.confirm(lostOnLogoutWords(unsaved))) return;
+    clearTimeout(saveTimerRef.current);
     profileRequests.current?.abort();
     startSignOut();
     setUser(null);
     setUserState(null);
-    setSection("overview");
+    setSection("myday");
     navigate("/login", { replace: true });
   };
-
-  function handleSendNotification(lead, aiResponse) {
-    setDraftNotification({
-      subject: `Follow-up with ${lead.name || "Client"}`,
-      message: aiResponse,
-      leadId: lead.id,
-      leadEmail: lead.email,
-      userEmail: effectiveEmail || user?.email || "",
-    });
-    openSection("notification-send");
-  }
-
-  function handleAfterSendNotification(leadId) {
-    if (leadId) setHighlightLeadIds([leadId]);
-    openSection("messages");
-  }
 
   // Send AI prompt email through the authenticated POST endpoint only.
   async function handleSendAIPromptEmail(
@@ -947,27 +1167,13 @@ function CrmDashboard({ authenticatedUser }) {
       throw new Error("Missing recipient or message.");
     }
 
-    const body = {
+    await sendAiEmail(user, {
       leadId: lead.id,
       leadEmail: lead.email,
       message: aiResponse,
       subject: aiSubject,
       promptType: promptType || "",
-    };
-
-    const response = await fetch(apiUrl("send-ai-message"), {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data?.ok === false) {
-      const error = new Error(data?.error || `Message could not be sent (HTTP ${response.status}).`);
-      error.code = data?.code;
-      throw error;
-    }
-    setHighlightLeadIds([lead.id]);
     // The server recorded the contact time; reload so rebooking and health reflect it.
     window.dispatchEvent(new Event("leads:changed"));
     return true;
@@ -983,25 +1189,79 @@ function CrmDashboard({ authenticatedUser }) {
     [openSection]
   );
 
-  // Records that the owner reached this client (on the server, one contact only).
+  // Show what was recorded on one contact at once. Waiting for a reload put the
+  // client back in the list they had just left, for a moment. `recorded` is the
+  // server's contact, or a few fields of it.
+  const showContact = useCallback((id, recorded, whole = false) => {
+    const fields = ["last_outreach_at", "last_contacted", "last_activity_at", "updated_at", "status"];
+    const update = (item) => {
+      if (!item || !recorded || String(item.id) !== String(id)) return item;
+      const next = { ...item };
+      fields.forEach((field) => {
+        if (recorded[field] !== undefined) next[field] = recorded[field];
+        else if (field in recorded || (whole && field !== "updated_at")) delete next[field];
+      });
+      return next;
+    };
+    const apply = (list) => list.map(update);
+    if (pendingBaseRef.current) pendingBaseRef.current = apply(pendingBaseRef.current);
+    leadsRef.current = apply(leadsRef.current);
+    setLeads(leadsRef.current);
+    setDrawerLead(update);
+  }, []);
+  const showRecordedContact = useCallback((id, recorded) => {
+    showContact(id, recorded, Boolean(recorded?.id));
+    window.dispatchEvent(new Event("leads:changed"));
+  }, [showContact]);
+
+  // Records that the owner reached this client (on the server, one contact
+  // only), and offers to take it back while it is still the latest thing recorded.
   const handleMarkContacted = useCallback(async (lead) => {
-    const response = await fetch(apiUrl("leads/contacted"), {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ leadId: lead?.id }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data?.ok !== true) {
+    const name = lead?.name || lead?.email || "This client";
+    const { ok, status, data } = await sendJson("leads/contacted", "POST", { leadId: lead?.id });
+    if (!ok || data?.ok !== true) {
       throw new Error(
         data?.error === "lead_not_found"
           ? "This client is no longer in your client list. Reload and try again."
-          : `The contact could not be recorded (HTTP ${response.status}).`
+          : `The contact could not be recorded (HTTP ${status}).`
       );
     }
-    window.dispatchEvent(new Event("leads:changed"));
+    showRecordedContact(lead?.id, data.lead);
+    const undo = data.previous && data.lead?.last_outreach_at
+      ? async () => {
+        const back = await sendJson("leads/contacted/undo", "POST", {
+          leadId: lead?.id, at: data.lead.last_outreach_at, previous: data.previous,
+        });
+        if (!back.ok || back.data?.ok !== true) {
+          throw new Error(back.data?.error === "contact_changed"
+            ? `Something newer is recorded for ${name}, so this was left as it is.`
+            : `${name} is still marked as contacted. Undo did not go through.`);
+        }
+        showRecordedContact(lead?.id, back.data.lead);
+        // Someone may have reached them before this press. That is what is back now.
+        const earlier = back.data.lead?.last_outreach_at;
+        if (!earlier) return `${name} is no longer marked as contacted.`;
+        const zone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
+        const [day, today] = [appointmentDateKey(earlier, zone), dayKeyNow(zone)];
+        return `Undone. ${name} is still recorded as contacted ${day === today ? "today" : `on ${shortDay(day, today)}`}.`;
+      }
+      : undefined;
+    notify(`${lead?.name || lead?.email || "Client"} marked as contacted.`, { undo, row: `c-${lead?.id}` });
     return data.lead;
-  }, []);
+  }, [appointmentsTimezone, notify, showRecordedContact, user?.timezone]);
+
+  // From a client's details or the client list: shown at once, and put back if
+  // the server says no.
+  const markContactedHere = useCallback(async (lead) => {
+    const before = leadsRef.current.find((item) => String(item.id) === String(lead?.id));
+    showContact(lead?.id, { last_outreach_at: new Date().toISOString() });
+    try {
+      await handleMarkContacted(lead);
+    } catch (error) {
+      if (before) showContact(lead?.id, { last_outreach_at: before.last_outreach_at });
+      notify(error?.message || "The contact could not be recorded.", { tone: "bad" });
+    }
+  }, [handleMarkContacted, notify, showContact]);
 
   // Refresh user (best-effort; backend may not support this)
   const handleRefreshUser = useCallback(async () => {
@@ -1052,8 +1312,9 @@ function CrmDashboard({ authenticatedUser }) {
   }, [appointmentWorkspace]);
 
   const crmAppointments = useMemo(() => {
+    const byEmail = clientsByEmail(leads);
     const backend = (backendAppointments || [])
-      .map((appointment) => normalizeBackendAppointment(appointment, leads))
+      .map((appointment) => normalizeBackendAppointment(appointment, leads, byEmail))
       .filter(Boolean);
     const backendSignatures = new Set(backend.map(appointmentSignature));
     const unmatchedLegacy = getAppointmentsFromLeads(leads).filter(
@@ -1061,7 +1322,40 @@ function CrmDashboard({ authenticatedUser }) {
     );
     return [...backend, ...unmatchedLegacy];
   }, [backendAppointments, leads]);
-  const SIDEBAR_WIDTH = isMobile ? 0 : sidebarCollapsed ? 60 : 245;
+
+  // Records how one booking ended, from Today. The calendar's list keeps its own
+  // controls for everything else about a booking.
+  const { replace: showBooking } = appointmentFeed;
+  const handleBookingOutcome = useCallback(async (appointment, status) => {
+    const id = appointment?._backend?.id;
+    if (!appointmentWorkspace || !id) throw new Error("Open this booking in Calendar to change it.");
+    const name = appointment.lead?.name || appointment.lead?.email || "This client";
+    const path = `appointments/${encodeURIComponent(appointmentWorkspace)}/${encodeURIComponent(String(id))}`;
+    // `seen` is the booking this page shows. A newer one that differs elsewhere keeps that, and gets the outcome too.
+    const put = async (body, seen) => {
+      const { ok, status: code, data } = await sendJson(path, "PUT", body);
+      const newer = code === 409 ? data?.appointment : null;
+      if (seen && newer && !clashes(seen, newer, body)) return put({ ...body, if_updated_at: newer.updated_at || "" });
+      if (code === 409 || code === 404) {
+        window.dispatchEvent(new Event("appointments:changed"));
+        throw new Error(code === 404 ? `${name}'s booking has been deleted, so this was not saved.`
+          : `Something newer is recorded for ${name}'s booking, so it was left as it is.`);
+      }
+      if (!ok) throw new Error(data?.error || `The booking could not be updated (HTTP ${code}).`);
+      showBooking(data?.appointment);
+      // Also read again by the bookings page, which may be open by the time of an undo.
+      window.dispatchEvent(new Event("appointments:changed"));
+      return data?.appointment;
+    };
+    const saved = await put({ status, if_updated_at: appointment._backend.updated_at || "" }, appointment._backend);
+    notify(status === "completed" ? `${name}'s visit is complete.` : `${name} marked as a no-show.`, {
+      row: `b-${id}`,
+      undo: async () => {
+        await put({ status: appointment._backend.status || "scheduled", if_updated_at: saved?.updated_at });
+        return `${name}'s booking is open again.`;
+      },
+    });
+  }, [appointmentWorkspace, notify, showBooking]);
 
   // Google connection
   const checkGoogleConnection = useCallback(async () => {
@@ -1100,11 +1394,24 @@ function CrmDashboard({ authenticatedUser }) {
     navigate(importSourcePath(source));
   }, [navigate]);
 
-  // The appointment list, where a RetainAI appointment can be added. Same route
-  // as the Calendar page's Appointments tab.
+  // The bookings list. Same route as the Calendar page's Bookings tab.
   const openAppointments = useCallback(() => {
     navigate("/app?section=calendar&view=appointments");
   }, [navigate]);
+
+  // Every "Add booking" button: the bookings list, which opens its form for this
+  // client. Without a client's id (or as a plain click handler) nobody is chosen yet.
+  const addBooking = useCallback((clientId) => {
+    const known = typeof clientId === "string" || typeof clientId === "number" ? String(clientId) : "";
+    navigate(`/app?section=calendar&view=appointments&book=${encodeURIComponent(known || "new")}`);
+  }, [navigate]);
+
+  // The first-client step offered by Messages and Write a message.
+  const addFirstClient = useCallback(() => {
+    openSection("dashboard");
+    setEditLead(null);
+    setShowLeadModal(true);
+  }, [openSection]);
 
   // Google Calendar prompts open Settings > Integrations, where the Google
   // Calendar connection lives (calendar scopes). The Contacts importer's Google
@@ -1191,14 +1498,13 @@ function CrmDashboard({ authenticatedUser }) {
     setShowQuickAdd(true);
   }
 
-  async function handleQuickAddSave({ leadId, title, time }) {
-    if (!leadId || !title || !quickAddDate) return;
+  async function handleQuickAddSave({ leadId, title, time, date, duration }) {
+    if (!leadId || !title || !date) return;
     const lifetime = appointmentsLifetime.current;
     const stillCurrent = () => appointmentsMounted.current && lifetime === appointmentsLifetime.current;
     try {
-      const date = localDateKey(quickAddDate);
       const appointmentTime = buildAppointmentTimestamp(date, time);
-      if (!appointmentTime) throw new Error("Choose a valid appointment date and time.");
+      if (!appointmentTime) throw new Error("Choose a valid day and time.");
       const response = await fetch(
         apiUrl(`appointments/${encodeURIComponent(appointmentWorkspace)}`),
         {
@@ -1207,24 +1513,39 @@ function CrmDashboard({ authenticatedUser }) {
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
             lead_id: leadId,
+            // As the form said it, also when it is empty: a changed address may still be on its way.
+            lead_email: leads.find((lead) => String(lead.id) === String(leadId))?.email || "",
             title: title.trim(),
             appointment_time: appointmentTime,
-            timezone: appointmentsTimezone || getBrowserTimeZone(),
-            duration: 30,
+            // Without one the server uses the workspace's own.
+            timezone: appointmentsTimezone || undefined,
+            duration,
             status: "scheduled",
           }),
         }
-      );
+      ).catch(() => {
+        if (stillCurrent()) window.dispatchEvent(new Event("appointments:changed"));
+        throw new Error(MAYBE_SAVED);
+      });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload?.error || "Could not create the appointment.");
+      if (!response.ok) throw new Error(payload?.error || "The booking could not be saved. Please try again.");
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
-      const warning = bookingConfirmationWarning(payload);
-      if (warning) alert(warning);
       setShowQuickAdd(false);
-      setQuickAddDate(null);
+      const name = leads.find((lead) => String(lead.id) === String(leadId))?.name || "The client";
+      const reason = payload?.confirmation_reason;
+      const unsent = reason === "visit_in_past" ? "" : bookingConfirmationWarning(payload).replace(/^(Appointment|Booking) saved\.\s*/, "");
+      const when = `${formatDateKey(date, { weekday: "long", month: "long", day: "numeric" })} at ${clockTime(time)}`;
+      notify(savedBookingWords(name, when, payload, unsent));
+      // The form has already said when a client has no address; the other reasons are news.
+      setBookedUnsent(unsent && reason !== "client_email_missing" ? {
+        name,
+        words: reason === "sender_address_required" && user?.canEditBusiness === false ? noAddressWords(user) : unsent,
+        needsAddress: reason === "sender_address_required" && user?.canEditBusiness !== false,
+      } : null);
     } catch (error) {
-      if (stillCurrent()) alert(error?.message || "Could not create the appointment. Please try again.");
+      // The form shows the reason and keeps what was written.
+      if (stillCurrent()) throw error;
     }
   }
 
@@ -1242,57 +1563,48 @@ function CrmDashboard({ authenticatedUser }) {
   if (!user) return null;
 
   return (
-    <div
-      className="crm-root"
-      style={{
-        minHeight: "100vh",
-        width: "100%",
-        overflowX: "hidden",
-        background: "#181a1b",
-      }}
-    >
+    <div className="crm-root">
+      {/* Not followed as a link: a new address would send the page back to its top. */}
+      <a className="crm-skip" href="#main" onClick={(event) => { event.preventDefault(); focusRow(); }}>Skip to content</a>
       <CommandPalette
         setSection={openSection}
+        clients={leads}
+        onOpenClient={setDrawerLead}
+        onSearchClients={(words) => {
+          setClientSearch(words);
+          openSection("dashboard");
+        }}
         isOwner={sessionCapabilities.platformOwner}
         canManageBilling={sessionCapabilities.canManageBilling}
       />
       <header className="crm-mobile-header">
+        <button type="button" className="crm-mobile-brand" onClick={() => openSection("myday")} aria-label="RetainAI, go to Today">
+          <Wordmark size={20} />
+        </button>
         <button
           type="button"
-          className="crm-mobile-menu-btn"
-          ref={mobileMenuButton}
-          onClick={() => setMobileNavOpen(true)}
-          aria-label="Open navigation"
-          aria-expanded={mobileNavOpen}
-          aria-controls="workspace-sidebar"
+          onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
+          aria-label="Quick search: find a page or a client"
         >
-          <FaBars />
+          <LuSearch aria-hidden="true" />
         </button>
-        <img src={logo} alt="RetainAI" className="crm-mobile-logo" />
-        <div className="crm-mobile-title">
-          <strong>RetainAI</strong>
-          <span>{SECTION_LABELS[section] || "CRM"}</span>
-        </div>
       </header>
 
-      {mobileNavOpen && (
-        <button
-          type="button"
-          className="crm-sidebar-overlay"
-          tabIndex={-1}
-          onClick={dismissMobileNavigation}
-          aria-label="Close navigation"
-        />
-      )}
+      {/* Always here, so it can fade with the drawer. Escape and the drawer's
+          own close button do the same job for keyboards and screen readers. */}
+      <div
+        className={`crm-sidebar-overlay${mobileNavOpen ? " is-open" : ""}`}
+        aria-hidden="true"
+        onClick={dismissMobileNavigation}
+      />
 
       <Sidebar
-        logo={logo}
         onLogout={handleLogout}
         user={user}
         setSection={openSection}
         section={section}
         collapsed={isMobile ? false : sidebarCollapsed}
-        setCollapsed={setSidebarCollapsed}
+        setCollapsed={collapseSidebar}
         isMobile={isMobile}
         mobileOpen={mobileNavOpen}
         onMobileClose={dismissMobileNavigation}
@@ -1300,33 +1612,36 @@ function CrmDashboard({ authenticatedUser }) {
         onImportLeads={openImports}
       />
 
-      <div
-        className={`crm-main-content crm-section-${section}`}
-        style={{
-          minHeight: "100vh",
-          marginLeft: SIDEBAR_WIDTH,
-          transition: "margin-left 0.25s cubic-bezier(.77,.2,.2,1)",
-          display: "flex",
-          flexDirection: "column",
-          width: `calc(100vw - ${SIDEBAR_WIDTH}px)`,
-          padding: isMobile
-            ? section === "settings"
-              ? "64px 0 0"
-              : "76px 14px 24px"
-            : section === "settings"
-            ? "0"
-            : "24px",
-          boxSizing: "border-box",
-        }}
-      >
+      {isMobile && (
+        <BottomBar
+          section={section}
+          setSection={openSection}
+          moreRef={mobileMenuButton}
+          menuOpen={mobileNavOpen}
+          onMore={() => setMobileNavOpen(true)}
+        />
+      )}
+
+      <main id="main" className={`crm-main-content crm-section-${section}${sidebarCollapsed ? " is-wide" : ""}`}>
         {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
-        <TrialCommandBar key={"trial-" + effectiveEmail} user={user} />
+        <TrialCommandBar key={"trial-" + effectiveEmail} user={user} timeZone={appointmentsTimezone} />
+        {/* A client can be changed from any page, so a failed save is said on all of them.
+            Not an alert: tellNotSaved or tellKept has announced it. */}
+        {(leadPersistenceError || notSaved) && (
+          <div className="ui-notice bad app-save-error">
+            <span>{[leadPersistenceError, notSaved].filter(Boolean).join(" ")}</span>
+            {notSaved && (
+              <button type="button" className="product-button" aria-disabled={retrying || undefined} onClick={retryUnsavedLeads}>
+                {retrying ? "Saving" : "Retry saving"}
+              </button>
+            )}
+          </div>
+        )}
         {SECTION_META[section] && (
           <header className="app-section-hero">
             <div>
-              <span className="app-section-eyebrow">{SECTION_META[section][0]}</span>
-              <h1>{SECTION_META[section][1]}</h1>
-              <p>{SECTION_META[section][2]}</p>
+              <h1>{SECTION_META[section][0]}</h1>
+              <p>{SECTION_META[section][1]}</p>
             </div>
           </header>
         )}
@@ -1340,8 +1655,11 @@ function CrmDashboard({ authenticatedUser }) {
             appointments={crmAppointments}
             user={user}
             onUpdateLead={handleUpdateLead}
+            clientNow={(lead) => leadsRef.current.find((item) => leadKey(item) === leadKey(lead))}
+            onOpenClient={setDrawerLead}
             onOpenImports={openImports}
             onOpenAppointments={openAppointments}
+            onAddBooking={addBooking}
             onOpenMessages={() => openSection("messages")}
             onDraftFollowUp={handleDraftFollowUp}
             onMarkContacted={handleMarkContacted}
@@ -1365,49 +1683,28 @@ function CrmDashboard({ authenticatedUser }) {
             onUpdateLead={handleUpdateLead}
             onOpenSection={openSection}
             onOpenAppointments={openAppointments}
+            onAddBooking={addBooking}
+            onOpenClient={setDrawerLead}
+            onOpenClients={openClients}
+            onOpenImports={openImports}
+            onSettings={(tab) => navigate("/app?tab=" + tab)}
+            onDraftFollowUp={handleDraftFollowUp}
+            onMarkContacted={handleMarkContacted}
+            onBookingOutcome={handleBookingOutcome}
           />
         )}
 
         {section === "dashboard" && (
           <>
-            {leadPersistenceError && (
-              <div
-                role="alert"
-                style={{
-                  marginBottom: 12,
-                  padding: "11px 13px",
-                  border: "1px solid rgba(230,101,101,.55)",
-                  borderRadius: 10,
-                  background: "rgba(230,101,101,.08)",
-                  color: "#ff9b9b",
-                  fontSize: 13,
-                }}
-              >
-                {leadPersistenceError}
-                {hasUnsavedLeads && (
-                  <button
-                    type="button"
-                    onClick={retryUnsavedLeads}
-                    style={{
-                      marginLeft: 10,
-                      padding: "4px 10px",
-                      borderRadius: 8,
-                      border: "1px solid rgba(255,155,155,.6)",
-                      background: "transparent",
-                      color: "#ffd0d0",
-                      cursor: "pointer",
-                    }}
-                  >
-                    Retry saving
-                  </button>
-                )}
-              </div>
-            )}
             <LeadsDashboard
               appointments={crmAppointments}
               onAttention={openAttention}
               attentionOnly={new URLSearchParams(location.search).get("filter") === "attention"}
+              filter={new URLSearchParams(location.search).get("filter") || ""}
+              onFilter={openClients}
               onShowAll={() => openSection("dashboard")}
+              startSearch={clientSearch}
+              onSearchStarted={clearClientSearch}
               leads={leads}
               clientFeed={clientFeed} appointmentFeed={appointmentFeed}
               user={user}
@@ -1415,130 +1712,86 @@ function CrmDashboard({ authenticatedUser }) {
                 setEditLead(null);
                 setShowLeadModal(true);
               }}
-              onEditLead={(lead) => {
-                setEditLead(lead);
-                setShowLeadModal(true);
-              }}
+              onEditLead={openEditor}
               onDeleteLead={handleDeleteLead}
               drawerLead={drawerLead}
               setDrawerLead={setDrawerLead}
               onEmailPermissionChange={handleEmailPermissionChange}
-              onContactedLead={handleLeadContacted}
+              onContactedLead={markContactedHere}
+              onDraftFollowUp={handleDraftFollowUp}
+              onOpenAppointments={openAppointments}
+              onAddBooking={addBooking}
               onImportLeads={openImports}
               onUpdateLead={handleUpdateLead}
-              onSendNotification={handleSendNotification}
             />
-
-            {showLeadModal && (
-              <LeadModal
-                lead={editLead}
-                tags={tags}
-                onClose={() => {
-                  setShowLeadModal(false);
-                  setEditLead(null);
-                }}
-                onSave={handleSaveLead}
-              />
-            )}
           </>
         )}
 
+        {section === "calendar" && calendarView === "calendar" && bookedUnsent && (
+          <div className="ui-notice">
+            <span><strong>{bookedUnsent.name} is booked.</strong> {bookedUnsent.words}</span>
+            {bookedUnsent.needsAddress && (
+              <button type="button" className="product-button" onClick={openBusinessSettings}>Open Settings</button>
+            )}
+            <button type="button" className="ui-close" aria-label="Close this message" onClick={() => { setBookedUnsent(null); focusRow(); }}><LuX aria-hidden="true" /></button>
+          </div>
+        )}
         {section === "calendar" && (
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-              <button
-                style={{
-                  background: calendarView === "calendar" ? "#191919" : "#141414",
-                  color: "#f7cb53",
-                  border: "1px solid #222",
-                  borderRight: "none",
-                  borderRadius: "10px 0 0 10px",
-                  padding: "10px 18px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-                onClick={() => openSection("calendar")}
-              >
-                Calendar
-              </button>
-              <button
-                style={{
-                  background: calendarView === "appointments" ? "#191919" : "#141414",
-                  color: "#f7cb53",
-                  border: "1px solid #222",
-                  borderRadius: "0 10px 10px 0",
-                  padding: "10px 18px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-                onClick={() => {
-                  if (calendarView !== "appointments") navigate("/app?section=calendar&view=appointments");
-                }}
-              >
-                Appointments
-              </button>
+            <div className="calendar-views">
+              <div className="product-tabs" role="group" aria-label="Calendar view">
+                <TabMarker active={calendarView} />
+                <button
+                  type="button"
+                  className={`product-tab${calendarView === "calendar" ? " active" : ""}`}
+                  aria-pressed={calendarView === "calendar"}
+                  onClick={() => openSection("calendar")}
+                >
+                  Calendar
+                </button>
+                <button
+                  type="button"
+                  className={`product-tab${calendarView === "appointments" ? " active" : ""}`}
+                  aria-pressed={calendarView === "appointments"}
+                  onClick={() => {
+                    if (calendarView !== "appointments") navigate("/app?section=calendar&view=appointments");
+                  }}
+                >
+                  Bookings
+                </button>
+              </div>
 
-              {gcalConnected && gcalStatus !== "unauthorized" && <button
-                style={{
-                  marginLeft: 10,
-                  background: "#1f6ae0",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 8,
-                  padding: "10px 16px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-                onClick={async () => {
-                  const connected = await checkGoogleConnection();
-                  if (connected) {
-                    await getGoogleEvents();
-                  } else {
-                    setGcalStatus("disconnected");
-                    setGoogleEvents([]);
-                    openCalendarSettings();
-                  }
-                }}
-              >
-                Refresh Google events
-              </button>}
+              {gcalConnected && gcalStatus !== "unauthorized" && (
+                <button
+                  type="button"
+                  className="product-button quiet"
+                  onClick={async () => {
+                    const connected = await checkGoogleConnection();
+                    if (connected) {
+                      await getGoogleEvents();
+                    } else {
+                      setGcalStatus("disconnected");
+                      setGoogleEvents([]);
+                      openCalendarSettings();
+                    }
+                  }}
+                >
+                  <LuRefreshCw aria-hidden="true" /> Refresh Google events
+                </button>
+              )}
             </div>
 
             {gcalStatus && gcalStatus !== "ok" && (
-              <div
-                style={{
-                  marginBottom: 12,
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  border: "1px solid #444",
-                  background: "#232323",
-                  color: "#ddd",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
+              <div className="ui-notice">
                 <span>
                   Google Calendar:{" "}
                   {gcalStatus === "disconnected" && "not connected"}
                   {gcalStatus === "unauthorized" && "please reconnect"}
-                  {gcalStatus.startsWith("error:") && gcalStatus}
+                  {gcalStatus.startsWith("error:") && "events could not be loaded"}
                   {gcalStatus === "unavailable" && "service unavailable"}
                 </span>
-                <button
-                  onClick={openCalendarSettings}
-                  style={{
-                    background: "#f7cb53",
-                    color: "#232323",
-                    border: "none",
-                    borderRadius: 8,
-                    padding: "8px 12px",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
-                  Connect Calendar
+                <button type="button" className="product-button" onClick={openCalendarSettings}>
+                  Connect calendar
                 </button>
               </div>
             )}
@@ -1549,35 +1802,37 @@ function CrmDashboard({ authenticatedUser }) {
                 clientFeed={clientFeed}
                 user={user}
                 leads={leads}
+                setLeads={setLeads}
+                saveLeads={saveLeadList}
                 appointmentFeed={appointmentFeed}
                 googleEvents={googleEvents}
                 selectedDate={selectedDate}
                 setSelectedDate={setSelectedDate}
                 onDayClick={handleQuickAdd}
+                onAddBooking={addBooking}
               />
             ) : (
               <Appointments
                 user={user}
                 leads={leads}
+                clientFeed={clientFeed}
                 setLeads={setLeads}
                 saveLeads={saveLeadList}
-                events={crmAppointments}
-                googleEvents={googleEvents}
+                appointmentFeed={appointmentFeed}
+                onOpenBusinessSettings={openBusinessSettings}
               />
             )}
 
-            {showQuickAdd && (
-              <QuickAddForm
-                day={quickAddDate}
-                leads={leads}
-                timeZone={appointmentsTimezone || getBrowserTimeZone()}
-                onSave={handleQuickAddSave}
-                onCancel={() => {
-                  setShowQuickAdd(false);
-                  setQuickAddDate(null);
-                }}
-              />
-            )}
+            <QuickAddForm
+              full
+              open={showQuickAdd}
+              day={quickAddDate}
+              leads={leads}
+              timeZone={appointmentsTimezone}
+              user={user}
+              onSave={handleQuickAddSave}
+              onCancel={() => setShowQuickAdd(false)}
+            />
           </div>
         )}
 
@@ -1588,202 +1843,112 @@ function CrmDashboard({ authenticatedUser }) {
             gcalStatus={gcalStatus}
             setGcalStatus={setGcalStatus}
             user={user}
-            sidebarCollapsed={sidebarCollapsed}
             refreshUser={handleRefreshUser}
             initialTab={settingsTab}
+            timeZone={appointmentsTimezone}
           />
         )}
 
         {section === "messages" && (
-          <Messages leads={leads} highlightLeadIds={highlightLeadIds} user={user} onOpenBusinessSettings={openBusinessSettings}
+          <Messages leads={leads} clientFeed={clientFeed} user={user}
+            onOpenClient={setDrawerLead} onDraftFollowUp={handleDraftFollowUp} onOpenBusinessSettings={openBusinessSettings}
             onOpenIntegrations={openCalendarSettings}
-            onAddClient={() => {
-              openSection("dashboard");
-              setEditLead(null);
-              setShowLeadModal(true);
-            }} />
+            onAddClient={addFirstClient} />
         )}
 
-        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} />}
+        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} timeZone={workspaceTimeZone} />}
 
         {section === "notification-send" && (
           <Notifications
             user={user}
-            draft={draftNotification}
-            clearDraft={() => setDraftNotification(null)}
+            timeZone={workspaceTimeZone}
             leads={leads}
             setSection={openSection}
-            afterSend={handleAfterSendNotification}
+            afterSend={(leadId) => setDrawerLead(leads.find((lead) => String(lead.id) === String(leadId)) || null)}
           />
         )}
 
         {section === "ai-prompts" && (
-          <AiPromptsDashboard clientFeed={clientFeed} onClients={() => openSection("dashboard")}
+          <AiPromptsDashboard clientFeed={clientFeed} onClients={() => openSection("dashboard")} onAddClient={addFirstClient}
             leads={leads}
             user={user}
             onSendAIPromptEmail={handleSendAIPromptEmail}
             onOpenBusinessSettings={openBusinessSettings}
             initialFocus={studioFocus}
             onFocusApplied={clearStudioFocus}
+            appointments={crmAppointments}
+            appointmentFeed={appointmentFeed}
+            timeZone={appointmentsTimezone || getBrowserTimeZone()}
+            onOpenClient={setDrawerLead}
           />
         )}
 
-        {section === "analytics" && <Insights onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
+        {section === "analytics" && <Insights onOpenClient={setDrawerLead} onOpenClients={openClients} onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
 
         {section === "invoices" && sessionCapabilities.canManageBilling && (
-          <Invoices user={user} leads={leads} refreshUser={handleRefreshUser} />
+          <Invoices user={user} leads={leads} timeZone={workspaceTimeZone} refreshUser={handleRefreshUser} />
         )}
 
-        {section === "automations" && <Automations user={user} />}
+        {section === "automations" && <Automations user={user} onOpenBusinessSettings={openBusinessSettings} />}
 
         {section === "owner" && user?.platformOwner && <OwnerConsole />}
-      </div>
+      </main>
 
-      {showInviteModal && <InviteTeamModal user={user} onClose={() => setShowInviteModal(false)} />}
+      {/* Clients has its own copy, which moves its rows as well. */}
+      {section !== "dashboard" && (
+        <ClientDrawer
+          lead={drawerLead}
+          setLead={setDrawerLead}
+          leads={leads}
+          appointments={crmAppointments}
+          timeZone={workspaceTimeZone}
+          visitsKnown={!unavailable(appointmentFeed)}
+          user={user}
+          onEditLead={openEditor}
+          onDeleteLead={handleDeleteLead}
+          onContactedLead={markContactedHere}
+          onUpdateLead={handleUpdateLead}
+          onEmailPermissionChange={handleEmailPermissionChange}
+          onDraftFollowUp={handleDraftFollowUp}
+          onOpenAppointments={openAppointments}
+          onAddBooking={addBooking}
+        />
+      )}
+
+      <LeadModal
+        open={showLeadModal}
+        lead={editLead}
+        tags={tags}
+        onClose={() => {
+          setShowLeadModal(false);
+          setEditLead(null);
+        }}
+        onSave={(lead) => handleSaveLead(lead)}
+      />
+      <SameClientDialog
+        match={alreadyHere}
+        onClose={() => setAlreadyHere(null)}
+        onAdd={(typed) => {
+          setAlreadyHere(null);
+          handleSaveLead(typed, true);
+        }}
+        onOpenClient={(client) => {
+          setAlreadyHere(null);
+          setShowLeadModal(false);
+          setEditLead(null);
+          setDrawerLead(client);
+        }}
+      />
+
+      <InviteTeamModal open={showInviteModal} user={user} onClose={() => setShowInviteModal(false)} />
     </div>
   );
 }
 
-// Quick Add Appointment form
-function QuickAddForm({ day, leads, onSave, onCancel, timeZone }) {
-  const [leadId, setLeadId] = useState("");
-  const [title, setTitle] = useState("");
-  const [time, setTime] = useState(() => {
-    const next = new Date(Date.now() + 30 * 60 * 1000);
-    next.setMinutes(Math.ceil(next.getMinutes() / 15) * 15, 0, 0);
-    return timeKeyFromParts(appointmentDateTimeParts(next, timeZone)) || "09:00";
-  });
-  const [saving, setSaving] = useState(false);
-
+export default function CrmDashboardWithNotices(props) {
   return (
-    <Dialog open className="calendar-appointment-dialog" onClose={() => { if (!saving) onCancel(); }}>
-      <DialogBackdrop className="calendar-appointment-backdrop" />
-      <div className="calendar-appointment-layout">
-        <DialogPanel className="calendar-appointment-panel">
-          <DialogTitle as="h3" style={{ color: "#f7cb53", fontSize: "1.05rem", margin: "0 0 12px" }}>
-            Add Appointment ({day?.toLocaleDateString()})
-          </DialogTitle>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (saving) return;
-              setSaving(true);
-              try {
-                await onSave({ leadId, title, time });
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            <div style={{ marginBottom: 14 }}>
-              <label htmlFor="quick-appointment-lead" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Client
-              </label>
-              <select id="quick-appointment-lead" data-autofocus
-                value={leadId}
-                onChange={(e) => setLeadId(e.target.value)}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#181a1b",
-                  color: "#fff",
-                  border: "1px solid #444",
-                  width: "100%",
-                }}
-                required
-              >
-                <option value="">Select client</option>
-                {leads.map((lead) => (
-                  <option value={lead.id} key={lead.id}>
-                    {lead.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div style={{ marginBottom: 14 }}>
-              <label htmlFor="quick-appointment-title" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Title
-              </label>
-              <input
-                id="quick-appointment-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Appointment title"
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#181a1b",
-                  color: "#fff",
-                  border: "1px solid #444",
-                  width: "100%",
-                }}
-                required
-              />
-            </div>
-
-            <div style={{ marginBottom: 14 }}>
-              <label htmlFor="quick-appointment-time" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Time
-              </label>
-              <input
-                id="quick-appointment-time"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#181a1b",
-                  color: "#fff",
-                  border: "1px solid #444",
-                  width: "100%",
-                }}
-                required
-              />
-              <div style={{ color: "#9aa3ab", fontSize: 12, marginTop: 6 }}>
-                Saved in {String(timeZone || "UTC").replace(/_/g, " ")}.
-              </div>
-            </div>
-
-            <div className="calendar-appointment-actions">
-              <button
-                type="submit"
-                disabled={saving}
-                style={{
-                  background: "#f7cb53",
-                  color: "#232323",
-                  fontWeight: 800,
-                  border: "none",
-                  borderRadius: 8,
-                  padding: "11px 0",
-                  cursor: "pointer",
-                }}
-              >
-                {saving ? "Adding…" : "Add"}
-              </button>
-              <button
-                type="button"
-                onClick={onCancel}
-                disabled={saving}
-                style={{
-                  background: "#232323",
-                  color: "#fff",
-                  fontWeight: 800,
-                  border: "1px solid #444",
-                  borderRadius: 8,
-                  padding: "11px 0",
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </DialogPanel>
-      </div>
-    </Dialog>
+    <NoticeProvider>
+      <CrmDashboard {...props} />
+    </NoticeProvider>
   );
 }
-
-export default CrmDashboard;

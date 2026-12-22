@@ -1,46 +1,43 @@
 import React, { useId } from "react";
-import { Description, Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
-import { FaApple, FaAndroid, FaGoogle, FaWhatsapp, FaMicrosoft, FaFileCsv, FaFileExcel, FaTable, FaAddressBook, FaArrowRight, FaTimes } from "react-icons/fa";
+import { Description, DialogTitle } from "@headlessui/react";
+import { FaAndroid, FaApple, FaGoogle, FaMicrosoft, FaWhatsapp } from "react-icons/fa";
+import { LuBookUser, LuFileSpreadsheet, LuFileText, LuSheet, LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { SOURCES } from "./contactImportSources";
 import "./ImportSourceChooser.css";
 
-const ICONS = { apple: FaApple, android: FaAndroid, google: FaGoogle, whatsapp: FaWhatsapp, outlook: FaMicrosoft, sheets: FaTable, excel: FaFileExcel, other: FaFileCsv };
+// The brands' own marks where there is one, line icons for the rest.
+const ICONS = { apple: FaApple, android: FaAndroid, google: FaGoogle, whatsapp: FaWhatsapp, outlook: FaMicrosoft, sheets: LuSheet, excel: LuFileSpreadsheet, other: LuFileText };
+const GROUPS = ["Contacts & spreadsheets", "CRMs"];
 
 export default function ImportSourceChooser({ open, onClose, onSelect }) {
   const descriptionId = useId();
   return (
-    <Dialog open={open} onClose={onClose} className="import-chooser">
-      <DialogBackdrop className="import-chooser-backdrop" />
-      <div className="import-chooser-position">
-        <DialogPanel className="import-chooser-panel">
-          <div className="import-chooser-header">
-            <div>
-              <p className="import-chooser-eyebrow">IMPORT CONTACTS</p>
-              <DialogTitle>Where are your contacts?</DialogTitle>
-              <Description>Choose a service to see the right import steps. You’ll review your contacts before saving them.</Description>
-            </div>
-            <button type="button" className="import-chooser-close" onClick={onClose} aria-label="Close import source chooser" data-autofocus><FaTimes aria-hidden="true" /></button>
-          </div>
-          { ["Contacts & spreadsheets", "CRMs"].map(group => (
-            <section className="import-chooser-group" key={group} aria-label={group}>
-              <h3>{group}</h3>
-              <div className="import-chooser-grid">
-                {SOURCES.filter(source => source.group === group).map(source => {
-                  const Icon = ICONS[source.key] || FaAddressBook;
-                  return (
-                    <button type="button" className="import-chooser-option" key={source.key} onClick={() => onSelect(source.key)} aria-label={source.label} aria-describedby={`${descriptionId}-${source.key}`}>
-                      <span className={`import-chooser-icon import-chooser-icon-${source.key}`}><Icon aria-hidden="true" /></span>
-                      <span className="import-chooser-copy"><strong>{source.label}</strong><small id={`${descriptionId}-${source.key}`}>{source.detail}</small></span>
-                      <FaArrowRight className="import-chooser-arrow" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-          <p className="import-chooser-note">Importing never sends a message or records marketing consent.</p>
-        </DialogPanel>
+    <AppDialog open={open} onClose={onClose} className="import-chooser-panel">
+      <div className="ui-dialog-head">
+        <DialogTitle>Where are your contacts?</DialogTitle>
+        <button type="button" className="ui-close" onClick={onClose} aria-label="Close import source chooser" data-autofocus><LuX aria-hidden="true" /></button>
       </div>
-    </Dialog>
+      <div className="import-chooser-body">
+        <Description className="import-chooser-lead">Choose a service to see the right import steps. You’ll review your contacts before saving them.</Description>
+        {GROUPS.map(group => (
+          <section className="import-chooser-group" key={group} aria-label={group}>
+            <h3>{group}</h3>
+            <div className="import-chooser-list">
+              {SOURCES.filter(source => source.group === group).map(source => {
+                const Icon = ICONS[source.key] || LuBookUser;
+                return (
+                  <button type="button" className="import-chooser-option" key={source.key} onClick={() => onSelect(source.key)} aria-label={source.label} aria-describedby={`${descriptionId}-${source.key}`}>
+                    <Icon aria-hidden="true" />
+                    <span><strong>{source.label}</strong><small id={`${descriptionId}-${source.key}`}>{source.detail}</small></span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+        <p className="import-chooser-note">Importing never sends a message or records marketing consent.</p>
+      </div>
+    </AppDialog>
   );
 }

@@ -7,7 +7,7 @@
 //   3. the typical interval across this workspace's customers
 //   4. a default for the business type (salon/barber presets, else general)
 
-import { dayKeyNow, timeKeyNow } from "./components/appointmentDateTime";
+import { appointmentDateKey, appointmentTimeKey } from "./components/appointmentDateTime";
 
 const DAY = 24 * 60 * 60 * 1000;
 // After the owner contacts a due customer, give them this long to book before
@@ -57,14 +57,35 @@ function leadKeyOf(lead) {
   return String(lead?.id || lead?.email || "").toLowerCase();
 }
 
+const emailKey = (email) => String(email || "").trim().toLowerCase();
+
+/**
+ * The client each email address belongs to, for older bookings that carry only
+ * that. An address two clients share does not say who came in: it has none.
+ */
+export function clientsByEmail(leads = []) {
+  const out = new Map();
+  leads.forEach((lead) => {
+    const email = emailKey(lead?.email);
+    if (email) out.set(email, out.has(email) ? null : lead);
+  });
+  return out;
+}
+
 /**
  * Completed and upcoming visits per contact key. A visit dated after
  * `todayMs` can't have been completed yet, so it is never completion evidence.
+ * With `leads`, a booking without a client's id counts for the one with its address.
  */
-export function visitsByLead(appointments = [], todayMs = null) {
+export function visitsByLead(appointments = [], todayMs = null, leads = []) {
   const out = new Map();
+  const byEmail = clientsByEmail(leads);
   appointments.forEach((appt) => {
-    const key = leadKeyOf(appt?.lead) || String(appt?.lead_id || appt?.lead_email || "").toLowerCase();
+    const named = appt?.lead?.id || appt?.lead_id;
+    const client = named ? null : byEmail.get(emailKey(appt?.lead?.email || appt?.lead_email));
+    // An address two clients share: no one's visit, and no one's usual gap.
+    if (!named && client === null && appt?.lead_email) return;
+    const key = leadKeyOf(client || appt?.lead) || String(appt?.lead_id || appt?.lead_email || "").toLowerCase();
     const day = dayStart(appt?.date || appt?.appointment_time);
     if (!key || day === null) return;
     const status = String(appt?.status || "").toLowerCase().replace(/_/g, "-");
@@ -98,9 +119,9 @@ function personalIntervals(completed) {
   return gaps.filter((gap) => gap >= MIN_INTERVAL_DAYS && gap <= MAX_INTERVAL_DAYS);
 }
 
-function formatDay(ms) {
-  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-}
+// Made once: a formatter per client is most of the work with hundreds of them.
+const longDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const formatDay = (ms) => longDay.format(ms);
 
 /**
  * Suggestions for every contact with at least one completed visit.
@@ -109,7 +130,7 @@ function formatDay(ms) {
  */
 export function rebookingSuggestions({ leads = [], appointments = [], user, today, timeZone = "UTC" }) {
   const todayMs = dayStart(today);
-  const visits = visitsByLead(appointments, todayMs);
+  const visits = visitsByLead(appointments, todayMs, leads);
   const kind = businessKind(user);
 
   const personal = new Map();
@@ -131,26 +152,28 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     let interval;
     let basis;
     let reason;
+    const once = entry.completed.length === 1;
+    const unknown = once ? "Only 1 completed visit recorded" : "Their completed visits show no usual gap yet";
     if (Number.isFinite(override) && override >= MIN_INTERVAL_DAYS && override <= MAX_INTERVAL_DAYS) {
       interval = Math.round(override);
       basis = "override";
-      reason = `You set a ${interval}-day rebooking interval for this customer.`;
+      reason = `You set a ${interval}-day rebooking interval for this client.`;
     } else if (own && own.count >= 2) {
       interval = clampInterval(own.days);
       basis = "personal";
-      reason = `Visits about every ${interval} days (median of ${own.count} gaps between ${own.count + 1} completed visits).`;
+      reason = `Visits about every ${interval} days (median of ${own.count} gaps between ${entry.completed.length} completed visits).`;
     } else if (own) {
       interval = clampInterval(own.days);
       basis = "personal_single";
-      reason = `One gap of ${interval} days between their 2 completed visits. More visits will make this more reliable.`;
+      reason = `One gap of ${interval} days between ${entry.completed.length > 2 ? `2 of their ${entry.completed.length}` : "their 2"} completed visits. More visits will make this more reliable.`;
     } else if (workspaceInterval) {
       interval = workspaceInterval;
       basis = "workspace";
-      reason = `Only 1 completed visit recorded, so this uses your customers' typical ${interval}-day interval.`;
+      reason = `${unknown}, so this uses your clients' typical ${interval}-day interval.`;
     } else {
       interval = DEFAULT_INTERVALS[kind].days;
       basis = "default";
-      reason = `Only 1 completed visit recorded and not enough history yet, so this uses the ${DEFAULT_INTERVALS[kind].label}.`;
+      reason = `${unknown}${once ? " and not enough history yet" : ""}, so this uses the ${DEFAULT_INTERVALS[kind].label}.`;
     }
     const due = lastVisit + interval * DAY;
     const nextBooked = entry.upcoming.find((day) => day >= todayMs);
@@ -159,17 +182,19 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     // also stamped when a contact is first created.
     // last_outreach_at is a UTC instant: take its calendar day in the workspace
     // zone, the same zone `today` uses (a Toronto evening is already tomorrow in UTC).
-    const contactDay = lead?.last_outreach_at ? dayStart(dayKeyNow(timeZone, lead.last_outreach_at)) : null;
+    // A day without a time is that day, wherever it is read.
+    const contactDay = dayStart(appointmentDateKey(lead?.last_outreach_at, timeZone));
     // Outreach on the day of the last visit counts when it was at or after the
     // visit's start time, or when that visit has no recorded time.
     const visitTime = entry.startTimes.get(lastVisit) || "";
-    const sameDayAfterVisit = contactDay === lastVisit && (!visitTime || timeKeyNow(timeZone, lead.last_outreach_at) >= visitTime);
+    const sameDayAfterVisit = contactDay === lastVisit && (!visitTime || appointmentTimeKey(lead.last_outreach_at, timeZone) >= visitTime);
     const contacted = contactDay !== null && (contactDay > lastVisit || sameDayAfterVisit) && contactDay <= todayMs ? contactDay : null;
     out.push({
       lead,
       intervalDays: interval,
       basis,
       completedVisits: entry.completed.length,
+      visitDates: entry.completed.map((day) => new Date(day).toISOString().slice(0, 10)),
       lastVisit: new Date(lastVisit).toISOString().slice(0, 10),
       dueDate: new Date(due).toISOString().slice(0, 10),
       daysUntilDue: Math.round((due - todayMs) / DAY),

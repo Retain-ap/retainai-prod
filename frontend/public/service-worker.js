@@ -8,15 +8,15 @@
  * - Cleans old caches on activate
  */
 
-const VERSION = "retainai-v4"; // bump when you change SW behavior
+const VERSION = "retainai-v5"; // bump when you change SW behavior
 const STATIC_CACHE = `${VERSION}-static`;
 // Embedded so offline recovery needs neither a warm cache nor a working app bundle.
 function offlinePage() {
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>RetainAI offline</title>
-    <style>body{background:#0f1115;color:white;font:1rem system-ui;padding:12vh 6vw;text-align:center}
-    a{display:inline-block;color:#111;background:#f7cb53;padding:0 20px;line-height:48px;border-radius:10px}</style>
+    <style>body{background:#fff;color:#12211b;font:1rem/1.5 system-ui;padding:12vh 6vw;text-align:center}
+    a{display:inline-block;color:#fff;background:#17573f;padding:0 20px;line-height:48px;border-radius:6px;text-decoration:none}</style>
     </head><body><main><h1>You're offline</h1><p>Reconnect to open RetainAI.</p>
     <a href="">Try again</a></main></body></html>`,
     { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

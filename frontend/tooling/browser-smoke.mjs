@@ -117,6 +117,9 @@ try {
         // This loopback-only fixture must finish loading before the test tears
         // down its document. Keep all errors, including cancellation errors.
         await page.waitForLoadState('networkidle', { timeout: 15000 });
+        // Back and Forward stay in one document, which counts as idle already
+        // while the page they open is still asking for its data.
+        for (let waited = 0; pendingApi.size && waited < 15000; waited += 100) await page.waitForTimeout(100);
         assert.equal(pendingApi.size, 0, 'Initial fixture API requests must finish before forced navigation');
       };
       const navigate = async (label, action) => {
@@ -136,7 +139,7 @@ try {
         await page.screenshot({ path: path.join(output, engine + '-' + layout + '-home.png'), fullPage: true });
         row.checks.push('public homepage and responsive compiled styles');
         await navigate('login route', () => page.goto(origin + '/login', { waitUntil: 'domcontentloaded' }));
-        await page.getByRole('button', { name: 'Login', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Log in', exact: true }).waitFor();
         await withinViewport(page);
         await page.screenshot({ path: path.join(output, engine + '-' + layout + '-login.png'), fullPage: true });
         const email = page.getByLabel('Email', { exact: true });
@@ -152,11 +155,11 @@ try {
         row.checks.push('Email and Password have visible keyboard focus');
         await email.fill(fixtureUser.email);
         await password.fill('Synthetic-fixture-only-42');
-        await page.getByRole('button', { name: 'Login', exact: true }).click();
+        await page.getByRole('button', { name: 'Log in', exact: true }).click();
         await page.waitForURL('**/app');
-        await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
+        await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         await withinViewport(page);
-        row.checks.push('email login and compiled authenticated overview');
+        row.checks.push('email login and compiled Today screen');
         if (layout === 'mobile') {
           const openMenu = page.getByRole('button', { name: 'Open navigation' });
           const sidebar = page.locator('#workspace-sidebar');
@@ -206,7 +209,7 @@ try {
         // Reload under that registration before requiring an active controller.
         await navigate('controlled app reload', () => page.reload());
         await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
-        await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
+        await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         assert.equal(await page.getByRole('heading', { name: 'Obsolete shell fixture' }).count(), 0);
         row.checks.push('active service worker replaces a stale cached HTML shell from the network');
         await navigate('imports route', () => page.goto(origin + '/app?tab=imports'));
@@ -214,37 +217,37 @@ try {
         await withinViewport(page);
         row.checks.push('direct import navigation and lazy chunk/style loading');
         await navigate('history back', () => page.goBack());
-        await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
+        await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         await navigate('history forward', () => page.goForward());
         await page.getByRole('heading', { name: 'Import contacts', exact: true }).waitFor();
         await navigate('imports reload', () => page.reload());
         await page.getByRole('heading', { name: 'Import contacts', exact: true }).waitFor();
         row.checks.push('Back/Forward/reload with verified synthetic session');
         await navigate('notification settings route', () => page.goto(origin + '/app?tab=notifications'));
-        const toggle = page.getByRole('checkbox', { name: 'Email me when leads need attention', exact: true });
+        const toggle = page.getByRole('checkbox', { name: 'Email me when clients need attention', exact: true });
         await toggle.waitFor();
         // This server-confirmed control deliberately retains its checked state
         // until the save returns. Playwright's uncheck() asserts synchronously.
         await toggle.click();
         await page.getByText('Follow-up reminder emails turned off.', { exact: true }).waitFor();
         assert.equal(await toggle.isChecked(), false);
-        const birthdays = page.getByRole('checkbox', { name: 'Allow birthday emails to customers', exact: true });
+        const birthdays = page.getByRole('checkbox', { name: 'Allow birthday emails to clients', exact: true });
         assert.equal(await birthdays.isChecked(), false);
         await birthdays.click();
-        await page.getByText('Customer birthday emails turned on.', { exact: true }).waitFor();
+        await page.getByText('Client birthday emails turned on.', { exact: true }).waitFor();
         await navigate('notification preference reload', () => page.reload());
         await toggle.waitFor();
-        await page.waitForFunction(() => Array.from(document.querySelectorAll('label')).some(label => label.textContent.includes('Email me when leads need attention') && label.querySelector('input')?.disabled === false));
+        await page.waitForFunction(() => Array.from(document.querySelectorAll('label')).some(label => label.textContent.includes('Email me when clients need attention') && label.control?.disabled === false));
         assert.equal(await toggle.isChecked(), false);
         await withinViewport(page);
         assert.equal(await birthdays.isChecked(), true);
         await birthdays.click();
-        await page.getByText('Customer birthday emails turned off.', { exact: true }).waitFor();
+        await page.getByText('Client birthday emails turned off.', { exact: true }).waitFor();
         assert.equal(await birthdays.isChecked(), false);
         row.checks.push('owner reminder and customer birthday preferences save independently and survive reload');
         await navigate('automations route', () => page.goto(origin + '/app?section=automations'));
-        await page.getByRole('button', { name: 'New Automation', exact: true }).waitFor();
-        await page.getByRole('button', { name: 'New Automation', exact: true }).click();
+        await page.getByRole('button', { name: 'New automation', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'New automation', exact: true }).click();
         await page.getByRole('heading', { name: 'When it starts', exact: true }).waitFor();
         await page.getByRole('button', { name: 'Add step', exact: true }).click();
         await page.getByRole('heading', { name: 'Add a step', exact: true }).waitFor();

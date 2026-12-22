@@ -1,325 +1,237 @@
 // src/components/GoogleCalendarEvents.jsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useId, useRef, useCallback } from "react";
 import { SiGooglecalendar } from "react-icons/si";
 import { apiUrl } from "../apiBase";
+import { readLocal, removeLocal, writeLocal } from "../browserStorage";
 import { getWorkspaceEmail } from "../workspaceIdentity";
+import { AppRow, ConfirmDialog, Heard, Said, StateButton, useAnswer } from "./SettingsParts";
+import { fetchJson } from "./settingsRequest";
 
-// Key for storing selected calendar per user in localStorage
-function getUserCalKey(email) {
-  return `retainai_selected_calendar_${email}`;
+// The calendar each workspace chose, kept in this browser.
+const calendarKey = (email) => `retainai_selected_calendar_${email}`;
+
+function chooseCalendar(email, calendars) {
+  const saved = readLocal(calendarKey(email));
+  if (saved && calendars.some((calendar) => calendar.id === saved)) return saved;
+  return (calendars.find((calendar) => calendar.primary) || calendars[0])?.id || "";
 }
 
-async function safeJson(res) {
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  const raw = await res.text();
-
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${res.statusText}\n${raw.slice(0, 300)}`);
-  }
-
-  if (!ct.includes("application/json")) {
-    if (raw.toLowerCase().includes("<!doctype html") || raw.toLowerCase().includes("</html>")) {
-      throw new Error("Expected JSON but got HTML. Likely wrong API base / proxy route.");
-    }
-    throw new Error(`Expected JSON but got ${ct || "unknown"}\n${raw.slice(0, 200)}`);
-  }
-
-  try {
-    return JSON.parse(raw);
-  } catch (e) {
-    throw new Error(`Bad JSON: ${e}\n${raw.slice(0, 200)}`);
-  }
+/** The status, or an error when the answer is not the JSON it should be. */
+async function readStatus(email) {
+  const data = await fetchJson(apiUrl(`google/status/${encodeURIComponent(email)}`));
+  if (!data || typeof data !== "object") throw new Error("Unexpected answer");
+  return data;
 }
 
 export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalendarChange }) {
   const workspaceEmail = getWorkspaceEmail(user);
+  const id = useId();
   const [connected, setConnected] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [phase, setPhase] = useState("checking"); // checking | ready | failed | connecting
   const [calendars, setCalendars] = useState([]);
   const [calendarId, setCalendarId] = useState("");
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState(null); // { text, error }
+  const [heard, setHeard] = useState(""); // what the row already shows, said aloud
+  const [ask, setAsk] = useState(null);
+  const [checking, answerCheck] = useAnswer();
 
   const pollingRef = useRef(null);
   const popupRef = useRef(null);
-  const tickRef = useRef(0);
   const activeWorkspaceRef = useRef(workspaceEmail);
   activeWorkspaceRef.current = workspaceEmail;
 
   const stopPolling = useCallback(() => {
-    if (pollingRef.current) {
-      clearInterval(pollingRef.current);
-      pollingRef.current = null;
-    }
-    tickRef.current = 0;
+    clearInterval(pollingRef.current);
+    pollingRef.current = null;
   }, []);
 
-  const refreshStatus = useCallback(async () => {
+  const show = useCallback((isConnected, list = []) => {
+    setConnected(isConnected);
+    setCalendars(list);
+    setCalendarId(isConnected ? chooseCalendar(activeWorkspaceRef.current, list) : "");
+  }, []);
+
+  // Asked for again, it leaves the row as it is until there is an answer.
+  const refreshStatus = useCallback(async (again) => {
     const requestedWorkspace = workspaceEmail;
+    setMessage(null);
+    setHeard("");
     if (!requestedWorkspace) {
-      setConnected(false);
-      setCalendars([]);
-      setCalendarId("");
-      setError("");
-      setLoading(false);
-      if (onEvents) onEvents([]);
-      if (onStatus) onStatus("not_connected");
+      show(false);
+      setPhase("ready");
+      onEvents?.([]);
+      onStatus?.("not_connected");
       return;
     }
 
-    setLoading(true);
-    setError("");
+    if (!again) setPhase("checking");
     try {
-      const res = await fetch(apiUrl(`google/status/${encodeURIComponent(requestedWorkspace)}`), {
-        credentials: "include",
-        headers: { Accept: "application/json" },
-      });
-      const data = await safeJson(res);
+      const data = await readStatus(requestedWorkspace);
       if (activeWorkspaceRef.current !== requestedWorkspace) return;
-
-      const isConnected = !!data.connected;
-      const cals = data.calendars || [];
-
-      setConnected(isConnected);
-      setCalendars(cals);
-
-      const savedId = localStorage.getItem(getUserCalKey(requestedWorkspace));
-      const fallbackId = cals.find((c) => c.primary)?.id || (cals?.[0]?.id ?? "");
-      const nextId = savedId && cals.some((c) => c.id === savedId) ? savedId : fallbackId;
-
-      setCalendarId(nextId || "");
-      if (onStatus) onStatus(isConnected ? "loaded" : "not_connected");
-    } catch (e) {
-      if (activeWorkspaceRef.current === requestedWorkspace) {
-        setConnected(false);
-        setCalendars([]);
-        setCalendarId("");
-        setError(e?.message || "Failed to check Google connection.");
-        if (onEvents) onEvents([]);
-        if (onStatus) onStatus("error");
-      }
-    } finally {
-      if (activeWorkspaceRef.current === requestedWorkspace) setLoading(false);
+      show(Boolean(data.connected), data.calendars || []);
+      setPhase("ready");
+      if (data.reconnect_required) setMessage({ text: "Google stopped sharing this calendar. Connect it again to carry on.", error: true });
+      onStatus?.(data.connected ? "loaded" : "not_connected");
+    } catch {
+      if (activeWorkspaceRef.current !== requestedWorkspace) return;
+      show(false);
+      setPhase("failed");
+      setMessage({ text: "We could not check Google Calendar. Please try again.", error: true });
+      onEvents?.([]);
+      onStatus?.("error");
     }
-  }, [workspaceEmail, onEvents, onStatus]);
+  }, [workspaceEmail, onEvents, onStatus, show]);
 
   useEffect(() => {
     stopPolling();
-    setConnected(false);
-    setCalendars([]);
-    setCalendarId("");
-    setError("");
+    show(false);
     refreshStatus();
-  }, [refreshStatus, stopPolling, workspaceEmail]);
+  }, [refreshStatus, stopPolling, show]);
 
   useEffect(() => {
-    if (workspaceEmail && calendarId) {
-      try {
-        localStorage.setItem(getUserCalKey(workspaceEmail), calendarId);
-      } catch {}
-      if (onCalendarChange) onCalendarChange(calendarId);
-    }
+    if (!workspaceEmail || !calendarId) return;
+    writeLocal(calendarKey(workspaceEmail), calendarId);
+    onCalendarChange?.(calendarId);
     // eslint-disable-next-line
   }, [calendarId, workspaceEmail]);
 
-  const fetchAuthUrl = useCallback(async () => {
-    if (!workspaceEmail) return "";
-    const res = await fetch(apiUrl(`google/auth-url?user_email=${encodeURIComponent(workspaceEmail)}`), {
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    });
-    const data = await safeJson(res);
-    return data?.url || "";
-  }, [workspaceEmail]);
-
   const tryClosePopup = useCallback(() => {
-    // COOP can block access to popup window in different ways.
-    // We attempt close, but NEVER read popup.closed (can trigger COOP warnings).
+    // Google's page may block access to its window. Try to close it, and never
+    // read popup.closed, which logs a warning.
     try {
-      if (popupRef.current) popupRef.current.close();
+      popupRef.current?.close();
     } catch {}
   }, []);
 
-  const handleConnect = async () => {
-    if (!workspaceEmail) return;
-    const requestedWorkspace = workspaceEmail;
-
-    setLoading(true);
-    setError("");
-
-    try {
-      const url = await fetchAuthUrl();
-      if (!url) {
-        setLoading(false);
-        setError("Failed to get Google auth URL.");
-        return;
-      }
-
-      // Open popup
-      popupRef.current = window.open(url, "googleConnect", "width=520,height=720");
-      if (!popupRef.current) {
-        setLoading(false);
-        setError("The Google sign-in window was blocked. Allow pop-ups for RetainAI and try again.");
-        return;
-      }
-      stopPolling();
-
-      // Poll connection status only (no popup.closed checks)
-      pollingRef.current = setInterval(async () => {
-        tickRef.current += 1;
-
-        // stop after ~2 minutes (1200ms * 100 = 120s)
-        if (tickRef.current > 100) {
-          stopPolling();
-          setLoading(false);
-          // best-effort close
-          tryClosePopup();
-          return;
-        }
-
-        try {
-          const res = await fetch(apiUrl(`google/status/${encodeURIComponent(workspaceEmail)}`), {
-            credentials: "include",
-            headers: { Accept: "application/json" },
-          });
-          const data = await safeJson(res);
-          if (activeWorkspaceRef.current !== requestedWorkspace) {
-            stopPolling();
-            return;
-          }
-
-          if (data.connected) {
-            stopPolling();
-            tryClosePopup();
-
-            const cals = data.calendars || [];
-            setConnected(true);
-            setCalendars(cals);
-
-            const savedId = localStorage.getItem(getUserCalKey(workspaceEmail));
-            const fallbackId = cals.find((c) => c.primary)?.id || (cals?.[0]?.id ?? "");
-            setCalendarId(savedId && cals.some((c) => c.id === savedId) ? savedId : fallbackId);
-
-            setError("");
-            setLoading(false);
-            if (onStatus) onStatus("loaded");
-          }
-        } catch {
-          // ignore polling blips
-        }
-      }, 1200);
-    } catch (e) {
-      setLoading(false);
-      setError(e?.message || "Failed to start Google connection.");
-      if (onStatus) onStatus("error");
-    }
-  };
-
-  const handleDisconnect = async () => {
-    if (!workspaceEmail) return;
-
-    setLoading(true);
-    setError("");
-
-    try {
-      const response = await fetch(apiUrl(`google/disconnect/${encodeURIComponent(workspaceEmail)}`), {
-        method: "POST",
-        credentials: "include",
-        headers: { Accept: "application/json" },
-      });
-      await safeJson(response);
-
-      setConnected(false);
-      setCalendars([]);
-      setCalendarId("");
-
-      if (onEvents) onEvents([]);
-      if (onStatus) onStatus("not_connected");
-
-      stopPolling();
-      tryClosePopup();
-
-      try {
-        localStorage.removeItem(getUserCalKey(workspaceEmail));
-      } catch {}
-    } catch (disconnectError) {
-      setError(disconnectError?.message || "Google Calendar could not be disconnected.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      stopPolling();
-      tryClosePopup();
-    };
+  useEffect(() => () => {
+    stopPolling();
+    tryClosePopup();
   }, [stopPolling, tryClosePopup]);
 
+  const connect = async () => {
+    if (!workspaceEmail) return;
+    const requestedWorkspace = workspaceEmail;
+    const stop = (text) => {
+      stopPolling();
+      setPhase("ready");
+      setMessage({ text, error: true });
+    };
+
+    setPhase("connecting");
+    setMessage(null);
+    setHeard("");
+    try {
+      const data = await fetchJson(apiUrl(`google/auth-url?user_email=${encodeURIComponent(workspaceEmail)}`));
+      if (!data?.url) throw new Error("No address to open");
+      popupRef.current = window.open(data.url, "googleConnect", "width=520,height=720");
+    } catch {
+      stop("Google sign-in could not be opened. Please try again.");
+      onStatus?.("error");
+      return;
+    }
+    if (!popupRef.current) {
+      stop("The Google sign-in window was blocked. Allow pop-ups for RetainAI and try again.");
+      return;
+    }
+
+    setMessage({ text: "Finish signing in to Google in the window that opened." });
+    stopPolling();
+    let checks = 0;
+    // Only the status is polled. After about two minutes the wait is over.
+    pollingRef.current = setInterval(async () => {
+      checks += 1;
+      if (checks > 100) {
+        tryClosePopup();
+        stop("Google did not finish connecting. Please try again.");
+        return;
+      }
+      try {
+        const data = await readStatus(requestedWorkspace);
+        if (activeWorkspaceRef.current !== requestedWorkspace) {
+          stopPolling();
+          return;
+        }
+        if (!data.connected || !pollingRef.current) return;
+        stopPolling();
+        tryClosePopup();
+        show(true, data.calendars || []);
+        setMessage(null);
+        setHeard("Google Calendar is connected.");
+        setPhase("ready");
+        onStatus?.("loaded");
+      } catch {
+        // One missed check does not end the wait.
+      }
+    }, 1200);
+  };
+
+  const disconnect = async () => {
+    try {
+      await fetchJson(apiUrl(`google/disconnect/${encodeURIComponent(workspaceEmail)}`), { method: "POST" });
+    } catch {
+      throw new Error("Google Calendar could not be disconnected. Please try again.");
+    }
+    stopPolling();
+    tryClosePopup();
+    show(false);
+    setMessage(null);
+    setHeard("Google Calendar is disconnected.");
+    removeLocal(calendarKey(workspaceEmail));
+    onEvents?.([]);
+    onStatus?.("not_connected");
+  };
+
+  const connecting = phase === "connecting";
+  const again = () => answerCheck(() => refreshStatus(true));
+  // Google names the main calendar after the account it belongs to.
+  const account = calendars.find((calendar) => calendar.primary && String(calendar.id).includes("@"))?.id;
+  const state = phase === "checking" ? "Checking" : phase === "failed" ? "Could not check" : connected ? "Connected" : "Not connected";
+
   return (
-    <article className={`account-card account-card-google${connected ? " is-connected" : ""}`}>
-      <div className="account-card-top">
-        <div className="account-brand-icon google" aria-hidden="true">
-          <SiGooglecalendar />
-        </div>
-        <span className={`account-status-badge ${connected ? "connected" : "disconnected"}`}>
-          <span />
-          {connected ? "Connected" : "Not connected"}
-        </span>
-      </div>
-
-      <div className="account-card-copy">
-        <h3>Google Calendar</h3>
-        <p>Sync appointments and calendar events with your RetainAI workspace.</p>
-      </div>
-
-      <div className="account-card-content">
-        {connected && calendars.length > 0 ? (
-          <label className="account-field">
-            <span>Calendar used by RetainAI</span>
-            <select
-              value={calendarId}
-              onChange={(event) => setCalendarId(event.target.value)}
-              disabled={loading}
-            >
-              {calendars.map((calendar) => (
-                <option key={calendar.id} value={calendar.id}>
-                  {calendar.summary}{calendar.primary ? " (Primary)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          <div className="account-detail-box">
-            {connected
-              ? "Calendar access is active. Refresh to load available calendars."
-              : "Connect Google to view appointments and avoid double-booking."}
-          </div>
-        )}
-
-        {error ? <div className="account-inline-message error">{error}</div> : null}
-      </div>
-
-      <div className="account-card-actions">
-        {!connected ? (
+    <>
+      <AppRow
+        mark={<SiGooglecalendar className="google" />}
+        name="Google Calendar"
+        state={state}
+        tone={connected ? "good" : phase === "failed" ? "bad" : ""}
+        account={account}
+        action={phase === "checking" || connected ? null : phase === "failed"
+          ? <StateButton key="again" state={checking} words={["Try again", "Checking"]} about="with Google Calendar" onClick={again} />
+          : <StateButton key="connect" state={connecting ? "busy" : "idle"} words={["Connect", "Connecting"]} about="Google Calendar" onClick={connect} />}
+        more={message || connected ? (
           <>
-            <button className="account-primary-btn google" onClick={handleConnect} disabled={loading || !workspaceEmail}>
-              {loading ? "Connecting…" : "Connect Google Calendar"}
-            </button>
-            <button className="account-secondary-btn" onClick={refreshStatus} disabled={loading || !workspaceEmail}>
-              Refresh status
-            </button>
+            <Said {...message} />
+            {connected && calendars.length > 0 ? (
+              <div className="ui-field">
+                <label htmlFor={id}>Calendar used by RetainAI</label>
+                <select id={id} className="product-input" value={calendarId} onChange={(event) => setCalendarId(event.target.value)}>
+                  {calendars.map((calendar) => (
+                    <option key={calendar.id} value={calendar.id}>
+                      {calendar.summary}{calendar.primary ? " (Primary)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : connected ? (
+              <p>No calendars have come through from Google yet.</p>
+            ) : null}
+            {connected ? (
+              <div className="set-actions set-foot">
+                <StateButton className="quiet" state={checking} words={["Check again", "Checking", "Checked"]} about="with Google Calendar" onClick={again} />
+                <button type="button" className="product-button quiet set-red" onClick={() => setAsk({
+                  title: "Disconnect Google Calendar?",
+                  text: "Google events stop showing in RetainAI. Your bookings here and your Google calendar stay as they are.",
+                  act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
+                })}>Disconnect <span className="ui-sr">Google Calendar</span></button>
+              </div>
+            ) : null}
           </>
-        ) : (
-          <>
-            <button className="account-primary-btn google" onClick={refreshStatus} disabled={loading || !workspaceEmail}>
-              {loading ? "Refreshing…" : "Refresh connection"}
-            </button>
-            <button className="account-danger-btn" onClick={handleDisconnect} disabled={loading}>
-              Disconnect
-            </button>
-          </>
-        )}
-      </div>
-    </article>
+        ) : null}
+      >
+        <p>See your Google events beside your bookings. RetainAI reads them and never changes them.</p>
+        <Heard text={heard} />
+      </AppRow>
+      <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
+    </>
   );
 }

@@ -39,24 +39,46 @@ function setAttribute(html, tagPattern, attribute, value, label) {
   }, label);
 }
 
+// What a page shows before React takes over, or without JavaScript. It uses the
+// public pages' own classes (LandingPage.css, in the main stylesheet), so the
+// header and the first screen stay where they are when the app starts.
+const link = (href, label) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+const button = (href, label, primary = false) => `<a class="product-button${primary ? " primary" : ""} lp-big-button" href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+const row = (heading, copy) => `<section class="lp-row lp-split"><h2>${escapeHtml(heading)}</h2><p>${escapeHtml(copy)}</p></section>`;
+// As in MarketingPage.jsx: a heading of two sentences breaks between them.
+const headline = (text) => text.match(/[^.?!]+[.?!]*/g).map((part) => `<span>${escapeHtml(part.trim())}</span>`).join(" ");
+const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M5 12h14M12 5v14" /></svg>';
+const EXPLORE = [
+  ["/features", "Features"],
+  ["/pricing", "Pricing"],
+  ["/about", "About Mateo & RetainAI"],
+  ["/retention-crm-for-service-businesses", "Retention CRM for service businesses"],
+  ["/find-customers-who-stopped-rebooking", "Find customers who stopped rebooking"],
+  ["/lost-revenue-scan", "Free lost revenue scan"],
+];
+
+function exploreFallback(path) {
+  return `<nav class="lp-section lp-related" aria-label="Explore RetainAI"><div class="lp-row lp-split"><h2>Read next</h2><ul>${EXPLORE.filter(([href]) => href !== path)
+    .map(([href, label]) => `<li><a class="ui-link" href="${href}">${escapeHtml(label)}</a></li>`).join("")}</ul></div></nav>`;
+}
+
 function fallbackContent(meta, path) {
   const page = publicContent.pages[path];
-  const title = escapeHtml(page?.heading || meta.title);
-  const description = escapeHtml(page?.intro || meta.description);
-  const action = path === "/signup"
-    ? '<a href="/signup" style="color:#f5d87e">Start a 14-day trial</a>'
-    : '<a href="/" style="color:#f5d87e">RetainAI home</a>';
+  const rows = page ? page.sections.map((section) => row(section.heading, section.copy)).join("") : "";
+  const actions = page
+    ? button("/signup", "Start your 14-day trial", true) + button(publicContent.bookingUrl, "Book a 10-minute walkthrough")
+    : button("/", "RetainAI home");
   return (
-    '<main style="min-height:100vh;background:#0b0c0e;color:#fff;padding:64px 7%;font-family:Arial,sans-serif">' +
-    `<h1 style="font-size:40px;line-height:1.1">${title}</h1>` +
-    `<p style="font-size:19px;line-height:1.6;color:#c8cad0;max-width:760px">${description}</p>` +
-    (page ? page.sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2><p>${escapeHtml(section.copy)}</p></section>`).join("") : "") +
-    (path === "/about" ? '<p>Mateo Zufic — Owner, RetainAI. <a href="mailto:owner@retainai.ca">Contact Mateo</a>.</p>' : "") +
+    `<main><header class="lp-hero-top lp-route-top"><h1>${page ? headline(page.heading) : escapeHtml(meta.title)}</h1>` +
+    `<p class="lp-lead">${escapeHtml(page?.intro || meta.description)}</p>` +
+    `<div class="lp-hero-actions"><div>${actions}</div></div></header>` +
+    (rows ? `<div class="lp-section lp-articles">${rows}</div>` : "") +
+    (path === "/about" ? '<section class="lp-section"><p>Mateo Zufic, owner of RetainAI. <a href="mailto:owner@retainai.ca">Contact Mateo</a>.</p></section>' : "") +
     (path === "/pricing" ? faqFallback() : "") +
     (path === "/partners" ? partnerFallback() : "") +
-    (path === "/lost-revenue-scan" ? '<p>The scan runs in your browser with JavaScript; your file is never uploaded. <a href="/find-customers-who-stopped-rebooking">Read the guide to finding customers who stopped rebooking</a> · <a href="/signup">Start a 14-day trial</a></p>' : "") +
-    (page ? `<p><a href="/signup">Start your 14-day trial</a> · <a href="${escapeHtml(publicContent.bookingUrl)}">Book a 10-minute walkthrough</a></p><nav aria-label="Explore RetainAI"><a href="/features">Features</a> · <a href="/pricing">Pricing</a> · <a href="/about">About</a> · <a href="/retention-crm-for-service-businesses">Retention CRM for service businesses</a> · <a href="/find-customers-who-stopped-rebooking">Find customers who stopped rebooking</a> · <a href="/lost-revenue-scan">Free lost revenue scan</a></nav>` : "") +
-    `<p>${action}</p></main>`
+    (path === "/lost-revenue-scan" ? `<section class="lp-section lp-articles"><p>The scan runs in your browser with JavaScript; your file is never uploaded. ${link("/find-customers-who-stopped-rebooking", "Read the guide to finding customers who stopped rebooking")}, or ${link("/signup", "start a 14-day trial")}.</p></section>` : "") +
+    (page ? exploreFallback(path) : "") +
+    "</main>"
   );
 }
 
@@ -64,14 +86,14 @@ function fallbackContent(meta, path) {
 // crawlers and no-JavaScript readers see the same offer.
 function partnerFallback() {
   const partners = publicContent.partners;
-  return `<section aria-label="Partner terms"><h2>Partner terms</h2><p>${escapeHtml(partners.terms)}</p>` +
-    `<h2>What your clients get today</h2><ul>${partners.benefits.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` +
-    '<p><a href="mailto:owner@retainai.ca?subject=RetainAI%20partnership%20enquiry">Email your interest</a> · An enquiry alone does not enrol you; earnings are not guaranteed.</p></section>';
+  return `<div class="lp-section lp-articles" role="group" aria-label="Partner terms">${row("Partner terms", partners.terms)}` +
+    `<section class="lp-row lp-split"><h2>What your clients get today</h2><ul>${partners.benefits.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>` +
+    '<p><a href="mailto:owner@retainai.ca?subject=RetainAI%20partnership%20enquiry">Email your interest</a>. An enquiry alone does not enrol you; earnings are not guaranteed.</p></div>';
 }
 
 function faqFallback() {
-  return '<section aria-label="Questions, answered"><h2>Know exactly what you’re signing up for.</h2>' +
-    publicContent.faqs.map(([question, answer], index) => `<details${index === 0 ? " open" : ""}><summary>${escapeHtml(question)}</summary><p>${escapeHtml(answer)}</p></details>`).join("") + "</section>";
+  return '<section class="lp-section lp-split lp-faq" id="faq" aria-label="Questions, answered"><h2>Know exactly what you’re signing up for.</h2><div class="lp-faq-list">' +
+    publicContent.faqs.map(([question, answer], index) => `<details${index === 0 ? " open" : ""}><summary><span>${escapeHtml(question)}</span>${PLUS}</summary><p>${escapeHtml(answer)}</p></details>`).join("") + "</div></section>";
 }
 
 function faqSchema() {
@@ -109,14 +131,9 @@ function renderRouteHtml(html, path, meta, { indexable }) {
     out = setAttribute(out, pattern, attribute, value, label);
   }
   if (path !== "/") {
-    out = replaceOnce(
-      out,
-      /<div id="root">[\s\S]*<\/div>(\s*<\/body>)/,
-      (_match, bodyClose) => `<div id="root">${fallbackContent(meta, path)}</div>${bodyClose}`,
-      "root fallback"
-    );
+    out = replaceOnce(out, /<main>[\s\S]*<\/main>/, () => fallbackContent(meta, path), "root fallback");
   } else {
-    out = replaceOnce(out, /<\/main>/, () => `${faqFallback()}<p><a href="/retention-crm-for-service-businesses">Customer retention CRM for Canadian service businesses</a> · <a href="/pricing">Pricing</a> · <a href="/about">About Mateo &amp; RetainAI</a></p></main>`, "homepage summary");
+    out = replaceOnce(out, /<\/main>/, () => `${faqFallback()}${exploreFallback(path)}</main>`, "homepage summary");
   }
   if (path === "/" || path === "/pricing") {
     out = replaceOnce(out, /<\/head>/, () => `<script id="retainai-faq-schema" type="application/ld+json">${JSON.stringify(faqSchema()).replace(/</g, "\\u003c")}</script></head>`, "head close");

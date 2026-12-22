@@ -241,6 +241,33 @@ class AppointmentTenancyTests(unittest.TestCase):
         self.assertEqual(created["user_name"], "Staff Member")
         self.assertEqual(created["user_email"], "owner@example.com")
 
+    def test_taking_back_an_outcome_never_replaces_a_newer_change(self):
+        client = self._member_client()
+        users = _member_users()
+        rows = {"owner@example.com": [{
+            "id": "appt-1", "lead_email": "real@example.com", "title": "Cut", "duration": 30,
+            "appointment_time": "2030-01-02T10:30:00", "status": "scheduled", "updated_at": "2030-01-01T09:00:00Z",
+        }]}
+        path = "/api/appointments/owner@example.com/appt-1"
+        with patch.object(retainai, "load_users", return_value=users), patch.object(
+            retainai, "load_appointments", side_effect=lambda: rows
+        ), patch.object(
+            retainai, "save_appointments", side_effect=rows.update
+        ), patch.object(retainai, "create_ics_file"), patch.object(retainai, "add_notification"):
+            done = client.put(path, json={"status": "completed"})
+            stamp = done.get_json()["appointment"]["updated_at"]
+
+            # Someone moves the booking before Undo is pressed.
+            rows["owner@example.com"][0].update({"status": "cancelled", "updated_at": "2030-01-02T12:00:00Z"})
+            refused = client.put(path, json={"status": "scheduled", "if_updated_at": stamp})
+            self.assertEqual(refused.status_code, 409)
+            self.assertEqual(rows["owner@example.com"][0]["status"], "cancelled")
+
+            # Nothing newer: the same request goes through.
+            allowed = client.put(path, json={"status": "scheduled", "if_updated_at": "2030-01-02T12:00:00Z"})
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(rows["owner@example.com"][0]["status"], "scheduled")
+
     def test_update_cannot_overwrite_appointment_identity(self):
         client = self._member_client()
         users = _member_users()

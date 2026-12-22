@@ -1,158 +1,209 @@
-.calendar-page .calendar-quick-add {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid #f7cb53;
-  border-radius: 10px;
-  padding: 9px 13px;
-  background: rgba(247, 203, 83, .12);
-  color: #f7cb53;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 900;
-  cursor: pointer;
-}
+/* The month and, beside or below it, the day that is open. */
+.cal { container: calendar / inline-size; }
+.cal-layout { display: grid; gap: 28px; }
+.cal-month, .cal-day { min-width: 0; }
 
-.calendar-quick-add:disabled {
-  opacity: .5;
-  cursor: not-allowed;
-}
-
-.calendar-month-toolbar {
+.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; }
+.cal-toolbar h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.cal-total { color: var(--ui-ink-2); font-variant-numeric: tabular-nums; }
+/* The arrow itself, not the space around it, ends at the page's edge. */
+.cal-pager { display: flex; align-items: center; gap: 2px; margin: 0 -14px 0 auto; }
+.cal-pager .product-button { margin-right: 4px; }
+.cal-icon {
   display: grid;
-  grid-template: "prev title next" auto / 40px minmax(0, 1fr) 40px;
-  align-items: center;
-  gap: 12px;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--ui-ink);
 }
-.calendar-month-toolbar h2 {
-  grid-area: title;
-  margin: 0;
-  color: #f7cb53;
-  text-align: center;
-  font-size: 18px;
-  font-weight: 900;
-}
-.calendar-month-toolbar button {
+.cal-icon svg { width: 20px; height: 20px; }
+@media (hover: hover) { .cal-icon:hover { background: var(--ui-field); } }
+
+/* ---------- the month ---------- */
+.cal-weekdays, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-weekdays { padding: 4px 0 6px; color: var(--ui-ink-2); font-size: var(--ui-text-s); font-weight: 500; }
+.cal-weekdays i { font-style: normal; }
+.cal-grid { border-top: 1px solid var(--ui-line); }
+.cal-week { border-bottom: 1px solid var(--ui-line); background: var(--ui-page); }
+/* The figures stand on the page's left edge; the open day's box hangs outside it. */
+.cal-date {
+  position: relative;
+  left: -8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   min-width: 0;
-  width: 36px;
-  height: 36px;
+  min-height: 88px;
+  padding: 7px 2px 6px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: var(--ui-text-s);
+  line-height: 1.3;
+  text-align: left;
+  touch-action: manipulation;
+}
+.cal-number { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-height: 26px; }
+.cal-number b { font-size: 1rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.cal-number em { font-stretch: 80%; font-style: normal; font-weight: 700; }
+.cal-weekday { display: none; }
+.cal-booked { color: var(--ui-action); font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.cal-booked b { font-weight: 700; }
+.cal-others { display: flex; flex-direction: column; min-width: 0; max-width: 100%; color: var(--ui-ink-2); }
+.cal-others > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-others svg { display: none; width: 16px; height: 16px; }
+
+.cal-date.is-past .cal-booked { color: var(--ui-ink-2); }
+.cal-date.is-other { color: var(--ui-ink-2); }
+.cal-date.is-other .cal-number b { font-weight: 400; }
+/* Today wears ink, whichever day is open. */
+.cal-date.is-today .cal-number b {
+  display: grid;
+  place-items: center;
+  min-width: 1.75em;
+  height: 1.6em;
+  margin-left: -4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ui-ink);
+  color: var(--ui-page);
+  font-weight: 700;
+}
+/* The open day is the green one. */
+.cal-date[aria-pressed="true"] { background: var(--ui-action-soft); box-shadow: inset 0 0 0 2px var(--ui-action); }
+.cal-date[aria-pressed="true"] .cal-booked { color: var(--ui-action); }
+@media (forced-colors: active) { .cal-date[aria-pressed="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; } }
+.cal-date:focus-visible { z-index: 1; outline-offset: -3px; }
+@media (hover: hover) { .cal-date:not([aria-pressed="true"]):hover { background: var(--ui-field); } }
+
+/* ---------- the open day ---------- */
+.cal-day { background: var(--ui-page); }
+.cal-day-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+.cal-day-head h3 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.cal-day-head p { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 4px 0 0; color: var(--ui-ink-2); font-variant-numeric: tabular-nums; line-height: 1.4; }
+.cal-is-today { color: var(--ui-ink); font-weight: 650; }
+.cal-day-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-right: -10px; }
+.cal .bk { --pad: 0px; }
+.cal .bk-list { --when: 5.5rem; }
+.cal .bk-now span { padding-right: 0; }
+.cal .bk-row.is-note .bk-name { white-space: pre-line; font-weight: 500; overflow-wrap: anywhere; }
+.cal .bk-row.is-note .bk-when b { font-weight: 500; }
+/* Edit and delete stay beside the note's first line, however narrow the day is. */
+.cal .bk-row.is-note .bk-actions { grid-column: 3; grid-row: 1; align-self: start; justify-self: end; gap: 0; margin: -11px -12px -11px 0; }
+@container bookings (max-width: 21.5rem) {
+  .cal .bk-row.is-note .bk-actions { grid-column: 2; }
+  .cal .bk-row.is-note .bk-when { grid-column: 1; }
+  .cal .bk-row.is-note .bk-who { grid-column: 1 / -1; }
+}
+.cal-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 14px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.cal-hint .ui-link { display: inline-flex; align-items: center; min-height: 44px; }
+
+@container calendar (min-width: 53rem) {
+  .cal-layout { grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 1fr); align-items: start; gap: 32px; }
+  .cal-day { padding-left: 32px; border-left: 1px solid var(--ui-line); min-height: 100%; }
+  .cal-day-head { display: block; }
+  /* On one line with the month's name. */
+  .cal-day-head h3 { display: flex; align-items: center; min-height: 44px; }
+  .cal-day-head p { margin-top: 0; }
+  .cal-day-actions { margin-top: 12px; }
+}
+/* The narrowest cells beside the day: "1 birthday" and "1 booked" still fit whole. */
+@container calendar (min-width: 53rem) and (max-width: 61.99rem) {
+  .cal-booked, .cal-others { font-stretch: 80%; }
+  .cal-booked { font-stretch: 76%; letter-spacing: -0.01em; }
+}
+@container calendar (min-width: 62rem) {
+  .cal-date { min-height: 96px; }
+}
+
+/* ---------- phone: the week, or the whole month, in small cells ---------- */
+@container calendar (max-width: 37rem) {
+  .cal-layout { gap: 16px; }
+  .cal-toolbar { gap: 4px 6px; }
+  .cal-pager .product-button { padding-inline: 10px; }
+  .cal-weekdays { padding: 2px 0 4px; }
+  .cal-weekdays span { text-align: center; }
+  .cal-date { left: 0; align-items: center; gap: 1px; min-height: 56px; padding: 5px 2px 4px; }
+  .cal-number em, .cal-booked > span, .cal-others > span > span { display: none; }
+  .cal-date.is-today .cal-number b { margin: 0; }
+  .cal-others { flex-direction: row; justify-content: center; gap: 2px; }
+  .cal-others > span { overflow: visible; }
+  .cal-others svg { display: block; }
+}
+/* Large text on a phone: one letter for each day of the week. */
+@container calendar (max-width: 17rem) {
+  .cal-weekdays i { display: none; }
+  .cal-date.is-today .cal-number b { min-width: 0; height: 1.4em; padding: 0 3px; }
+}
+.cal-expand {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: #f7cb53;
-  background: #1d2023;
-  border: 1px solid #2b2f33;
-  border-radius: 10px;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
   font: inherit;
-  font-weight: 700;
-  cursor: pointer;
+  letter-spacing: inherit;
 }
-.calendar-prev { grid-area: prev; }
-.calendar-next { grid-area: next; }
-.calendar-month-toolbar .calendar-today { grid-area: today; display: none; }
-.calendar-month-toolbar button span { display: none; }
-.calendar-month-toolbar button:focus-visible,
-.calendar-days-grid button:focus-visible { outline: 2px solid #f7cb53; outline-offset: 2px; }
+.cal-expand svg { width: 20px; height: 20px; transition: transform var(--t-panel) var(--e-out); }
+.cal-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
 
-.calendar-layout > *, .calendar-timeline-card > * { min-width: 0; }
-.calendar-agenda { overflow-wrap: anywhere; }
-.calendar-compact-weekday { display: none; }
-.calendar-event-count {
-  display: inline-block;
-  box-sizing: border-box;
-  min-width: 18px;
-  padding: 2px 4px;
-  border-radius: 999px;
-  color: #111;
-  font-size: 11px;
-  font-weight: 900;
-  line-height: normal;
-  text-align: center;
+/* ---------- Google Calendar: a line at the side, not a banner ---------- */
+.crm-section-calendar .calendar-views + .ui-notice {
+  gap: 0 12px;
+  margin: 0 0 14px;
+  padding: 0;
+  background: none;
+  color: var(--ui-ink-2);
 }
-
-@media (max-width: 900px) {
-  .calendar-page { padding: 14px !important; }
-  .calendar-layout { grid-template-columns: minmax(0, 1fr) !important; }
-  .calendar-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
-  .calendar-month-toolbar { grid-template-columns: 48px minmax(0, 1fr) 48px; }
-  .calendar-month-toolbar button { width: 100%; height: 48px; }
+/* Google's events are only on the calendar, so the list need not mention them. */
+.crm-section-calendar .calendar-views + .ui-notice:has(+ .appts) { display: none; }
+.crm-section-calendar .calendar-views + .ui-notice > span { flex: 0 1 auto; }
+.crm-section-calendar .calendar-views + .ui-notice .product-button {
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-action);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-
-@media (max-width: 520px) {
-  .calendar-page { padding: 0 !important; }
-  .calendar-month-card { padding: 12px !important; }
-  .calendar-stats {
-    display: flex !important;
-    flex-wrap: wrap;
-    gap: 5px !important;
-  }
-  .calendar-stats > div { flex: 1 1 max-content; padding: 8px !important; }
-  .calendar-month-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .calendar-month-toolbar h2 { flex-basis: 100%; text-align: left; }
-  .calendar-month-toolbar .calendar-today { display: inline-flex; color: #f3f4f5; }
-  .calendar-month-toolbar button { flex: 1 1 auto; width: auto; min-width: max-content; min-height: 48px; height: auto; font-size: 13px; touch-action: manipulation; }
-  .calendar-month-toolbar button span { display: inline; }
-  .calendar-month-toolbar button:active { background: #393125; border-color: #f7cb53; }
-  .calendar-days-grid { gap: 3px !important; }
-  .calendar-days-grid > div { font-size: 10px !important; }
-  .calendar-days-grid > button {
-    min-width: 0;
-    min-height: 46px !important;
-    padding: 5px 4px 4px !important;
-    border-radius: 9px !important;
-  }
-  .calendar-days-grid > button > div:last-child { gap: 2px !important; }
-  .calendar-timeline-card {
-    grid-template-columns: 28px minmax(0, 1fr) !important;
-  }
-  .calendar-timeline-card > :last-child {
-    grid-column: 2;
-    justify-self: start;
-    white-space: normal !important;
-  }
+.crm-section-calendar .calendar-views > .product-button { padding-inline: 0; }
+@media (min-width: 621px) {
+  /* The rule under the tabs runs on under Refresh. */
+  .crm-section-calendar .calendar-views:has(> .product-button) { gap: 0; }
+  .crm-section-calendar .calendar-views > .product-button { border: 0; border-bottom: 1px solid var(--ui-line); border-radius: 0; }
+}
+/* Unless Refresh is there, it shares the line of the two tabs where its longest
+   message fits. In rem, so that larger text gets the two lines. */
+.crm-section-calendar > div:has(> .calendar-views) { position: relative; container: calendar-page / inline-size; }
+@container calendar-page (min-width: 45rem) {
+  .crm-section-calendar .calendar-views:not(:has(> .product-button)) + .ui-notice { position: absolute; top: 0; right: 0; height: 44px; margin: 0; }
+}
+@media (max-width: 620px) {
+  .crm-section-calendar .app-section-hero { margin-bottom: 10px; }
+  .crm-section-calendar .app-section-hero p { display: none; }
+  .crm-section-calendar .calendar-views { margin-bottom: 14px; }
+  .crm-section-calendar .calendar-views:has(+ .ui-notice + .cal) { margin-bottom: 0; }
+  .crm-section-calendar .calendar-views + .ui-notice { margin-bottom: 4px; font-size: var(--ui-text-s); }
+}
+@media (max-width: 359px) {
+  .crm-section-calendar .calendar-views + .ui-notice { padding-top: 10px; }
 }
 
+/* 390px with text at 200% lays out like a 195px phone: days wrap, each with
+   its own weekday. */
 @media (max-width: 319px) {
-  html:has(.crm-section-calendar),
-  body:has(.crm-section-calendar),
-  #root:has(.crm-section-calendar) { min-width: 0; }
-  .calendar-days-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.3rem), 1fr)) !important;
-  }
-  .calendar-days-grid > div { display: none; }
-  .calendar-compact-weekday { display: block; font-size: .84em; font-weight: 600; }
-  .calendar-day-number { text-align: right; }
-  .calendar-agenda { padding: 10px !important; }
-  .calendar-agenda-header { grid-template-columns: minmax(0, 1fr) !important; }
-  .calendar-timeline-card { display: flex !important; flex-direction: column; }
-}
-
-.calendar-appointment-dialog { position: fixed; inset: 0; z-index: 1100; }
-.calendar-appointment-backdrop { position: absolute; inset: 0; background: #000a; }
-.calendar-appointment-layout {
-  position: absolute; inset: 0; display: grid; place-items: center;
-  padding: 8px; box-sizing: border-box;
-}
-.calendar-appointment-panel {
-  box-sizing: border-box; width: min(100%, 440px); min-width: 0;
-  max-height: 100%; overflow: auto; overscroll-behavior: contain;
-  padding: clamp(12px, 4vw, 24px); border: 1px solid #444;
-  border-radius: 16px; background: #232323; box-shadow: 0 2px 22px #0008;
-}
-.calendar-appointment-panel input, .calendar-appointment-panel select {
-  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 44px;
-}
-.calendar-appointment-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.calendar-appointment-actions button { flex: 1 1 max-content; min-height: 44px; }
-
-@media (max-width: 520px) and (prefers-reduced-motion: no-preference) {
-  .calendar-month-toolbar button { transition: transform 100ms ease-out; }
-  .calendar-month-toolbar button:active { transform: scale(.96); }
+  html:has(.crm-section-calendar), body:has(.crm-section-calendar), #root:has(.crm-section-calendar) { min-width: 0; }
+  .cal-weekdays { display: none; }
+  .cal-week { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
+  .cal-weekday { display: block; order: -1; color: var(--ui-ink-2); }
 }

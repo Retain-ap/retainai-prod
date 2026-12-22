@@ -1,210 +1,148 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { fetchJson, serverError, teamProblem } from "./settingsRequest";
+import { intoView, Said, SettingsDialog, StateButton, useAnswer } from "./SettingsParts";
 import { apiUrl } from "../apiBase";
+import "./product-system.css";
+import "./settings.css";
 
-export default function InviteTeamModal({ user, onClose }) {
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("member");
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null); // { accept_url, token }
-  const [error, setError] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
+/** Said when the people or invitations of the workspace have changed. */
+export const TEAM_CHANGED = "retainai:team-changed";
 
-  async function createInvite(e) {
-    e.preventDefault();
-    setError("");
-    if (!email) {
-      setError("Email is required.");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch(apiUrl("team/invite"), {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          "X-User-Email": user?.email || ""
-        },
-        body: JSON.stringify({ email, role })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Failed to create invite.");
-      }
-      const invite = data.invite || data;
-      setResult({ accept_url: invite.accept_url, token: invite.token });
-    } catch (e) {
-      setError(e.message || "Failed to create invite.");
-    } finally {
-      setLoading(false);
-    }
-  }
+const ROLES = [
+  ["member", "Member", "Works with clients, messages, the calendar and insights. Can see automations, but not change them."],
+  ["manager", "Manager", "Does everything a member does, and can change automations."],
+];
 
-  async function copyLink() {
-    if (!result?.accept_url) return;
-    try {
-      await navigator.clipboard.writeText(result.accept_url);
-      setCopyStatus("Invite link copied.");
-    } catch {
-      setCopyStatus("Could not copy automatically. Select the link below.");
-    }
-  }
+export const roleName = (role) => (role === "manager" ? "Manager" : "Member");
+/** The last day an invitation's link works: "Dec 23". */
+export const lastDay = (invite) => new Date(invite.expires_at * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
 
-  const subject = encodeURIComponent("You're invited to join RetainAI");
-  const body = encodeURIComponent(
-    `Hey,\n\nYou've been invited to join our RetainAI workspace.\nClick to accept: ${result?.accept_url}\n\nThanks!`
-  );
-
-  // ESC to close
-  useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose?.();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
+/** Invite someone to the workspace. Keep it mounted with `open`, so it can leave the way it came. */
+export default function InviteTeamModal({ user, onClose, open = true }) {
   return (
-    <div style={styles.backdrop} onClick={onClose}>
-      <div style={styles.card} onClick={(e) => e.stopPropagation()}>
-        <div style={styles.header}>
-          <h3 style={styles.title}>Invite a teammate</h3>
-          <button style={styles.close} onClick={onClose} aria-label="Close">×</button>
-        </div>
-
-        {!result && (
-          <form onSubmit={createInvite}>
-            <div style={styles.field}>
-              <label style={styles.label}>Email</label>
-              <input
-                style={styles.input}
-                type="email"
-                placeholder="teammate@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-
-            <div style={styles.field}>
-              <label style={styles.label}>Role</label>
-              <select
-                style={styles.select}
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-              >
-                <option value="member">Member</option>
-                <option value="manager">Manager</option>
-              </select>
-            </div>
-
-            {error && <div style={styles.error}>{error}</div>}
-
-            <button type="submit" style={styles.primary} disabled={loading}>
-              {loading ? "Creating..." : "Create Invite"}
-            </button>
-          </form>
-        )}
-
-        {result && (
-          <div>
-            <div style={styles.successBox}>
-              <div style={{ color: "#f7cb53", fontWeight: 800, marginBottom: 6 }}>
-                Invite created
-              </div>
-              <div style={{ color: "#ddd", fontSize: "0.98em" }}>
-                Share this link with your teammate:
-              </div>
-              <div style={styles.linkRow}>
-                <code style={styles.linkCode}>{result.accept_url}</code>
-                <button style={styles.secondary} onClick={copyLink}>Copy</button>
-              </div>
-              {copyStatus ? <div style={{ color: "#9fd8b9", marginTop: 8 }}>{copyStatus}</div> : null}
-            </div>
-
-            <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
-              <a
-                href={`mailto:?subject=${subject}&body=${body}`}
-                style={styles.outline}
-              >
-                Send via Email
-              </a>
-              <a
-                href={`https://wa.me/?text=${encodeURIComponent(
-                  `Join our RetainAI workspace: ${result.accept_url}`
-                )}`}
-                target="_blank" rel="noreferrer"
-                style={styles.outline}
-              >
-                Send via WhatsApp
-              </a>
-            </div>
-
-            <div style={{ marginTop: 18, display: "flex", justifyContent: "flex-end" }}>
-              <button style={styles.primary} onClick={onClose}>Done</button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+    <SettingsDialog open={open} onClose={onClose} title="Invite a teammate">
+      <Invite user={user} onClose={onClose} />
+    </SettingsDialog>
   );
 }
 
-const styles = {
-  backdrop: {
-    position: "fixed", inset: 0, background: "#0008",
-    display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999
-  },
-  card: {
-    width: "100%", maxWidth: 520, background: "#232323",
-    borderRadius: 16, padding: "22px 22px 20px 22px",
-    border: "1.8px solid #2b2b2b", boxShadow: "0 12px 40px #000a"
-  },
-  header: { display: "flex", alignItems: "center", justifyContent: "space-between" },
-  title: { margin: 0, color: "#f7cb53", fontWeight: 900, fontSize: "1.22em" },
-  close: {
-    background: "transparent", color: "#fff", border: "none",
-    fontSize: 28, lineHeight: 1, cursor: "pointer"
-  },
-  field: { marginBottom: 14 },
-  label: { display: "block", color: "#e9edef", fontWeight: 700, marginBottom: 6 },
-  input: {
-    width: "100%", padding: "12px 13px", borderRadius: 9, outline: "none",
-    border: "1.5px solid #3a3a3a", background: "#181a1b", color: "#fff",
-    fontWeight: 700
-  },
-  select: {
-    width: "100%", padding: "12px 13px", borderRadius: 9, outline: "none",
-    border: "1.5px solid #3a3a3a", background: "#181a1b", color: "#fff",
-    fontWeight: 700
-  },
-  primary: {
-    width: "100%", background: "#f7cb53", color: "#232323",
-    border: "none", borderRadius: 9, padding: "13px 18px",
-    fontWeight: 900, cursor: "pointer", fontSize: "1.05em"
-  },
-  secondary: {
-    background: "#2a2a2a", color: "#fff", border: "1px solid #3a3a3a",
-    borderRadius: 8, padding: "8px 12px", fontWeight: 800, cursor: "pointer"
-  },
-  outline: {
-    textDecoration: "none", background: "#232323", color: "#fff",
-    border: "1.4px solid #f7cb53", borderRadius: 9, padding: "10px 14px",
-    fontWeight: 800, display: "inline-block"
-  },
-  successBox: {
-    background: "#1d1e20", borderRadius: 12, padding: 14,
-    border: "1.5px solid #333", marginTop: 4
-  },
-  linkRow: {
-    display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap"
-  },
-  linkCode: {
-    flex: 1, minWidth: 280, background: "#141516", color: "#e6e6e6",
-    borderRadius: 8, padding: "10px 12px", border: "1px solid #2a2a2a",
-    wordBreak: "break-all"
-  },
-  error: {
-    background: "#3a1717", color: "#ffd1d1",
-    border: "1px solid #5a1f1f", borderRadius: 8, padding: "8px 10px",
-    marginBottom: 10, fontWeight: 700
+// Mounted with each opening, so every invitation starts from a blank form.
+function Invite({ user, onClose }) {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("member");
+  const [invite, setInvite] = useState(null); // { accept_url, email, role, email_sent, existing }
+  const [error, setError] = useState("");
+  const [sending, answerSend] = useAnswer();
+  const [copied, answerCopy] = useAnswer();
+  // The form, and the keyboard's place in it, give way to the link.
+  const copyButton = useRef(null);
+  useEffect(() => { if (invite) copyButton.current?.focus(); }, [invite]);
+  const field = useRef(null);
+
+  const refuse = (text) => {
+    setError(text);
+    field.current?.focus();
+  };
+
+  const send = async (event) => {
+    event.preventDefault();
+    if (sending === "busy") return;
+    setError("");
+    if (!email.trim()) {
+      refuse("Enter their email address first.");
+      return;
+    }
+    try {
+      const data = await answerSend(() => fetchJson(apiUrl("team/invite"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-User-Email": user?.email || "" },
+        body: JSON.stringify({ email: email.trim(), role }),
+      }));
+      const made = data?.invite || data;
+      if (!made?.accept_url) throw new Error("No invitation in the answer");
+      setInvite({ email: email.trim(), ...made, existing: Boolean(data?.existing) });
+      window.dispatchEvent(new Event(TEAM_CHANGED));
+    } catch (failure) {
+      refuse(teamProblem(serverError(failure)));
+    }
+  };
+
+  const copy = () => {
+    setError("");
+    answerCopy(() => navigator.clipboard.writeText(invite.accept_url))
+      .catch(() => setError("The link could not be copied. Select it above and copy it by hand."));
+  };
+
+  if (invite) {
+    const subject = encodeURIComponent("You're invited to join RetainAI");
+    const body = encodeURIComponent(
+      `Hey,\n\nYou've been invited to join our RetainAI workspace.\nClick to accept: ${invite.accept_url}\n\nThanks!`
+    );
+    return (
+      <div>
+        {invite.existing ? (
+          <p id="invite-created" role="status" className="set-ask">
+            <strong>{invite.email} already has an invitation.</strong>{" "}
+            They would join as a {roleName(invite.role)}, and this link works until {lastDay(invite)}. No new email was sent.{" "}
+            {role === invite.role
+              ? "To email it, open Team in Settings and press Resend."
+              : `To make them a ${roleName(role)}, cancel this invitation under Team in Settings, then invite them again.`}
+          </p>
+        ) : (
+          <p id="invite-created" role="status" className="set-ask">
+            <strong>Invitation ready.</strong>{" "}
+            {invite.email_sent
+              ? `We emailed ${invite.email}. You can share this link with them too.`
+              : `Send this link to ${invite.email} yourself.`}{" "}
+            It works for 7 days.
+          </p>
+        )}
+        <p className="invite-link">{invite.accept_url}</p>
+        {error ? <p role="alert" ref={intoView} className="ui-notice bad set-after">{error}</p> : null}
+        <div className="ui-actions">
+          <StateButton ref={copyButton} aria-describedby="invite-created" className="primary" state={copied} words={["Copy link", "Copying", "Copied"]} onClick={copy} />
+          <a className="product-button" href={`mailto:${encodeURIComponent(invite.email)}?subject=${subject}&body=${body}`}>Email it</a>
+          <a className="product-button" href={`https://wa.me/?text=${encodeURIComponent(`Join our RetainAI workspace: ${invite.accept_url}`)}`} target="_blank" rel="noreferrer">
+            Send by WhatsApp
+          </a>
+          <button type="button" className="product-button quiet" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    );
   }
-};
+
+  return (
+    <form className="set-dialog" onSubmit={send} noValidate>
+      <div className="ui-field">
+        <label htmlFor="invite-email">Email address</label>
+        <input
+          id="invite-email"
+          ref={field}
+          className="product-input"
+          type="email"
+          autoComplete="off"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "invite-problem" : undefined}
+          data-autofocus
+        />
+      </div>
+      <Said id="invite-problem" text={error} error />
+      <fieldset className="set-choice">
+        <legend>What they can use</legend>
+        {ROLES.map(([value, name, line]) => (
+          <label key={value}>
+            <input type="radio" name="invite-role" value={value} checked={role === value} onChange={() => setRole(value)} />
+            <strong>{name}</strong>
+            <small>{line}</small>
+          </label>
+        ))}
+      </fieldset>
+      <div className="ui-actions">
+        <StateButton type="submit" className="primary" state={sending} words={["Send invitation", "Sending"]} />
+        <button type="button" className="product-button" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}

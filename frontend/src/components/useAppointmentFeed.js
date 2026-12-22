@@ -26,18 +26,26 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
         signal: request.signal,
       });
       const data = response.data;
-      if (!response.ok) throw new Error(data?.error || "Appointments could not be loaded");
+      if (!response.ok) throw new Error(data?.error || "Bookings could not be loaded");
       if (!Array.isArray(data?.appointments)) throw new Error("Appointments response was incomplete");
       if (!request.signal.aborted) {
         setState({ workspace, updated: Date.now(), appointments: data.appointments, timezone: data.timezone || "", error: "", loading: false });
       }
     } catch (error) {
       if (!request.signal.aborted) {
-        setState(previous => ({ ...previous, loading: false, error: error?.message || "Appointments could not be loaded" }));
+        setState(previous => ({ ...previous, loading: false, error: error?.message || "Bookings could not be loaded" }));
       }
     } finally {
       if (pending.current === request) pending.current = null;
     }
+  }, [workspace]);
+
+  // Shows one booking as the server just saved it, without waiting for a reload.
+  const replace = useCallback((saved) => {
+    if (!saved?.id) return;
+    setState(previous => (previous.workspace === workspace
+      ? { ...previous, appointments: previous.appointments.map(item => (String(item.id) === String(saved.id) ? { ...item, ...saved } : item)) }
+      : previous));
   }, [workspace]);
 
   useEffect(() => {
@@ -69,5 +77,5 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
     return () => document.removeEventListener("visibilitychange", refreshIfIdle);
   }, [calendarVisible, workspace, reload]);
 
-  return { ...(state.workspace === workspace ? state : { ...empty, loading: Boolean(workspace) }), reload };
+  return { ...(state.workspace === workspace ? state : { ...empty, loading: Boolean(workspace) }), reload, replace };
 }

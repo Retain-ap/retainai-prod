@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import { CONTACT_SNOOZE_DAYS, businessKind, dayStart, dueForRebooking, rebookingSuggestions, visitsByLead, waitingToBook } from "./rebooking";
 
 const visit = (lead, date, extra = {}) => ({ lead, date, time: "10:00", ...extra });
@@ -18,6 +19,24 @@ test("uses the customer's own completed-visit rhythm and explains it", () => {
   expect(item.dueDate).toBe("2026-11-14");
   expect(item.daysUntilDue).toBe(8);
   expect(item.reasons.join(" ")).toMatch(/median of 3 gaps between 4 completed visits/);
+});
+
+test("two visits days apart are not called one visit when their gap says nothing", () => {
+  const regulars = ["r1", "r2", "r3"].map((id) => ({ id }));
+  const history = regulars.flatMap((lead) => [done(lead, "2026-06-01"), done(lead, "2026-07-01"), done(lead, "2026-07-31")]);
+  const close = { id: "c" };
+  const own = [done(close, "2026-10-01"), done(close, "2026-10-05")];
+  const reasons = (leads, appointments) => rebookingSuggestions({ leads, appointments, user: {}, today }).find((item) => item.lead === close).reasons;
+  expect(reasons([close], own)).toContain("Their completed visits show no usual gap yet, so this uses the general default (60 days).");
+  expect(reasons([...regulars, close], [...history, ...own])).toContain("Their completed visits show no usual gap yet, so this uses your clients' typical 30-day interval.");
+});
+
+test("a client with a gap too short to count keeps all their visits in the reason", () => {
+  const maya = { id: "m" };
+  const reasons = (days) => rebookingSuggestions({ leads: [maya], appointments: days.map((day) => done(maya, day)), user: {}, today: "2026-12-22" })[0].reasons;
+  expect(reasons(["2026-10-06", "2026-11-05"])).toContain("One gap of 30 days between their 2 completed visits. More visits will make this more reliable.");
+  expect(reasons(["2026-10-01", "2026-10-06", "2026-11-05"])).toContain("One gap of 30 days between 2 of their 3 completed visits. More visits will make this more reliable.");
+  expect(reasons(["2026-10-01", "2026-10-06", "2026-11-05", "2026-12-05"])).toContain("Visits about every 30 days (median of 2 gaps between 4 completed visits).");
 });
 
 test("ignores cancelled, no-show and duplicate visits, and treats legacy done flags as completed", () => {
@@ -55,6 +74,7 @@ test("falls back from one interval, to the workspace rhythm, to a business defau
   expect(alone.basis).toBe("default");
   expect(alone.intervalDays).toBe(28);
   expect(alone.reasons.join(" ")).toMatch(/barbershop default/);
+  expect(alone.reasons).toContain("Only 1 completed visit recorded and not enough history yet, so this uses the barbershop default (4 weeks).");
   expect(rebookingSuggestions({ leads: [single], appointments: [done(single, "2026-10-01")], user: {}, today })[0].intervalDays).toBe(60);
 });
 
@@ -174,6 +194,15 @@ describe("outreach days are compared in the workspace's own time zone", () => {
     const sixDaysAgo = suggest("2026-10-31T23:30:00Z", "America/Toronto"); // Oct 31, 7:30 pm in Toronto
     expect(sixDaysAgo).toMatchObject({ contactedOn: "2026-10-31", contactedRecently: true });
     expect(dueForRebooking([sixDaysAgo])).toEqual([]);
+  });
+
+  test.each(["UTC", "America/Toronto", "Asia/Tokyo"])("a follow-up recorded as a day is that day, read in a browser in %s", (browser) => {
+    vi.stubEnv("TZ", browser);
+    try {
+      expect(suggest("2026-10-31", "America/Toronto")).toMatchObject({ contactedOn: "2026-10-31", waitingUntil: "2026-11-07", contactedRecently: true });
+      // On the day of a visit with a time, a day alone does not say it came after.
+      expect(suggest("2026-10-01", "America/Toronto").contactedOn).toBe("");
+    } finally { vi.unstubAllEnvs(); }
   });
 
   test("a follow-up later in the workspace's future day is not counted yet", () => {

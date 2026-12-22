@@ -1,473 +1,412 @@
-import { upcomingWeek, appointmentName, greeting } from "./myDay";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { startsTogether, useAutomationsOn } from "./automationsOn";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import { clientActivity } from "./clientActivity";
-import { contactUpdates } from "./contactUpdates";
-import React, { useMemo, useState } from "react";
-import {
-  FaBolt,
-  FaBullseye,
-  FaChartLine,
-  FaHeartbeat,
-  FaInbox,
-  FaMagic,
-  FaRegClock,
-  FaUsers,
-} from "react-icons/fa";
-import {
-  dayKeyNow,
-  getBrowserTimeZone,
-  parseAppointmentDateTime,
-} from "./appointmentDateTime";
-import ValueReceipt from "./ValueReceipt";
+import { upcomingWeek, appointmentName } from "./myDay";
+import { dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
+import { dueForRebooking, waitingToBook } from "../rebooking";
+import { plural, visitState, visitWords } from "../visitState";
+import { clientVisits, namesakes } from "./clientVisits";
+import { HEALTH_LABELS, HEALTH_RULES, clientHealth, leadName, money, recordedValue } from "./clientHealth";
+import { useNotify } from "./Notices";
 import ServiceSetupPanel, { SALON_PLAYBOOKS } from "./ServiceSetupPanel";
-import { dueForRebooking, rebookingSuggestions, waitingToBook } from "../rebooking";
+import ValueReceipt from "./ValueReceipt";
+import RegularsLine from "./RegularsLine";
+import DueToRebook from "./DueToRebook";
+import RelationshipDialog from "./RelationshipDialog";
+import TabMarker from "./TabMarker";
 import "./product-system.css";
-
+import "./Overview.css";
 
 const PLAYBOOKS = [
-  { key: "winback", template: "cold-recovery-7d", name: "Win back inactive clients", copy: "Check in after seven days without activity.", icon: <FaHeartbeat /> },
-  { key: "reminder", template: "appointment-reminder", name: "Day-before appointment reminder", copy: "Email clients the day before their appointment.", icon: <FaBolt /> },
-  { key: "reviews", template: "home-review", name: "Request client reviews", copy: "Ask clients how their visit went.", icon: <FaMagic /> },
-  { key: "birthday", name: "Birthday outreach", copy: "Send birthday greetings to clients who agreed to email.", icon: <FaBullseye /> },
+  { key: "winback", template: "cold-recovery-7d", starts: { type: "no_reply", days: 7 }, name: "Win back inactive clients", copy: "Check in after seven days without activity." },
+  { key: "reminder", template: "appointment-reminder", starts: { type: "appointment_reminder" }, name: "Reminder the day before", copy: "Email clients the day before their booking." },
+  { key: "reviews", template: "home-review", starts: { type: "appointment_completed", within_days: 2 }, name: "Request client reviews", copy: "Ask clients how their visit went." },
+  { key: "birthday", name: "Birthday outreach", copy: "Send birthday greetings to clients who agreed to email." },
 ];
 
-function healthFor(lead, activity) {
-  const {last, status} = activity;
-  const days = activity.days ?? 120;
-  const spend = Number(lead.total_spend || lead.lifetime_value || lead.value || 0);
-  let score = Math.max(10, 100 - Math.min(days, 100));
-  if (lead.email) score += 4;
-  if (lead.phone || lead.phone_number) score += 4;
-  if (String(lead.status || "").toLowerCase().includes("vip")) score += 12;
-  score = Math.min(100, score);
-  let label = "Healthy";
-  let kind = "healthy";
-  if (days > 90) { label = "Inactive"; kind = "inactive"; }
-  else if (status === "cold") { label = "At risk"; kind = "risk"; }
-  else if (status === "warning") { label = "Needs attention"; kind = "attention"; }
-  if (spend >= 1000 && status === "active") { label = "VIP"; kind = "vip"; }
-  const reasons = [];
-  reasons.push(last ? `${days} days since the last recorded activity` : "No recent activity is recorded");
-  if (!lead.email && !(lead.phone || lead.phone_number)) reasons.push("Contact information is incomplete");
-  if (String(lead.status || "").toLowerCase().includes("vip")) reasons.push("Marked as a high-value relationship");
-  if (spend > 0) reasons.push(`${money(spend)} in recorded relationship value`);
-  return { score, label, kind, days, last, spend, reasons };
-}
+const TABS = [
+  ["summary", "Summary"],
+  ["due", "Due to rebook"],
+  ["health", "Client health"],
+  ["playbooks", "Playbooks"],
+  ["value", "Value receipt"],
+];
 
-function leadName(lead) {
-  return lead.name || [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.email || "Unnamed client";
-}
+const PEOPLE_SHOWN = 20;
+const waitsForPermission = (lead) => lead?.email && !lead.email_opt_out && !["confirmed", "withdrawn"].includes(lead.email_consent_status);
 
-function money(value) {
-  return new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 }).format(value || 0);
-}
+// Two that look back over a different number of days are different playbooks:
+// a thank-you right after a visit is not a note two weeks later.
+const plays = (flow, { starts }) => startsTogether(flow.trigger, starts) && (flow.trigger.within_days || 2) === (starts.within_days || 2);
+const named = (flows) => flows.map((flow) => `“${flow.name}”`).join(" and ");
 
-function HealthPill({ health }) {
-  return <span className={`health-pill ${health.kind}`}>{health.label} · {health.score}</span>;
-}
-
-function shortDay(dateKey) {
-  const ms = Date.parse(`${dateKey}T00:00:00Z`);
-  return Number.isFinite(ms) ? new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : dateKey;
-}
-
-/** The value the owner recorded for this client, or null. Never a made-up default. */
-function recordedValue(lead) {
-  for (const field of ["next_value", "average_sale", "value"]) {
-    const amount = Number(lead?.[field]);
-    if (Number.isFinite(amount) && amount > 0) return amount;
-  }
-  return null;
-}
-
-/**
- * Factual context for a drafted follow-up. It says where the interval comes
- * from: only a measured visit pattern may be described as the client's habit.
- */
-function followUpContext(rebook) {
-  const days = rebook.intervalDays;
-  const basis = {
-    personal: `they usually return about every ${days} days (measured from their completed visits)`,
-    personal_single: `one gap of ${days} days between their two completed visits so far`,
-    override: `the owner set a ${days}-day rebooking interval for this client`,
-    workspace: `only one completed visit recorded; planning uses this business's typical ${days}-day interval, not a habit of this client`,
-    default: `only one completed visit recorded; planning uses a standard ${days}-day interval, not a habit of this client`,
-  }[rebook.basis] || `planning uses a ${days}-day interval`;
-  return `Due to rebook: last completed visit ${shortDay(rebook.lastVisit)}; ${basis}.`;
-}
-
-export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onOpenMessages, onUpdateLead, onOpenImports, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
-  const [marking, setMarking] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [tab, setTab] = useState("briefing");
-  const [timelineLead, setTimelineLead] = useState(null);
-
-  const workspaceTimeZone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
-  const enriched = useMemo(() => {
-    const activity = clientActivity(leads, appointments, workspaceTimeZone);
-    return leads.map(lead => ({ lead, health: healthFor(lead, activity.get(lead)) }))
-      .sort((a, b) => a.health.score - b.health.score);
-  }, [leads, appointments, workspaceTimeZone]);
-  const atRisk = enriched.filter((item) => ["risk", "inactive"].includes(item.health.kind));
-  const needsAttention = enriched.filter((item) => item.health.kind === "attention");
-  const attentionCount = atRisk.length + needsAttention.length;
-  const healthy = enriched.filter((item) => ["healthy", "vip"].includes(item.health.kind));
-  const rebooking = useMemo(
-    () => rebookingSuggestions({ leads, appointments, user, today: dayKeyNow(workspaceTimeZone), timeZone: workspaceTimeZone }),
-    [leads, appointments, user, workspaceTimeZone]
+function People({ title, id, rows, today, action, onOpenClient, onRelationship }) {
+  const [all, setAll] = useState(false);
+  const list = useRef(null);
+  // "Show all" leaves with its press; the keyboard goes on to the first new row.
+  useEffect(() => {
+    if (all) list.current?.children[PEOPLE_SHOWN]?.querySelector("button")?.focus();
+  }, [all]);
+  if (!rows.length) return null;
+  const visible = all ? rows : rows.slice(0, PEOPLE_SHOWN);
+  return (
+    <section className="ov-people" aria-labelledby={id}>
+      <div className="ov-head"><h2 id={id}>{title}</h2><span className="va-count">{rows.length}</span></div>
+      <ul ref={list}>
+        {visible.map(({ lead, health, item, which }) => (
+          <li key={lead.id || lead.email}>
+            <div className="ov-who">
+              {onOpenClient
+                ? <button type="button" className="va-name" aria-haspopup="dialog" onClick={() => onOpenClient(lead)}>{leadName(lead)}</button>
+                : <strong className="va-name">{leadName(lead)}</strong>}
+              {which ? <span>{which}</span> : null}
+              <span>
+                {!health.last ? "No contact or visit recorded"
+                  : `Last contact or visit ${health.days ? `${plural(health.days, "day")} ago` : "today"}`}
+              </span>
+            </div>
+            <span className={`ov-next is-${visitState(item)}`}>{visitWords(item, today)}</span>
+            <span className="ov-health"><b>Score {health.score}</b>{health.steady ? null : <> <span>{health.label}</span></>}</span>
+            <span className="ov-do">
+              {action && onOpenClient ? <button type="button" className="product-button" aria-label={`Open client ${leadName(lead)}`} onClick={() => onOpenClient(lead)}>Open client</button> : null}
+              <button type="button" className="product-button quiet" aria-label={`Relationship with ${leadName(lead)}`} aria-haspopup="dialog" onClick={() => onRelationship(lead)}>Relationship</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {rows.length > visible.length ? <button type="button" className="ui-link" onClick={() => setAll(true)}>Show all {rows.length}</button> : null}
+    </section>
   );
+}
+
+export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onUpdateLead, clientNow, onOpenClient, onOpenImports, onAddBooking, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
+  const [tab, setTab] = useState("summary");
+  const [showWeek, setShowWeek] = useState(false);
+  const [person, setPerson] = useState(null);
+  const [personOpen, setPersonOpen] = useState(false);
+  // Marking someone shows at once and is taken back if the server refuses. An
+  // entry lives only until the workspace's own data says the same.
+  const [contacted, setContacted] = useState({});
+  const tabs = useRef(null);
+  const goTo = useRef(false);
+  const notify = useNotify();
+  const automations = useAutomationsOn((user?.org_id || user?.email || "").toLowerCase());
+
+  const zone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
+  const today = dayKeyNow(zone);
+  const shownLeads = useMemo(
+    () => leads.map((lead) => (contacted[lead.id] ? { ...lead, last_outreach_at: contacted[lead.id] } : lead)),
+    [leads, contacted]
+  );
+  const visits = useMemo(
+    () => clientVisits({ leads: shownLeads, appointments, user, today, timeZone: zone }),
+    [shownLeads, appointments, user, today, zone]
+  );
+  // Everyone with a completed visit. A first visit that is still ahead says no rhythm yet.
+  const rhythm = useMemo(() => [...visits.values()].filter((item) => item.completedVisits), [visits]);
+  const which = useMemo(() => namesakes(shownLeads), [shownLeads]);
+  const people = useMemo(() => {
+    const activity = clientActivity(shownLeads, appointments, zone);
+    return shownLeads.map((lead) => {
+      const item = visits.get(lead) || null;
+      return { lead, item, health: clientHealth(lead, activity.get(lead), item), which: which(lead) };
+    })
+      // Someone who is already booked needs the owner least.
+      .sort((a, b) => Boolean(a.item?.bookedFor) - Boolean(b.item?.bookedFor) || a.health.score - b.health.score);
+  }, [shownLeads, appointments, visits, which, zone]);
+
+  const attention = people.filter(({ health }) => ["risk", "inactive", "attention"].includes(health.kind));
+  const steady = people.filter(({ health }) => health.kind === "steady");
+  const inTouch = people.filter(({ health }) => ["healthy", "vip"].includes(health.kind));
+  const score = people.length ? Math.round(people.reduce((sum, { health }) => sum + health.score, 0) / people.length) : null;
+  const due = dueForRebooking(rhythm);
+  const waiting = waitingToBook(rhythm);
+  // No completed visit on record: only long inactivity suggests a win-back.
+  const quiet = people.filter(({ item, health }) => !item && health.last && health.days > 90);
+  const dueLeads = [...due.map((item) => item.lead), ...quiet.map((item) => item.lead)];
+  // Only values the owner recorded are added up; clients without one are counted, not guessed.
+  const valued = dueLeads.map(recordedValue).filter((value) => value !== null);
+  const total = money(valued.reduce((sum, value) => sum + value, 0));
+  const upcoming = upcomingWeek(appointments, zone);
+  const permission = people.map(({ lead }) => lead).filter(waitsForPermission);
+
   const salonPreset = user?.setup_preset === "salon_barber";
   const owner = user?.role ? user.role === "owner" : !user?.org_id || user.org_id === user.email;
-  const playbooks = (salonPreset
-    ? SALON_PLAYBOOKS.map((playbook) => ({ ...playbook, icon: PLAYBOOKS.find((item) => item.key === playbook.key)?.icon }))
-    : PLAYBOOKS).filter((item) => item.key !== "birthday" || owner);
-  const healthByLead = new Map(enriched.map((item) => [item.lead, item.health]));
-  const withVisits = new Set(rebooking.map((item) => item.lead));
-  const opportunities = [
-    // Due or overdue against each client's own completed-visit rhythm.
-    ...dueForRebooking(rebooking).map((item) => ({
-      lead: item.lead,
-      health: healthByLead.get(item.lead),
-      rebook: item,
-      reason: item.daysUntilDue < 0 ? `Rebooking overdue by ${-item.daysUntilDue} days` : item.daysUntilDue === 0 ? "Rebooking due today" : `Rebooking due in ${item.daysUntilDue} days`,
-      value: recordedValue(item.lead),
-    })),
-    // No completed visit on record: only long inactivity suggests a win-back.
-    ...enriched
-      .filter((item) => !withVisits.has(item.lead) && item.health.last && item.health.days > 90)
-      .map((item) => ({ ...item, reason: "Win-back: no completed visit recorded and inactive for 90+ days", value: recordedValue(item.lead) })),
-  ];
-  const waiting = waitingToBook(rebooking);
-  // Only values the owner recorded are added up; clients without one are counted, not guessed.
-  const valued = opportunities.filter((item) => item.value !== null);
-  const opportunityValue = valued.reduce((sum, item) => sum + item.value, 0);
-  const valueSummary = valued.length
-    ? `${money(opportunityValue)} recorded for ${valued.length} of ${opportunities.length}`
-    : "No client values recorded";
+  const playbooks = (salonPreset ? SALON_PLAYBOOKS : PLAYBOOKS).filter((item) => item.key !== "birthday" || owner)
+    .map((item) => ({ ...item, on: item.starts ? automations.on.filter((flow) => plays(flow, item)) : [] }));
+  const remindersOn = playbooks.some((item) => item.key === "reminder" && item.on.length);
+  const suggestReminder = !remindersOn && automations.known !== null;
+
+  // Opened from inside a panel, a tab also takes the keyboard and comes into view.
+  const openTab = (key) => {
+    goTo.current = true;
+    setTab(key);
+  };
+  useEffect(() => {
+    if (!goTo.current) return;
+    goTo.current = false;
+    tabs.current?.querySelector('[aria-selected="true"]')?.focus();
+  }, [tab]);
+  const onTabKey = (event) => {
+    const at = TABS.findIndex(([key]) => key === tab);
+    const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    openTab(TABS[(next + TABS.length) % TABS.length][0]);
+  };
+
   const markContacted = async (lead) => {
-    setActionError("");
-    setMarking(String(lead.id));
+    const original = leads.find((item) => item.id === lead.id) || lead;
+    setContacted((current) => ({ ...current, [lead.id]: new Date().toISOString() }));
     try {
-      await onMarkContacted(lead);
+      await onMarkContacted(original);
     } catch (error) {
-      setActionError(error?.message || "The contact could not be recorded.");
+      notify(error?.message || "The contact could not be recorded.", { tone: "bad" });
     } finally {
-      setMarking("");
+      setContacted(({ [lead.id]: _settled, ...rest }) => rest);
     }
   };
-  const pulse = leads.length
-    ? Math.round(enriched.reduce((sum, item) => sum + item.health.score, 0) / enriched.length)
-    : 0;
-  const firstName = String(user?.name || user?.firstName || "")
-    .trim()
-    .split(/\s+/)[0];
 
-  const upcoming = upcomingWeek(appointments, workspaceTimeZone);
-  const [showWeek, setShowWeek] = useState(false);
+  const showRelationship = (lead) => {
+    setPerson(people.find((item) => item.lead === lead) || null);
+    setPersonOpen(true);
+  };
+  const openClient = onOpenClient ? (lead) => {
+    setPersonOpen(false);
+    onOpenClient(lead);
+  } : undefined;
 
-  const tabs = [
-    ["briefing", "Daily Briefing", <FaBolt />],
-    ["inbox", "Action Inbox", <FaInbox />],
-    ["opportunities", "Revenue Opportunities", <FaBullseye />],
-    ["customers", "Client Health", <FaUsers />],
-    ["playbooks", "Playbooks", <FaMagic />],
-    ["pulse", "Business Pulse", <FaChartLine />],
-    ["value", "Value Receipt", <FaHeartbeat />],
-  ];
-
+  const header = (
+    <header className="ov-hero">
+      <h1>Overview</h1>
+      <p>How your regulars are doing, and what is worth setting up.</p>
+    </header>
+  );
   const notice = <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />;
-  if (unavailable(clientFeed) || unavailable(appointmentFeed)) return notice;
+  if (unavailable(clientFeed) || unavailable(appointmentFeed)) return <div className="product-page retention-overview">{header}{notice}</div>;
+
+  const hasData = leads.length > 0 || appointments.length > 0;
   return (
     <div className="product-page retention-overview">
+      {header}
       {notice}
-      <header className="product-hero">
-        <div>
-          <div className="product-eyebrow">Your daily command center</div>
-          <h1>{greeting(new Date(), workspaceTimeZone)}{firstName ? `, ${firstName}` : ""}.</h1>
-          <p>Here is the clearest path to stronger relationships and more repeat revenue today.</p>
-        </div>
-        <button className="product-button primary" onClick={() => onOpenMessages?.()}>
-          <FaInbox /> Open messages
-        </button>
-      </header>
-
-      {tab === "briefing" && (
-        <ServiceSetupPanel key={user?.email} user={user} onSettings={onSettings}
-          preset={salonPreset ? "salon_barber" : "general"}
-          leads={leads}
-          appointments={appointments}
-          rebooking={rebooking}
-          today={dayKeyNow(workspaceTimeZone)}
-          onOpenPlaybooks={() => setTab("playbooks")}
-          onOpenImports={onOpenImports}
-          onOpenAppointments={onOpenAppointments}
-        />
-      )}
-      <div className="product-tabs" role="tablist" aria-label="Retention intelligence">
-        {tabs.map(([key, label, icon]) => (
+      <div ref={tabs} className="product-tabs" role="tablist" aria-label="Overview" onKeyDown={onTabKey}>
+        <TabMarker active={tab} />
+        {TABS.map(([key, label]) => (
           <button
             key={key}
+            type="button"
+            id={`overview-tab-${key}`}
             className={`product-tab ${tab === key ? "active" : ""}`}
             onClick={() => setTab(key)}
             role="tab"
             aria-selected={tab === key}
+            aria-controls={tab === key ? "overview-panel" : undefined}
             aria-label={label}
-            title={label}
+            tabIndex={tab === key ? 0 : -1}
           >
-            <span className="product-tab-icon" aria-hidden="true">{icon}</span>
             <span className="product-tab-label">{label}</span>
           </button>
         ))}
       </div>
 
-
-      <div className="metric-grid">
-        <div className="metric-card"><div className="metric-icon"><FaHeartbeat /></div><span>Business pulse</span><strong>{pulse || "—"}</strong><small>Average relationship health</small></div>
-        <button className="metric-card" onClick={onAttention}><div className="metric-icon attention"><FaUsers /></div><span>Needs attention</span><strong>{attentionCount}</strong><small>No contact or visit in 7 days</small></button>
-        <button className="metric-card" onClick={() => setTab("opportunities")}><div className="metric-icon opportunity"><FaChartLine /></div><span>Due to rebook</span><strong>{opportunities.length}</strong><small>{valueSummary}</small></button>
-        <button className="metric-card" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}><div className="metric-icon schedule"><FaRegClock /></div><span>Next 7 days</span><strong>{upcoming.length}</strong><small>Upcoming appointments</small></button>
-      </div>
-      {showWeek && <section className="product-card">
-        <h2>Next 7 days</h2>
-        {upcoming.length ? <ul aria-label="Appointments in the next 7 days">
-          {upcoming.map((row, index) => <li key={row.id || index}>
-            {shortDay(row.date)} · {row.time} · {appointmentName(row)} · {row.title || "Appointment"}
-          </li>)}
-        </ul> : <p>No appointments in the next 7 days.</p>}
-        <button className="product-button" onClick={onOpenAppointments}>Open appointments</button>
-      </section>}
-
-      {tab === "briefing" && (
-        <div className="product-grid">
-
-          <section className="product-card">
-            <div className="product-card-header"><div><h2>Today’s priorities</h2><p className="product-card-copy">The highest-impact actions to take now.</p></div></div>
-            <div className="insight-list">
-              <div className="insight-row"><div className="insight-row-main"><strong>{attentionCount} {attentionCount === 1 ? "client needs" : "clients need"} attention</strong><small>Reach out before these relationships go cold.</small></div><button className="product-button" onClick={onAttention}>Review</button></div>
-              <div className="insight-row"><div className="insight-row-main"><strong>{opportunities.length} rebooking opportunities</strong><small>{waiting.length ? `${waiting.length} contacted and waiting to book. ` : ""}{valueSummary}.</small></div><button className="product-button" onClick={() => setTab("opportunities")}>Open</button></div>
-              <div className="insight-row"><div className="insight-row-main"><strong>{upcoming.length} {upcoming.length === 1 ? "appointment" : "appointments"} in the next 7 days</strong><small>Confirm important bookings and reduce no-shows.</small></div><button className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Automate</button></div>
-            </div>
-          </section>
-          <section className="product-card">
-            <div className="product-card-header"><div><h2>AI recommendation</h2><p className="product-card-copy">Based on the current client mix.</p></div></div>
-            <div className="pulse-score"><div><strong>{pulse || "—"}</strong><span>health score</span></div></div>
-            <p style={{ color: "var(--ra-muted)", lineHeight: 1.65, textAlign: "center" }}>
-              {!leads.length ? "Add your first client to see follow-up suggestions." : attentionCount
-                ? `Start with the ${Math.min(attentionCount, 5)} most at-risk clients, then review your reminder playbook.`
-                : "Your relationships look healthy. Review your appointment reminders and feedback requests."}
-            </p>
-          </section>
-        </div>
-      )}
-
-      {tab === "inbox" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
-          <div className="product-card-header"><div><h2>AI Action Inbox</h2><p className="product-card-copy">One prioritized place for work that needs a human decision.</p></div></div>
-          <div className="insight-list">
-            {[...atRisk, ...needsAttention].slice(0, 20).map(({ lead, health }) => (
-              <div className="insight-row" key={lead.id || lead.email}>
-                <div className="insight-row-main"><strong>Follow up with {leadName(lead)}</strong><small>{health.days >= 120 ? "No recent activity is recorded." : `Last activity approximately ${health.days} days ago.`}</small></div>
-                <HealthPill health={health} />
-                <button className="product-button primary" onClick={() => onOpenMessages?.(lead)}>Draft reply</button>
-              </div>
-            ))}
-            {!atRisk.length && !needsAttention.length && <div className="insight-row"><div className="insight-row-main"><strong>You’re caught up</strong><small>No relationships currently need urgent attention.</small></div></div>}
-          </div>
-        </section>
-      )}
-
-      {tab === "opportunities" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
-          <div className="product-card-header"><div><h2>Due to rebook</h2><p className="product-card-copy">Rebooking dates come from each client's completed visits. Nothing is sent automatically: draft a follow-up to review, or mark a client contacted once you've reached them.</p></div><strong title="Values you recorded for these clients, not revenue">{valued.length ? money(opportunityValue) : "—"}</strong></div>
-          {actionError && <div className="product-alert" role="alert">{actionError}</div>}
-          <div className="insight-list">
-            {opportunities.slice(0, 30).map(({ lead, health, reason, value, rebook }) => (
-              <div className="insight-row rebook-row" key={lead.id || lead.email}>
-                <div className="insight-row-main">
-                  <strong>{leadName(lead)}</strong>
-                  <small>{reason}{rebook ? ` · every ${rebook.intervalDays} days` : ` · ${health.days} days since activity`}</small>
-                  {rebook && <ul className="rebook-reasons">{rebook.reasons.map((text) => <li key={text}>{text}</li>)}</ul>}
+      <div key={tab} id="overview-panel" className="ov-panel" role="tabpanel" aria-labelledby={`overview-tab-${tab}`}>
+        {tab === "summary" && (
+          <>
+            {hasData ? null : <p className="ov-empty">This page fills in once you have clients and bookings.</p>}
+            <ServiceSetupPanel key={user?.email} user={user} onSettings={onSettings}
+              otherwise={hasData ? null : (
+                <div className="ov-empty">
+                  {onOpenImports ? <button type="button" className="product-button primary" onClick={() => onOpenImports()}>Import clients</button> : null}
+                  {onAddBooking || onOpenAppointments ? <button type="button" className="product-button" onClick={() => (onAddBooking ? onAddBooking() : onOpenAppointments())}>Add booking</button> : null}
                 </div>
-                <strong title="Value you recorded for this client">{value !== null ? money(value) : <small>No value recorded</small>}</strong>
-                <div className="rebook-actions">
-                  {lead.email_opt_out && <small className="rebook-note">Unsubscribed from email</small>}
-                  {!lead.email_opt_out && !lead.email && <small className="rebook-note">No email address</small>}
-                  {rebook && onDraftFollowUp && lead.email && !lead.email_opt_out && (
-                    <button className="product-button primary" onClick={() => onDraftFollowUp(lead, followUpContext(rebook))}>Draft follow-up</button>
-                  )}
-                  {onMarkContacted && lead.id && (
-                    <button className="product-button" disabled={marking === String(lead.id)} onClick={() => markContacted(lead)}>
-                      {marking === String(lead.id) ? "Recording…" : "Mark as contacted"}
-                    </button>
-                  )}
-                  {rebook && onUpdateLead && (
-                    <button
-                      className="product-button"
-                      onClick={() => {
-                        const answer = window.prompt(`Rebook ${leadName(lead)} every how many days? (7 to 365)`, String(rebook.intervalDays));
-                        const days = Number(answer);
-                        if (answer === null) return;
-                        if (!Number.isInteger(days) || days < 7 || days > 365) {
-                          window.alert("Enter a whole number of days from 7 to 365.");
-                          return;
-                        }
-                        Promise.resolve(onUpdateLead({ ...lead, rebook_interval_days: days })).catch((error) => window.alert(error?.message || "The interval could not be saved."));
-                      }}
-                    >
-                      Set interval
-                    </button>
-                  )}
-                  {rebook?.basis === "override" && onUpdateLead && (
-                    <button className="product-button" onClick={() => Promise.resolve(onUpdateLead({ ...lead, rebook_interval_days: null })).catch((error) => window.alert(error?.message || "The change could not be saved."))}>Use visit history</button>
-                  )}
-                  <button className="product-button" onClick={() => setTimelineLead({ lead, health })}>View relationship</button>
-                </div>
-              </div>
-            ))}
-            {!opportunities.length && <div className="insight-row"><div className="insight-row-main"><strong>No one is due right now</strong><small>Clients appear here when their usual time between completed visits has nearly passed.</small></div></div>}
-          </div>
-          {waiting.length > 0 && (
-            <div className="rebook-waiting">
-              <h3>Contacted, waiting to book ({waiting.length})</h3>
-              <div className="insight-list">
-                {waiting.map((item) => (
-                  <div className="insight-row" key={item.lead.id || item.lead.email}>
-                    <div className="insight-row-main">
-                      <strong>{leadName(item.lead)}</strong>
-                      <small>Contacted {shortDay(item.contactedOn)}. Back on the list {shortDay(item.waitingUntil)} if they haven't booked.</small>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {tab === "customers" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
-          <div className="product-card-header"><div><h2>Client Health</h2><p className="product-card-copy">Transparent scores based on relationship recency and client data quality.</p></div></div>
-          <div className="insight-list">
-            {enriched.map(({ lead, health }) => (
-              <div className="insight-row" key={lead.id || lead.email}>
-                <div className="insight-row-main"><strong>{leadName(lead)}</strong><small>{health.last ? `Last activity ${health.last.toLocaleDateString()}` : "No activity recorded"}</small></div>
-                <HealthPill health={health} />
-                <button className="product-button" onClick={() => setTimelineLead({ lead, health })}>Timeline</button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {tab === "playbooks" && (
-        <div className="product-grid">
-          {playbooks.map((playbook) => (
-            <section className="product-card" key={playbook.key}>
-              <div className="product-eyebrow">{playbook.icon} Ready-made playbook</div>
-              <h3 style={{ marginTop: 12 }}>{playbook.name}</h3>
-              <p style={{ color: "var(--ra-muted)", lineHeight: 1.6 }}>{playbook.copy}</p>
-              {playbook.key === "birthday" ? (
-                <a className="product-button primary" style={{ minHeight: 44, display: "inline-flex", alignItems: "center" }}
-                  href="/app?tab=notifications#description-birthday_greeting_emails">Open birthday settings</a>
-              ) : (
-                <>
-                  <button className="product-button primary" style={{ minHeight: 44 }} aria-label={`Review ${playbook.name}`}
-                    onClick={() => onOpenAutomations?.(playbook.template)}>Review this playbook</button>
-                  <small className="product-card-copy" style={{ display: "block", marginTop: 8 }}>Opens it for review. Nothing is sent until you activate it.</small>
-                </>
               )}
-            </section>
-          ))}
-        </div>
-      )}
+              preset={salonPreset ? "salon_barber" : "general"}
+              leads={leads}
+              appointments={appointments}
+              rebooking={rhythm}
+              today={today}
+              onOpenPlaybooks={() => openTab("playbooks")}
+              onOpenImports={onOpenImports}
+              onAddBooking={onAddBooking}
+              onOpenAppointments={onOpenAppointments}
+            />
+            {hasData ? (
+              <>
+                <div className="metric-grid ov-metrics">
+                  <button type="button" className="metric-card" onClick={() => openTab("due")}><span>Due to rebook</span><strong>{dueLeads.length}</strong><small>{valued.length ? `${total} recorded for ${valued.length} of ${dueLeads.length}` : "No client values recorded"}</small></button>
+                  <button type="button" className="metric-card" onClick={onAttention}><span>Needs attention</span><strong>{attention.length}</strong><small>No contact in 7 days, and not on schedule</small></button>
+                  <button type="button" className="metric-card" aria-expanded={showWeek} aria-controls={showWeek ? "overview-week-list" : undefined} onClick={() => setShowWeek(!showWeek)}><span>Next 7 days</span><strong>{upcoming.length}</strong><small>{upcoming.length === 1 ? "Booking ahead" : "Bookings ahead"}</small></button>
+                  <div className="metric-card"><span>Health score</span><strong>{score ?? "None yet"}</strong><small>{score === null ? "It appears with your first client" : "Average, out of 100"}</small></div>
+                </div>
+                {showWeek ? (
+                  <section id="overview-week-list" className="ov-week" aria-labelledby="overview-week">
+                    <div className="ov-head"><h2 id="overview-week">Next 7 days</h2></div>
+                    {upcoming.length ? (
+                      <ul aria-label="Bookings in the next 7 days">
+                        {upcoming.map((row, index) => (
+                          <li key={row.id || index}>
+                            <time dateTime={`${row.date}T${row.time}`}>{formatDateKey(row.date, { weekday: "short", month: "short", day: "numeric" })}, {formatTimeKey(row.time, { hour: "numeric", minute: "2-digit" })}</time>
+                            <b>{appointmentName(row)}</b>
+                            <span>{row.title || "Booking"}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p>No bookings in the next 7 days.</p>}
+                    <button type="button" className="product-button" onClick={() => onOpenAppointments?.()}>Open bookings</button>
+                  </section>
+                ) : null}
 
-      {tab === "pulse" && (
-        <div className="product-grid">
-          <section className="product-card">
-            <div className="pulse-score"><div><strong>{pulse || "—"}</strong><span>business pulse</span></div></div>
-            <p style={{ color: "var(--ra-muted)", textAlign: "center", lineHeight: 1.65 }}>
-              {pulse >= 80 ? "Client relationships are strong. Keep your follow-up rhythm consistent." : pulse >= 60 ? "Your business is stable, with a few relationships that need attention." : "There is meaningful retention opportunity. Start with your action inbox today."}
-            </p>
-          </section>
-          <section className="product-card">
-            <div className="product-card-header"><h2>Relationship mix</h2></div>
-            <div className="insight-list">
-              <div className="insight-row"><span>Healthy and VIP</span><strong>{healthy.length}</strong></div>
-              <div className="insight-row"><span>Follow up</span><strong>{needsAttention.length}</strong></div>
-              <div className="insight-row"><span>At risk or inactive</span><strong>{atRisk.length}</strong></div>
-              <div className="insight-row"><span>Total clients</span><strong>{leads.length}</strong></div>
-            </div>
-          </section>
-        </div>
-      )}
+                <section className="ov-section" aria-labelledby="overview-regulars">
+                  <h2 id="overview-regulars">When your regulars are due</h2>
+                  {rhythm.length ? (
+                    <>
+                      <p className="ov-copy">
+                        One mark for each client with a completed visit, in the week they are next expected or booked.
+                        {people.length > rhythm.length ? ` ${plural(people.length - rhythm.length, "client")} with no completed visit ${people.length - rhythm.length === 1 ? "is" : "are"} left out.` : ""}
+                      </p>
+                      <RegularsLine rhythm={rhythm} today={today} />
+                    </>
+                  ) : <p className="ov-copy">Mark bookings complete and RetainAI learns how often each client comes in. They are shown here, in the week they are next expected.</p>}
+                </section>
 
-      {tab === "value" && (
-        <div className="product-grid">
-          <ValueReceipt leads={leads} appointments={appointments} />
-          <section className="product-card">
-            <div className="product-eyebrow">Estimates · not revenue</div>
-            <h3 style={{ marginTop: 10 }}>Open rebooking opportunities</h3>
-            <p className="product-card-copy">
-              Adds up only the values you recorded on these clients; clients without a value are counted, not guessed.
-              This is not money received and is never included in verified revenue.
-            </p>
-            <div className="insight-list">
-              <div className="insight-row"><span>Recorded value of open opportunities</span><strong>{valued.length ? money(opportunityValue) : "—"}</strong></div>
-              <div className="insight-row"><span>Opportunities with a recorded value</span><strong>{valued.length}</strong></div>
-              <div className="insight-row"><span>Clients with an opportunity</span><strong>{opportunities.length}</strong></div>
-              <div className="insight-row"><span>Relationships monitored</span><strong>{leads.length}</strong></div>
-            </div>
-          </section>
-          <section className="product-card">
-            <h3>Recommended next step</h3>
-            <p className="product-card-copy">
-              {opportunities.length
-                ? `Review your top ${Math.min(3, opportunities.length)} rebooking opportunities and decide who to contact.`
-                : `Your ${user?.businessType || "business"} relationships look current.`}
-            </p>
-            <button className="product-button primary" onClick={() => setTab("opportunities")}>Open opportunities</button>
-          </section>
-        </div>
-      )}
+                <div className="ov-columns">
+                  <section className="ov-section" aria-labelledby="overview-setup">
+                    <h2 id="overview-setup">Worth setting up</h2>
+                    {remindersOn && !permission.length ? <p className="ov-copy">Day-before reminders are on, and no one's email permission is waiting to be recorded.</p> : null}
+                    <ul className="ov-list">
+                      {permission.length && onOpenClient ? (
+                        <li>
+                          <div>
+                            <strong>Email permission</strong>
+                            <p>{plural(permission.length, "client")} with an email address {permission.length === 1 ? "has" : "have"} no permission recorded{permission.length === 1 ? ": " : ", starting with "}{leadName(permission[0])}. Record it in their details before you send marketing emails.</p>
+                          </div>
+                          <button type="button" className="product-button" aria-haspopup="dialog" aria-label={`Open client ${leadName(permission[0])}`} onClick={() => onOpenClient(permission[0])}>Open client</button>
+                        </li>
+                      ) : null}
+                      {/* Last, because it arrives once the automations are read and must not push a button away. */}
+                      {suggestReminder ? (
+                        <li>
+                          <div>
+                            <strong>Reminders the day before</strong>
+                            <p>{upcoming.length ? `${plural(upcoming.length, "booking")} in the next 7 days.` : "For every booking you add."} You review the email first. Nothing is sent until you activate it.</p>
+                          </div>
+                          <button type="button" className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Review reminder</button>
+                        </li>
+                      ) : null}
+                    </ul>
+                    <button type="button" className="ui-link" onClick={() => openTab("playbooks")}>See all playbooks</button>
+                  </section>
+                  <section className="ov-section" aria-labelledby="overview-score">
+                    <h2 id="overview-score">What the health score is made of</h2>
+                    <p className="ov-copy">
+                      Each client starts at 100 and loses a point for every day since the last contact or visit, down to 10.
+                      An email address and a phone number add 4 each, and VIP status 12, up to 100.
+                    </p>
+                    <dl className="ov-mix">
+                      {["healthy", "steady", "attention", "risk", "inactive"].map((kind) => (
+                        <div key={kind}>
+                          <dt><b>{HEALTH_LABELS[kind]}</b> <span>{HEALTH_RULES[kind]}</span></dt>
+                          <dd>{kind === "healthy" ? inTouch.length : people.filter(({ health }) => health.kind === kind).length}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                </div>
+              </>
+            ) : null}
+          </>
+        )}
 
-      {timelineLead && (
-        <div className="command-overlay" onMouseDown={() => setTimelineLead(null)}>
-          <section className="command-panel" style={{ maxHeight: "74vh", overflow: "auto" }} onMouseDown={(event) => event.stopPropagation()}>
-            <div className="product-card-header">
-              <div><div className="product-eyebrow">Relationship timeline</div><h2 style={{ marginTop: 8 }}>{leadName(timelineLead.lead)}</h2></div>
-              <button className="product-button" onClick={() => setTimelineLead(null)}>Close</button>
-            </div>
-            <HealthPill health={timelineLead.health} />
-            <p style={{ color: "var(--ra-muted)", lineHeight: 1.65 }}>
-              {leadName(timelineLead.lead)} has {timelineLead.health.days >= 120 ? "no recent recorded activity" : `not had recorded activity for approximately ${timelineLead.health.days} days`}. Their preferred contact information is {timelineLead.lead.phone || timelineLead.lead.email || "not complete"}.
+        {tab === "due" && (
+          <>
+            <p className="ov-copy">
+              Dates come from completed visits. Nothing is sent automatically.
+              {valued.length ? <span className="ov-total"><b>{total}</b> recorded for {valued.length} of {dueLeads.length} clients due. An estimate, not revenue.</span> : null}
             </p>
-            <div className="account-detail-box" style={{ marginTop: 14 }}>
-              <strong>Why this score</strong>
-              <ul>
-                {timelineLead.health.reasons.map((reason) => <li key={reason}>{reason}</li>)}
-              </ul>
-            </div>
-            <div className="account-detail-box" style={{ marginTop: 14 }}>
-              <strong>Relationship memory</strong>
-              <p>
-                {contactUpdates(timelineLead.lead).at(-1)?.text ||
-                  timelineLead.lead.summary ||
-                  `${leadName(timelineLead.lead)} is best reached through ${timelineLead.lead.phone ? "phone or WhatsApp" : "email"}. RetainAI will expand this memory as conversations, appointments, preferences, and outcomes are recorded.`}
-              </p>
-            </div>
-            <div className="timeline">
-              {[
-                ["Client added", timelineLead.lead.createdAt || timelineLead.lead.created_at],
-                ["Last outbound message", timelineLead.lead.last_outbound_at || timelineLead.lead.last_contacted],
-                ["Last client reply", timelineLead.lead.last_inbound_at || timelineLead.lead.last_reply_at],
-                ["Record updated", timelineLead.lead.updated_at],
-              ].filter(([, date]) => date).sort((a, b) => (parseAppointmentDateTime(b[1])?.getTime() || 0) - (parseAppointmentDateTime(a[1])?.getTime() || 0)).map(([label, date]) => (
-                <div className="timeline-item" key={`${label}-${date}`}><strong>{label}</strong><small>{parseAppointmentDateTime(date)?.toLocaleString() || "Date unavailable"}</small></div>
+            <DueToRebook
+              today={today}
+              due={due}
+              quiet={quiet}
+              waiting={waiting}
+              onContacted={onMarkContacted ? markContacted : undefined}
+              onDraftFollowUp={onDraftFollowUp}
+              onUpdateLead={onUpdateLead}
+              clientNow={clientNow}
+              onOpenClient={openClient}
+              onRelationship={showRelationship}
+              which={which}
+            />
+          </>
+        )}
+
+        {tab === "health" && (
+          <>
+            <p className="ov-copy">Scores go by how recent the last contact or visit was, and whether you can reach the client. Anyone who is booked or not due yet is listed last, and so is anyone newly added who is not past due.</p>
+            {people.length ? (
+              <>
+                {!attention.length ? <p className="ov-empty">No one needs attention. Everyone has been in touch in the last 7 days, is booked, or is not due yet.</p> : null}
+                <People id="overview-attention" title="Needs attention" rows={attention} today={today} action onOpenClient={openClient} onRelationship={showRelationship} />
+                <People id="overview-in-touch" title="In touch" rows={inTouch} today={today} onOpenClient={openClient} onRelationship={showRelationship} />
+                <People id="overview-steady" title={HEALTH_LABELS.steady} rows={steady} today={today} onOpenClient={openClient} onRelationship={showRelationship} />
+              </>
+            ) : (
+              <div className="ov-empty">
+                <p>No clients yet. Import your list or add a client, and the people who need attention are listed here.</p>
+                {onOpenImports ? <button type="button" className="product-button primary" onClick={() => onOpenImports()}>Import clients</button> : null}
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "playbooks" && (
+          <>
+            <p className="ov-copy">Ready-made follow-ups. Each one opens for review. Nothing is sent until you activate it.</p>
+            <ul className="ov-list is-wide">
+              {playbooks.map((playbook) => (
+                <li key={playbook.key}>
+                  <div>
+                    <h2>{playbook.name}</h2>
+                    <p>{playbook.copy}</p>
+                    {playbook.on.length ? <p><b className="ov-on">On</b> as {named(playbook.on)}.{playbook.on.length > 1 ? " The same client can get a message from each." : ""}</p> : null}
+                  </div>
+                  {playbook.key === "birthday" ? (
+                    <a className="product-button" href="/app?tab=notifications#description-birthday_greeting_emails">Open birthday settings</a>
+                  ) : playbook.on.length ? (
+                    // With more than one on, the list is where to choose between them.
+                    <button type="button" className="product-button" aria-label={playbook.on.length > 1 ? "Open automations" : `Open ${playbook.on[0].name}`} onClick={() => onOpenAutomations?.(playbook.on.length > 1 ? "" : playbook.on[0].id)}>Open</button>
+                  ) : (
+                    <button type="button" className="product-button" aria-label={`Review ${playbook.name}`} onClick={() => onOpenAutomations?.(playbook.template)}>Review</button>
+                  )}
+                </li>
               ))}
-            </div>
-          </section>
-        </div>
-      )}
+            </ul>
+          </>
+        )}
+
+        {tab === "value" && (
+          <>
+            <ValueReceipt leads={leads} appointments={appointments} timeZone={zone} />
+            <section className="ov-section" aria-labelledby="overview-estimates">
+              <h2 id="overview-estimates">Estimates, not revenue</h2>
+              <p className="ov-copy">
+                Adds up only the values you recorded on the clients who are due; clients without a value are counted, not guessed.
+                This is not money received and is never included in verified revenue.
+              </p>
+              <dl className="ov-mix is-narrow">
+                <div><dt>Recorded value of clients due to rebook</dt><dd>{valued.length ? total : "None recorded"}</dd></div>
+                <div><dt>Clients due with a recorded value</dt><dd>{valued.length}</dd></div>
+                <div><dt>Clients due to rebook</dt><dd>{dueLeads.length}</dd></div>
+                <div><dt>All clients</dt><dd>{leads.length}</dd></div>
+              </dl>
+              <button type="button" className="product-button" onClick={() => openTab("due")}>See who is due</button>
+            </section>
+          </>
+        )}
+      </div>
+
+      <RelationshipDialog open={personOpen} person={person} today={today} onClose={() => setPersonOpen(false)} onOpenClient={openClient} />
     </div>
   );
 }

@@ -12,15 +12,15 @@ test("owner enables and disables customer birthday mail without editing the remi
   fetch.mockResolvedValueOnce(response(true)).mockResolvedValueOnce(response(true, true, true))
     .mockResolvedValueOnce(response(true));
   render(<WorkspaceEmailSettings ownerEmail={ownerEmail} />);
-  const birthdays = screen.getByRole("checkbox", { name: "Allow birthday emails to customers" });
+  const birthdays = screen.getByRole("checkbox", { name: "Allow birthday emails to clients" });
   await waitFor(() => expect(birthdays).not.toBeDisabled());
   expect(birthdays).not.toBeChecked();
   expect(birthdays).toHaveAccessibleDescription(/Birthday playbook/);
   fireEvent.click(birthdays);
-  expect(await screen.findByText("Customer birthday emails turned on.")).toBeInTheDocument();
+  expect(await screen.findByText("Client birthday emails turned on.")).toBeInTheDocument();
   expect(birthdays).toBeChecked();
   fireEvent.click(birthdays);
-  expect(await screen.findByText("Customer birthday emails turned off.")).toBeInTheDocument();
+  expect(await screen.findByText("Client birthday emails turned off.")).toBeInTheDocument();
   expect(birthdays).not.toBeChecked();
   expect(leadCheckbox()).toBeChecked();
   expect(fetch.mock.calls.slice(1).map(([, options]) => JSON.parse(options.body))).toEqual([
@@ -43,6 +43,14 @@ test("loads server preference and confirms a disable without changing browser pr
   expect(fetch.mock.calls[0][1].headers["X-User-Email"]).toBe("owner@example.test");
   expect(fetch.mock.calls[1][1].headers["X-User-Email"]).toBe("owner@example.test");
   expect(localStorage.getItem("retainai:notification-preferences")).toBe("unchanged");
+});
+
+test("says who the reminder email counts and who it leaves out", async () => {
+  fetch.mockResolvedValueOnce(response(true));
+  render(<WorkspaceEmailSettings ownerEmail={ownerEmail} />);
+  await waitFor(() => expect(leadCheckbox()).not.toBeDisabled());
+  expect(leadCheckbox()).toHaveAccessibleDescription(/no contact or completed visit in the last 14 days/);
+  expect(leadCheckbox()).toHaveAccessibleDescription(/booked, not due yet, or newly added and not past due is left out/);
 });
 
 test("blocks duplicate saves while waiting for server confirmation", async () => {

@@ -322,6 +322,7 @@ class RevenueStore:
             "currency": currency,
             "paid_at": _iso(paid_at),
             "paid_precision": "time" if paid_time else "day",
+            "paid_on": "" if paid_time else paid_on.isoformat(),
             "paid_day_start": _iso(dt.datetime.combine(paid_on, dt.time(0), zone)),
             "paid_day_end": _iso(dt.datetime.combine(paid_on + dt.timedelta(days=1), dt.time(0), zone)),
             "lead_id": str(lead.get("id") or ""),
@@ -559,6 +560,20 @@ def parse_period(since, until, timezone_name, now):
     return start, end, start_day.isoformat(), end_day.isoformat(), getattr(zone, "key", "UTC")
 
 
+def _paid_day(record, zone):
+    """The calendar day of a payment recorded without a time, as it was typed.
+
+    Records from before ``paid_on`` was kept have only that day's midnight in the
+    timezone the workspace had then. If that is not a midnight in ``zone``, the UTC
+    date 13 hours later is that day for every timezone from UTC-10 to UTC+13.
+    """
+    if record.get("paid_on"):
+        return dt.date.fromisoformat(record["paid_on"])
+    midnight = _utc(record["paid_at"])
+    local = midnight.astimezone(zone)
+    return local.date() if local.time() == dt.time(0) else (midnight + dt.timedelta(hours=13)).date()
+
+
 def _lead_for(record, leads_by_id, leads_by_email):
     if record.get("lead_id"):
         return leads_by_id.get(str(record["lead_id"]))
@@ -585,12 +600,18 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
             key=lambda row: row["_at"],
         )
 
-    items, totals = [], {}
+    items, totals, placed = [], {}, {}
     for record in records:
         paid_at = _utc(record.get("paid_at"))
-        if not paid_at or not (start <= paid_at < end):
+        if not paid_at:
             continue
         day_only = record.get("paid_precision") == "day"
+        # A day counts as that day here, also after the workspace changed timezone.
+        paid_on = _paid_day(record, start.tzinfo) if day_only else None
+        place = dt.datetime.combine(paid_on, dt.time(0), start.tzinfo) if day_only else paid_at
+        if not start <= place < end:
+            continue
+        placed[record["id"]] = place
         # With only the payment day known, anything on that same day has an
         # unknown order relative to the payment, so it can't establish a link.
         before_payment = _utc(record.get("paid_day_start")) if day_only else paid_at
@@ -606,6 +627,7 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
             "currency": currency, "amount_minor": int(record.get("amount_minor") or 0),
             "refunded_minor": int(record.get("refunded_minor") or 0), "net_minor": max(0, net),
             "paid_at": _iso(paid_at), "paid_precision": "day" if day_only else "time",
+            "paid_on": paid_on.isoformat() if day_only else "",
             "invoice_number": record.get("invoice_number") or "",
             "invoice_id": record.get("invoice_id") or "", "reference": record.get("reference") or "",
             "customer_name": record.get("customer_name") or "", "lead_id": "", "linked": False,
@@ -676,7 +698,7 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
                 bucket[f"linked_{kind}_minor"] += net
                 bucket["linked_count"] += 1
         items.append(item)
-    items.sort(key=lambda row: row["paid_at"], reverse=True)
+    items.sort(key=lambda row: placed[row["id"]], reverse=True)
     sync = dict(last_sync or {})
     return {
         "totals": totals,
@@ -690,10 +712,10 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
         "rules": {
             "window_days": window.days,
             "linked_means": (
-                "A RetainAI follow-up was sent to this customer, then within "
+                "A RetainAI follow-up was sent to this client, then within "
                 f"{window.days} days the paid invoice was issued or the booking tied to "
-                "this payment was made, and the customer paid after that. Other bookings "
-                "of the same customer are never used."
+                "this payment was made, and the client paid after that. Other bookings "
+                "of the same client are never used."
             ),
             "not_causal": "A link shows the order of events. It does not prove the follow-up caused the payment.",
             "excluded": ("RetainAI membership charges, test-mode payments, refunded amounts and Stripe payments "
@@ -728,7 +750,7 @@ def receipt_csv(receipt):
     for item in receipt["items"]:
         currency = item["currency"]
         writer.writerow([_safe_cell(v) for v in (
-            item["paid_at"], "no" if item["paid_precision"] == "day" else "yes", item["customer_name"], (currency or "").upper(),
+            item["paid_on"] or item["paid_at"], "no" if item["paid_precision"] == "day" else "yes", item["customer_name"], (currency or "").upper(),
             format_minor(item["amount_minor"], currency), format_minor(item["refunded_minor"], currency),
             format_minor(item["net_minor"], currency), _evidence_label(item), item["settlement_text"],
             item["source"], "yes" if item["linked"] else "no",

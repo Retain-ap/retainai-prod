@@ -1,0 +1,72 @@
+.ui-toast {
+  position: fixed;
+  z-index: 1200;
+  left: calc(var(--ui-sidebar) + var(--ui-gutter));
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 32px));
+  min-height: 52px;
+  padding: 4px 18px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ink);
+  color: var(--ui-page);
+  /* Clear and untouchable rather than hidden: a screen reader only hears a
+     live region it already knew about. */
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+  transition: opacity var(--t-fast) var(--e-in), transform var(--t-fast) var(--e-in);
+}
+.ui-toast.is-shown {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-panel) var(--e-out);
+}
+.ui-toast.bad { background: var(--ui-bad); }
+.ui-toast > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.ui-toast > span:empty { position: absolute; }
+.ui-toast button {
+  flex: none;
+  min-width: calc(4.1rem + 24px); /* as wide as "Undoing", so the words beside it stay put */
+  min-height: 44px;
+  margin-right: -12px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+.ui-toast button[aria-disabled] { opacity: .7; text-decoration: none; }
+.ui-toast button:focus-visible { outline-color: var(--ui-page); outline-offset: -4px; }
+@media (max-width: 900px) {
+  .ui-toast { right: 16px; bottom: calc(16px + var(--ui-bottom)); left: 16px; max-width: none; justify-content: space-between; }
+  /* Every dialog ends in buttons. At its top this only covers the title: it
+     keeps clear of the Close button on the right (520px wide at most).
+     The class is doubled so that a page's own place for it does not win. */
+  body:has(.ui-dialog-panel:not([data-closed])) .ui-toast.ui-toast {
+    top: calc(28px + env(safe-area-inset-top));
+    right: max(64px, calc(50vw - 196px));
+    bottom: auto;
+    left: max(16px, calc(50vw - 244px));
+    animation: ui-toast-in var(--t-fast) linear;
+  }
+}
+/* A dialog in the middle of a wide window ends in the buttons this would
+   cover, so it moves to the space on the dialog's left (520px wide). */
+@media (min-width: 901px) {
+  body:has(.ui-dialog-panel:not([data-closed])) .ui-toast.ui-toast {
+    top: auto;
+    bottom: 16px;
+    left: 16px;
+    max-width: max(240px, calc(50vw - 292px));
+    animation: ui-toast-in var(--t-fast) linear;
+  }
+}
+@keyframes ui-toast-in { from { opacity: 0; } }

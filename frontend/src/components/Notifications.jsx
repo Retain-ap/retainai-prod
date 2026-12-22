@@ -1,102 +1,49 @@
-import { namedNotifications } from "./notificationClients";
-import { workspaceRequest } from "../workspaceRequest";
-// src/components/Notifications.jsx
-
 import React, { useEffect, useState } from "react";
 import { apiUrl } from "../apiBase";
+import { workspaceRequest } from "../workspaceRequest";
+import { getBrowserTimeZone } from "./appointmentDateTime";
+import { namedNotifications } from "./notificationClients";
+import { clientOf, groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
+import TabMarker from "./TabMarker";
+import "./product-system.css";
+import "./NotificationsCenter.css";
 
-function formatTimeAgo(ts) {
-  const diff = Math.floor((Date.now() - new Date(ts)) / 1000);
-  if (diff < 60) return `${diff}s ago`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  return new Date(ts).toLocaleString();
-}
+const FILTERS = [["all", "All"], ["reminder", "Reminders"], ["ai", "AI"]];
 
-const NOTIF_ICONS = {
-  reminder: "🔔",
-  appointment: "📅",
-  ai: "✨",
-  info: "ℹ️",
-  cold: "!",
-};
-
-function NotificationCard({ notif, onMarkRead, onOpenLead }) {
-  const client = notif.lead_name || notif.lead_email || notif.leadEmail || notif.email;
+function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead }) {
+  const client = clientOf(notif);
+  const about = client ? <>{" "}<span className="ui-sr">({client})</span></> : null;
   return (
-    <div
-      style={{
-        background: notif.read ? "#181818" : "#232323",
-        border: notif.read ? "1.5px solid #444" : "2.5px solid #f7cb53",
-        borderRadius: 14,
-        marginBottom: 17,
-        boxShadow: notif.read ? "" : "0 0 14px #f7cb5333",
-        padding: "18px 24px",
-        display: "flex",
-        alignItems: "center",
-        gap: 17,
-        opacity: notif.read ? 0.6 : 1,
-        transition: "opacity 0.16s, border 0.2s",
-      }}
-    >
-      <span style={{ fontSize: 25, marginRight: 9 }}>
-        {NOTIF_ICONS[notif.type] || "🔔"}
-      </span>
-      <div style={{ flex: 1 }}>
-        <div style={{ color: "#f7cb53", fontWeight: 700, marginBottom: 3 }}>
-          {notif.title || notif.subject}
-        </div>
-        {client && (
-          <div style={{ color: "#b6e355" }}>Client <b>{client}</b></div>
-        )}
-        <div style={{ fontSize: 13, color: "#aaa", marginTop: 2 }}>
-          {formatTimeAgo(notif.timestamp)}
-        </div>
+    <li className={`news-row${notif.read ? "" : " is-unread"}`}>
+      <div className="news-body">
+        {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
+        <p className="news-line">
+          {line.who ? <><span>{line.who}</span>{line.said && line.what === notif.subject ? ": " : " "}</> : null}
+          <span>{line.what}</span>
+        </p>
+        {line.said ? <p className="news-said">{line.said}</p> : null}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {notif.leadId && (
-          <button
-            style={{
-              background: "#f7cb53",
-              color: "#232323",
-              fontWeight: 700,
-              border: "none",
-              borderRadius: 7,
-              padding: "6px 15px",
-              cursor: "pointer",
-              marginBottom: 3,
-            }}
-            onClick={() => onOpenLead(notif.leadId)}
-          >
-            Open client
-          </button>
-        )}
-        {!notif.read && (
-          <button
-            style={{
-              background: "#191919",
-              color: "#f7cb53",
-              border: "1px solid #f7cb53",
-              borderRadius: 7,
-              padding: "6px 15px",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-            onClick={() => onMarkRead(notif.id)}
-          >
-            Mark as Read
-          </button>
+      {when ? <time className="news-time" dateTime={notif.at.toISOString()}>{when}</time> : null}
+      <div className="news-actions">
+        {notif.leadId ? (
+          <button type="button" className="product-button quiet" onClick={() => onOpenLead(notif.leadId)}>Open client{about}</button>
+        ) : null}
+        {notif.read ? null : (
+          <button type="button" className="product-button quiet" onClick={(event) => onMarkRead(notif.id, event)}>Mark as read{about}</button>
         )}
       </div>
-    </div>
+      {failed ? <p className="news-error" role="alert">This was not marked as read. Please try again.</p> : null}
+    </li>
   );
 }
 
-export default function Notifications({ user, leads = [], setSection, afterSend }) {
+/** The earlier notifications page, still reachable at its old address. */
+export default function Notifications({ user, leads = [], setSection, afterSend, timeZone = user?.timezone || getBrowserTimeZone() }) {
   const [notifs, setNotifs] = useState([]);
   const [filter, setFilter] = useState("all");
   const [state, setState] = useState("loading");
   const [attempt, setAttempt] = useState(0);
+  const [failedId, setFailedId] = useState(null);
   const userEmail = user?.email;
 
   useEffect(() => {
@@ -114,100 +61,80 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
     return () => controller.abort();
   }, [userEmail, attempt]);
 
-  function markAsRead(id) {
+  const setRead = (id, read) => setNotifs((prev) => prev.map((n) => n.id === id ? { ...n, read } : n));
+
+  // The row changes at once and changes back only if it could not be saved. The
+  // button goes, so the keyboard moves on to the next one.
+  function markAsRead(id, event) {
+    const button = event.currentTarget;
+    const page = button.closest(".news");
+    const buttons = [...page.querySelectorAll(".news-row.is-unread .news-actions > :last-child")];
+    const at = buttons.indexOf(button);
+    (buttons[at + 1] || buttons[at - 1] || page.querySelector(".product-tab.active"))?.focus({ preventScroll: event.detail > 0 });
+    setFailedId(null);
+    setRead(id, true);
     fetch(apiUrl(`notifications/${encodeURIComponent(userEmail)}/read`), {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     })
-      .then((r) => r.json())
-      .then(() => setNotifs((prev) => prev.map((n) => n.id === id ? { ...n, read: true } : n)));
+      .then((r) => { if (!r.ok) throw new Error(); })
+      .catch(() => { setRead(id, false); setFailedId(id); });
   }
 
   function openLead(id) {
     setSection && setSection("dashboard");
-    // Optionally: highlight that lead, etc.
     afterSend && afterSend(id);
   }
 
-  const filteredNotifs =
-    filter === "all"
-      ? notifs
-      : notifs.filter((n) => n.type === filter);
+  const shown = filter === "all" ? notifs : notifs.filter((n) => n.type === filter);
+  const now = new Date();
+  const items = namedNotifications(shown, leads).map(normalizeNotification);
+  const groups = [
+    ...groupNews(items.filter((notif) => !isUpcoming(notif)), timeZone, now),
+    { key: "upcoming", title: "Coming up", rows: items.filter(isUpcoming).sort((a, b) => (a.at || 0) - (b.at || 0)) },
+  ].filter((group) => group.rows.length);
 
   return (
-    <div style={{ padding: 40, color: "#f7cb53", minHeight: "100vh" }}>
-      <h2 style={{ fontWeight: 800, fontSize: "2em" }}>Notifications Center</h2>
-      <div style={{ margin: "16px 0 24px 0" }}>
-        <button
-          className={filter === "all" ? "active" : ""}
-          onClick={() => setFilter("all")}
-          style={{
-            background: filter === "all" ? "#f7cb53" : "#191919",
-            color: filter === "all" ? "#191919" : "#f7cb53",
-            border: "1px solid #f7cb53",
-            borderRadius: 7,
-            padding: "6px 18px",
-            fontWeight: 700,
-            marginRight: 9,
-            cursor: "pointer"
-          }}
-        >
-          All
-        </button>
-        <button
-          className={filter === "reminder" ? "active" : ""}
-          onClick={() => setFilter("reminder")}
-          style={{
-            background: filter === "reminder" ? "#f7cb53" : "#191919",
-            color: filter === "reminder" ? "#191919" : "#f7cb53",
-            border: "1px solid #f7cb53",
-            borderRadius: 7,
-            padding: "6px 18px",
-            fontWeight: 700,
-            marginRight: 9,
-            cursor: "pointer"
-          }}
-        >
-          Reminders
-        </button>
-        <button
-          className={filter === "ai" ? "active" : ""}
-          onClick={() => setFilter("ai")}
-          style={{
-            background: filter === "ai" ? "#f7cb53" : "#191919",
-            color: filter === "ai" ? "#191919" : "#f7cb53",
-            border: "1px solid #f7cb53",
-            borderRadius: 7,
-            padding: "6px 18px",
-            fontWeight: 700,
-            cursor: "pointer"
-          }}
-        >
-          AI
-        </button>
-        {/* Add more filter buttons as needed */}
-      </div>
-      <div style={{ maxWidth: 700, margin: "0 auto" }}>
-        {filteredNotifs.length === 0 ? (
-          <div style={{ color: "#fff", background: "#232323", borderRadius: 10, padding: 18 }}>
-            {state === "loading" ? "Loading notifications…" : state === "error"
-              ? <button style={{minHeight:44}} onClick={() => setAttempt(value => value + 1)}>Try again</button>
-              : filter !== "all" ? <button style={{minHeight:44}} onClick={() => setFilter("all")}>Show all</button>
-              : <>Client replies and appointment reminders will appear here. <button style={{minHeight:44}} onClick={() => setSection("myday")}>Open My day</button></>}
-          </div>
-        ) : (
-          namedNotifications(filteredNotifs, leads).map((notif) => (
-            <NotificationCard
-              key={notif.id}
-              notif={notif}
-              onMarkRead={markAsRead}
-              onOpenLead={openLead}
-            />
-          ))
-        )}
-      </div>
+    <div className="news">
+      {state === "ready" && !notifs.length ? null : <div className="news-tools">
+        <div className="product-tabs" role="group" aria-label="Show">
+          <TabMarker active={filter} />
+          {FILTERS.map(([key, label]) => (
+            <button key={key} type="button" className={`product-tab${filter === key ? " active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>
+          ))}
+        </div>
+      </div>}
+
+      {shown.length ? groups.map((group) => (
+        <section key={group.key} className="news-group" aria-labelledby={`news-${group.key}`}>
+          <h2 id={`news-${group.key}`}>{group.title}</h2>
+          <ul>
+            {group.rows.map((notif) => (
+              <NotificationCard key={notif._id} notif={notif}
+                line={group.key === "upcoming" ? { what: upcomingLine(notif, timeZone, now) } : newsLine(notif)}
+                when={group.key === "upcoming" ? "" : newsTime(notif, group.key, timeZone, now)} failed={failedId !== null && failedId === notif.id} onMarkRead={markAsRead} onOpenLead={openLead} />
+            ))}
+          </ul>
+        </section>
+      )) : state === "loading" ? <p className="ui-loading" role="status">Loading notifications</p> : state === "error" ? (
+        <div className="ui-notice bad">
+          <span role="alert">Notifications could not be loaded.</span>
+          <button type="button" className="product-button" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
+        </div>
+      ) : filter !== "all" ? (
+        <div className="news-empty">
+          <p>No notifications of this kind.</p>
+          <button type="button" className="product-button" onClick={() => setFilter("all")}>Show all</button>
+        </div>
+      ) : (
+        <div className="news-empty">
+          <h2>No news yet</h2>
+          <p>Client replies and booking reminders will appear here.</p>
+          <button type="button" className="product-button primary" onClick={() => setSection("myday")}>Open Today</button>
+        </div>
+      )}
     </div>
   );
 }

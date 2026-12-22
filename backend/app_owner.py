@@ -259,7 +259,7 @@ def _account_row(email, record, leads_by_user, users):
     risk_reasons = []
     last_login = _parse_datetime(record.get("last_login"))
     created_at = _parse_datetime(record.get("created_at") or record.get("trial_start"))
-    if status in {"past_due", "suspended", "inactive"}:
+    if status in {"past_due", "suspended", "inactive"} or record.get("billing_status") == "past_due":
         risk_reasons.append("Account access or billing needs attention")
     if created_at and (now - created_at).days >= 2 and not last_login:
         risk_reasons.append("No successful login recorded")
@@ -297,6 +297,19 @@ def _account_row(email, record, leads_by_user, users):
         "complimentary": bool(record.get("billing_exempt") and record.get("complimentary_access")),
         "complimentary_expires_at": record.get("complimentary_expires_at") or "",
     }
+
+
+def _sign_out_everyone(users, workspace):
+    """End every session in a workspace. A teammate's login has a version of its own."""
+    for member in _all_members(users, workspace):
+        login = users.get(member["email"])
+        if isinstance(login, dict):
+            login["security_version"] = int(login.get("security_version") or 0) + 1
+
+
+def _payment_past_due(row):
+    # An account stays active while Stripe retries its card. Only its billing says so.
+    return "past_due" in (row["status"], row["billing_status"])
 
 
 def _safe_account_export(target, account, users, leads):
@@ -379,9 +392,9 @@ def owner_overview():
     return jsonify(
         {
             "accounts_total": len(rows),
-            "active_accounts": status_counts.get("active", 0),
+            "active_accounts": sum(1 for row in rows if row["status"] == "active" and not _payment_past_due(row)),
             "trials": sum(1 for row in rows if row["trial_days_remaining"] > 0),
-            "past_due": status_counts.get("past_due", 0),
+            "past_due": sum(1 for row in rows if _payment_past_due(row)),
             "suspended": status_counts.get("suspended", 0),
             "recent_signups": recent_signups,
             "contacts_total": sum(row["lead_count"] for row in rows),
@@ -531,11 +544,11 @@ def owner_account_action(email):
     if action == "suspend":
         account["status"] = "suspended"
         account["access_status"] = "suspended"
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
     elif action == "archive":
         account["status"] = "archived"
         account["access_status"] = "archived"
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
         account["archived_at"] = (
             datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
         )
@@ -545,7 +558,7 @@ def owner_account_action(email):
         account["status"] = "active"
         account["access_status"] = "active"
         account.pop("archived_at", None)
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
     elif action == "revoke_complimentary":
         if not account.get("billing_exempt"):
             return jsonify({"error": "account_is_not_complimentary"}), 400
@@ -554,7 +567,7 @@ def owner_account_action(email):
         account["billing_status"] = "complimentary_revoked"
         account["status"] = "suspended"
         account["access_status"] = "suspended"
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
         details["access_revoked"] = True
     elif action == "restore_complimentary":
         if account.get("plan") != "Complimentary":
@@ -564,9 +577,12 @@ def owner_account_action(email):
         account["billing_status"] = "complimentary"
         account["status"] = "active"
         account["access_status"] = "active"
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
         details["access_restored"] = True
     elif action == "extend_trial":
+        # Access for a free account ignores the trial, so this would only lock it out.
+        if account.get("billing_exempt"):
+            return jsonify({"error": "This account has free access. End the free access first, then give the trial."}), 409
         days = max(1, min(int(data.get("days") or 7), 90))
         now = datetime.datetime.now(datetime.timezone.utc)
         account["trial_start"] = (now - datetime.timedelta(days=14 - days)).isoformat()
@@ -581,14 +597,14 @@ def owner_account_action(email):
         account["billing_status"] = "trial"
         account["status"] = "trial"
         account["access_status"] = "active"
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
         details["days"] = days
     elif action == "support_note":
         note = str(data.get("note") or "").strip()[:1000]
         account["platform_support_note"] = note
         details["note_length"] = len(note)
     elif action == "force_logout":
-        account["security_version"] = int(account.get("security_version") or 0) + 1
+        _sign_out_everyone(users, target)
         account["sessions_revoked_at"] = (
             datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
         )
@@ -648,7 +664,7 @@ def owner_support_queue():
         reasons = []
         created = _parse_datetime(row.get("created_at"))
         last_login = _parse_datetime(row.get("last_login"))
-        if row["status"] in {"past_due", "suspended"}:
+        if row["status"] == "suspended" or _payment_past_due(row):
             reasons.append("Account needs billing or access attention")
         if created and (now - created).days >= 2 and not last_login:
             reasons.append("Signed up but has not logged in")

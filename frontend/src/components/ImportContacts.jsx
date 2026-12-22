@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FaCloudUploadAlt, FaGoogle, FaHistory, FaUndo } from "react-icons/fa";
+import { LuUndo2, LuUpload } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
+import { prefersCalm } from "../motion";
 import "./product-system.css";
 import "./ImportContacts.css";
 import CalendlyBookingsCard from "./CalendlyBookingsCard";
 import SquareBookingsCard from "./SquareBookingsCard";
+import TabMarker from "./TabMarker";
 import { SOURCES } from "./contactImportSources";
 
 export const FIELDS = [
@@ -14,7 +16,7 @@ export const FIELDS = [
 ];
 
 const STATUS = {
-  imported: ["New", "active"], updated: ["Update", "trial"], merged: ["Fill blanks", "trial"],
+  imported: ["New", "active"], updated: ["Update", ""], merged: ["Fill blanks", ""],
   skipped: ["Skip", "import-skip"], invalid: ["Needs fixing", "past_due"],
 };
 const FILTERS = [["all", "All"], ["ready", "Will import"], ["skipped", "Skipped"], ["invalid", "Needs fixing"]];
@@ -25,6 +27,9 @@ const REASONS = {
   invalid_birthday: "Birthday not recognised (use YYYY-MM-DD); this birthday was skipped",
 };
 const ROW_LIMIT = 200;
+const LEFT_OUT_NAMED = 6;
+// "Last visit", "Last Appt", "Date of last service": what a due date is worked out from.
+const ABOUT_VISITS = /\b(visits?|visited|appointments?|appts?|last (service|booking|seen))\b/i;
 
 async function request(path, options = {}, userEmail = "") {
   const response = await fetch(apiUrl(path), {
@@ -39,11 +44,16 @@ async function request(path, options = {}, userEmail = "") {
 function rowName(row, outcome, mapping) {
   const raw = row?.raw || {};
   const pick = (field) => (mapping[field] ? String(raw[mapping[field]] || "").trim() : "");
-  return outcome?.contact?.name || pick("name") || [pick("first_name"), pick("last_name")].filter(Boolean).join(" ") || "—";
+  return outcome?.contact?.name || pick("name") || [pick("first_name"), pick("last_name")].filter(Boolean).join(" ") || "No name";
 }
 
 function reasonText(reasons, code) {
   return code ? (reasons?.[code] || REASONS[code] || code) : "";
+}
+
+/** Bring something into view without hiding it under the phone's header (see scroll-margin in the CSS). */
+function reveal(element, block = "nearest") {
+  element?.scrollIntoView?.({ behavior: prefersCalm() ? "auto" : "smooth", block });
 }
 
 export default function ImportContacts(props) {
@@ -57,6 +67,8 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
   const popupRef = useRef(null);
   const popupTimer = useRef(null);
   const googleCardRef = useRef(null);
+  const reviewRef = useRef(null);
+  const newsRef = useRef(null);
   const planSeq = useRef(0);
   const refreshSeq = useRef(0);
   const mounted = useRef(false);
@@ -72,6 +84,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
   const [duplicateMode, setDuplicateMode] = useState("skip");
   const [tag, setTag] = useState("Imported");
   const [plan, setPlan] = useState(null);
+  const [lastOutcomes, setLastOutcomes] = useState([]);
   const [planning, setPlanning] = useState(false);
   const [reviewError, setReviewError] = useState("");
   const [reviewAttempt, setReviewAttempt] = useState(0);
@@ -134,11 +147,25 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
   useEffect(() => {
     if (!focusGoogle) return undefined;
     const timer = window.setTimeout(() => {
-      googleCardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      reveal(googleCardRef.current, "center");
       googleCardRef.current?.focus({ preventScroll: true });
     }, 100);
     return () => window.clearTimeout(timer);
   }, [focusGoogle]);
+
+  // The review opens above the upload, and results and problems appear at the
+  // top: bring them into view, and keep the keyboard there when the control
+  // that was pressed has gone.
+  useEffect(() => {
+    if (!preview) return;
+    reveal(reviewRef.current, "start");
+    reviewRef.current?.focus({ preventScroll: true });
+  }, [preview]);
+  useEffect(() => {
+    if (!error && !result && !googleResult && !undoResult) return;
+    reveal(newsRef.current);
+    if (!document.activeElement || document.activeElement === document.body) newsRef.current?.focus({ preventScroll: true });
+  }, [error, result, googleResult, undoResult]);
 
   const hasChannel = Boolean(mapping.email || mapping.phone);
   const payload = useCallback((extra = {}) => ({
@@ -160,7 +187,10 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
         const data = await request("import/file/commit", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload({ dry_run: true })),
         }, userEmail);
-        if (seq === planSeq.current) setPlan({ sequence: seq, summary: data.summary, outcomes: data.outcomes || [] });
+        if (seq === planSeq.current) {
+          setPlan({ sequence: seq, summary: data.summary, outcomes: data.outcomes || [] });
+          setLastOutcomes(data.outcomes || []);
+        }
       } catch (err) {
         if (seq === planSeq.current) setReviewError(err.message);
       } finally {
@@ -195,7 +225,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
   function clearPreview() {
     planSeq.current += 1;
     dirty.current = false;
-    setPreview(null); setRows([]); setPlan(null); setPlanning(false); setReviewError(""); setFile(null);
+    setPreview(null); setRows([]); setPlan(null); setLastOutcomes([]); setPlanning(false); setReviewError(""); setFile(null);
   }
 
   async function createPreview(selected) {
@@ -203,7 +233,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
     const token = beginOperation("preview");
     if (!token) return;
     clearPreview();
-    setFile(selected); setError(""); setResult(null); setGoogleResult(null); setFilter("all");
+    setFile(selected); setError(""); setResult(null); setGoogleResult(null); setUndoResult(null); setFilter("all");
     try {
       const form = new FormData(); form.append("file", selected);
       const data = await request("import/file/preview", { method: "POST", body: form }, userEmail);
@@ -212,6 +242,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
       setCountryCode("+1"); setDuplicateMode("skip");
       setPreview(data); setRows(data.rows || []); setMapping(data.mapping || {});
       setPlan({ sequence: planSeq.current, summary: data.summary, outcomes: data.outcomes || [] });
+      setLastOutcomes(data.outcomes || []);
     } catch (err) {
       if (currentOperation(token)) { setFile(null); setError(err.message); }
     } finally {
@@ -249,7 +280,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
     try {
       const data = await request(`import/${encodeURIComponent(id)}/undo`, { method: "POST" }, userEmail);
       if (!currentOperation(token)) { contactsChanged(); return; }
-      setUndoResult(data);
+      setResult(null); setUndoResult(data);
       await refresh(); contactsChanged();
     } catch (err) { if (currentOperation(token)) setError(err.message); } finally { finishOperation(token); }
   }
@@ -265,7 +296,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
   async function importGoogle() {
     const token = beginOperation("google");
     if (!token) return;
-    setError(""); setResult(null);
+    setError(""); setResult(null); setUndoResult(null);
     try {
       const data = await request("google/import-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userEmail }) }, userEmail);
       if (!currentOperation(token)) { contactsChanged(); return; }
@@ -285,7 +316,9 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
     } catch (err) { if (currentOperation(token)) setError(err.message); } finally { finishOperation(token); }
   }
 
-  const outcomes = plan?.outcomes || [];
+  // While a recount runs the rows keep their last results, dimmed, so a filtered
+  // list does not empty under the box that was just ticked. Importing waits.
+  const outcomes = plan?.outcomes || (planning ? lastOutcomes : []);
   const summary = plan?.summary || {};
   const ready = (summary.imported || 0) + (summary.updated || 0) + (summary.merged || 0);
   const selectedCount = rows.filter((row) => row.selected !== false).length;
@@ -299,98 +332,119 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
       return true;
     });
   const source = SOURCES.find((item) => item.key === guide) || SOURCES[0];
+  // Columns with something in them that nothing on this page will save.
+  const leftOut = (preview?.headers || []).filter((header) => !Object.values(mapping).includes(header) && rows.some((row) => row.raw?.[header]));
+
+  const reviewed = preview && (preview.preset?.label || (preview.format === "vcard" ? "vCard" : "CSV"));
 
   return (
     <div className="product-page import-workspace">
-      <header className="product-hero"><div><div className="product-eyebrow">Customer data</div><h1>Import contacts</h1><p>Bring contacts from your phone, email or another CRM. You review every row before anything is saved, and nothing is sent to the people you import.</p></div></header>
-      {error && <div className="product-alert danger" role="alert">{error}</div>}
-      {undoResult && <div className="product-alert success import-result" role="status">
-        <div><strong>Import undone.</strong> Removed {undoResult.removed_contacts || 0}, restored {undoResult.restored_contacts || 0}.{undoResult.kept_contacts ? ` ${undoResult.kept_contacts} contact${undoResult.kept_contacts === 1 ? " was" : "s were"} changed after the import and kept as ${undoResult.kept_contacts === 1 ? "it is" : "they are"}.` : ""}</div>
-        {undoResult.conflicts?.length > 0 && <details><summary>Kept contacts ({undoResult.conflicts.length})</summary><ul>{undoResult.conflicts.map((item) => <li key={item.id}>{item.name || "Unnamed contact"}</li>)}</ul></details>}
-        <button type="button" className="product-button" onClick={() => setUndoResult(null)}>Dismiss</button>
-      </div>}
-      {googleResult && <div className="product-alert success" role="status"><strong>Google import complete.</strong> Added {googleResult.imported || 0}, updated {googleResult.merged || 0}, skipped {googleResult.skipped || 0}.</div>}
-      {result && <ImportResult result={result} onClose={() => setResult(null)} />}
+      <header className="product-hero"><div><h1>Import contacts</h1><p>Bring contacts from your phone, email or another CRM. You review every row before anything is saved, and nothing is sent to the people you import.</p></div></header>
 
-      <div className="import-grid">
-        <section className="product-card">
-          <div className="product-card-header"><div><h2>Upload a contact file</h2><p className="product-card-copy">CSV or vCard (.vcf), up to 5 MB and 5,000 contacts.</p></div></div>
-          <button type="button" className={`import-dropzone ${dragging ? "dragging" : ""}`} disabled={Boolean(busy)} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); createPreview(event.dataTransfer.files?.[0]); }}>
-            <FaCloudUploadAlt aria-hidden="true" /><strong>{busy === "preview" ? "Reading file…" : file?.name || "Drop a .csv or .vcf file here"}</strong><span>or tap to choose a file</span>
-          </button>
-          <input ref={inputRef} hidden type="file" data-testid="import-file" disabled={Boolean(busy)} accept=".csv,.tsv,.txt,.vcf,.vcard,text/csv,text/vcard,text/x-vcard" onChange={(event) => createPreview(event.target.files?.[0])} />
-        </section>
-
-        <section className="product-card">
-          <div className="product-card-header"><div><h2>Where to get your file</h2><p className="product-card-copy">Pick where your contacts are now.</p></div></div>
-          <div className="import-sources" role="group" aria-label="Contact sources">
-            {SOURCES.map((item) => <button key={item.key} type="button" className={`import-source ${guide === item.key ? "active" : ""}`} aria-pressed={guide === item.key} onClick={() => setGuide(item.key)}>{item.label}</button>)}
-          </div>
-          <div className="import-guide" aria-live="polite"><strong>{source.label} <small>{source.file}</small></strong><p>{source.steps}</p></div>
-        </section>
+      <div className="import-news" ref={newsRef} tabIndex="-1">
+        {error && <div className="ui-notice bad" role="alert"><span>{error}</span></div>}
+        {undoResult && <div className="ui-notice good import-result" role="status">
+          <span><strong>Import undone.</strong> Removed {undoResult.removed_contacts || 0}, restored {undoResult.restored_contacts || 0}.{undoResult.kept_contacts ? ` ${undoResult.kept_contacts} contact${undoResult.kept_contacts === 1 ? " was" : "s were"} changed after the import and kept as ${undoResult.kept_contacts === 1 ? "it is" : "they are"}.` : ""}</span>
+          <button type="button" className="product-button quiet" onClick={() => setUndoResult(null)}>Dismiss</button>
+          {undoResult.conflicts?.length > 0 && <details><summary>Kept contacts ({undoResult.conflicts.length})</summary><ul>{undoResult.conflicts.map((item) => <li key={item.id}>{item.name || "Unnamed contact"}</li>)}</ul></details>}
+        </div>}
+        {googleResult && <div className="ui-notice good" role="status"><span><strong>Google import complete.</strong> Added {googleResult.imported || 0}, updated {googleResult.merged || 0}, skipped {googleResult.skipped || 0}.</span></div>}
+        {result && <ImportResult result={result} onClose={() => setResult(null)} />}
       </div>
 
-      {preview && <section className="product-card import-preview" aria-label="Review import">
-        <div className="product-card-header"><div>
-          <h2>Review {file?.name || "import"}</h2>
-          <p className="product-card-copy">Detected: {preview.preset?.label || (preview.format === "vcard" ? "vCard" : "CSV")} · {preview.total_rows} contacts{preview.truncated ? ` (only the first ${preview.max_rows} are imported)` : ""}</p>
-        </div></div>
+      {preview && <section ref={reviewRef} tabIndex="-1" className="product-card import-preview" aria-label="Review import">
+        <h2>Review {file?.name || "import"}</h2>
+        <p className="product-card-copy">Read as {reviewed}. {preview.total_rows} contact{preview.total_rows === 1 ? "" : "s"}{preview.truncated ? ` (only the first ${preview.max_rows} are imported)` : ""}.</p>
 
-        <div className="import-summary ra-keep-grid" aria-live="polite" data-testid="import-summary">
+        <div className="import-summary" aria-live="polite" data-testid="import-summary">
           {[["New", summary.imported], ["Update", (summary.updated || 0) + (summary.merged || 0)], ["Skip", summary.skipped], ["Needs fixing", summary.invalid]].map(([label, value]) => <div key={label}><strong>{planning ? "…" : plan ? value || 0 : "—"}</strong><span>{label}</span></div>)}
         </div>
-        {reviewError && <div className="product-alert danger" role="alert">
-          <p>Review could not be updated. {reviewError} Retry the review before importing these contacts.</p>
+        {reviewError && <div className="ui-notice bad" role="alert">
+          <span>Review could not be updated. {reviewError} Retry the review before importing these contacts.</span>
           <button type="button" className="product-button" disabled={Boolean(busy) || planning || !hasChannel} onClick={retryReview}>Retry review</button>
         </div>}
 
-        <h3 className="import-subhead">Match columns</h3>
-        <div className="mapping-grid">{FIELDS.map(([key, label]) => <label key={key}>{label}<select className="product-input" disabled={Boolean(busy)} value={mapping[key] || ""} onChange={(event) => edited(setMapping)({ ...mapping, [key]: event.target.value })}><option value="">Not imported</option>{preview.headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></label>)}</div>
-        {!hasChannel && <div className="product-alert danger" role="alert">Match an Email or Phone column. Every contact needs one so it can be matched and reached.</div>}
+        <h3>Match columns</h3>
+        <div className="import-fields">{FIELDS.map(([key, label]) => <label key={key}><span>{label}</span><select className="product-input" disabled={Boolean(busy)} value={mapping[key] || ""} onChange={(event) => edited(setMapping)({ ...mapping, [key]: event.target.value })}><option value="">Not imported</option>{preview.headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></label>)}</div>
+        {leftOut.length > 0 && <p className="product-card-copy import-left-out">
+          <strong>Not imported:</strong> {leftOut.slice(0, LEFT_OUT_NAMED).join(", ")}{leftOut.length > LEFT_OUT_NAMED ? ` and ${leftOut.length - LEFT_OUT_NAMED} more` : ""}.
+          {leftOut.some((header) => ABOUT_VISITS.test(header)) ? " RetainAI works out who is past due from completed visits. After importing, add each client's last visit in Calendar as a booking on that day and mark it complete. No email is sent for a visit in the past." : ""}
+        </p>}
+        {!hasChannel && <div className="ui-notice bad" role="alert"><span>Match an Email or Phone column. Every contact needs one so it can be matched and reached.</span></div>}
 
-        <div className="import-options">
-          <label>Country code for local numbers<input className="product-input" disabled={Boolean(busy)} value={countryCode} inputMode="tel" onChange={(event) => edited(setCountryCode)(event.target.value)} /></label>
-          <label>If a contact already exists<select className="product-input" disabled={Boolean(busy)} value={duplicateMode} onChange={(event) => edited(setDuplicateMode)(event.target.value)}><option value="skip">Skip it</option><option value="merge">Fill in its blank fields</option><option value="update">Replace with file values</option></select></label>
-          <label>Tag imported contacts<input className="product-input" disabled={Boolean(busy)} value={tag} maxLength={80} onChange={(event) => edited(setTag)(event.target.value)} /></label>
+        <h3>Options</h3>
+        <div className="import-fields import-options">
+          <label><span>Country code for local numbers</span><input className="product-input" disabled={Boolean(busy)} value={countryCode} inputMode="tel" onChange={(event) => edited(setCountryCode)(event.target.value)} /></label>
+          <label><span>If a contact already exists</span><select className="product-input" disabled={Boolean(busy)} value={duplicateMode} onChange={(event) => edited(setDuplicateMode)(event.target.value)}><option value="skip">Skip it</option><option value="merge">Fill in its blank fields</option><option value="update">Replace with file values</option></select></label>
+          <label><span>Tag imported contacts</span><input className="product-input" disabled={Boolean(busy)} value={tag} maxLength={80} onChange={(event) => edited(setTag)(event.target.value)} /></label>
         </div>
-        <div className="product-alert import-consent" role="note" data-testid="import-consent">
+        <div className="ui-notice import-consent" role="note" data-testid="import-consent">
           <strong>Email consent</strong>
           <p>New contacts from this file are not marked as agreeing to email. RetainAI sends them no automated emails (follow-ups or birthday greetings) until you confirm consent on their profile. Existing contacts this import updates keep their current consent and automations. Nothing is sent when you import.</p>
         </div>
 
-        <div className="import-filters" role="group" aria-label="Filter rows">
-          {FILTERS.map(([key, label]) => <button key={key} type="button" className={`import-source ${filter === key ? "active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+        <h3>Contacts in this file</h3>
+        <div className="product-tabs" role="group" aria-label="Filter rows">
+          <TabMarker active={filter} />
+          {FILTERS.map(([key, label]) => <button key={key} type="button" className={`product-tab ${filter === key ? "active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
         </div>
-        <div className="owner-table-wrap"><table className="owner-table import-table">
+        <table className={`import-table ${planning ? "is-checking" : ""}`} aria-busy={planning}>
           <thead><tr>
-            <th><input type="checkbox" aria-label="Select all rows" disabled={Boolean(busy)} checked={rows.length > 0 && selectedCount === rows.length} onChange={(event) => edited(setRows)(rows.map((row) => ({ ...row, selected: event.target.checked })))} /></th>
-            <th>Name</th><th>Email</th><th>Phone</th><th>Result</th>
+            <th scope="col"><label className="import-check"><input type="checkbox" aria-label="Select all rows" disabled={Boolean(busy)} checked={rows.length > 0 && selectedCount === rows.length} ref={(box) => { if (box) box.indeterminate = selectedCount > 0 && selectedCount < rows.length; }} onChange={(event) => edited(setRows)(rows.map((row) => ({ ...row, selected: event.target.checked })))} /><span aria-hidden="true">Select all</span></label></th>
+            <th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Result</th>
           </tr></thead>
           <tbody>{visible.slice(0, ROW_LIMIT).map(({ row, index, outcome }) => {
-            const [label, tone] = STATUS[outcome?.status] || ["—", "import-skip"];
+            const [label, tone] = STATUS[outcome?.status] || [];
             const raw = row.raw || {};
-            return <tr key={index}>
-              <td><input type="checkbox" aria-label={`Import row ${index + 1}`} disabled={Boolean(busy)} checked={row.selected !== false} onChange={() => edited(setRows)(rows.map((item, itemIndex) => (itemIndex === index ? { ...item, selected: item.selected === false } : item)))} /></td>
+            const email = outcome?.contact?.email || (mapping.email && raw[mapping.email]);
+            const phone = outcome?.contact?.phone || (mapping.phone && raw[mapping.phone]);
+            return <tr key={index} className={row.selected === false ? "is-off" : undefined}>
+              <td><label className="import-check"><input type="checkbox" aria-label={`Import row ${index + 1}`} disabled={Boolean(busy)} checked={row.selected !== false} onChange={() => edited(setRows)(rows.map((item, itemIndex) => (itemIndex === index ? { ...item, selected: item.selected === false } : item)))} /></label></td>
               <td>{rowName(row, outcome, mapping)}</td>
-              <td>{outcome?.contact?.email || (mapping.email && raw[mapping.email]) || "—"}</td>
-              <td>{outcome?.contact?.phone || (mapping.phone && raw[mapping.phone]) || "—"}</td>
-              <td><span className={`status-pill ${tone}`}>{label}</span>{outcome?.reason && <small className="import-reason">{reasonText(preview.reasons, outcome.reason)}</small>}</td>
+              <td className={email ? undefined : "import-none"}>{email || "No email"}</td>
+              <td className={phone ? undefined : "import-none"}>{phone || "No phone"}</td>
+              <td>{label && <span className={`status-pill ${tone}`}>{label}</span>}{outcome?.reason && <small className="import-reason">{reasonText(preview.reasons, outcome.reason)}</small>}</td>
             </tr>;
           })}</tbody>
-        </table></div>
+        </table>
         {visible.length > ROW_LIMIT && <p className="product-card-copy">Showing the first {ROW_LIMIT} of {visible.length} rows. Every selected row is processed.</p>}
-        {!visible.length && <p className="product-card-copy">No rows match this filter.</p>}
+        {!visible.length && <p className="product-card-copy import-no-rows">No rows match this filter.</p>}
         <div className="owner-account-creator-actions">
           <button type="button" className="product-button" disabled={Boolean(busy)} onClick={() => { if (!operation.current) clearPreview(); }}>Cancel</button>
           <button type="button" className="product-button primary" disabled={!hasChannel || !ready || planning || Boolean(busy)} onClick={commit}>{busy === "commit" ? "Importing…" : `Import ${ready} contact${ready === 1 ? "" : "s"}`}</button>
         </div>
       </section>}
 
+      <div className="import-grid">
+        <section className="product-card">
+          <h2>Upload a contact file</h2>
+          <p className="product-card-copy">CSV or vCard (.vcf), up to 5 MB and 5,000 contacts.</p>
+          <button type="button" className={`import-dropzone ${dragging ? "dragging" : ""}`} disabled={Boolean(busy)} onClick={() => inputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); createPreview(event.dataTransfer.files?.[0]); }}>
+            <LuUpload aria-hidden="true" /><strong>{busy === "preview" ? "Reading file…" : file?.name || "Choose a .csv or .vcf file"}</strong><span className="import-drop-hint">or drop it here</span>
+          </button>
+          <input ref={inputRef} hidden type="file" data-testid="import-file" disabled={Boolean(busy)} accept=".csv,.tsv,.txt,.vcf,.vcard,text/csv,text/vcard,text/x-vcard" onChange={(event) => createPreview(event.target.files?.[0])} />
+        </section>
+
+        <section className="product-card">
+          <h2>Where to get your file</h2>
+          <p className="product-card-copy">Pick where your contacts are now.</p>
+          <div className="import-sources" role="group" aria-label="Contact sources">
+            {SOURCES.map((item) => <button key={item.key} type="button" className={`import-source ${guide === item.key ? "active" : ""}`} aria-pressed={guide === item.key} onClick={() => setGuide(item.key)}>{item.label}</button>)}
+          </div>
+          <div className="import-guide" aria-live="polite">
+            <p className="import-guide-name">{source.label}</p>
+            {source.ways.map((way) => <p key={way.on || source.key}>{way.on && <strong>{way.on}: </strong>}{way.steps}</p>)}
+            <p className="import-guide-file">File type: {source.file}</p>
+          </div>
+        </section>
+      </div>
+
       <section ref={googleCardRef} className={`product-card ${focusGoogle ? "google-import-focus" : ""}`} tabIndex="-1">
-        <div className="product-card-header"><div><h2>Google Contacts</h2><p className="product-card-copy">Import directly from your connected Google account.</p></div><FaGoogle aria-hidden="true" /></div>
-        <div className="integration-summary"><span className={`status-pill ${google?.google_connected ? "active" : "pending_payment"}`}>{google?.google_connected ? "Connected" : "Not connected"}</span><strong>{google?.leads_count || 0} contacts in RetainAI</strong></div>
+        <h2>Google Contacts</h2>
+        <p className="product-card-copy">Import directly from your connected Google account.</p>
+        <p className="import-google-state"><span className={`status-pill ${google?.google_connected ? "active" : ""}`}>{google?.google_connected ? "Connected" : "Not connected"}</span><span>{google?.leads_count || 0} client{google?.leads_count === 1 ? "" : "s"} in RetainAI</span></p>
         <div className="google-import-actions">
-          <button type="button" className="product-button primary" onClick={google?.google_connected ? importGoogle : connectGoogle} disabled={Boolean(busy)}>{busy === "google" ? "Importing…" : google?.google_connected ? "Import latest contacts" : "Connect Google"}</button>
+          <button type="button" className="product-button" onClick={google?.google_connected ? importGoogle : connectGoogle} disabled={Boolean(busy)}>{busy === "google" ? "Importing…" : google?.google_connected ? "Import latest contacts" : "Connect Google"}</button>
           {google?.google_connected ? <button type="button" className="product-button danger" onClick={disconnectGoogle} disabled={Boolean(busy)}>{busy === "google-disconnect" ? "Disconnecting…" : "Disconnect"}</button> : null}
         </div>
       </section>
@@ -400,28 +454,36 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
       <SquareBookingsCard />
 
       <section className="product-card">
-        <div className="product-card-header"><div><h2>Recent imports</h2><p className="product-card-copy">Undo removes the contacts a file import added and restores the ones it changed. Contacts edited since then are kept.</p></div><FaHistory aria-hidden="true" /></div>
-        <div className="insight-list">{history.map((item) => <div className="insight-row" key={item.id}><div className="insight-row-main"><strong>{item.label}</strong><small>{new Date(item.created_at * 1000).toLocaleString()} · {item.summary?.imported || 0} added · {(item.summary?.updated || 0) + (item.summary?.merged || 0)} updated</small></div>{item.undo_available === false ? <small className="import-reason">Undo isn't available for imports made before safe undo</small> : <button type="button" className="product-button" onClick={() => undo(item.id)} disabled={Boolean(busy)}><FaUndo aria-hidden="true" /> Undo</button>}</div>)}{!history.length && <div className="owner-empty-state"><strong>No imports yet</strong><small>Your import report and undo option will appear here.</small></div>}</div>
+        <h2>Recent imports</h2>
+        <p className="product-card-copy">Undo removes the contacts a file import added and restores the ones it changed. Contacts edited since then are kept.</p>
+        {history.length ? <div className="insight-list import-history">{history.map((item) => <div className="insight-row" key={item.id}>
+          <div className="insight-row-main"><strong>{item.label}</strong><small>{importedAt(item.created_at)}. {item.summary?.imported || 0} added, {(item.summary?.updated || 0) + (item.summary?.merged || 0)} updated.</small></div>
+          {item.undo_available === false ? <small className="import-reason">Undo isn't available for imports made before safe undo</small> : <button type="button" className="product-button" onClick={() => undo(item.id)} disabled={Boolean(busy)}><LuUndo2 aria-hidden="true" /> {busy === `undo:${item.id}` ? "Undoing…" : "Undo"}</button>}
+        </div>)}</div> : <div className="owner-empty-state"><strong>No imports yet</strong>Your import report and undo option will appear here.</div>}
       </section>
     </div>
   );
+}
+
+function importedAt(seconds) {
+  return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function ImportResult({ result, onClose }) {
   const { summary = {}, problems = [], reasons } = result;
   const updated = (summary.updated || 0) + (summary.merged || 0);
   return (
-    <section className="product-alert success import-result" role="status">
-      <div>
+    <section className="ui-notice good import-result" role="status">
+      <span>
         <strong>Import finished.</strong> Added {summary.imported || 0}, updated {updated}, skipped {summary.skipped || 0}, could not import {summary.invalid || 0}.
         {summary.warnings ? ` ${summary.warnings} saved without a value that was not valid.` : ""} Nothing was sent to these contacts.
-      </div>
+      </span>
+      <button type="button" className="product-button quiet" onClick={onClose}>Dismiss</button>
       {problems.length > 0 && <details>
         <summary>Rows to check ({problems.length})</summary>
-        <ul>{problems.slice(0, 100).map((item) => <li key={item.index}>Contact {item.index + 1}: {item.name} — {reasonText(reasons, item.reason) || item.status}</li>)}</ul>
+        <ul>{problems.slice(0, 100).map((item) => <li key={item.index}>Contact {item.index + 1}, {item.name}: {reasonText(reasons, item.reason) || item.status}</li>)}</ul>
         {problems.length > 100 && <p>Showing the first 100.</p>}
       </details>}
-      <button type="button" className="product-button" onClick={onClose}>Dismiss</button>
     </section>
   );
 }

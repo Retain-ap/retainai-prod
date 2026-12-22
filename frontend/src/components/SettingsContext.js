@@ -3,8 +3,6 @@ import { apiUrl } from "../apiBase";
 
 // --- Default Settings State ---
 const defaultSettings = {
-  theme: "dark",
-  accent: "#f7cb53",
   user: null,
   notifications: {
     push: true,
@@ -70,22 +68,16 @@ export function SettingsProvider({ children }) {
     }
   }, [settings.user]);
 
-  // Persist to localStorage & update CSS variables
+  // Persist to localStorage. The interface has one theme and one accent, in
+  // tokens.css: a theme or accent saved by an older version is kept as it is and
+  // changes nothing.
   useEffect(() => {
     try {
       localStorage.setItem("appSettings", JSON.stringify(settings));
     } catch {
-      // Sign-out and theme updates still work when preferences cannot be saved.
+      // Sign-out still works when preferences cannot be saved.
     }
-    document.body.dataset.theme = settings.theme;
-    document.body.style.setProperty("--accent", settings.accent);
   }, [settings]);
-
-  // --- Theme helpers ---
-  const setTheme = (theme) =>
-    setSettings((s) => ({ ...s, theme }));
-  const setAccent = (accent) =>
-    setSettings((s) => ({ ...s, accent }));
 
   // --- User helpers ---
   const setUser = useCallback(
@@ -127,8 +119,6 @@ export function SettingsProvider({ children }) {
     <SettingsContext.Provider
       value={{
         settings,
-        setTheme,
-        setAccent,
         setUser,
         setNotifications,
         setGoogleCalendar,

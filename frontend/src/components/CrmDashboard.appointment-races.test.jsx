@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import CrmDashboard from "./CrmDashboard";
 
@@ -41,14 +41,14 @@ beforeEach(() => {
   });
 });
 afterEach(() => { global.fetch = originalFetch; delete window.matchMedia; delete window.RetainAI; localStorage.clear(); vi.restoreAllMocks(); });
-const dashboard = (user = member, path = "/app") => <MemoryRouter initialEntries={[path]}><CrmDashboard authenticatedUser={user} /></MemoryRouter>;
+const dashboard = (user = member, path = "/app?section=overview") => <MemoryRouter initialEntries={[path]}><CrmDashboard authenticatedUser={user} /></MemoryRouter>;
 const changed = () => act(() => window.dispatchEvent(new Event("appointments:changed")));
 async function mount() { const view = render(dashboard()); await waitFor(() => expect(reads).toHaveLength(1)); return view; }
 
 test("the real Calendar shares one workspace load and one replaceable refresh with Overview", async () => {
   const team = { ...member, orgOwnerEmail: "workspace@example.test" };
   const view = render(dashboard(team, "/app?section=calendar"));
-  await screen.findByRole("button", { name: "Add appointment" });
+  await screen.findByRole("button", { name: "Add booking" });
   expect(reads).toHaveLength(1);
   expect(reads[0].url).toContain("workspace%40example.test");
   fireEvent.click(screen.getByRole("button", { name: "Next month" }));
@@ -58,7 +58,7 @@ test("the real Calendar shares one workspace load and one replaceable refresh wi
   expect(reads).toHaveLength(2);
   expect(reads[0].signal.aborted).toBe(true);
   await act(async () => reads[1].reject(new Error("Offline")));
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(reads).toHaveLength(3);
   await act(async () => reads[2].resolve(response([])));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -120,16 +120,58 @@ test.each(["success", "failure"])("late quick-add %s after unmount does not refr
   const view = render(dashboard(member, "/app?section=calendar"));
   await waitFor(() => expect(reads).toHaveLength(1));
   await act(async () => reads[0].resolve(response([])));
-  fireEvent.click(screen.getByRole("button", { name: "Add appointment" }));
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "sample" } });
-  fireEvent.change(screen.getByPlaceholderText("Appointment title"), { target: { value: "Fictional appointment" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+  fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "fict" } });
+  fireEvent.click(dialog.getByRole("option", { name: "Fictional client" }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Fictional appointment" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
   expect(writes).toHaveLength(1); view.unmount();
   const dispatch = vi.spyOn(window, "dispatchEvent"), alert = vi.spyOn(window, "alert").mockImplementation(() => {});
   await act(async () => result === "success" ? writes[0].resolve({ ok: true, json: async () => ({ ok: true }) }) : writes[0].reject(new Error("Old write failed")));
   expect(reads).toHaveLength(1);
   expect(dispatch.mock.calls.some(([event]) => event.type === "appointments:changed")).toBe(false);
   expect(alert).not.toHaveBeenCalled();
+});
+
+test("the month's form waits for the workspace's time zone, and books without one when it never came", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-22T20:00:00Z"));
+  const bodies = [];
+  const { fetch } = global;
+  global.fetch = vi.fn((url, options = {}) => { if (options.method === "POST") bodies.push(JSON.parse(options.body)); return fetch(url, options); });
+  try {
+    render(dashboard(member, "/app?section=calendar"));
+    await waitFor(() => expect(reads).toHaveLength(1));
+    const open = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+      return within(await screen.findByRole("dialog", { name: "Add booking" }));
+    };
+    let dialog = await open();
+    expect(dialog.getByLabelText("Day")).toHaveValue("");
+    expect(dialog.getByLabelText("Time")).toHaveValue("");
+    expect(dialog.queryByText(/Times are in/)).toBeNull();
+    fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "fict" } });
+    fireEvent.click(dialog.getByRole("option", { name: "Fictional client" }));
+    fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Cut" } });
+    fireEvent.change(dialog.getByLabelText("Day"), { target: { value: "2026-12-23" } });
+    fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "10:00" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+    expect(bodies[0]).toMatchObject({ appointment_time: "2026-12-23T10:00:00" });
+    expect(bodies[0]).not.toHaveProperty("timezone");
+    await act(async () => writes[0].reject(new TypeError("Failed to fetch")));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("RetainAI could not be reached. This may already be saved, so check before trying again.");
+    // The list is read again, and brings the zone. What was typed stays.
+    expect(reads).toHaveLength(2);
+    await act(async () => reads[1].resolve({ ok: true, json: async () => ({ appointments: [], timezone: "Asia/Tokyo" }) }));
+    expect(await dialog.findByText(/Times are in Tokyo time\./)).toBeInTheDocument();
+    expect(dialog.getByLabelText("Time")).toHaveValue("10:00");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    dialog = await open();
+    expect(dialog.getByLabelText("Day")).toHaveValue("2026-12-23");
+    expect(dialog.getByLabelText("Time")).toHaveValue("05:30");
+  } finally { vi.useRealTimers(); }
 });
 
 test("My day reuses the initial dashboard read but still refreshes on a change", async () => {
@@ -150,6 +192,28 @@ test("a stalled appointment body reaches retry", async () => {
       String(url).includes("/appointments/") ? new Promise(() => {}) : {leads:[]}}));
     render(<MemoryRouter initialEntries={["/app?section=myday"]}><CrmDashboard authenticatedUser={member} /></MemoryRouter>);
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
-    expect(screen.getByText(/Could not refresh appointments/)).toBeInTheDocument();
+    expect(screen.getByText(/Could not refresh bookings/)).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
+});
+
+test("a booking saved from the month is confirmed as saved, and an email that did not go out stays on the page", async () => {
+  render(dashboard(member, "/app?section=calendar"));
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await act(async () => reads[0].resolve(response([])));
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+  fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "fict" } });
+  fireEvent.click(dialog.getByRole("option", { name: "Fictional client" }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Fictional appointment" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+  await act(async () => writes[0].resolve({ ok: true, json: async () => ({
+    message: "Booking saved. Add your business mailing address in Settings before sending confirmation emails.",
+    confirmation_sent: false, confirmation_reason: "sender_address_required",
+  }) }));
+  // In the calm voice: the booking is saved.
+  await waitFor(() => expect(screen.getByText(/^Fictional client is booked for .+ at .+\. No confirmation email was sent\.$/)).toHaveAttribute("role", "status"));
+  expect(screen.getByText(/Add your business mailing address in Settings/)).toHaveTextContent("Fictional client is booked. Add your business");
+  expect(screen.getByRole("button", { name: "Open Settings" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close this message" }));
+  expect(screen.queryByText(/Add your business mailing address/)).toBeNull();
 });

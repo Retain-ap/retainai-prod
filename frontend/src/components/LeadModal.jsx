@@ -1,25 +1,64 @@
-// src/components/LeadModal.jsx
-
+import React, { useEffect, useRef, useState } from "react";
+import { DialogTitle } from "@headlessui/react";
+import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { isPlaceholder, withoutPlaceholder } from "./contactEmail";
-import React, { useState } from "react";
-import Tags from "./Tags";
-import { QRCodeSVG } from "qrcode.react";
-
 import { contactUpdates } from "./contactUpdates";
+import Tags from "./Tags";
+import "./LeadModal.css";
 
-export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
+/**
+ * Add a client, or edit one. Can stay mounted and be given `open`, so that it
+ * leaves the way it came; it keeps the client it was showing while it does.
+ */
+export default function LeadModal({ open = true, lead, tags, onClose, onSave }) {
+  const [shown, setShown] = useState({ lead, visit: 0, open });
+  if (open !== shown.open || (open && lead !== shown.lead)) {
+    // Each opening starts a new form.
+    setShown({ lead: open ? lead : shown.lead, visit: shown.visit + (open && !shown.open ? 1 : 0), open });
+  }
+  const changed = useRef(false);
+
+  // Neither a stray press outside nor the cross may throw away what was typed.
+  const dismiss = () => {
+    if (changed.current && !window.confirm("Close without saving your changes?")) return;
+    onClose?.();
+  };
+
+  return (
+    <AppDialog open={open} onClose={dismiss} className="client-form-panel">
+      <ClientForm
+        key={`${shown.visit}-${shown.lead?.id || shown.lead?.email || ""}`}
+        contact={shown.lead}
+        tags={tags}
+        onDismiss={dismiss}
+        onCancel={onClose}
+        // Enter pressed twice reaches the form again while it leaves.
+        onSave={(next) => { if (open) onSave(next); }}
+        changed={changed}
+      />
+    </AppDialog>
+  );
+}
+
+function ClientForm({ contact, tags, onDismiss, onCancel, onSave, changed }) {
   const lead = withoutPlaceholder(contact);
-  const [name, setName] = useState(lead?.name || "");
-  const [email, setEmail] = useState(lead?.email || "");
-  const [phone, setPhone] = useState(lead?.phone || "");
+  const [name, setName] = useState(String(lead?.name || ""));
+  const [email, setEmail] = useState(String(lead?.email || ""));
+  const [phone, setPhone] = useState(String(lead?.phone || ""));
   const [birthday, setBirthday] = useState(lead?.birthday ? lead.birthday.slice(0, 10) : "");
   const [leadTags, setLeadTags] = useState(lead?.tags || []);
-  const [savedUpdates, setUpdates] = useState(Array.isArray(lead?.updates) ? lead.updates : []);
-  const updates = contactUpdates({ ...lead, updates: savedUpdates });
-  const [showUpdateModal, setShowUpdateModal] = useState(false);
-  const [newUpdateText, setNewUpdateText] = useState("");
+  const [note, setNote] = useState("");
+  const savedUpdates = Array.isArray(lead?.updates) ? lead.updates : [];
+  const notes = contactUpdates({ ...lead, updates: savedUpdates });
 
-  function handleSave() {
+  const edited = name !== String(lead?.name || "") || email !== String(lead?.email || "") || phone !== String(lead?.phone || "")
+    || birthday !== (lead?.birthday ? lead.birthday.slice(0, 10) : "") || leadTags.join() !== (lead?.tags || []).join() || Boolean(note.trim());
+  useEffect(() => { changed.current = edited; }, [changed, edited]);
+
+  function handleSave(event) {
+    event.preventDefault();
+    const text = note.trim();
     onSave({
       ...(lead || {}),
       name,
@@ -28,384 +67,99 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
       birthday: birthday || undefined,
       tags: leadTags,
       ...(!lead && { createdAt: new Date().toISOString() }),
-      updates: savedUpdates,
+      updates: text
+        ? [...savedUpdates, {
+          id: window.crypto?.randomUUID?.() || `note_${Date.now()}_${Math.random()}`,
+          type: "note",
+          text,
+          date: new Date().toISOString(),
+          author: "user",
+        }]
+        : savedUpdates,
     });
   }
 
-  function handleSaveUpdate() {
-    if (!newUpdateText.trim()) return;
-    const update = {
-      id: window.crypto?.randomUUID?.() || `note_${Date.now()}_${Math.random()}`,
-      type: "note",
-      text: newUpdateText.trim(),
-      date: new Date().toISOString(),
-      author: "user",
-    };
-    setUpdates(prev => [...prev, update]);
-    setShowUpdateModal(false);
-    setNewUpdateText("");
-  }
-
-  // --- KEY: Responsive, scrollable modal ---
   return (
-    <div
-      style={{
-        position: "fixed",
-        left: 0,
-        top: 0,
-        zIndex: 1100,
-        width: "100vw",
-        height: "100vh",
-        background: "#191b1eb9",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center"
-      }}
-      onClick={onClose}
-    >
-      {/* Add Update Modal */}
-      {showUpdateModal && (
-        <div
-          style={{
-            position: "fixed",
-            left: 0,
-            top: 0,
-            zIndex: 1101,
-            width: "100vw",
-            height: "100vh",
-            background: "#232324cc",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center"
-          }}
-          onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); }}
-        >
-          <div
-            style={{
-              background: "#232324",
-              borderRadius: 13,
-              boxSizing: "border-box",
-              maxWidth: 410,
-              boxShadow: "0 2px 16px #000c",
-              padding: "28px 33px",
-              display: "flex",
-              flexDirection: "column",
-              gap: 13,
-              width: "100%",
-              position: "relative",
-              color: "#eee"
-            }}
-            onClick={e => e.stopPropagation()}
-          >
-            <h3 style={{ margin: "0 0 12px 0", fontWeight: 700 }}>
-              Add Update
-            </h3>
-            <textarea
-              aria-label="Update"
-              placeholder="Write an update…"
-              value={newUpdateText}
-              onChange={e => setNewUpdateText(e.target.value)}
-              style={{
-                padding: "10px",
-                fontSize: "1.07em",
-                minHeight: 55,
-                border: "1.2px solid #303236",
-                borderRadius: 7,
-                background: "#202124",
-                color: "#fff",
-                resize: "vertical",
-              }}
-            />
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                style={{
-                  background: "#353638",
-                  color: "#fff",
-                  fontWeight: 600,
-                  border: "none",
-                  borderRadius: 7,
-                  minHeight: 44,
-                  padding: "10px 22px",
-                  cursor: "pointer",
-                  fontSize: "1em",
-                }}
-                onClick={handleSaveUpdate}
-              >
-                Save Update
-              </button>
-              <button
-                type="button"
-                style={{
-                  background: "#29292c",
-                  color: "#aaa",
-                  fontWeight: 600,
-                  border: "none",
-                  borderRadius: 7,
-                  minHeight: 44,
-                  padding: "10px 22px",
-                  cursor: "pointer",
-                  fontSize: "1em",
-                }}
-                onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+    <form className="client-form" onSubmit={handleSave}>
+      <div className="ui-dialog-head">
+        <DialogTitle as="h2">{lead ? "Edit client" : "Add client"}</DialogTitle>
+        <button type="button" className="ui-close" onClick={onDismiss} aria-label="Close"><LuX aria-hidden="true" /></button>
+      </div>
 
-      {/* Main Lead Modal - key: maxHeight, scrollable, always centered */}
-      <form
-        style={{
-          background: "#232324",
-          borderRadius: 14,
-          minWidth: 320,
-          maxWidth: 410,
-          boxShadow: "0 8px 40px #000b",
-          margin: "40px 0",
-          width: "100%",
-          display: "flex",
-          flexDirection: "column",
-          color: "#eee",
-          border: "1.5px solid #292929",
-          position: "relative",
-          maxHeight: "calc(100vh - 80px)",
-          overflowY: "auto",
-        }}
-        onClick={e => e.stopPropagation()}
-        onSubmit={e => {
-          e.preventDefault();
-          handleSave();
-        }}
-      >
-        {/* Close "X" */}
-        <button
-          type="button"
-          onClick={onClose}
-          style={{
-            position: "absolute",
-            minWidth: 44,
-            minHeight: 44,
-            right: 18,
-            top: 16,
-            background: "none",
-            border: "none",
-            fontSize: 23,
-            color: "#aaa",
-            cursor: "pointer",
-            zIndex: 2,
-            fontWeight: 800
-          }}
-          aria-label="Close"
-        >×</button>
-        <div style={{ padding: "20px 28px 10px 28px" }}>
-          <h2 style={{
-            margin: "0 0 15px 0",
-            fontWeight: 700,
-            color: "#fff",
-            fontSize: 22,
-            letterSpacing: 0.01,
-            lineHeight: 1.22
-          }}>
-            {lead ? "Edit client" : "Add client"}
-          </h2>
-          {/* Fields */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className="client-form-fields">
+        <div className="ui-field">
+          <label htmlFor="client-name">Name</label>
+          <input
+            id="client-name"
+            className="product-input"
+            required={!lead || Boolean(lead.name)}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="off"
+            autoCapitalize="words"
+            data-autofocus
+          />
+        </div>
+        <div className="client-form-pair" role="group" aria-describedby="client-reach-hint">
+          <div className="ui-field">
+            <label htmlFor="client-email">Email</label>
             <input
-              required={!lead || Boolean(lead.name)}
-              value={name}
-              placeholder="Full Name"
-              aria-label="Full Name"
-              style={{
-                minHeight: 44,
-                padding: "10px",
-                fontSize: "1.02em",
-                border: "1.2px solid #313336",
-                borderRadius: 7,
-                background: "#242529",
-                color: "#eee",
-              }}
-              onChange={e => setName(e.target.value)}
-            />
-            <input
-              required={!phone.trim()}
+              id="client-email"
+              className="product-input"
               type="email"
-              aria-label="Email"
+              required={!phone.trim()}
               value={email}
-              placeholder="Email"
-              style={{
-                minHeight: 44,
-                padding: "10px",
-                fontSize: "1.02em",
-                border: "1.2px solid #313336",
-                borderRadius: 7,
-                background: "#242529",
-                color: "#eee",
-              }}
-              onChange={e => {
-                e.target.setCustomValidity(isPlaceholder(e.target.value) ? "Enter a real email address or use a phone number." : "");
-                setEmail(e.target.value);
+              autoComplete="off"
+              onChange={(event) => {
+                event.target.setCustomValidity(isPlaceholder(event.target.value) ? "Enter a real email address or use a phone number." : "");
+                setEmail(event.target.value);
               }}
             />
+          </div>
+          <div className="ui-field">
+            <label htmlFor="client-phone">Phone number</label>
             <input
+              id="client-phone"
+              className="product-input"
               type="tel"
-              aria-label="Phone Number"
               required={!email.trim()}
               pattern={email.trim() ? undefined : "(?:[^0-9]*[0-9]){7,}[^0-9]*"}
               title="Enter a phone number with at least 7 digits."
               value={phone}
-              placeholder="Phone Number"
-              style={{
-                minHeight: 44,
-                padding: "10px",
-                fontSize: "1.02em",
-                border: "1.2px solid #313336",
-                borderRadius: 7,
-                background: "#242529",
-                color: "#eee",
-              }}
-              onChange={e => setPhone(e.target.value)}
-            />
-            <small style={{ color: "#aaa" }}>Add an email, a phone number or both.</small>
-            <label style={{ display: "grid", gap: 6, color: "#aaa", fontSize: 14 }}>Birthday (optional)
-            <input
-              type="date"
-              value={birthday}
-              onChange={e => setBirthday(e.target.value)}
-              style={{
-                minHeight: 44,
-                padding: "10px",
-                fontSize: "1.02em",
-                border: "1.2px solid #313336",
-                borderRadius: 7,
-                background: "#242529",
-                color: "#eee",
-              }}
-            />
-            </label>
-            {/* Tags */}
-            <Tags
-              tags={tags}
-              selected={leadTags}
-              onChange={setLeadTags}
-              placeholder="Tags..."
+              autoComplete="off"
+              onChange={(event) => setPhone(event.target.value)}
             />
           </div>
-          {/* Timeline */}
-          <div style={{
-            margin: "16px 0 0 0",
-            background: "#29292c",
-            borderRadius: 8,
-            padding: "11px 13px",
-            minHeight: 48,
-            maxHeight: 170,
-            overflowY: "auto",
-          }}>
-            <div style={{
-              color: "#bbb",
-              fontWeight: 700,
-              fontSize: 15,
-              marginBottom: 4
-            }}>Timeline</div>
-            {updates.length === 0 && <div style={{ color: "#888", fontStyle: "italic" }}>No updates yet.</div>}
-            {updates.map((u, i) => (
-              <div key={i} style={{
-                marginBottom: 10,
-                paddingBottom: 7,
-                borderBottom: i !== updates.length - 1 ? "1px solid #232323" : "none"
-              }}>
-                <div style={{ fontSize: 13, color: "#999", fontWeight: 700 }}>
-                  {u.type === "note" && "Note"}
-                  {u.type === "ai" && "AI"}
-                  <span style={{ color: "#aaa", fontWeight: 400, marginLeft: 6 }}>
-                    {u.date ? new Date(u.date).toLocaleString() : ""}
-                  </span>
-                </div>
-                {u.type === "note" && <div style={{ color: "#eee" }}>{u.text}</div>}
-                {u.type === "ai" && (
-                  <div style={{ color: "#1bc982" }}>
-                    <strong>AI Suggestion:</strong> {u.text}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          {/* Add update buttons */}
-          <div style={{ display: "flex", gap: 10, marginTop: 7 }}>
-            <button
-              type="button"
-              style={{
-                background: "#353638",
-                color: "#fff",
-                fontWeight: 600,
-                border: "none",
-                borderRadius: 7,
-                minHeight: 44,
-                padding: "8px 17px",
-                cursor: "pointer",
-                fontSize: "1em",
-              }}
-              onClick={() => setShowUpdateModal(true)}
-            >
-              + Add Update
-            </button>
-          </div>
-          {/* Call QR code if phone provided */}
-          {phone && (
-            <div style={{ textAlign: "center", marginTop: 25 }}>
-              <div style={{ fontWeight: 600, color: "#bbb", marginBottom: 9 }}>Scan to call on your phone:</div>
-              <div style={{ display: "flex", justifyContent: "center", marginBottom: 8 }}>
-                <QRCodeSVG value={`tel:${phone}`} size={110} fgColor="#1bc982" />
-              </div>
-              <div style={{ color: "#888", fontSize: 12 }}>Or use your computer with calling software (like Skype or Teams) or just dial {phone}</div>
-            </div>
-          )}
         </div>
-        {/* Save/Cancel buttons */}
-        <div style={{
-          display: "flex",
-          gap: 12,
-          marginTop: 15,
-          justifyContent: "flex-end",
-          padding: "0 26px"
-        }}>
-          <button
-            type="submit"
-            style={{
-              background: "#1bc982",
-              color: "#232323",
-              fontWeight: 600,
-              border: "none",
-              borderRadius: 7,
-              minHeight: 44,
-              padding: "10px 22px",
-              cursor: "pointer",
-              fontSize: "1em",
-            }}
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              background: "#353638",
-              color: "#fff",
-              fontWeight: 600,
-              border: "none",
-              borderRadius: 7,
-              minHeight: 44,
-              padding: "10px 22px",
-              cursor: "pointer",
-              fontSize: "1em",
-            }}
-          >
-            Cancel
-          </button>
+        <p id="client-reach-hint" className="ui-hint client-form-hint">Add an email, a phone number or both.</p>
+        <div className="ui-field client-form-birthday">
+          <label htmlFor="client-birthday">Birthday (optional)</label>
+          <input id="client-birthday" className="product-input" type="date" value={birthday} onChange={(event) => setBirthday(event.target.value)} />
         </div>
-      </form>
-    </div>
+        <div className="ui-field">
+          <label htmlFor="client-new-note">Add a note (optional)</label>
+          <textarea id="client-new-note" className="product-input" rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
+        </div>
+        {notes.length ? (
+          <details className="client-form-notes">
+            <summary>Earlier notes <span className="client-form-count">{notes.length}</span></summary>
+            <ul>
+              {notes.map((item, index) => (
+                <li key={item.id || index}>
+                  <p>{item.text}</p>
+                  <span>{[item.type === "ai" ? "AI draft" : "", item.date ? new Date(item.date).toLocaleDateString(undefined, { dateStyle: "medium" }) : ""].filter(Boolean).join(", ")}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+        <Tags tags={tags} selected={leadTags} onChange={setLeadTags} />
+      </div>
+
+      <div className="ui-actions client-form-actions">
+        <button type="submit" className="product-button primary">{lead ? "Save changes" : "Add client"}</button>
+        <button type="button" className="product-button" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }

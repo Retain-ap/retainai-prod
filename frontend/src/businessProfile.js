@@ -8,7 +8,7 @@ export const BUSINESS_PROFILE_REQUIRED = "business_profile_required";
 // Settings > Profile holds the business name (same URL as openSection("settings")).
 export const BUSINESS_SETTINGS_PATH = "/app?tab=profile";
 export const BUSINESS_PROFILE_MESSAGE =
-  "Add your business name in Settings before creating or sending customer messages.";
+  "Add your business name in Settings before creating or sending client messages.";
 
 export function isBusinessProfileRequired(value) {
   return Boolean(value) && value.code === BUSINESS_PROFILE_REQUIRED;
@@ -35,10 +35,38 @@ export function heldDraftScope(kind, user, ...parts) {
   return [PREFIX, kind, workspace, actor, ...values].map(encodeURIComponent).join(":");
 }
 
+/** The scope with one part more, such as one client's draft among all of a person's. */
+export const heldDraftPart = (scope, part) => {
+  const value = String(part ?? "").trim();
+  return scope && value ? `${scope}:${encodeURIComponent(value)}` : "";
+};
+
+/**
+ * Every draft held under a scope or a part of it, newest first, each with the
+ * `scope` it is held under. Those past their age are removed.
+ */
+export function heldDraftsUnder(scope) {
+  if (!scope) return [];
+  try {
+    return Object.keys(sessionStorage)
+      .filter((key) => key === scope || key.startsWith(`${scope}:`))
+      .flatMap((key) => {
+        const held = peekHeldDraft(key);
+        if (held) return [{ ...held, scope: key }];
+        sessionStorage.removeItem(key);
+        return [];
+      })
+      .sort((one, other) => other.savedAt - one.savedAt);
+  } catch {
+    return [];
+  }
+}
+
 // Text longer than the limit is refused, never cut short: a held draft comes
 // back exactly as it was or not at all.
 export function holdDraft(scope, fields) {
   if (!scope || !fields || typeof fields !== "object") return false;
+  if (signedOut) return false;
   const value = { savedAt: Date.now(), nonce: Math.random().toString(36).slice(2) };
   for (const [key, field] of Object.entries(fields)) {
     if (typeof field === "string" && field.length > HELD_DRAFT_MAX_CHARS) return false;
@@ -64,6 +92,20 @@ export function peekHeldDraft(scope) {
   } catch {
     return null;
   }
+}
+
+// A screen that closes after signing out must not hold its draft again.
+let signedOut = false;
+export const allowHeldDrafts = () => { signedOut = false; };
+export const mayHoldDrafts = () => !signedOut;
+
+/** Signing out: forget every draft held in this tab, and hold no more until someone signs in. */
+export function dropHeldDrafts() {
+  signedOut = true;
+  try {
+    const mine = `${encodeURIComponent(PREFIX)}:`;
+    Object.keys(sessionStorage).filter((key) => key.startsWith(mine)).forEach((key) => sessionStorage.removeItem(key));
+  } catch {}
 }
 
 /** Remove a held draft once it has been put back, unless a newer one replaced it. */

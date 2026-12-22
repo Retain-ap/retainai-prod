@@ -1,72 +1,13 @@
 // src/components/Login.jsx
-import React, { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router";
-import { GoogleLogin } from "@react-oauth/google";
-import logo from "../assets/logo.png";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import defaultAvatar from "../assets/default-avatar.svg";
 import { API_BASE, apiUrl } from "../apiBase";
 import { removeLocal, writeLocal } from "../browserStorage";
+import AuthPage, { AuthHelp, GoogleButton, PasswordInput, fieldNote, useKeepPlace } from "./AuthPage";
+import usePressOnce from "./usePressOnce";
 
-// ---- Theme ----
-const BG = {
-  page: "#0B0C0E",
-  card: "#15171B",
-  line: "#24262B",
-  gold: "#F5D87E",
-  goldDeep: "#D7BB66",
-  text60: "rgba(255,255,255,.60)",
-  text80: "rgba(255,255,255,.80)",
-};
-
-// Small input
-function Input({
-  type = "text",
-  value,
-  onChange,
-  placeholder,
-  onKeyDown,
-  rightEl,
-  autoComplete,
-  label,
-}) {
-  return (
-    <div style={{ position: "relative" }}>
-      <input
-        type={type}
-        value={value}
-        onChange={onChange}
-        onKeyDown={onKeyDown}
-        placeholder={placeholder}
-        // Placeholder text disappears while typing and is not a reliable
-        // accessible name, so every field carries its own label.
-        aria-label={label || placeholder}
-        autoComplete={autoComplete}
-        style={{
-          width: "100%",
-          padding: "12px 14px",
-          paddingRight: rightEl ? 54 : 14,
-          borderRadius: 12,
-          border: `1px solid ${BG.line}`,
-          background: "#0E1013",
-          color: "#fff",
-          fontSize: 16,
-        }}
-      />
-      {rightEl ? (
-        <div
-          style={{
-            position: "absolute",
-            right: 10,
-            top: "50%",
-            transform: "translateY(-50%)",
-          }}
-        >
-          {rightEl}
-        </div>
-      ) : null}
-    </div>
-  );
-}
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+$/;
 
 function normEmail(e) {
   return (e || "").trim().toLowerCase();
@@ -119,11 +60,17 @@ function normalizeUserForStorage(u = {}, fallbackEmail = "") {
   };
 }
 
+// What the page is telling someone. `arrival` is news about how they got here.
+const QUIET = { text: "" };
+const problem = (text) => ({ text, tone: "bad" });
+const news = (text) => ({ text, tone: "good" });
+const arrived = (text, tone = "") => ({ text, tone, arrival: true });
+
 const CHECKOUT_UNCONFIRMED =
   "We couldn't confirm your checkout just now. Sign in to see your account.";
 
 const CHOOSE_PLAN = {
-  title: "Your data is safe.",
+  title: "Your data is safe",
   body: "Choose a plan to restore your workspace and continue where you left off.",
   action: "Continue to secure checkout",
 };
@@ -132,7 +79,7 @@ const CHOOSE_PLAN = {
 function recoveryCopy({ reason, trialDays } = {}) {
   if (reason === "payment_problem") {
     return {
-      title: "Your workspace and data are safe.",
+      title: "Your workspace and data are safe",
       body: "Update your payment method with Stripe and sign in again to pick up where you left off.",
       action: "Update payment",
     };
@@ -140,12 +87,12 @@ function recoveryCopy({ reason, trialDays } = {}) {
   if (reason === "signup_incomplete") {
     return trialDays > 0
       ? {
-          title: "Your account is ready.",
+          title: "Your account is ready",
           body: `Add a payment method with Stripe to start your ${trialDays}-day free trial. You pay nothing today.`,
           action: "Start free trial",
         }
       : {
-          title: "Your account is ready.",
+          title: "Your account is ready",
           body: "Finish checkout with Stripe to open your workspace.",
           action: "Continue to secure checkout",
         };
@@ -172,11 +119,14 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(""); // which request is running, for its own button
+  const submitting = Boolean(busy);
+  const [notice, setNotice] = useState(QUIET);
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [billingState, setBillingState] = useState(null);
+  const [deleting, setDeleting] = useState(""); // "", "asking", "last" or "declined"
+  const [confirmation, setConfirmation] = useState("");
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [resetToken] = useState(
     () => new URLSearchParams(window.location.search).get("reset_token") || ""
@@ -184,6 +134,15 @@ export default function Login() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const navigate = useNavigate();
+  const wanted = useLocation().state?.from; // the workspace address that asked for a log in
+  useKeepPlace(busy);
+
+  /** Say what is wrong and put the person at the field that needs it. */
+  function fail(field, text) {
+    setNotice({ ...problem(text), field });
+    document.getElementById(field)?.focus();
+  }
+  const noteFor = (field, helpId) => fieldNote(notice.field === field, "login-message", helpId);
 
   // Authentication cookies are first-party when the public frontend and API
   // share retainai.ca. Render's temporary hostname makes the API cookie
@@ -203,8 +162,8 @@ export default function Login() {
     if (params.get("paid") !== "1" || !sessionId) return;
 
     let active = true;
-    setSubmitting(true);
-    setError("Confirming your checkout…");
+    setBusy("confirm");
+    setNotice(arrived("Confirming your checkout…"));
     fetch(`${API_BASE}/api/stripe/verify?session_id=${encodeURIComponent(sessionId)}`, {
       credentials: "include",
       cache: "no-store",
@@ -226,18 +185,18 @@ export default function Login() {
         if (account.emailVerified === false) {
           // Password sign-in stays closed until the address is confirmed.
           setVerificationRequired(true);
-          setError(`${started} Open the verification link we sent to ${account.email}, then sign in here.`);
+          setNotice(arrived(`${started} Open the verification link we sent to ${account.email}, then sign in here.`, "good"));
         } else {
-          setError(`${started} Sign in to open your workspace.`);
+          setNotice(arrived(`${started} Sign in to open your workspace.`, "good"));
         }
         window.history.replaceState({}, "", "/login");
       })
       .catch((verifyError) => {
         if (!active) return;
-        setError(verifyError instanceof TypeError ? CHECKOUT_UNCONFIRMED : verifyError.message);
+        setNotice(arrived(verifyError instanceof TypeError ? CHECKOUT_UNCONFIRMED : verifyError.message));
       })
       .finally(() => {
-        if (active) setSubmitting(false);
+        if (active) setBusy("");
       });
 
     return () => {
@@ -260,7 +219,7 @@ export default function Login() {
       normalizeUserForStorage(sessionData.user || user || {}, fallbackEmail),
       remember
     );
-    navigate("/app", { replace: true });
+    navigate(wanted ? `${wanted.pathname}${wanted.search}${wanted.hash}` : "/app", { replace: true });
   }
 
   // Prefill remembered email
@@ -275,38 +234,36 @@ export default function Login() {
       // A blocked preference store leaves the login form at its defaults.
     }
     if (new URLSearchParams(window.location.search).get("password_reset") === "success") {
-      setError("Password updated. Sign in with your new password.");
+      setNotice(arrived("Password updated. Sign in with your new password.", "good"));
       window.history.replaceState({}, "", "/login");
     }
     const billingReturn = new URLSearchParams(window.location.search);
     if (billingReturn.get("billing") === "canceled" || billingReturn.get("canceled") === "1") {
-      setError("Checkout wasn't finished and you haven't been charged. Sign in when you're ready to continue.");
+      setNotice(arrived("Checkout wasn't finished and you haven't been charged. Sign in when you're ready to continue."));
       window.history.replaceState({}, "", "/login");
     } else if (billingReturn.get("billing") === "already_active") {
-      setError("You already have a RetainAI plan. Sign in to open your workspace.");
+      setNotice(arrived("You already have a RetainAI plan. Sign in to open your workspace."));
       window.history.replaceState({}, "", "/login");
     } else if (billingReturn.get("account") === "deleted") {
-      setError("Your workspace was deleted. Its RetainAI plan won't renew.");
+      setNotice(arrived("Your workspace was deleted. Its RetainAI plan won't renew."));
       window.history.replaceState({}, "", "/login");
     }
     const emailVerification = new URLSearchParams(window.location.search).get("email_verified");
     if (emailVerification === "success") {
-      setError("Email verified. You can now sign in.");
+      setNotice(arrived("Email verified. You can now sign in.", "good"));
       window.history.replaceState({}, "", "/login");
     } else if (emailVerification === "invalid") {
-      setError("That verification link is invalid or expired. Sign in to request another.");
+      setNotice(arrived("That verification link is invalid or expired. Sign in to request another.", "bad"));
       window.history.replaceState({}, "", "/login");
     }
   }, []);
 
   const handleForgot = async () => {
     const cleanedEmail = normEmail(email);
-    if (!cleanedEmail) {
-      setError("Enter your account email first.");
-      return;
-    }
-    setSubmitting(true);
-    setError("");
+    if (!cleanedEmail) return fail("login-email", "Enter your account email first.");
+    if (!EMAIL_SHAPE.test(cleanedEmail)) return fail("login-email", "Enter a valid email address.");
+    setBusy("forgot");
+    setNotice(QUIET);
     try {
       const response = await fetch(apiUrl("auth/password/forgot"), {
         method: "POST",
@@ -316,26 +273,20 @@ export default function Login() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not request a reset link.");
-      setError(data.message || "Check your email for a secure reset link.");
+      setNotice(news(data.message || "Check your email for a secure reset link."));
     } catch (requestError) {
-      setError(requestError.message || "Could not request a reset link.");
+      setNotice(problem(requestError.message || "Could not request a reset link."));
     } finally {
-      setSubmitting(false);
+      setBusy("");
     }
   };
 
   const handlePasswordReset = async (event) => {
     event.preventDefault();
-    setError("");
-    if (newPassword.length < 12) {
-      setError("Use at least 12 characters for your new password.");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError("The passwords do not match.");
-      return;
-    }
-    setSubmitting(true);
+    setNotice(QUIET);
+    if (newPassword.length < 12) return fail("login-new-password", "Use at least 12 characters for your new password.");
+    if (newPassword !== confirmPassword) return fail("login-confirm-password", "The passwords do not match.");
+    setBusy("reset");
     try {
       const response = await fetch(apiUrl("auth/password/reset"), {
         method: "POST",
@@ -347,21 +298,24 @@ export default function Login() {
       if (!response.ok) throw new Error(data.error || "Could not reset your password.");
       window.location.assign("/login?password_reset=success");
     } catch (requestError) {
-      setError(requestError.message || "Could not reset your password.");
-      setSubmitting(false);
+      setNotice(problem(requestError.message || "Could not reset your password."));
+      setBusy("");
     }
   };
 
   function showBillingStep(data) {
     // Stripe may confirm the plan while sign-in is running; then nothing is owed.
-    setBillingState(data.account?.reason === "plan_active" ? null : data.account || {});
-    setError(data.error || "Your trial has ended. Choose a plan to restore access.");
+    const why = data.error || "Your trial has ended. Choose a plan to restore access.";
+    const active = data.account?.reason === "plan_active";
+    setMfaRequired(false);
+    setBillingState(active ? null : { ...data.account, why });
+    setNotice(active ? arrived(why) : QUIET);
   }
 
   // ---- Google OAuth handler ----
   const handleGoogleSuccess = async (credentialResponse) => {
-    setSubmitting(true);
-    setError("");
+    setBusy("login");
+    setNotice(QUIET);
 
     try {
       const token = credentialResponse.credential;
@@ -377,25 +331,25 @@ export default function Login() {
 
       if (res.status === 202 && data.mfaRequired) {
         setMfaRequired(true);
-        setSubmitting(false);
+        setBusy("");
         return;
       }
       if (!res.ok) {
         if (res.status === 404) {
-          setError("No account found for this Google email. Please sign up first.");
+          setNotice(problem("No account found for this Google email. Please sign up first."));
         } else if ((res.status === 402 || res.status === 403) && (data.code === "billing_required" || data.account)) {
           showBillingStep(data);
         } else {
-          setError(data.error || "Google login failed.");
+          setNotice(problem(data.error || "Google login failed."));
         }
-        setSubmitting(false);
+        setBusy("");
         return;
       }
 
       await enterWorkspace(data.user || {}, data.user?.email || "");
     } catch (requestError) {
-      setError(requestError.message || "Google login error.");
-      setSubmitting(false);
+      setNotice(problem(requestError.message || "Google login error."));
+      setBusy("");
     }
   };
 
@@ -404,16 +358,14 @@ export default function Login() {
     e.preventDefault();
     if (submitting) return;
 
-    setError("");
+    setNotice(QUIET);
     setBillingState(null);
     setVerificationRequired(false);
 
-    if (!email || !password) {
-      setError("All fields required.");
-      return;
-    }
+    if (!email || !password) return fail(email ? "login-password" : "login-email", "All fields required.");
+    if (!EMAIL_SHAPE.test(normEmail(email))) return fail("login-email", "Enter a valid email address.");
 
-    setSubmitting(true);
+    setBusy("login");
 
     try {
       const cleanedEmail = normEmail(email);
@@ -429,35 +381,35 @@ export default function Login() {
 
       if (res.status === 202 && data.mfaRequired) {
         setMfaRequired(true);
-        setSubmitting(false);
+        setBusy("");
         return;
       }
       if (res.status === 402 && data.code === "billing_required") {
         showBillingStep(data);
-        setSubmitting(false);
+        setBusy("");
         return;
       }
       if (!res.ok) {
         if (res.status === 403 && data.code === "email_verification_required") {
           setVerificationRequired(true);
-          setError(data.error || "Verify your email before signing in.");
-          setSubmitting(false);
+          setNotice(problem(data.error || "Verify your email before signing in."));
+          setBusy("");
           return;
         }
-        setError(data.error || "Login failed.");
-        setSubmitting(false);
+        setNotice(problem(data.error || "Login failed."));
+        setBusy("");
         return;
       }
 
       await enterWorkspace(data.user || {}, cleanedEmail);
     } catch (requestError) {
-      setError(requestError.message || "Login error.");
-      setSubmitting(false);
+      setNotice(problem(requestError.message || "Login error."));
+      setBusy("");
     }
   }
 
   async function resendVerification() {
-    setSubmitting(true);
+    setBusy("resend");
     try {
       const response = await fetch(apiUrl("auth/email/resend"), {
         method: "POST",
@@ -467,17 +419,17 @@ export default function Login() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not send verification email.");
-      setError(data.message || "Check your email for a new verification link.");
+      setNotice(news(data.message || "Check your email for a new verification link."));
     } catch (requestError) {
-      setError(requestError.message || "Could not send verification email.");
+      setNotice(problem(requestError.message || "Could not send verification email."));
     } finally {
-      setSubmitting(false);
+      setBusy("");
     }
   }
 
   async function continueToCheckout() {
-    setSubmitting(true);
-    setError("");
+    setBusy("checkout");
+    setNotice(QUIET);
     try {
       const response = await fetch(apiUrl("billing/checkout"), { method: "POST", credentials: "include" });
       const data = await response.json().catch(() => ({}));
@@ -487,15 +439,15 @@ export default function Login() {
       }
       window.location.assign(data.url);
     } catch (checkoutError) {
-      setError(checkoutError.message || "Secure checkout is temporarily unavailable.");
+      setNotice(problem(checkoutError.message || "Secure checkout is temporarily unavailable."));
     } finally {
-      setSubmitting(false);
+      setBusy("");
     }
   }
 
   async function downloadLockedData() {
-    setSubmitting(true);
-    setError("");
+    setBusy("download");
+    setNotice(QUIET);
     try {
       const response = await fetch(apiUrl("account/export"), { credentials: "include" });
       if (!response.ok) throw new Error("Your data could not be downloaded. Sign in again and retry.");
@@ -508,34 +460,34 @@ export default function Login() {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (downloadError) {
-      setError(downloadError.message || "Your data could not be downloaded.");
+      setNotice({ ...problem(downloadError.message || "Your data could not be downloaded."), leaving: true });
     } finally {
-      setSubmitting(false);
+      setBusy("");
     }
   }
 
-  async function deleteLockedAccount() {
+  async function deleteLockedAccount(event) {
+    event.preventDefault();
+    if (submitting) return;
     // Google sign-in leaves the email field empty, so use the signed-in account.
-    const normalizedEmail = normEmail(billingState?.email || email);
-    const required = `DELETE ${normalizedEmail}`;
-    const confirmation = window.prompt(
-      `This permanently deletes your RetainAI account and workspace.\n\nType exactly:\n${required}`
-    );
-    if (confirmation === null) return;
-    if (confirmation !== required) {
-      setError(`Account not deleted. The confirmation must be exactly: ${required}`);
+    const required = `DELETE ${normEmail(billingState?.email || email)}`;
+    if (confirmation.trim() !== required) {
+      return fail("login-delete", `Account not deleted. The confirmation must be exactly: ${required}`);
+    }
+    if (deleting !== "last") {
+      setNotice(QUIET);
+      setDeleting("last");
       return;
     }
-    if (!window.confirm("Permanently delete this account now? This cannot be undone.")) return;
 
-    setSubmitting(true);
-    setError("");
+    setBusy("delete");
+    setNotice(QUIET);
     try {
       const response = await fetch(apiUrl("account/deletion"), {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_now", confirmation }),
+        body: JSON.stringify({ action: "delete_now", confirmation: required }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -550,21 +502,23 @@ export default function Login() {
       localStorage.removeItem("rememberEmail");
       localStorage.setItem("rememberFlag", "0");
       setBillingState(null);
+      setDeleting("");
+      setConfirmation("");
       setPassword("");
       setEmail("");
-      setError("Your account and workspace were permanently deleted. You may create a new paid account later, but the introductory trial cannot be repeated.");
+      setNotice(arrived("Your account and workspace were permanently deleted. You may create a new paid account later, but the introductory trial cannot be repeated."));
     } catch (deleteError) {
-      setError(deleteError.message || "Account deletion could not be completed.");
+      setNotice(problem(deleteError.message || "Account deletion could not be completed."));
     } finally {
-      setSubmitting(false);
+      setBusy("");
     }
   }
 
   async function handleMfa(e) {
     e.preventDefault();
     if (submitting || !mfaCode.trim()) return;
-    setSubmitting(true);
-    setError("");
+    setBusy("login");
+    setNotice(QUIET);
     try {
       const response = await fetch(apiUrl("auth/2fa/verify-login"), {
         method: "POST",
@@ -574,557 +528,311 @@ export default function Login() {
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 402 && data.code === "billing_required") {
-        setMfaRequired(false);
         setMfaCode("");
         showBillingStep(data);
-        setSubmitting(false);
+        setBusy("");
         return;
       }
       if (!response.ok) throw new Error(data.error || "Verification failed.");
       await enterWorkspace(data.user || {}, email);
     } catch (requestError) {
-      setError(requestError.message || "Verification failed.");
-      setSubmitting(false);
+      setNotice(problem(requestError.message || "Verification failed."));
+      setBusy("");
     }
   }
 
-  const onEnter = (e, fn) => {
-    if (e.key === "Enter") fn(e);
-  };
-
   // ---------- UI ----------
+  // One screen at a time: a new password, the two-factor code, an account whose
+  // access has ended, or the log in form.
+  const view = resetToken ? "reset" : billingState ? "ended" : mfaRequired ? "code" : "login";
   const recovery = recoveryCopy(billingState || {});
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === view) return;
+    lastView.current = view;
+    const target = { code: "login-code", login: "login-email" }[view] || "login-title";
+    document.getElementById(target)?.focus();
+  }, [view]);
 
-  return (
-    <div className="auth-page auth-login-page" style={{ minHeight: "100vh", background: BG.page, color: "#fff" }}>
-      {/* gold glows */}
-      <div
-        aria-hidden
-        style={{
-          position: "fixed",
-          inset: 0,
-          pointerEvents: "none",
-          zIndex: 0,
-        }}
-      >
-        <div
-          style={{
-            position: "absolute",
-            top: -240,
-            right: -200,
-            width: 900,
-            height: 900,
-            borderRadius: "9999px",
-            filter: "blur(140px)",
-            opacity: 0.2,
-            background: BG.gold,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            top: "35%",
-            left: "50%",
-            transform: "translateX(-50%)",
-            width: "70vw",
-            height: "60vh",
-            borderRadius: "9999px",
-            filter: "blur(120px)",
-            opacity: 0.1,
-            background: `linear-gradient(90deg, ${BG.gold}, transparent)`,
-          }}
-        />
-      </div>
+  // The last question opens on the answer that deletes nothing.
+  const keepAccount = useRef(null);
+  const pressOnce = usePressOnce();
+  useEffect(() => {
+    if (deleting === "last") keepAccount.current?.focus();
+  }, [deleting]);
 
-      {/* top bar */}
-      <div
-        className="auth-topbar"
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 5,
-          background: "#0C0D10",
-          borderBottom: `1px solid ${BG.line}`,
-        }}
-      >
-        <div
-          className="auth-topbar-inner"
-          style={{
-            maxWidth: 1120,
-            margin: "0 auto",
-            padding: "12px 24px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <img
-              src={logo}
-              alt="RetainAI"
-              style={{ width: 28, height: 28, borderRadius: 6 }}
-            />
-            <span style={{ color: BG.gold, fontWeight: 900, letterSpacing: 0.2 }}>
-              RetainAI
-            </span>
-          </div>
+  const title = {
+    reset: "Choose a new password",
+    code: "Two-factor verification",
+    ended: recovery.title,
+    login: "Welcome back",
+  }[view];
 
-          <div style={{ fontSize: 13, color: BG.text60 }}>
-            New here?{" "}
-            <Link
-              to="/signup"
-              style={{ color: BG.goldDeep, textDecoration: "underline" }}
-            >
-              Create account
-            </Link>
-          </div>
+  // News about how someone got here goes above the form; an answer to
+  // something they pressed goes beside the button.
+  const message = notice.text ? (
+    <p id="login-message" role="status" className={`auth-message ${notice.tone || ""}`}>{notice.text}</p>
+  ) : null;
+
+  if (view === "ended") {
+    const required = `DELETE ${normEmail(billingState.email || email)}`;
+    const closing = deleting === "asking" || deleting === "last";
+    return (
+      <AuthPage>
+        <h1 id="login-title" tabIndex={-1}>{title}</h1>
+        {billingState.why ? <p role="status" className="auth-why">{billingState.why}</p> : null}
+        <p className="auth-lead">{recovery.body}</p>
+        <div className="auth-form">
+          {billingState.checkoutUrl ? (
+            <a href={billingState.checkoutUrl} className="product-button primary">{recovery.action}</a>
+          ) : (
+            <>
+              <button type="button" className="product-button primary" onClick={continueToCheckout} disabled={submitting}>
+                {busy === "checkout" ? "Opening Stripe…" : recovery.action}
+              </button>
+              {/* Pressing the button gives a newer answer than the one that came with the account. */}
+              {notice.text && !notice.leaving && !closing ? null : (
+                <p className="auth-hint">
+                  {billingState.billingError || "You can review the plan and price before paying."}
+                </p>
+              )}
+            </>
+          )}
+          {notice.leaving || closing ? null : message}
         </div>
-      </div>
 
-      {/* content */}
-      <div
-        className="auth-layout auth-login-layout"
-        style={{
-          position: "relative",
-          zIndex: 1,
-          maxWidth: 1120,
-          margin: "0 auto",
-          padding: "64px 24px",
-          display: "grid",
-          gridTemplateColumns: "1fr 460px",
-          gap: 24,
-        }}
-      >
-        {/* left brand card */}
-        <div
-          className="auth-brand-card"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: 24,
-            border: `1px solid ${BG.line}`,
-            background:
-              "radial-gradient(1200px 800px at -10% 100%, rgba(245,216,126,.12), transparent 60%), #101216",
-            minHeight: 520,
-          }}
-        >
-          <div className="auth-brand-lockup" style={{ display: "flex", alignItems: "center", gap: 18 }}>
-            <img
-              src={logo}
-              alt="RetainAI"
-              style={{
-                width: 84,
-                height: 84,
-                borderRadius: 18,
-                background: "#111",
-                objectFit: "cover",
+        {closing ? (
+          <form className="auth-leave auth-form" onSubmit={deleteLockedAccount} onClickCapture={pressOnce} noValidate>
+            <h2>Delete your account</h2>
+            {deleting === "last" ? (
+              <p id="login-last-question" className="auth-why">Permanently delete this account now? This cannot be undone.</p>
+            ) : (
+              <>
+                <p>This permanently deletes your RetainAI account and workspace. It cannot be undone.</p>
+                <div className="auth-field">
+                  <label htmlFor="login-delete">Type {required} to confirm</label>
+                  <input
+                    id="login-delete"
+                    className="product-input"
+                    value={confirmation}
+                    onChange={(e) => setConfirmation(e.target.value)}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck="false"
+                    autoFocus
+                    {...noteFor("login-delete")}
+                  />
+                </div>
+              </>
+            )}
+            {message}
+            <button type="submit" className="product-button danger" disabled={submitting}>
+              {busy === "delete" ? "Deleting…" : "Permanently delete my account now"}
+            </button>
+            <button
+              type="button"
+              ref={keepAccount}
+              className="product-button"
+              disabled={submitting}
+              aria-describedby={deleting === "last" ? "login-last-question" : undefined}
+              onClick={() => {
+                setDeleting("declined");
+                setConfirmation("");
+                setNotice(QUIET);
               }}
-            />
-            <div>
-              <div
-                style={{
-                  fontSize: 40,
-                  fontWeight: 900,
-                  letterSpacing: 0.4,
-                  color: BG.gold,
-                }}
-              >
-                RetainAI
-              </div>
-              <div style={{ color: BG.text80, marginTop: 6, fontSize: 16 }}>
-                Client relationships. Done right.
-              </div>
-            </div>
+            >
+              Keep my account
+            </button>
+          </form>
+        ) : (
+          <div className="auth-leave auth-form">
+            <h2>Don't want to continue?</h2>
+            <p>Download your data first, or permanently delete your account and stored workspace.</p>
+            <button type="button" className="product-button" onClick={downloadLockedData} disabled={submitting}>
+              {busy === "download" ? "Preparing your file…" : "Download my data"}
+            </button>
+            {notice.leaving ? message : null}
+            <button
+              type="button"
+              className="product-button danger"
+              onClick={() => {
+                setNotice(QUIET);
+                setDeleting("asking");
+              }}
+              disabled={submitting}
+              autoFocus={deleting === "declined"}
+            >
+              Permanently delete my account
+            </button>
           </div>
-        </div>
-
-        {/* right login card */}
-        <div
-          className="auth-form-card auth-login-card"
-          style={{
-            borderRadius: 24,
-            border: `1px solid ${BG.line}`,
-            background: BG.card,
-            padding: 28,
-            minHeight: 520,
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-          }}
-        >
-          <h2
-            style={{
-              color: BG.gold,
-              fontWeight: 800,
-              fontSize: 28,
-              marginBottom: 12,
+        )}
+        {closing ? null : (
+          <button
+            type="button"
+            className="ui-link"
+            disabled={submitting}
+            onClick={() => {
+              setBillingState(null);
+              setDeleting("");
+              setPassword("");
+              setNotice(QUIET);
             }}
           >
-            {resetToken
-              ? "Choose a new password"
-              : mfaRequired
-                ? "Two-factor verification"
-                : "Welcome back"}
-          </h2>
+            Back to log in
+          </button>
+        )}
+        <AuthHelp />
+      </AuthPage>
+    );
+  }
 
-          <form className="auth-form" onSubmit={resetToken ? handlePasswordReset : (mfaRequired ? handleMfa : handleLogin)}>
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              {resetToken ? (
-                <>
-                  <div style={{ color: BG.text80, lineHeight: 1.6 }}>
-                    Use at least 12 characters. This secure link can only be used once.
-                  </div>
-                  <Input
-                    type={showPw ? "text" : "password"}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New password"
-                    autoComplete="new-password"
-                  />
-                  <Input
-                    type={showPw ? "text" : "password"}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Confirm new password"
-                    autoComplete="new-password"
-                  />
-                  <label style={{ color: BG.text80, fontSize: 14 }}>
-                    <input
-                      type="checkbox"
-                      checked={showPw}
-                      onChange={(e) => setShowPw(e.target.checked)}
-                      style={{ accentColor: BG.gold, marginRight: 8 }}
-                    />
-                    Show passwords
-                  </label>
-                </>
-              ) : mfaRequired ? (
-                <>
-                  <div style={{ color: BG.text80, lineHeight: 1.6 }}>
-                    Enter the current code from your authenticator app or one of
-                    your RetainAI recovery codes to finish signing in.
-                  </div>
-                  <Input
-                    value={mfaCode}
-                    onChange={(e) => setMfaCode(e.target.value)}
-                    placeholder="Six-digit or recovery code"
-                    autoComplete="one-time-code"
-                  />
-                </>
-              ) : (
-                <>
-              <Input
+  return (
+    <AuthPage aside={view === "login" ? <><span>New here?</span> <Link to="/signup">Create account</Link></> : null}>
+      <h1 id="login-title" tabIndex={-1}>{title}</h1>
+      {notice.arrival ? message : null}
+
+      <form
+        className="auth-form"
+        noValidate
+        onSubmit={view === "reset" ? handlePasswordReset : view === "code" ? handleMfa : handleLogin}
+      >
+        {view === "reset" ? (
+          <>
+            <p id="login-reset-help" className="auth-lead">
+              Use at least 12 characters. This secure link can only be used once.
+            </p>
+            <div className="auth-field">
+              <label htmlFor="login-new-password">New password</label>
+              <PasswordInput
+                id="login-new-password"
+                shown={showPw}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
+                {...noteFor("login-new-password", "login-reset-help")}
+              />
+            </div>
+            <div className="auth-field">
+              <label htmlFor="login-confirm-password">Confirm new password</label>
+              <PasswordInput
+                id="login-confirm-password"
+                shown={showPw}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                {...noteFor("login-confirm-password")}
+              />
+            </div>
+            <label className="auth-check">
+              <input type="checkbox" checked={showPw} onChange={(e) => setShowPw(e.target.checked)} />
+              Show passwords
+            </label>
+          </>
+        ) : view === "code" ? (
+          <>
+            <p className="auth-lead">
+              Enter the current code from your authenticator app or one of
+              your RetainAI recovery codes to finish signing in.
+            </p>
+            <div className="auth-field">
+              <label htmlFor="login-code">Six-digit or recovery code</label>
+              <input
+                id="login-code"
+                className="product-input ui-num"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck="false"
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="auth-field">
+              <label htmlFor="login-email">Email</label>
+              <input
+                id="login-email"
+                className="product-input"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                onKeyDown={(e) => onEnter(e, handleLogin)}
-                placeholder="Email"
                 autoComplete="username"
+                autoCapitalize="none"
+                spellCheck="false"
+                {...noteFor("login-email")}
               />
-
-              <Input
-                type={showPw ? "text" : "password"}
+            </div>
+            <div className="auth-field">
+              <label htmlFor="login-password">Password</label>
+              <PasswordInput
+                id="login-password"
+                shown={showPw}
+                onToggle={() => setShowPw((v) => !v)}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => onEnter(e, handleLogin)}
-                placeholder="Password"
                 autoComplete="current-password"
-                rightEl={
-                  <button
-                    type="button"
-                    onClick={() => setShowPw((v) => !v)}
-                    style={{
-                      fontSize: 12,
-                      color: BG.text60,
-                      background: "transparent",
-                      border: 0,
-                      cursor: "pointer",
-                      minWidth: 44,
-                      minHeight: 32,
-                      padding: "6px 8px",
-                    }}
-                    aria-label={showPw ? "Hide password" : "Show password"}
-                  >
-                    {showPw ? "Hide" : "Show"}
-                  </button>
-                }
+                {...noteFor("login-password")}
               />
-
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  marginTop: 2,
-                }}
-              >
-                <label
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    color: BG.text80,
-                    fontSize: 14,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    onChange={(e) => setRemember(e.target.checked)}
-                    style={{ accentColor: BG.gold }}
-                  />
-                  Remember me
-                </label>
-
-                <button
-                  type="button"
-                  onClick={handleForgot}
-                  style={{
-                    color: BG.goldDeep,
-                    fontSize: 14,
-                    textDecoration: "underline",
-                    background: "transparent",
-                    border: 0,
-                    cursor: "pointer",
-                  }}
-                >
-                  Forgot password?
-                </button>
-              </div>
-                </>
-              )}
-
-              {error && (
-                <div
-                  role="status"
-                  style={{
-                    background: "#1a1306",
-                    border: "1px solid #6b4e00",
-                    color: BG.gold,
-                    borderRadius: 10,
-                    padding: "8px 10px",
-                    fontSize: 14,
-                  }}
-                >
-                  {error}
-                </div>
-              )}
-              {verificationRequired && (
-                <button
-                  type="button"
-                  className="product-button"
-                  onClick={resendVerification}
-                  disabled={submitting}
-                  style={{ width: "100%" }}
-                >
-                  Send a new verification email
-                </button>
-              )}
-
-              {billingState && (
-                <div
-                  style={{
-                    border: `1px solid ${BG.goldDeep}`,
-                    borderRadius: 12,
-                    padding: 14,
-                    background: "rgba(245,216,126,.08)",
-                  }}
-                >
-                  <strong style={{ color: BG.gold }}>{recovery.title}</strong>
-                  <p style={{ color: BG.text80, margin: "8px 0 12px", lineHeight: 1.5 }}>
-                    {recovery.body}
-                  </p>
-                  {billingState.checkoutUrl ? (
-                    <a
-                      href={billingState.checkoutUrl}
-                      style={{
-                        display: "block",
-                        textAlign: "center",
-                        background: BG.gold,
-                        color: "#0B0B0C",
-                        borderRadius: 10,
-                        padding: "11px 14px",
-                        fontWeight: 900,
-                        textDecoration: "none",
-                      }}
-                    >
-                      {recovery.action}
-                    </a>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={continueToCheckout}
-                        disabled={submitting}
-                        style={{
-                          width: "100%",
-                          textAlign: "center",
-                          background: BG.gold,
-                          color: "#0B0B0C",
-                          border: 0,
-                          borderRadius: 10,
-                          padding: "11px 14px",
-                          fontWeight: 900,
-                        }}
-                      >
-                        {submitting ? "Opening Stripe…" : recovery.action}
-                      </button>
-                      <small style={{ display: "block", color: BG.text60, marginTop: 10 }}>
-                        {billingState.billingError || "You can review the plan and price before paying."}
-                      </small>
-                    </>
-                  )}
-                  <div
-                    style={{
-                      borderTop: "1px solid rgba(255,255,255,.12)",
-                      marginTop: 14,
-                      paddingTop: 12,
-                    }}
-                  >
-                    <small style={{ display: "block", color: BG.text60, marginBottom: 8 }}>
-                      Don't want to continue? Download your data first, or permanently delete your account and stored workspace.
-                    </small>
-                    <button
-                      type="button"
-                      onClick={downloadLockedData}
-                      disabled={submitting}
-                      style={{
-                        width: "100%",
-                        background: "transparent",
-                        color: BG.text80,
-                        border: "1px solid rgba(255,255,255,.24)",
-                        borderRadius: 10,
-                        padding: "10px 14px",
-                        marginBottom: 8,
-                        fontWeight: 800,
-                        cursor: submitting ? "not-allowed" : "pointer",
-                      }}
-                    >
-                      Download my data
-                    </button>
-                    <button
-                      type="button"
-                      onClick={deleteLockedAccount}
-                      disabled={submitting}
-                      style={{
-                        width: "100%",
-                        background: "transparent",
-                        color: "#ff9c9c",
-                        border: "1px solid rgba(255,110,110,.55)",
-                        borderRadius: 10,
-                        padding: "10px 14px",
-                        fontWeight: 800,
-                        cursor: submitting ? "not-allowed" : "pointer",
-                      }}
-                    >
-                      Permanently delete my account
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={
-                  submitting ||
-                  (resetToken
-                    ? !newPassword || !confirmPassword
-                    : mfaRequired ? !mfaCode.trim() : !email || !password)
-                }
-                style={{
-                  background: BG.gold,
-                  color: "#0B0B0C",
-                  fontWeight: 800,
-                  border: 0,
-                  borderRadius: 12,
-                  padding: "12px 0",
-                  fontSize: 16,
-                  cursor: submitting ? "not-allowed" : "pointer",
-                  opacity:
-                    submitting ||
-                    (resetToken
-                      ? !newPassword || !confirmPassword
-                      : mfaRequired ? !mfaCode.trim() : !email || !password)
-                      ? 0.7
-                      : 1,
-                }}
-              >
-                {submitting
-                  ? (resetToken ? "Updating password…" : "Signing in…")
-                  : (resetToken
-                    ? "Update password"
-                    : mfaRequired
-                      ? "Verify code"
-                      : "Login")}
-              </button>
-
-              {!resetToken && !mfaRequired && (
-                <>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  color: BG.text60,
-                  fontWeight: 700,
-                  fontSize: 14,
-                  margin: "6px 0",
-                }}
-              >
-                <div style={{ flex: 1, borderBottom: `1px solid ${BG.line}` }} />
-                <span>or</span>
-                <div style={{ flex: 1, borderBottom: `1px solid ${BG.line}` }} />
-              </div>
-
-              <div className="auth-google-button">
-                <GoogleLogin
-                  onSuccess={handleGoogleSuccess}
-                  onError={() => setError("Google Login Failed")}
-                  width="370"
-                  shape="pill"
-                  theme="filled_black"
-                  text="signin_with"
-                />
-              </div>
-                </>
-              )}
-
-              {mfaRequired && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMfaRequired(false);
-                    setMfaCode("");
-                    setError("");
-                  }}
-                  style={{
-                    color: BG.goldDeep,
-                    background: "transparent",
-                    border: 0,
-                    cursor: "pointer",
-                    fontWeight: 700,
-                  }}
-                >
-                  Use a different account
-                </button>
-              )}
-
-              <div
-                style={{
-                  marginTop: 8,
-                  textAlign: "center",
-                  color: BG.text60,
-                  fontSize: 12,
-                }}
-              >
-                We’ll never post or share without permission.
-              </div>
             </div>
-          </form>
-        </div>
-      </div>
-    </div>
+            <div className="auth-options">
+              <label className="auth-check">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                Remember me
+              </label>
+              <button type="button" className="ui-link" onClick={handleForgot} disabled={submitting}>
+                {busy === "forgot" ? "Sending a link…" : "Forgot password?"}
+              </button>
+            </div>
+          </>
+        )}
+
+        {notice.arrival ? null : message}
+        {verificationRequired && (
+          <button type="button" className="product-button" onClick={resendVerification} disabled={submitting}>
+            {busy === "resend" ? "Sending…" : "Send a new verification email"}
+          </button>
+        )}
+
+        <button
+          type="submit"
+          className="product-button primary"
+          disabled={submitting || (view === "code" && !mfaCode.trim())}
+        >
+          {busy === "reset"
+            ? "Updating password…"
+            : busy === "login"
+              ? "Signing in…"
+              : { reset: "Update password", code: "Verify code", login: "Log in" }[view]}
+        </button>
+      </form>
+
+      {view === "login" && (
+        <>
+          <p className="auth-divider">or</p>
+          <GoogleButton
+            text="signin_with"
+            onSuccess={handleGoogleSuccess}
+            onError={() => setNotice(problem("Google Login Failed"))}
+            missing="Google sign-in didn't load. Use your email and password."
+          />
+          <p className="auth-hint">We’ll never post or share without permission.</p>
+        </>
+      )}
+      {view === "code" && (
+        <button
+          type="button"
+          className="ui-link"
+          onClick={() => {
+            setMfaRequired(false);
+            setMfaCode("");
+            setNotice(QUIET);
+          }}
+        >
+          Use a different account
+        </button>
+      )}
+      {view === "reset" && <a className="auth-back" href="/login">Back to log in</a>}
+    </AuthPage>
   );
 }

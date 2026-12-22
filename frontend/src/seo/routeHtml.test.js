@@ -1,6 +1,9 @@
 import fs from "fs";
 import { fileURLToPath } from "node:url";
 import path from "path";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { vi } from "vitest";
 import routeMeta from "../routeMeta.json";
 import publicContent from "../publicContent.json";
 import { PRIVATE_ROUTES, PUBLIC_ROUTES, renderRouteHtml as buildRouteHtml } from "./routeHtml";
@@ -48,7 +51,10 @@ test.each(PRIVATE_ROUTES)("%s is noindex from the first byte", (route) => {
 test("the homepage keeps its full summary and gets the app's homepage metadata", () => {
   const page = head(buildRouteHtml(homepage, "/", routeMeta["/"], { indexable: true }));
   expect(page).toMatchObject({ title: routeMeta["/"].title, description: routeMeta["/"].description, canonical: "https://www.retainai.ca/" });
-  expect(page.h1).toBe("The AI CRM that keeps customers coming back.");
+  // The same headline before and after React starts.
+  const landing = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../components/LandingPage.jsx"), "utf8");
+  expect(page.h1).toBe(landing.match(/<h1[^>]*>([^<]+)<\/h1>/)[1]);
+  expect(homepage).toContain(`href="${publicContent.bookingUrl}"`);
 });
 
 test("values are HTML-escaped and a missing tag fails instead of shipping wrong metadata", () => {
@@ -80,8 +86,8 @@ test.each(["/", "/pricing"])("%s serves the exact visible FAQ answers and schema
   const doc = new DOMParser().parseFromString(html, "text/html");
   const schema = JSON.parse(doc.querySelector("#retainai-faq-schema").textContent);
   expect(doc.querySelectorAll("h1")).toHaveLength(1);
-  expect(doc.querySelectorAll("details")).toHaveLength(6);
-  expect(doc.querySelector("details").hasAttribute("open")).toBe(true);
+  expect(doc.querySelectorAll("main details")).toHaveLength(6); // the header's menu is one too
+  expect(doc.querySelector("main details").hasAttribute("open")).toBe(true);
   expect(schema.mainEntity).toHaveLength(6);
   publicContent.faqs.forEach(([question, answer], index) => {
     expect(schema.mainEntity[index]).toMatchObject({ name: question, acceptedAnswer: { text: answer } });
@@ -121,4 +127,111 @@ test("/partners serves its terms and live product benefits before JavaScript", (
   expect(doc.querySelector('a[href^="mailto:owner@retainai.ca"]')).not.toBeNull();
   expect(text).toContain("earnings are not guaranteed");
   expect(doc.querySelectorAll("h1")).toHaveLength(1);
+});
+
+test("the header links work before JavaScript, and each one has somewhere to land", () => {
+  const load = (route) => new DOMParser().parseFromString(buildRouteHtml(homepage, route, routeMeta[route], { indexable: true }), "text/html");
+  const links = [...load("/about").querySelectorAll(".lp-nav-links a")].map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["/#how-it-works", "/features", "/pricing", "/pricing#faq", "/customers"]);
+  expect(links.filter((link) => !routeMeta[link.split("#")[0]])).toEqual([]);
+  const audience = [...load("/about").querySelectorAll("header a")].filter((link) => link.textContent === "Who it’s for");
+  expect(audience.map((link) => link.getAttribute("href"))).toEqual(["/customers", "/customers"]);
+  expect(load("/").getElementById("how-it-works")).not.toBeNull();
+  expect(load("/pricing").getElementById("faq")).not.toBeNull();
+});
+
+test("a form or the workspace waits blank, and a page that can be read shows at once", () => {
+  const [script] = homepage.match(/if \(\/.*classList\.add\("in-app"\);/);
+  const waits = (pathname) => {
+    const added = [];
+    // eslint-disable-next-line no-new-func
+    new Function("location", "document", script)({ pathname }, { documentElement: { classList: { add: (name) => added.push(name) } } });
+    return added.includes("in-app");
+  };
+  for (const route of ["/app", "/app/import", "/login", "/login/", "/signup", "/accept-invite"]) expect([route, waits(route)]).toEqual([route, true]);
+  for (const route of ["/", "/pricing", "/partners", "/privacy-policy", "/apply"]) expect([route, waits(route)]).toEqual([route, false]);
+});
+
+describe("a form or the workspace whose main script does not start", () => {
+  const MESSAGE = "RetainAI did not load. Check your connection and try again.";
+  const html = document.documentElement;
+  const root = () => document.getElementById("root");
+  // The page as the browser has it before the main script: its markup, then its inline scripts.
+  const open = (pathname) => {
+    const page = new DOMParser().parseFromString(homepage, "text/html");
+    document.body.innerHTML = page.body.innerHTML;
+    for (const script of page.querySelectorAll("head script:not([type])")) {
+      // eslint-disable-next-line no-new-func
+      new Function("location", "addEventListener", script.textContent)({ pathname, reload }, listen);
+    }
+  };
+  const scriptFails = (type) => {
+    const script = Object.assign(document.createElement("script"), { type });
+    document.head.append(script);
+    script.dispatchEvent(new Event("error"));
+    script.remove();
+  };
+  const reload = vi.fn();
+  const listening = [];
+  const listen = (...args) => { listening.push(args); window.addEventListener(...args); };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    listening.splice(0).forEach((args) => window.removeEventListener(...args));
+    html.className = "";
+    document.body.innerHTML = "";
+  });
+
+  test.each(["/login", "/signup", "/accept-invite", "/app/clients"])("%s says so at once when the script fails, with a way to try again", (route) => {
+    open(route);
+    expect(document.body.textContent).not.toContain(MESSAGE);
+    scriptFails("module");
+    expect(root().querySelector("[role=alert]").textContent).toBe(`${MESSAGE}Try again`);
+    expect(root().children).toHaveLength(1);
+    root().querySelector("a").click();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test("a script that never arrives is said after a while, not in the first moments", () => {
+    open("/login");
+    vi.advanceTimersByTime(5000);
+    expect(document.body.textContent).not.toContain(MESSAGE);
+    vi.advanceTimersByTime(10000);
+    expect(root().textContent).toContain(MESSAGE);
+  });
+
+  test("it is gone once the app starts, however late, and is not said after that", () => {
+    for (const late of [0, 15000]) {
+      open("/login");
+      vi.advanceTimersByTime(late);
+      const app = createRoot(root());
+      flushSync(() => app.render("The app"));
+      scriptFails("module");
+      vi.advanceTimersByTime(15000);
+      expect(root().textContent).toBe("The app");
+      app.unmount();
+    }
+  });
+
+  test("a page that can be read is left as it is, and so is a form when another script fails", () => {
+    open("/pricing");
+    const before = document.body.innerHTML;
+    scriptFails("module");
+    vi.advanceTimersByTime(15000);
+    expect(document.body.innerHTML).toBe(before);
+    open("/login");
+    scriptFails("text/javascript");
+    expect(document.body.textContent).not.toContain(MESSAGE);
+  });
+});
+
+test("without JavaScript no page claims to work, and sign up does not lead to itself", () => {
+  for (const route of ["/signup", "/login", "/privacy-policy", "/lost-revenue-scan"]) {
+    const html = buildRouteHtml(homepage, route, routeMeta[route], { indexable: true });
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const note = html.match(/<noscript>([\s\S]*?)<\/noscript>/)[1];
+    expect(note).toContain("Turn on JavaScript to log in, sign up, run the revenue scan or read the full policies.");
+    expect(note).toContain('href="mailto:owner@retainai.ca"');
+    expect(doc.querySelector(`.lp-hero-actions a[href="${route}"]`)).toBeNull();
+  }
 });

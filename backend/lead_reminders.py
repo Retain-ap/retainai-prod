@@ -10,6 +10,8 @@ import hashlib
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from client_attention import out_of_touch
+
 
 UTC = dt.timezone.utc
 STATE_FILE = "lead_reminder_state.json"
@@ -31,20 +33,16 @@ def reminder_timezone(profile, account):
         return ZoneInfo("UTC")
 
 
-def overdue_leads(leads, interval, now):
+def overdue_leads(leads, interval, now, appointments=(), owner=None, zone=UTC):
     """Keep unresolved overdue contacts eligible for the weekly reminder.
 
     Age is display data, not part of the material-change fingerprint. Never
     mutate contact records just to prepare an owner email.
     """
-    result = []
-    for lead in leads if isinstance(leads, list) else []:
-        if not isinstance(lead, dict):
-            continue
-        last = utc(lead.get("last_contacted") or lead.get("createdAt"))
-        if last is not None and (now - last).days >= interval:
-            result.append({**lead, "days_since_contact": (now - last).days})
-    return result
+    return [
+        {**lead, "last_seen_on": last.astimezone(zone).date().isoformat() if last else "", "days_since_contact": days}
+        for lead, last, days in out_of_touch(leads, appointments, owner, interval, now, zone)
+    ]
 
 
 def reminder_fingerprint(leads, interval):

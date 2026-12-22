@@ -9,7 +9,10 @@ import { workspaceRequest } from "./workspaceRequest";
 
 import { apiUrl } from "./apiBase";
 
+const UNREACHABLE = "RetainAI could not be reached. Check your connection.";
+
 export const leadKey = (lead) => String(lead?.id ?? lead?.email ?? "");
+const emailKey = (lead) => String(lead?.email || "").trim().toLowerCase();
 
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
@@ -22,15 +25,15 @@ function stable(value) {
 
 export const sameValue = (a, b) => stable(a) === stable(b);
 
-/** The contacts one user action added, changed or deleted. */
-export function diffLeads(previous = [], next = []) {
+/** The contacts one user action added, changed or deleted. `onlyWith` is the address their client was found by. */
+export function diffLeads(previous = [], next = [], onlyWith = "") {
   const before = new Map(previous.map((lead) => [leadKey(lead), lead]));
   const after = new Map(next.map((lead) => [leadKey(lead), lead]));
   const upserts = [];
   const deletes = [];
   after.forEach((lead, key) => {
     const base = before.get(key);
-    if (!base || !sameValue(base, lead)) upserts.push({ key, base: base || null, next: lead });
+    if (!base || !sameValue(base, lead)) upserts.push({ key, base: base || null, next: lead, ...(onlyWith ? { onlyWith } : {}) });
   });
   before.forEach((base, key) => {
     if (!after.has(key)) deletes.push({ key, base });
@@ -71,8 +74,13 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
   const conflicts = [];
   const label = (lead) => lead?.name || lead?.email || "a contact";
 
-  changes.upserts.forEach(({ key, base, next, patchOnly }) => {
+  changes.upserts.forEach(({ key, base, next, patchOnly, onlyWith }) => {
     const index = position.get(key);
+    // The client was found by an address: they must still be the only one with it.
+    if (onlyWith && !(emailKey(leads[index]) === onlyWith && leads.filter((lead) => emailKey(lead) === onlyWith).length === 1)) {
+      conflicts.push({ key, name: label(leads[index] || next), reason: "address_moved" });
+      return;
+    }
     // Done acknowledges the website request the owner actually saw. A retry
     // must not recreate a deleted contact, close a later request, or replace
     // tags added from another device.
@@ -124,7 +132,8 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
           }
         }
         const labels = { phone: "phone number", name: "name", email: "email", birthday: "birthday",
-          notes: "notes", updates: "notes", reminders: "reminders", appointments: "appointments", tags: "tags" };
+          notes: "notes", updates: "notes", reminders: "reminders", appointments: "appointments", tags: "tags",
+          rebook_interval_days: "rebooking interval" };
         conflicts.push({ key, name: label(current), field: labels[field] || "details", reason: "field_changed" });
         return;
       }
@@ -193,7 +202,7 @@ export async function saveLeadChanges({ send, load, server, changeSets, maxAttem
       server.leads = Array.isArray(data.leads) ? data.leads : body.leads;
       return { leads: server.leads, conflicts: body.conflicts };
     }
-    throw new Error(data?.error || `Could not save customer changes (${status})`);
+    throw new Error(data?.error || `Your client changes could not be saved (${status})`);
   }
   throw new Error("Contacts kept changing while saving. Reload the page and try again.");
 }
@@ -214,6 +223,9 @@ export function createLeadsApi(email, fetchImpl = (...args) => fetch(...args)) {
         credentials: "include",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+      }).catch(() => {
+        // The browser's own words for this are "Failed to fetch".
+        throw Object.assign(new Error(UNREACHABLE), { lost: true });
       });
       const data = await res.json().catch(() => ({}));
       return { status: res.status, data };
@@ -250,11 +262,13 @@ export function rebaseOnReload({ serverLeads, unsaved = [], pendingBase = null, 
 
 export function conflictMessage(conflicts = []) {
   if (!conflicts.length) return "";
-  const fields = conflicts.filter(item => item.reason === "field_changed");
-  if (fields.length) {
-    return fields.map(item =>
-      `Someone else changed ${item.name}’s ${item.field}. We kept their change. Review the client and edit again if needed.`
-    ).join(" ");
+  const refused = conflicts.filter(item => ["field_changed", "missing", "address_moved"].includes(item.reason));
+  if (refused.length) {
+    return [...new Set(refused.map(item => (item.reason === "missing"
+      ? `${item.name} is no longer in your client list, so the change was not saved.`
+      : item.reason === "address_moved" ? `The email address on this booking no longer belongs only to ${item.name}, so nothing was added to their record.`
+      : `Someone else changed ${item.name}’s ${item.field}. We kept their change. Review the client and edit again if needed.`)
+    ))].join(" ");
   }
   const kept = conflicts.filter((item) => item.reason === "changed_elsewhere").map((item) => item.name);
   const restored = conflicts.filter((item) => item.reason === "restored").map((item) => item.name);
@@ -263,3 +277,30 @@ export function conflictMessage(conflicts = []) {
   if (restored.length) parts.push(`kept with your edits although they were deleted elsewhere: ${restored.join(", ")}`);
   return `Your changes were saved. Some contacts were changed at the same time and were ${parts.join("; ")}.`;
 }
+
+/** "The change for Samir Khan is", for one client or several, new ones included. */
+function changedIn(changeSets) {
+  const clients = new Map();
+  changeSets.filter(hasChanges).forEach(({ upserts, deletes }) => [...upserts, ...deletes].forEach(({ key, base, next }) => {
+    const { name, email, phone } = next || base;
+    clients.set(key, { name: name || email || phone || "one client", added: clients.get(key)?.added || !base });
+  }));
+  if (clients.size !== 1) return `The changes for ${clients.size} clients are`;
+  const [{ name, added }] = clients.values();
+  return added ? `${name} is` : `The change for ${name} is`;
+}
+
+/**
+ * Which changes only this page still has, and what to do. Empty when there are
+ * none. A reason is given when there is something to do about it: the server
+ * writes the others for programs.
+ */
+export function notSavedWords(changeSets, reason = "") {
+  if (!changeSets.some(hasChanges)) return "";
+  const keep = reason === UNREACHABLE ? "Check your connection, keep"
+    : reason === "authentication_required" ? "You are logged out. Log in again in another tab. Keep" : "Keep";
+  return `${changedIn(changeSets)} not saved yet. ${keep} this page open and try again.`;
+}
+
+export const savedWords = (changeSets) => `${changedIn(changeSets)} saved.`;
+export const lostOnLogoutWords = (changeSets) => `${changedIn(changeSets)} not saved yet and will be lost. Log out anyway?`;

@@ -1,6 +1,8 @@
 // src/pages/AcceptInvite.jsx
 import React, { useEffect, useState } from "react";
 import { apiUrl } from "../apiBase";
+import AuthPage, { PasswordInput, fieldNote, useKeepPlace } from "../components/AuthPage";
+import { LateText } from "../components/WorkspaceFrame";
 
 export const INVITE_PASSWORD_MIN_LENGTH = 12;
 
@@ -21,32 +23,26 @@ export function getInvitePasswordError(password) {
   return "";
 }
 
-export default function AcceptInvite() {
-  // ===== Inline CSS (scoped) =====
-  const css = `
-  :root { --accent:#f2c44c; --bg:#0f1115; --panel:#1b1d21; --border:#292b30; --fg:#e9edef; }
-  .ai-accept-body{ min-height:100vh; background:var(--bg); color:var(--fg); display:flex; align-items:center; justify-content:center; padding:28px; }
-  .ai-accept-card{ width:520px; max-width:94vw; background:var(--panel); border:1px solid var(--border); border-radius:14px; box-shadow:0 16px 40px rgba(0,0,0,.45); overflow:hidden; }
-  .ai-accept-head{ padding:18px 20px; font-weight:800; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; }
-  .ai-accept-sub{ opacity:.9; font-size:.95rem; }
-  .ai-accept-content{ padding:18px 20px; display:flex; flex-direction:column; gap:12px; }
-  .ai-row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .ai-chip{ display:inline-block; padding:4px 10px; border-radius:999px; background:#1f2329; border:1px solid var(--border); font-size:12px; }
-  .ai-label{ font-weight:700; font-size:.95rem; margin-top:6px; }
-  .ai-input{ width:100%; background:#111317; border:1px solid var(--border); color:var(--fg); padding:12px 12px; border-radius:10px; outline:none; }
-  .ai-input:focus{ border-color:#3a3d44; }
-  .ai-input[readonly]{ opacity:.85; }
-  .ai-password-wrap{ position:relative; }
-  .ai-password-wrap .ai-input{ padding-right:70px; }
-  .ai-toggle{ position:absolute; right:10px; top:50%; transform:translateY(-50%); border:0; background:transparent; color:var(--accent); font-weight:800; cursor:pointer; }
-  .ai-help{ color:#aeb5bd; font-size:.82rem; line-height:1.45; margin-top:-5px; }
-  .ai-btn{ background:var(--accent); color:#111; font-weight:800; border:none; padding:12px 16px; border-radius:10px; cursor:pointer; }
-  .ai-btn[disabled]{ opacity:.6; cursor:not-allowed; }
-  .ai-msg{ margin-top:6px; }
-  .ai-err{ color:#ff8c8c; font-weight:700; }
-  .ai-ok{ color:#97e597; font-weight:700; }
-  `;
+// The server answers with codes. These say what each one means for the reader.
+const ASK_AGAIN = "Ask the person who invited you to send a new one.";
+const REASONS = {
+  not_found: `This invitation doesn't exist or was cancelled. ${ASK_AGAIN}`,
+  expired: `This invitation has expired. ${ASK_AGAIN}`,
+  already_accepted: "This invitation has already been used. Log in with the password you chose.",
+  bad_request: "This invitation link is incomplete. Open the link in your email again, or ask for a new one.",
+  email_mismatch: "This invitation was sent to a different email address.",
+  email_in_use: "This email already belongs to another RetainAI workspace. Ask to be invited at a different address.",
+  org_not_found: "The workspace that invited you no longer exists.",
+  storage_not_ready: "We couldn't save your account just now. Please try again.",
+};
+const UNREACHABLE = "We couldn't reach RetainAI. Check your connection and try again.";
+// A code this page doesn't know, or a browser's own wording, is never shown.
+const reasonFor = (data, fallback) =>
+  data?.message || REASONS[data?.error] || (/\s/.test(data?.error || "") ? data.error : fallback);
+const refusal = (data, fallback) => Object.assign(new Error(reasonFor(data, fallback)), { plain: true });
+const wordsFor = (error) => (error?.plain ? error.message : UNREACHABLE);
 
+export default function AcceptInvite() {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("token") || "";
 
@@ -58,7 +54,10 @@ export default function AcceptInvite() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState({ type: "", text: "" });
+  const [joined, setJoined] = useState(false);
+  const [msg, setMsg] = useState({ type: "", text: "" }); // `field` is the one an error is about
+  const noteFor = (field, helpId) => fieldNote(msg.field === field, "invite-message", helpId);
+  useKeepPlace(busy);
 
   useEffect(() => {
     let mounted = true;
@@ -66,16 +65,16 @@ export default function AcceptInvite() {
       setLoading(true);
       setMsg({ type: "", text: "" });
       try {
-        if (!token) throw new Error("Missing invite token.");
+        if (!token) throw refusal({ error: "bad_request" });
         const res = await fetch(apiUrl(`team/invite/${encodeURIComponent(token)}`));
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Invite not found");
+        if (!res.ok) throw refusal(data, "Something went wrong on our side. Open the link again in a moment.");
         if (mounted) {
           setInvite(data.invite);
           setEmail(data.invite.email || "");
         }
       } catch (e) {
-        if (mounted) setMsg({ type: "err", text: e.message });
+        if (mounted) setMsg({ type: "err", text: wordsFor(e) });
       } finally {
         if (mounted) setLoading(false);
       }
@@ -83,21 +82,17 @@ export default function AcceptInvite() {
     return () => { mounted = false; };
   }, [token]);
 
+  function fail(field, text) {
+    setMsg({ type: "err", text, field });
+    document.getElementById(field)?.focus();
+  }
+
   async function accept(event) {
     event?.preventDefault?.();
-    if (!name.trim()) {
-      setMsg({ type: "err", text: "Please enter your name." });
-      return;
-    }
+    if (!name.trim()) return fail("invite-name", "Please enter your name.");
     const passwordError = getInvitePasswordError(password);
-    if (passwordError) {
-      setMsg({ type: "err", text: passwordError });
-      return;
-    }
-    if (password !== confirmPassword) {
-      setMsg({ type: "err", text: "Passwords do not match." });
-      return;
-    }
+    if (passwordError) return fail("invite-password", passwordError);
+    if (password !== confirmPassword) return fail("invite-password-confirm", "Passwords do not match.");
     setBusy(true);
     setMsg({ type: "", text: "" });
     try {
@@ -107,125 +102,94 @@ export default function AcceptInvite() {
         body: JSON.stringify({ token, name: name.trim(), email, password })
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to accept invite");
-      setMsg({ type: "ok", text: "Invite accepted! Redirecting to login…" });
+      if (!res.ok || !data.ok) throw refusal(data, REASONS.storage_not_ready);
+      setJoined(true);
+      setMsg({ type: "ok", text: "Invite accepted. Taking you to log in…" });
       setTimeout(() => { window.location.href = "/login"; }, 900);
     } catch (e) {
-      setMsg({ type: "err", text: e.message });
+      setMsg({ type: "err", text: wordsFor(e) });
     } finally {
       setBusy(false);
     }
   }
 
-  if (loading) {
-    return (
-      <>
-        <style dangerouslySetInnerHTML={{ __html: css }} />
-        <div className="ai-accept-body"><div className="ai-accept-card">
-          <div className="ai-accept-head">Accept Invite</div>
-          <div className="ai-accept-content">Loading…</div>
-        </div></div>
-      </>
-    );
-  }
+  if (loading) return <AuthPage><LateText>Opening your invitation…</LateText></AuthPage>;
 
   if (!invite) {
     return (
-      <>
-        <style dangerouslySetInnerHTML={{ __html: css }} />
-        <div className="ai-accept-body"><div className="ai-accept-card">
-          <div className="ai-accept-head">Accept Invite</div>
-          <div className="ai-accept-content">
-            <div className="ai-msg ai-err">{msg.text || "Invite not found."}</div>
-          </div>
-        </div></div>
-      </>
+      <AuthPage>
+        <h1>We can't open this invitation</h1>
+        <p role="alert" className="auth-lead">{msg.text}</p>
+        <a className="auth-back" href="/login">Go to log in</a>
+      </AuthPage>
     );
   }
 
+  const inviter = invite.inviter_name || invite.org_id;
+  const role = invite.role || "member";
   return (
-    <>
-      <style dangerouslySetInnerHTML={{ __html: css }} />
-      <div className="ai-accept-body">
-        <div className="ai-accept-card">
-          <div className="ai-accept-head">
-            Accept Invite
-            <span className="ai-accept-sub">Secure join flow</span>
-          </div>
+    <AuthPage>
+      <h1>{invite.business ? `Join ${invite.business}` : "Join your team"}</h1>
+      <p className="auth-lead">{inviter} invited you to RetainAI as a {role}.</p>
 
-          <form className="ai-accept-content" onSubmit={accept}>
-            <div className="ai-row">
-              <span className="ai-chip">Org: {invite.org_id}</span>
-              <span className="ai-chip">Role: {invite.role}</span>
-            </div>
-
-            <label className="ai-label" htmlFor="invite-name">Your Name</label>
-            <input
-              id="invite-name"
-              className="ai-input"
-              placeholder="Your Name"
-              value={name}
-              onChange={e=>setName(e.target.value)}
-              autoComplete="name"
-              autoFocus
-            />
-
-            <label className="ai-label" htmlFor="invite-email">Email (must match invite)</label>
-            <input id="invite-email" className="ai-input" value={email} autoComplete="email" readOnly />
-
-            <label className="ai-label" htmlFor="invite-password">Create a password</label>
-            <div className="ai-password-wrap">
-              <input
-                id="invite-password"
-                className="ai-input"
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="new-password"
-                aria-describedby="invite-password-help"
-              />
-              <button
-                type="button"
-                className="ai-toggle"
-                onClick={() => setShowPassword((visible) => !visible)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-              >
-                {showPassword ? "Hide" : "Show"}
-              </button>
-            </div>
-            <div id="invite-password-help" className="ai-help">
-              Use {INVITE_PASSWORD_MIN_LENGTH}+ characters with uppercase and lowercase letters, a number, and a symbol.
-            </div>
-
-            <label className="ai-label" htmlFor="invite-password-confirm">Confirm password</label>
-            <input
-              id="invite-password-confirm"
-              className="ai-input"
-              type={showPassword ? "text" : "password"}
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              autoComplete="new-password"
-            />
-
-            {msg.text && (
-              <div
-                className={`ai-msg ${msg.type === "err" ? "ai-err" : "ai-ok"}`}
-                role={msg.type === "err" ? "alert" : "status"}
-                aria-live="polite"
-              >
-                {msg.text}
-              </div>
-            )}
-
-            <div style={{display:"flex", gap:10, marginTop:4}}>
-              <button className="ai-btn" type="submit" disabled={busy}>
-                {busy ? "Joining…" : "Accept Invite"}
-              </button>
-            </div>
-          </form>
-
+      <form className="auth-form" onSubmit={accept} noValidate>
+        <div className="auth-field">
+          <label htmlFor="invite-name">Your name</label>
+          <input
+            id="invite-name"
+            className="product-input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="name"
+            autoFocus
+            {...noteFor("invite-name")}
+          />
         </div>
-      </div>
-    </>
+
+        <div className="auth-field">
+          <label htmlFor="invite-email">Email</label>
+          <input id="invite-email" className="product-input" value={email} autoComplete="email" aria-describedby="invite-email-help" readOnly />
+          <p id="invite-email-help" className="auth-hint">The invitation was sent to this address, so it can't be changed here.</p>
+        </div>
+
+        <div className="auth-field">
+          <label htmlFor="invite-password">Create a password</label>
+          <PasswordInput
+            id="invite-password"
+            shown={showPassword}
+            onToggle={() => setShowPassword((visible) => !visible)}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="new-password"
+            {...noteFor("invite-password", "invite-password-help")}
+          />
+          <p id="invite-password-help" className="auth-hint">
+            Use {INVITE_PASSWORD_MIN_LENGTH} or more characters with uppercase and lowercase letters, a number, and a symbol.
+          </p>
+        </div>
+
+        <div className="auth-field">
+          <label htmlFor="invite-password-confirm">Confirm password</label>
+          <PasswordInput
+            id="invite-password-confirm"
+            shown={showPassword}
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            autoComplete="new-password"
+            {...noteFor("invite-password-confirm")}
+          />
+        </div>
+
+        {msg.text && (
+          <p id="invite-message" className={`auth-message ${msg.type === "err" ? "bad" : "good"}`} role={msg.type === "err" ? "alert" : "status"}>
+            {msg.text}
+          </p>
+        )}
+
+        <button className="product-button primary" type="submit" disabled={busy || joined}>
+          {busy ? "Joining…" : joined ? "Joined" : "Accept invite"}
+        </button>
+      </form>
+    </AuthPage>
   );
 }

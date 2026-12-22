@@ -7,6 +7,18 @@ until configured quiet hours end within this daytime window. If quiet hours cove
 the whole window, no briefing is sent that day. No marker permits a first
 send only in that window, never immediately at deployment outside the window.
 
+The email lists clients with no contact and no completed visit for the period
+used for the type of business (`BUSINESS_TYPE_INTERVALS` in `backend/app.py`, 14
+days unless listed there). It leaves out anyone who is booked, not due yet by
+their own rhythm, or added in the last 7 days and not past due. This is the rule
+behind "Needs attention" in the app, which uses 7 days for everyone, so nobody is
+in the email who is not on that list. `backend/client_attention.py` repeats
+`frontend/src/rebooking.js`, `clientActivity.js` and `clientHealth.js`; both sides
+are tested on `frontend/src/components/clientAttention.examples.json`. A client
+with no dates at all is on the app's list only, because there is nothing to count
+from. Days follow the calendar's time zone. A recorded time without an offset is UTC;
+a contact dated without a time is that day in the calendar's time zone.
+
 One briefing is allowed per local day when the overdue contact set or a contact's
 last-contact timestamp changes. The same set is reminded at most once every
 seven days. Increasing days-overdue, contact ordering, notes and display-name
@@ -24,7 +36,8 @@ for seven days; it prevents a restart or lost response from causing repeated mai
 Unreadable state or a failed claim write prevents sending. The file is included
 in the existing JSON backup sweep and workspace-deletion purge.
 
-This changes only the owner email titled “Leads need your attention.” Customer
+This changes only the owner email titled "N clients have had no contact or visit
+in 14 days". Its text is the SendGrid template `SG_TEMPLATE_FOLLOWUP_USER`. Customer
 automation, birthday, appointment, trial, security and sign-in mail are separate.
 
 Workspace owners can turn these emails off in Settings > Notifications >

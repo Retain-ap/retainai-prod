@@ -9,6 +9,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 
@@ -87,6 +88,97 @@ class ContactRecordingTests(unittest.TestCase):
         self.assertGreater(lead["last_contacted"], self.old)
         self.assertEqual((lead["last_activity_at"], lead["last_outreach_at"], lead["status"]), (lead["last_contacted"], lead["last_contacted"], "active"))
         self.assertEqual(self.client.post("/api/leads/contacted", json={"leadId": "missing"}, headers=ORIGIN).status_code, 404)
+
+    def _undo(self, marked, lead_id="due"):
+        return self.client.post("/api/leads/contacted/undo", headers=ORIGIN, json={
+            "leadId": lead_id, "at": marked["lead"]["last_outreach_at"], "previous": marked["previous"]})
+
+    def test_a_mistaken_mark_can_be_undone(self):
+        before = self._lead("due")
+        marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+        response = self._undo(marked)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        lead = self._lead("due")
+        self.assertEqual({key: value for key, value in lead.items() if key != "updated_at"},
+                         {key: value for key, value in before.items() if key != "updated_at"})
+        self.assertNotIn("last_outreach_at", lead)
+        self.assertEqual(self._lead("other")["last_contacted"], self.old)
+
+    def test_undo_changes_nothing_once_something_newer_is_recorded(self):
+        marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+        self.assertEqual(self._send("due")[0].status_code, 200)
+        sent = self._lead("due")
+        self.assertEqual(self._undo(marked).status_code, 409)
+        self.assertEqual(self._lead("due"), sent)
+
+    def test_undo_changes_nothing_once_a_message_went_either_way(self):
+        def sent(lead_id, when):
+            retainai.append_chat_message(self.owner, lead_id, {"id": uuid.uuid4().hex, "direction": "outbound", "text": "Hi", "time": when})
+
+        def received(lead_id, when):
+            stamp = int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp())
+            retainai._wa_append_inbound(self.owner, lead_id, [], "14165550100", {"id": uuid.uuid4().hex, "timestamp": str(stamp)}, "Hello")
+
+        def recorded(lead_id, when):
+            leads = retainai.load_user_leads(self.owner)
+            next(lead for lead in leads if lead["id"] == lead_id)["last_outbound_at"] = when
+            retainai.save_user_leads(self.owner, leads)
+
+        for exchange, lead_id in ((sent, "due"), (received, "opted-out"), (recorded, "other")):
+            with self.subTest(exchange.__name__):
+                def mark():
+                    return self.client.post("/api/leads/contacted", json={"leadId": lead_id}, headers=ORIGIN).get_json()
+
+                exchange(lead_id, "2026-09-02T10:00:00Z")
+                self.assertEqual(self._undo(mark(), lead_id).status_code, 200)
+                marked = mark()
+                exchange(lead_id, (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z"))
+                after = self._lead(lead_id)
+                response = self._undo(marked, lead_id)
+                self.assertEqual((response.status_code, response.get_json().get("error")), (409, "contact_changed"))
+                self.assertEqual(self._lead(lead_id), after)
+
+    def test_undo_sees_a_reply_dated_to_the_second_the_mark_was_made_in(self):
+        def reply(second):
+            retainai._wa_append_inbound(self.owner, "due", [], "14165550100", {"id": uuid.uuid4().hex, "timestamp": str(second)}, "Yes please")
+
+        second = int(datetime.now(timezone.utc).timestamp())
+        pressed = datetime.fromtimestamp(second, timezone.utc) + timedelta(milliseconds=200)
+        press = {"leadId": "due", "at": pressed.isoformat().replace("+00:00", "Z")}
+        mark = lambda: self.client.post("/api/leads/contacted", json=press, headers=ORIGIN).get_json()
+        # One that was already there when the button was pressed is not news.
+        reply(second)
+        self.assertEqual(self._undo(mark()).status_code, 200)
+        marked = mark()
+        reply(second)
+        after = self._lead("due")
+        response = self._undo(marked)
+        self.assertEqual((response.status_code, response.get_json().get("error")), (409, "contact_changed"))
+        self.assertEqual(self._lead("due"), after)
+
+    def test_a_press_answered_before_the_messages_were_marked_can_still_be_undone(self):
+        def old_press():
+            marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+            del marked["previous"]["exchanges"]
+            return marked
+
+        self.assertEqual(self._undo(old_press()).status_code, 200)
+        self.assertNotIn("last_outreach_at", self._lead("due"))
+        marked = old_press()
+        later = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z")
+        retainai.append_chat_message(self.owner, "due", {"id": uuid.uuid4().hex, "direction": "outbound", "text": "Hi", "time": later})
+        self.assertEqual(self._undo(marked).status_code, 409)
+
+    def test_undo_rejects_anything_but_the_recorded_fields(self):
+        marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+        after, previous = self._lead("due"), marked["previous"]
+        for wrong in ({**previous, "status": {"$ne": ""}}, {"status": "cold"}, {**previous, "last_contacted": "x" * 65}, {**previous, "exchanges": 1}):
+            marked["previous"] = wrong
+            self.assertEqual(self._undo(marked).status_code, 400)
+        self.assertEqual(self._lead("due"), after)
+        marked["previous"] = {**previous, "email": "someone@else.example", "name": "Changed"}
+        self.assertEqual(self._undo(marked).status_code, 200)
+        self.assertEqual((self._lead("due")["email"], self._lead("due")["name"]), ("ava@example.com", "Ava Example"))
 
 
 if __name__ == "__main__":

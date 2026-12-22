@@ -1,0 +1,109 @@
+/* Clients: find someone, choose a group, and read everyone on one scale. */
+
+.clients-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+.clients-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; }
+.clients-find { display: flex; flex-wrap: wrap; flex: 1 1 340px; gap: 8px; max-width: 620px; }
+.clients-search { position: relative; flex: 1 1 9rem; min-width: 0; }
+.clients-search svg {
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  width: 20px;
+  height: 20px;
+  margin-top: -10px;
+  color: var(--ui-ink-2);
+  pointer-events: none;
+}
+.clients-search .product-input { width: 100%; padding-left: 42px; text-overflow: ellipsis; }
+.clients-tag { flex: 0 1 10.5rem; min-width: 7rem; }
+.clients-tag .product-input { width: 100%; text-overflow: ellipsis; }
+.clients-actions,
+.clients-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.clients-actions svg,
+.clients-empty-actions svg { flex: none; width: 20px; height: 20px; }
+
+/* The groups, and beside them the one list that isn't about visits. */
+.clients-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 0 16px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.clients-filters .product-tabs {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin: 0 0 -1px;
+  border-bottom: 0;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+.clients-filters .product-tabs::-webkit-scrollbar { display: none; }
+.clients-filters .product-tab { flex: none; gap: 7px; white-space: nowrap; }
+.clients-count { color: var(--ui-ink-2); font-variant-numeric: tabular-nums; font-weight: 500; }
+.clients-attention { flex: none; margin: 0 -10px 3px auto; }
+.clients-why { max-width: 68ch; margin: 14px 0 0; color: var(--ui-ink-2); line-height: 1.5; text-wrap: pretty; }
+.clients-why strong { color: var(--ui-ink); font-weight: 650; }
+
+.clients-list { margin-top: 10px; }
+.clients-list:focus { outline: none; }
+/* Rows out of sight are measured but not drawn, so hundreds scroll freely. */
+.clients-list .va-row { content-visibility: auto; contain-intrinsic-size: auto none auto 65px; }
+/* Nobody to draw a line for: the words stand in the line's own column. */
+.clients-list .va-row > .vl[data-state="none"] { display: flex; align-items: center; padding-left: var(--from); }
+.clients-list .va-row > .vl[data-state="none"] .vl-label { position: static; max-width: none; margin: 0; transform: none; }
+/* An email address keeps its own small letters. */
+.clients-list .va-row[data-state="none"] .va-detail::first-letter { text-transform: none; }
+/* Bookings could not be read: names only, and no scale to read them against. */
+.clients-list .va.is-plain .va-rule,
+.clients-list .va.is-plain .va-section::before { display: none; }
+
+.clients-none { padding: 18px 0 28px; }
+.clients-none p { max-width: 62ch; margin: 0; color: var(--ui-ink-2); line-height: 1.5; text-wrap: pretty; }
+.clients-none .product-button { margin: 14px 8px 0 0; }
+
+.clients-empty { padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
+.clients-empty h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.clients-empty p { max-width: 62ch; margin: 8px 0 18px; color: var(--ui-ink-2); line-height: 1.55; text-wrap: pretty; }
+
+@container visits (max-width: 46.2rem) {
+  .clients-list .va-row { contain-intrinsic-size: auto none auto 75px; }
+  .clients-list .va-row > .vl[data-state="none"] { height: auto; min-height: 26px; padding-inline: var(--pad); }
+}
+
+/* A tablet on its side: all the groups fit when "Needs attention" has its own line. */
+@media (max-width: 1240px) {
+  .clients-filters { flex-direction: column; align-items: stretch; border: 0; }
+  .clients-filters .product-tabs { margin: 0; border-bottom: 1px solid var(--ui-line); }
+  .clients-attention { margin: 4px auto 0 -10px; }
+}
+@media (max-width: 860px) {
+  .clients-filters { margin-inline: calc(var(--ui-gutter) * -1); }
+  .clients-filters .product-tabs { padding-inline: calc(var(--ui-gutter) - 14px); }
+  .clients-attention { margin: 4px auto 0 calc(var(--ui-gutter) - 10px); }
+}
+@media (max-width: 700px) {
+  .clients-find { flex-basis: 100%; max-width: none; }
+}
+@media (max-width: 620px) {
+  /* The title and both buttons share one line, so the list starts higher. */
+  .clients-head { align-items: center; margin-bottom: 14px; }
+  .clients-head p { display: none; }
+  .clients-actions > * { padding-inline: 11px; }
+  .clients-head .clients-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .clients-tag { flex-basis: 8rem; }
+  /* Everyone is a list to find someone in: the same buttons are in each client's
+     panel, on Today, and in the shorter lists here. */
+  .clients-list.is-everyone .va-actions { display: none; }
+}
+@media (max-width: 389px) {
+  .clients-head { gap: 10px 8px; }
+  .clients-head svg { display: none; }
+}
+/* The narrowest phones: each pair of buttons still shares one line. */
+@media (max-width: 350px) {
+  .clients-list .va-actions .product-button { padding-inline: 11px; }
+  .clients-list .va-actions .product-button.quiet { padding-inline: 5px; }
+}

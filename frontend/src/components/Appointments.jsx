@@ -1,20 +1,19 @@
 // src/components/Appointments.jsx
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  FaSearch,
-  FaCalendarAlt,
-  FaPlus,
-  FaExclamationTriangle,
-  FaSun,
-  FaCalendarWeek,
-  FaForward,
-  FaCheckCircle,
-  FaClock,
-} from "react-icons/fa";
+import { LuPlus, LuSearch } from "react-icons/lu";
 import { API_BASE } from "../apiBase";
 import { getWorkspaceEmail } from "../workspaceIdentity";
-import { bookingConfirmationWarning, appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
-import { conflictMessage, createLeadsApi, diffLeads, hasChanges, saveFreshLeadChanges } from "../leadSync";
+import { plural } from "../visitState";
+import { conflictMessage, createLeadsApi, diffLeads, hasChanges, sameValue, saveFreshLeadChanges } from "../leadSync";
+import { clientsByEmail } from "../rebooking";
+import FlipScope from "./FlipScope";
+import useNow from "./useNow";
+import usePressOnce from "./usePressOnce";
+import { fold } from "./clientText";
+import { useNotify } from "./Notices";
+import { BookingRow, BookingState, DEFAULT_LENGTH, NO_ADDRESS, NowRule, clockTime, isAhead, lengthWords, noAddressWords, noEmailTo, savedBookingWords, sentence } from "./BookingParts";
+import { BookingDialog, ConfirmDialog, VisitNoteDialog } from "./BookingDialogs";
+import { appointmentStatus, appointmentStatusLabel, appointmentTimezoneLabel, bookingConfirmationWarning, clashes } from "./appointmentStatus";
 import {
   addDaysToDateKey,
   appointmentDateTimeParts,
@@ -24,304 +23,84 @@ import {
   dateKeyFromParts,
   dayKeyNow,
   formatDateKey,
-  getBrowserTimeZone,
   parseAppointmentDateTime,
   timeKeyFromParts,
+  timeKeyNow,
 } from "./appointmentDateTime";
+import "./product-system.css";
 import "./Appointments.css";
 
-/* === THEME === */
-const BG = "#181a1b";
-const CARD = "#232323";
-const SOFT = "#1e2326";
-const BORDER = "#2b2f33";
-const TEXT = "#f3f4f5";
-const SUBTEXT = "#9aa3ab";
+const ROWS_SHOWN = 60;
+// Visits without an outcome come first, but never push today off the screen.
+const PAST_SHOWN = 3;
+// These calendars own their bookings: a cancellation has to be made there.
+const KEPT_ELSEWHERE = ["square", "calendly"];
+const OPEN = "scheduled";
 
-const GOLD = "#f7cb53";
-const GREEN = "#30b46c";
-const RED = "#e66565";
+/* ---------- this browser's memory ---------- */
+const slotsKey = (email) => `appt_slots_${email || "anon"}`;
+// Changes that were still on their way used to be kept here, and could outlive
+// the change itself. They are only held while the page is open now. So were
+// counts of each client's bookings, which nothing reads any more.
+const leftoverKeys = (email) => [
+  ...["hidden", "done", "time"].map((name) => `appt_${name}_${email || "anon"}`),
+  `retainai_backend_appt_counts_${email || "anon"}`,
+];
 
-/* === API === */
-/* === storage key for analytics/backend mirror === */
-const BACKEND_APPT_COUNTS_KEY = (email) =>
-  `retainai_backend_appt_counts_${String(email || "").trim().toLowerCase() || "anon"}`;
-
-/* ===== Helpers ===== */
-function parseDateSafe(v) {
-  return parseAppointmentDateTime(v);
-}
-
-function normText(v) {
-  return String(v || "").trim().toLowerCase();
-}
-
-function normEmail(v) {
-  return String(v || "").trim().toLowerCase();
-}
-
-/** server-provided id field (if any) */
-const getRealIdField = (r) =>
-  r?.id ??
-  r?._id ??
-  r?.appointment_id ??
-  r?.appointmentId ??
-  r?.appointmentID ??
-  r?.record_id ??
-  r?.recordId ??
-  r?.aid ??
-  r?.uuid ??
-  null;
-
-const hasRealId = (r) => Boolean(getRealIdField(r));
-
-const getRID = (r) =>
-  String(r?._rid ?? r?._client_uid ?? getRealIdField(r) ?? "");
-
-const safe = (v) => (v == null ? "" : String(v));
-
-/* === Local-storage persistence (per-user) === */
-const LS_KEYS = (email) => ({
-  hidden: `appt_hidden_${email || "anon"}`,
-  done: `appt_done_${email || "anon"}`,
-  time: `appt_time_${email || "anon"}`,
-  slots: `appt_slots_${email || "anon"}`,
-});
-
-const loadJSON = (k, fallback) => {
+const loadJSON = (key, fallback) => {
   try {
-    const v = localStorage.getItem(k);
-    return v ? JSON.parse(v) : fallback;
+    return JSON.parse(localStorage.getItem(key)) || fallback;
   } catch {
     return fallback;
   }
 };
-
-const saveJSON = (k, obj) => {
+const saveJSON = (key, value) => {
   try {
-    localStorage.setItem(k, JSON.stringify(obj || {}));
+    localStorage.setItem(key, JSON.stringify(value || {}));
   } catch {}
 };
 
-const uuid = () =>
-  "xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
+const uuid = () => (typeof crypto !== "undefined" && crypto.randomUUID
+  ? crypto.randomUUID()
+  : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+
+/* ---------- telling bookings apart ---------- */
+const safe = (value) => (value == null ? "" : String(value));
+const serverId = (row) =>
+  row?.id ?? row?._id ?? row?.appointment_id ?? row?.appointmentId ?? row?.appointmentID
+  ?? row?.record_id ?? row?.recordId ?? row?.aid ?? row?.uuid ?? null;
+
+const contentOf = (row) => [
+  safe(row.lead_id ?? row.lead_email ?? row.lead_first_name),
+  safe(row.appointment_time),
+  safe(row.title),
+  safe(row.notes),
+].join("|");
+const stableKey = (row) => [contentOf(row), safe(row.created_at || row.updated_at || row.appointment_time), safe(row.title)].join("~");
+
+/** Older rows may have no id: give identical ones a remembered id each. */
+function assignRowIds(rows, slots) {
+  const sorted = rows.map((row) => ({ ...row })).sort((a, b) => {
+    const [first, second] = [stableKey(a), stableKey(b)];
+    return first < second ? -1 : first > second ? 1 : 0;
   });
-
-const ping = (name) => window.dispatchEvent(new Event(name));
-
-/* ===== Fingerprints for no-id rows ===== */
-const sigOf = (r) =>
-  [
-    safe(r.lead_id ?? r.lead_email ?? r.lead_first_name ?? ""),
-    safe(r.appointment_time ?? ""),
-    safe(r.title ?? ""),
-    safe(r.notes ?? ""),
-  ].join("|");
-
-const stableKey = (r) =>
-  [
-    sigOf(r),
-    safe(r.created_at || r.updated_at || r.appointment_time || ""),
-    safe(r.title || ""),
-  ].join("~");
-
-function assignStableRIDs(rows, slotMap) {
-  const copy = (rows || []).map((r) => ({ ...r }));
-
-  copy.sort((a, b) => {
-    const ka = stableKey(a);
-    const kb = stableKey(b);
-    if (ka < kb) return -1;
-    if (ka > kb) return 1;
-    return 0;
-  });
-
-  const bySig = new Map();
-  copy.forEach((r) => {
-    const sig = hasRealId(r) ? `REAL:${getRealIdField(r)}` : `SIG:${sigOf(r)}`;
-    if (!bySig.has(sig)) bySig.set(sig, []);
-    bySig.get(sig).push(r);
-  });
-
-  const nextSlots = { ...(slotMap || {}) };
-
-  bySig.forEach((groupRows, sig) => {
-    if (sig.startsWith("REAL:")) {
-      groupRows.forEach((r) => {
-        r._rid = String(getRealIdField(r));
-      });
+  const nextSlots = { ...slots };
+  const seen = new Map();
+  sorted.forEach((row) => {
+    const id = serverId(row);
+    if (id) {
+      row._rid = String(id);
       return;
     }
-
-    const key = sig.slice(4);
-    const slots = Array.isArray(nextSlots[key]) ? [...nextSlots[key]] : [];
-    while (slots.length < groupRows.length) slots.push(uuid());
-
-    groupRows.forEach((r, i) => {
-      r._rid = slots[i];
-      r._client_uid = slots[i];
-    });
-
-    nextSlots[key] = slots;
+    const content = contentOf(row);
+    const place = seen.get(content) || 0;
+    seen.set(content, place + 1);
+    const known = Array.isArray(nextSlots[content]) ? [...nextSlots[content]] : [];
+    if (!known[place]) known[place] = uuid();
+    nextSlots[content] = known;
+    row._rid = known[place];
   });
-
-  return { rows: copy, nextSlots };
-}
-
-function normalizeBackend(raw, fallbackTimezone = "") {
-  const dt = parseDateSafe(raw?.appointment_time);
-  const timeZone = raw?.timezone || fallbackTimezone;
-  const parts = appointmentDateTimeParts(raw?.appointment_time, timeZone);
-  if (!dt || !parts) return null;
-  const status = appointmentStatus(raw);
-
-  return {
-    _backend: raw,
-    _rid: getRID(raw),
-    title: raw.title || raw.lead_first_name || raw.business_name || "Appointment",
-    date: dateKeyFromParts(parts),
-    time: timeKeyFromParts(parts),
-    timeZone,
-    sortKey: dt.getTime(),
-    status,
-    cancelled: status === "cancelled",
-    done: status !== "scheduled",
-    notes: raw.notes || "",
-    lead: {
-      id: raw.lead_id || "",
-      name:
-        raw.lead_full_name ||
-        [raw.lead_first_name, raw.lead_last_name].filter(Boolean).join(" ") ||
-        raw.lead_email ||
-        "Client",
-      email: raw.lead_email || "",
-      tags: [],
-    },
-  };
-}
-
-function getAppointments(leads = [], backendRows = [], fallbackTimezone = "") {
-  const list = [];
-  const now = new Date();
-
-  const normalizedSignature = (appointment) =>
-    [
-      safe(appointment?.lead?.id || appointment?.lead?.email || appointment?.lead_id || appointment?.lead_email)
-        .trim()
-        .toLowerCase(),
-      `${safe(appointment?.date)}T${safe(appointment?.time || "00:00")}`.slice(0, 16),
-      safe(appointment?.title || "Appointment").trim().toLowerCase(),
-    ].join("|");
-
-  const backendSignatures = new Set();
-  (backendRows || []).forEach((appointment) => {
-    const dt = parseDateSafe(appointment?._backend?.appointment_time) ||
-      parseDateSafe(`${appointment.date}T${appointment.time || "00:00"}`);
-    if (!dt) return;
-    const normalized = {
-      ...appointment,
-      sortKey: Number.isFinite(appointment.sortKey) ? appointment.sortKey : dt.getTime(),
-      isOverdue:
-        !appointment.done &&
-        compareAppointmentToNow(
-          appointment.date,
-          appointment.time,
-          appointment.timeZone || fallbackTimezone,
-          now
-        ) < 0,
-    };
-    backendSignatures.add(normalizedSignature(normalized));
-    list.push(normalized);
-  });
-
-  (leads || []).forEach((lead) =>
-    (lead.appointments || []).forEach((app, idx) => {
-      const dt = parseDateSafe(`${app.date}T${app.time || "00:00"}`);
-      if (!dt) return;
-      const status = appointmentStatus(app);
-      const normalized = {
-        ...app,
-        status,
-        done: status !== "scheduled",
-        _local: true,
-        _localKey: localAppointmentKey(lead.id, app, idx),
-        _hasStoredKey: Boolean(app._localKey),
-        lead,
-        timeZone: fallbackTimezone,
-        sortKey: dt.getTime(),
-        isOverdue:
-          status === "scheduled" &&
-          compareAppointmentToNow(app.date, app.time || "00:00", fallbackTimezone, now) < 0,
-      };
-      if (!backendSignatures.has(normalizedSignature(normalized))) list.push(normalized);
-    })
-  );
-
-  list.sort((a, b) => a.sortKey - b.sortKey);
-  return list;
-}
-
-function categorize(appointments) {
-  const buckets = { overdue: [], today: [], next7: [], later: [], done: [], cancelled: [], noShow: [] };
-  const now = new Date();
-
-  appointments.forEach((a) => {
-    if (a.status === "cancelled") {
-      buckets.cancelled.push(a);
-      return;
-    }
-    if (a.status === "no_show") {
-      buckets.noShow.push(a);
-      return;
-    }
-    if (a.done) {
-      buckets.done.push(a);
-      return;
-    }
-    const todayKey = dayKeyNow(a.timeZone, now);
-    const relative = compareAppointmentToNow(a.date, a.time || "00:00", a.timeZone, now);
-    if (!Number.isFinite(relative)) return;
-    if (a.date === todayKey && relative >= 0) {
-      buckets.today.push(a);
-      return;
-    }
-    if (relative < 0) {
-      buckets.overdue.push(a);
-      return;
-    }
-    const diff = calendarDayDistance(todayKey, a.date);
-    if (diff <= 7) buckets.next7.push(a);
-    else buckets.later.push(a);
-  });
-
-  return buckets;
-}
-
-function monthLabel(dateStr) {
-  return formatDateKey(dateStr, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function statusMeta(appt) {
-  if (appt.status === "cancelled") return { label: "Cancelled", color: SUBTEXT };
-  if (appt.status === "no_show") return { label: "No-show", color: RED };
-  if (appt.done) return { label: "Done", color: GREEN };
-  if (appt.isOverdue) return { label: "Overdue", color: RED };
-  return { label: "Scheduled", color: GOLD };
-}
-
-function keyFor(a) {
-  return `${a._rid ?? a._localKey ?? a.lead?.id ?? "x"}|${a.title}|${a.date}|${a.time || ""}`;
-}
-
-function getLeadDisplayName(lead) {
-  return lead?.name || lead?.email || "Client";
-}
-
-function dateWeeksFromNow(weeks, timeZone) {
-  return addDaysToDateKey(dayKeyNow(timeZone), weeks * 7);
+  return { rows: sorted, slots: nextSlots };
 }
 
 /**
@@ -334,1767 +113,1044 @@ export function localAppointmentKey(leadId, appointment, index) {
   return `${String(leadId)}|${String(appointment?.title)}|${String(appointment?.date)}|${String(appointment?.time || "")}|${index}`;
 }
 
-function newLocalAppointmentKey(leadId) {
-  const random = typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `${String(leadId)}|local|${random}`;
+const newLocalAppointmentKey = (leadId) => `${String(leadId)}|local|${uuid()}`;
+
+/* ---------- one shape for both kinds of booking ---------- */
+function fromServer(row, fallbackZone, leadsById, byEmail) {
+  const at = parseAppointmentDateTime(row?.appointment_time);
+  const timeZone = row?.timezone || fallbackZone;
+  const parts = appointmentDateTimeParts(row?.appointment_time, timeZone);
+  if (!at || !parts) return null;
+  // Older and imported bookings can carry only an address.
+  const lead = (row.lead_id ? leadsById.get(String(row.lead_id)) : byEmail.get(safe(row.lead_email).trim().toLowerCase())) || null;
+  return {
+    id: row._rid,
+    server: row,
+    leadId: String(row.lead_id || lead?.id || ""),
+    clientName: lead?.name
+      || row.lead_full_name
+      || [row.lead_first_name, row.lead_last_name].filter(Boolean).join(" ")
+      || row.lead_name
+      || row.lead_email
+      || "Client",
+    email: row.lead_email || lead?.email || "",
+    title: row.title || "Appointment",
+    date: dateKeyFromParts(parts),
+    time: timeKeyFromParts(parts),
+    timeZone,
+    at: at.getTime(),
+    duration: Number(row.duration) || 0,
+    notes: row.notes || "",
+    status: appointmentStatus(row),
+    source: row.source || "",
+  };
 }
 
-export default function Appointments({ user, leads = [], setLeads, saveLeads }) {
-  const [backendAppointments, setBackendAppointments] = useState([]);
-  const [backendWorkspace, setBackendWorkspace] = useState("");
-  const [workspaceTimezone, setWorkspaceTimezone] = useState("");
-  const [loadingAppointments, setLoadingAppointments] = useState(false);
-  const [appointmentsError, setAppointmentsError] = useState("");
-  const [confirmationNotice, setConfirmationNotice] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [busyAction, setBusyAction] = useState("");
-  const [hiddenIds, setHiddenIds] = useState({});
-  const [doneOverride, setDoneOverride] = useState({});
-  const [timeOverride, setTimeOverride] = useState({});
-  const [slotMap, setSlotMap] = useState({});
-  const slotMapRef = useRef({});
-  const activeWorkspaceRef = useRef("");
-  const capturedReminderRef = useRef(false);
-
-  const [search, setSearch] = useState("");
-  const [showCompleted, setShowCompleted] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [noteAppointment, setNoteAppointment] = useState(null);
-  const [noteSaving, setNoteSaving] = useState(false);
-  const [visitNote, setVisitNote] = useState({
-    outcome: "Completed",
-    details: "",
-    preferences: "",
-    followUp: "",
-    rebook: "",
-  });
-  const [form, setForm] = useState({
-    leadId: "",
-    title: "",
-    date: "",
-    time: "",
-    notes: "",
-  });
-
-  const userEmail = getWorkspaceEmail(user);
-  activeWorkspaceRef.current = userEmail;
-  const effectiveTimezone =
-    workspaceTimezone || user?.timezone || getBrowserTimeZone();
-  const freshAppointmentForm = () => {
-    const suggested = new Date(Date.now() + 30 * 60 * 1000);
-    suggested.setMinutes(Math.ceil(suggested.getMinutes() / 15) * 15, 0, 0);
-    const parts = appointmentDateTimeParts(suggested, effectiveTimezone);
-    return {
-      leadId: "",
-      title: "",
-      date: dateKeyFromParts(parts),
-      time: timeKeyFromParts(parts),
-      notes: "",
-    };
+function fromClient(lead, visit, index, timeZone) {
+  const at = parseAppointmentDateTime(`${visit.date}T${visit.time || "00:00"}`);
+  if (!at) return null;
+  return {
+    id: localAppointmentKey(lead.id, visit, index),
+    kept: visit,
+    leadId: String(lead.id || ""),
+    clientName: lead.name || lead.email || "Client",
+    email: lead.email || "",
+    title: visit.title || "Appointment",
+    date: visit.date,
+    time: visit.time || "",
+    timeZone,
+    at: at.getTime(),
+    duration: Number(visit.duration) || 0,
+    notes: visit.notes || "",
+    status: appointmentStatus(visit),
+    source: visit.source || "",
   };
-  const suggestedRebookWeeks = useMemo(() => {
-    const business = String(user?.businessType || user?.lineOfBusiness || user?.business || "").toLowerCase();
-    if (/barber|hair|nail|salon|beauty|spa/.test(business)) return 4;
-    if (/dental|chiro|physio|therapy|wellness/.test(business)) return 6;
-    if (/clean|hvac|maintenance|home service/.test(business)) return 12;
-    return 4;
-  }, [user?.businessType, user?.lineOfBusiness, user?.business]);
+}
 
-  useEffect(() => {
-    const K = LS_KEYS(userEmail);
-    const loadedHidden = loadJSON(K.hidden, {});
-    const loadedDone = loadJSON(K.done, {});
-    const loadedTime = loadJSON(K.time, {});
-    const loadedSlots = loadJSON(K.slots, {});
+const sameVisit = (booking) => [booking.leadId || booking.email, `${booking.date}T${booking.time || "00:00"}`, booking.title]
+  .map((part) => safe(part).trim().toLowerCase()).join("|");
 
-    setHiddenIds(loadedHidden);
-    setDoneOverride(loadedDone);
-    setTimeOverride(loadedTime);
-    setSlotMap(loadedSlots);
-    slotMapRef.current = loadedSlots;
-    setBackendWorkspace("");
-    setWorkspaceTimezone("");
-    setAppointmentsError("");
-    setActionError("");
-  }, [userEmail]);
+/** A problem that is said in its own words. With `reread`, what was pressed stays on screen until the list is there. */
+const problemOf = (words, reread = null) => Object.assign(new Error(words), { ownWords: true, reread });
+const lostOn = (booking, reread) => problemOf(`RetainAI could not be reached. Check ${booking.clientName}'s booking before trying again.`, reread);
+const newerThan = (booking, reread = null) => Object.assign(
+  problemOf(`Something newer is recorded for ${booking.clientName}'s booking, so it was left as it is.`, reread),
+  { newer: true }
+);
 
-  useEffect(() => {
-    saveJSON(LS_KEYS(userEmail).hidden, hiddenIds);
-  }, [hiddenIds, userEmail]);
+const withNote = (notes, note) => (safe(notes).includes(note) ? notes : [safe(notes).trim(), note].filter(Boolean).join("\n\n"));
 
-  useEffect(() => {
-    saveJSON(LS_KEYS(userEmail).done, doneOverride);
-  }, [doneOverride, userEmail]);
+const dayAndMonth = (dateKey, today) => formatDateKey(dateKey, {
+  month: "long", day: "numeric",
+  ...(Math.abs(calendarDayDistance(today, dateKey)) > 180 ? { year: "numeric" } : {}),
+});
+const longDay = (dateKey, today) => `${formatDateKey(dateKey, { weekday: "long" })}, ${dayAndMonth(dateKey, today)}`;
+const shortDay = (dateKey) => formatDateKey(dateKey, { weekday: "short", month: "short", day: "numeric" });
 
-  useEffect(() => {
-    saveJSON(LS_KEYS(userEmail).time, timeOverride);
-  }, [timeOverride, userEmail]);
+/** Half an hour from now, on the quarter, in the workspace's time zone. */
+function soonest(timeZone) {
+  const next = new Date(Date.now() + 30 * 60 * 1000);
+  next.setMinutes(Math.ceil(next.getMinutes() / 15) * 15, 0, 0);
+  const parts = appointmentDateTimeParts(next, timeZone);
+  return { date: dateKeyFromParts(parts), time: timeKeyFromParts(parts) };
+}
 
-  useEffect(() => {
-    saveJSON(LS_KEYS(userEmail).slots, slotMap);
-  }, [slotMap, userEmail]);
+/** How many weeks out this kind of business usually suggests. */
+function usualWeeks(user) {
+  const business = String(user?.businessType || user?.lineOfBusiness || user?.business || "").toLowerCase();
+  if (/barber|hair|nail|salon|beauty|spa/.test(business)) return 4;
+  if (/dental|chiro|physio|therapy|wellness/.test(business)) return 6;
+  if (/clean|hvac|maintenance|home service/.test(business)) return 12;
+  return 4;
+}
 
-  function syncBackendCountsToApp(rows) {
-    const byId = {};
-    const byEmail = {};
+/** "4 complete, 1 no-show" */
+function tally(bookings) {
+  return ["completed", "no_show", "cancelled"].map((status) => {
+    const count = bookings.filter((booking) => booking.status === status).length;
+    return count ? `${count} ${appointmentStatusLabel(status).toLowerCase()}` : "";
+  }).filter(Boolean).join(", ");
+}
 
-    (rows || []).forEach((r) => {
-      const leadId = String(r?.lead_id || "").trim();
-      const leadEmail = normEmail(r?.lead_email || "");
+const NO_LEADS = [];
+const CLOSED = { kind: "", booking: null };
+const CLIENT_GONE = "That client is no longer in your list. Choose another one.";
 
-      if (leadId) byId[leadId] = (byId[leadId] || 0) + 1;
-      if (leadEmail) byEmail[leadEmail] = (byEmail[leadEmail] || 0) + 1;
-    });
+/**
+ * The bookings list. It starts with what the page's `appointmentFeed` already
+ * holds. With `opened`, a new { id } for each booking pressed on the calendar,
+ * it is only the dialogs of that booking, over the page it is on, and reads
+ * from that feed alone.
+ */
+export default function Appointments({ user, leads = NO_LEADS, clientFeed = null, setLeads, saveLeads, opened = null, appointmentFeed = null, onGone, onOpenBusinessSettings }) {
+  const notify = useNotify();
+  const onlyDialogs = Boolean(opened);
+  const now = useNow();
+  const workspace = getWorkspaceEmail(user);
+  const activeWorkspace = useRef(workspace);
+  activeWorkspace.current = workspace;
+  const latestLeads = useRef(leads);
+  latestLeads.current = leads;
 
-    saveJSON(BACKEND_APPT_COUNTS_KEY(userEmail), {
-      byId,
-      byEmail,
-      updatedAt: new Date().toISOString(),
-    });
+  /* ---------- the list from the server ---------- */
+  const pageRows = appointmentFeed?.appointments;
+  const pageZone = appointmentFeed?.timezone;
+  const [ownFeed, setFeed] = useState(() => (pageRows?.length
+    ? { workspace, rows: pageRows, timezone: pageZone || "" }
+    : { workspace: "", rows: [], timezone: "" }));
+  const feed = useMemo(
+    () => (onlyDialogs ? { workspace, rows: pageRows || [], timezone: pageZone || "" } : ownFeed),
+    [onlyDialogs, ownFeed, pageRows, pageZone, workspace]
+  );
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const newestRead = useRef({ turn: 0, done: null });
 
-    if (typeof setLeads === "function") {
-      setLeads((prev) => {
-        const safePrev = Array.isArray(prev) ? prev : [];
-        return safePrev.map((lead) => {
-          const idCount = byId[String(lead?.id || "").trim()] || 0;
-          const emailCount = byEmail[normEmail(lead?.email || "")] || 0;
-          const backendCount = Math.max(idCount, emailCount);
-
-          return {
-            ...lead,
-            _backendAppointmentCount: backendCount,
-            _hasAnyAppointment: backendCount > 0 || (lead.appointments || []).length > 0,
-          };
+  // An answer that was overtaken by a later question is dropped, and whoever
+  // waited for it waits for the later one: an old list never comes back.
+  const fetchBackend = () => {
+    if (!workspace) return Promise.resolve(null);
+    if (onlyDialogs) return Promise.resolve(appointmentFeed?.reload());
+    const turn = newestRead.current.turn + 1;
+    newestRead.current.turn = turn;
+    const superseded = () => newestRead.current.turn !== turn;
+    const elsewhere = () => activeWorkspace.current !== workspace;
+    newestRead.current.done = (async () => {
+      setLoading(true);
+      try {
+        const response = await fetch(`${API_BASE}/api/appointments/${encodeURIComponent(workspace)}`, {
+          credentials: "include",
+          headers: { Accept: "application/json" },
         });
-      });
-    }
-
-    ping("appointments:analytics-sync");
-  }
-
-  const fetchBackend = async () => {
-    const requestedWorkspace = userEmail;
-    if (!requestedWorkspace) {
-      setBackendAppointments([]);
-      setBackendWorkspace("");
-      setWorkspaceTimezone("");
-      setAppointmentsError("");
-      setLoadingAppointments(false);
-      return [];
-    }
-    setLoadingAppointments(true);
-    try {
-      const r = await fetch(`${API_BASE}/api/appointments/${encodeURIComponent(requestedWorkspace)}`, {
-        credentials: "include",
-        headers: { Accept: "application/json" },
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j?.error || `Appointments request failed (${r.status})`);
-      if (!Array.isArray(j?.appointments)) throw new Error("Appointments response was incomplete");
-      const rows = j.appointments;
-      if (activeWorkspaceRef.current !== requestedWorkspace) return null;
-      setBackendAppointments(rows);
-      setBackendWorkspace(requestedWorkspace);
-      setWorkspaceTimezone(j?.timezone || "");
-      setAppointmentsError("");
-      syncBackendCountsToApp(rows);
-      return rows;
-    } catch (error) {
-      if (activeWorkspaceRef.current === requestedWorkspace) {
-        setAppointmentsError(error?.message || "Appointments could not be loaded");
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data?.error || `Appointments request failed (${response.status})`);
+        if (!Array.isArray(data?.appointments)) throw new Error("Appointments response was incomplete");
+        if (elsewhere()) return null;
+        if (superseded()) return newestRead.current.done;
+        setFeed({ workspace, rows: data.appointments, timezone: data.timezone || "" });
+        setLoadError("");
+        return data.appointments;
+      } catch (error) {
+        if (elsewhere()) return null;
+        if (superseded()) return newestRead.current.done;
+        setLoadError(error?.message || "Bookings could not be loaded");
+        return null;
+      } finally {
+        if (!elsewhere() && !superseded()) setLoading(false);
       }
-      return null;
-    } finally {
-      if (activeWorkspaceRef.current === requestedWorkspace) setLoadingAppointments(false);
-    }
+    })();
+    return newestRead.current.done;
   };
 
-  useEffect(() => {
-    fetchBackend();
+  // Not read again here for its own changes. A list that has been left can still
+  // take one back, and the one that is open now has to hear of it.
+  const self = useRef({});
+  const announce = () => window.dispatchEvent(new CustomEvent("appointments:changed", { detail: { from: self.current } }));
 
-    const onChanged = () => fetchBackend();
-    const onVis = () => {
+  const slots = useRef({});
+  useEffect(() => {
+    slots.current = loadJSON(slotsKey(workspace), {});
+    try {
+      leftoverKeys(workspace).forEach((key) => localStorage.removeItem(key));
+    } catch {}
+    setLoadError("");
+    setMessage("");
+    setOutcomes({});
+    setRemoved({});
+    setProblems({});
+    if (onlyDialogs) return undefined;
+    fetchBackend();
+    const onChanged = (event) => {
+      if (event.detail?.from !== self.current) fetchBackend();
+    };
+    const onVisible = () => {
       if (document.visibilityState === "visible") fetchBackend();
     };
-
     window.addEventListener("appointments:changed", onChanged);
-    document.addEventListener("visibilitychange", onVis);
-
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.removeEventListener("appointments:changed", onChanged);
-      document.removeEventListener("visibilitychange", onVis);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userEmail]);
+  }, [workspace]);
 
-  const assignedBackend = useMemo(() => {
-    const rows = backendWorkspace === userEmail ? backendAppointments : [];
-    return assignStableRIDs(rows, slotMapRef.current || {});
-  }, [backendAppointments, backendWorkspace, userEmail]);
+  /* ---------- the list on the page ---------- */
+  // What was just pressed, shown at once and kept until the server's own list
+  // says the same: { [booking id]: { status } }.
+  const [outcomes, setOutcomes] = useState({});
+  const [removed, setRemoved] = useState({});
+  const [problems, setProblems] = useState({});
+  const [message, setMessage] = useState("");
+  const [fresh, setFresh] = useState("");
 
-  useEffect(() => {
-    const oldStr = JSON.stringify(slotMapRef.current || {});
-    const newStr = JSON.stringify(assignedBackend.nextSlots || {});
-    if (oldStr !== newStr) {
-      slotMapRef.current = assignedBackend.nextSlots || {};
-      setSlotMap(assignedBackend.nextSlots || {});
-    }
-  }, [assignedBackend.nextSlots]);
-
-  const effectiveBackend = useMemo(() => {
-    return (assignedBackend.rows || [])
-      .map((r) => {
-        const id = r._rid;
-        const clone = { ...r };
-        if (timeOverride[id]) clone.appointment_time = timeOverride[id];
-        if (typeof doneOverride[id] === "boolean") clone.done = doneOverride[id];
-        return clone;
-      })
-      .filter((r) => !hiddenIds[r._rid]);
-  }, [assignedBackend.rows, hiddenIds, doneOverride, timeOverride]);
-
-  const normalizedBackend = useMemo(
-    () => effectiveBackend.map((r) => normalizeBackend(r, effectiveTimezone)).filter(Boolean),
-    [effectiveBackend, effectiveTimezone]
+  // Empty until it is known: this browser's own zone is never given out as the workspace's.
+  const zone = (feed.workspace === workspace && feed.timezone) || pageZone || user?.timezone || "";
+  const assigned = useMemo(
+    () => assignRowIds(feed.workspace === workspace ? feed.rows : [], slots.current),
+    [feed, workspace]
   );
-
-  const allAppointments = useMemo(
-    () => getAppointments(leads, normalizedBackend, effectiveTimezone),
-    [leads, normalizedBackend, effectiveTimezone]
-  );
-
   useEffect(() => {
-    if (capturedReminderRef.current || !allAppointments.length) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("capture") !== "1") return;
-    const now = Date.now();
-    const mostRecent = allAppointments
-      .filter((appointment) =>
-        !appointment.done &&
-        (appointment._backend
-          ? appointment.sortKey <= now
-          : compareAppointmentToNow(
-              appointment.date,
-              appointment.time || "00:00",
-              appointment.timeZone || effectiveTimezone,
-              new Date(now)
-            ) <= 0)
-      )
-      .sort((a, b) => b.sortKey - a.sortKey)[0];
-    if (mostRecent) {
-      capturedReminderRef.current = true;
-      openVisitNote(mostRecent);
+    if (JSON.stringify(slots.current) === JSON.stringify(assigned.slots)) return;
+    slots.current = assigned.slots;
+    saveJSON(slotsKey(workspace), assigned.slots);
+  }, [assigned.slots, workspace]);
+
+  const bookings = useMemo(() => {
+    const leadsById = new Map(leads.map((lead) => [String(lead.id), lead]));
+    const byEmail = clientsByEmail(leads);
+    const shared = assigned.rows.map((row) => fromServer(row, zone, leadsById, byEmail)).filter(Boolean);
+    const known = new Set(shared.map(sameVisit));
+    const local = leads.flatMap((lead) => (lead.appointments || []).map((visit, index) => fromClient(lead, visit, index, zone)))
+      .filter((booking) => booking && !known.has(sameVisit(booking)));
+    return [...shared, ...local]
+      .filter((booking) => !removed[booking.id])
+      .map((booking) => (outcomes[booking.id] ? { ...booking, status: outcomes[booking.id].status } : booking))
+      .sort((a, b) => a.at - b.at);
+  }, [assigned.rows, leads, outcomes, removed, zone]);
+
+  const [view, setView] = useState("upcoming");
+  const [search, setSearch] = useState("");
+  const [rowsShown, setRowsShown] = useState(ROWS_SHOWN);
+  const [allPast, setAllPast] = useState(false);
+  const changeView = (next) => {
+    setView(next);
+    setRowsShown(ROWS_SHOWN);
+    setAllPast(false);
+  };
+
+  const today = dayKeyNow(zone, now);
+  const started = (booking) => compareAppointmentToNow(booking.date, booking.time || "00:00", booking.timeZone, now, booking.server?.appointment_time) <= 0;
+  const isUpcoming = (booking) => {
+    const day = dayKeyNow(booking.timeZone, now);
+    return booking.status === OPEN || (booking.date === day && booking.status !== "cancelled");
+  };
+  const upcoming = bookings.filter(isUpcoming);
+  const history = bookings.filter((booking) => booking.status !== OPEN).reverse();
+  const query = fold(search.trim());
+  const matches = (booking) => !query || fold([
+    booking.clientName, booking.email, booking.title, booking.notes, booking.date, appointmentStatusLabel(booking.status),
+    formatDateKey(booking.date, { weekday: "long", month: "long", day: "numeric", year: "numeric" }),
+  ].join(" ")).includes(query);
+  const inView = (view === "upcoming" ? upcoming : history).filter(matches);
+  const inOther = query ? (view === "upcoming" ? history : upcoming).filter(matches).length : 0;
+
+  const groups = [];
+  const intoGroup = (key, title, booking, more = {}) => {
+    let group = groups.find((item) => item.key === key);
+    if (!group) {
+      group = { key, title, bookings: [], ...more };
+      groups.push(group);
     }
-    // The reminder should be evaluated only when the appointment collection changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allAppointments]);
-
-  const filtered = useMemo(() => {
-    if (!search) return allAppointments;
-    const q = normText(search);
-
-    return allAppointments.filter((a) => {
-      const hay = [
-        a.title,
-        a.lead?.name || "",
-        a.lead?.email || "",
-        a.notes || "",
-        a.date || "",
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      return hay.includes(q);
+    group.bookings.push(booking);
+  };
+  // Newest first: the visits that are easiest to remember.
+  const isPast = (booking) => view === "upcoming" && booking.date < dayKeyNow(booking.timeZone, now);
+  const past = inView.filter(isPast).reverse();
+  const pastShown = allPast || query ? past : past.slice(0, PAST_SHOWN);
+  const rest = inView.filter((booking) => !isPast(booking));
+  const listed = rest.slice(0, rowsShown);
+  pastShown.forEach((booking) => intoGroup("past", "Needs an outcome", booking, {
+    dated: true,
+    count: plural(past.length, "visit"),
+    line: "Say how each visit ended. Only completed visits count towards when a client is due back.",
+  }));
+  if (view === "upcoming") {
+    listed.forEach((booking) => {
+      const name = booking.date === today ? "Today" : booking.date === addDaysToDateKey(today, 1) ? "Tomorrow" : "";
+      intoGroup(booking.date, name || formatDateKey(booking.date, { weekday: "long" }), booking, name
+        ? { when: shortDay(booking.date) }
+        : { date: dayAndMonth(booking.date, today) });
     });
-  }, [allAppointments, search]);
+  } else {
+    listed.forEach((booking) => intoGroup(
+      booking.date.slice(0, 7), formatDateKey(booking.date, { month: "long", year: "numeric" }), booking, { dated: true }
+    ));
+  }
+  const order = groups.map((group) => `${group.key}:${group.bookings.map((booking) => booking.id).join(",")}`).join("|");
 
-  const buckets = useMemo(() => categorize(filtered), [filtered]);
+  const services = useMemo(() => {
+    const count = new Map();
+    bookings.forEach(({ title }) => { if (title !== "Appointment") count.set(title, (count.get(title) || 0) + 1); });
+    return [...count].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([title]) => title);
+  }, [bookings]);
 
-  const withSeconds = (date, time) => buildAppointmentTimestamp(date, time);
-  const serverIdOf = (appt) => getRealIdField(appt?._backend) ?? null;
-  const isBackend = (appt) => Boolean(appt._backend);
-
-  const updateDoneOverrides = (appt, val) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-    setDoneOverride((m) => ({ ...m, [rid]: val, ...(sid ? { [sid]: val } : {}) }));
-    ping("appointments:overrides-updated");
-  };
-
-  const rollbackDoneOverrides = (appt, prevVal) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-    setDoneOverride((m) => ({ ...m, [rid]: prevVal, ...(sid ? { [sid]: prevVal } : {}) }));
-    ping("appointments:overrides-updated");
-  };
-
-  const removeDoneOverrides = (appt) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-    setDoneOverride((current) => {
-      const next = { ...current };
-      delete next[rid];
-      if (sid) delete next[sid];
-      return next;
-    });
-  };
-
-  const updateTimeOverrides = (appt, iso) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-    setTimeOverride((m) => ({ ...m, [rid]: iso, ...(sid ? { [sid]: iso } : {}) }));
-    ping("appointments:overrides-updated");
-  };
-
-  const removeTimeOverrides = (appt) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-
-    setTimeOverride((m) => {
-      const c = { ...m };
-      delete c[rid];
-      if (sid) delete c[sid];
-      return c;
-    });
-
-    ping("appointments:overrides-updated");
-  };
-
-  const hideOverrides = (appt) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-    setHiddenIds((m) => ({ ...m, [rid]: true, ...(sid ? { [sid]: true } : {}) }));
-    ping("appointments:overrides-updated");
-  };
-
-  const unhideOverrides = (appt) => {
-    const rid = appt._rid;
-    const sid = serverIdOf(appt);
-
-    setHiddenIds((m) => {
-      const c = { ...m };
-      delete c[rid];
-      if (sid) delete c[sid];
-      return c;
-    });
-
-    ping("appointments:overrides-updated");
-  };
-
-  async function apiUpdateBackend(appt, updates) {
-    const sid = serverIdOf(appt);
-    if (!userEmail || !sid) throw new Error("This appointment is missing its server ID.");
-
-    const status = updates.status || (updates.done === true ? "completed" : updates.done === false ? "scheduled" : undefined);
-    const body = {
-      ...updates,
-      done: updates.done,
-      is_done: updates.done,
-      completed: status ? status === "completed" : undefined,
-      status,
-      appointment_time: updates.appointment_time,
-      date: updates.appointment_time ? updates.appointment_time.slice(0, 10) : undefined,
-      time: updates.appointment_time ? updates.appointment_time.slice(11, 16) : undefined,
-      timezone: updates.timezone || appt.timeZone || effectiveTimezone,
-    };
-
-    const response = await fetch(
-      `${API_BASE}/api/appointments/${encodeURIComponent(userEmail)}/${encodeURIComponent(
-        String(sid)
-      )}`,
-      {
-        method: "PUT",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(body),
+  /* ---------- where the keyboard goes when a row leaves ---------- */
+  const list = useRef(null);
+  const landed = useRef(null);
+  const pressOnce = usePressOnce();
+  // A dialog hands the focus back when it has left, so this waits for that.
+  const focusRow = (id) => {
+    const giveUp = Date.now() + 1500;
+    const attempt = () => {
+      if (!list.current || Date.now() > giveUp) return;
+      if (document.querySelector('[role="dialog"]')) {
+        setTimeout(attempt, 40);
+        return;
       }
-    );
+      requestAnimationFrame(() => {
+        if (document.activeElement?.closest("input, textarea, select")) return;
+        const row = [...(list.current?.querySelectorAll("[data-flip]") || [])].find((item) => item.dataset.flip === `${view}-${id}`);
+        const target = row?.querySelector("button") || list.current?.parentElement.querySelector('.appts-views [aria-pressed="true"]');
+        target?.focus({ preventScroll: true });
+        landed.current = target;
+        // The page only moves for someone who is on the keyboard.
+        if (target?.matches(":focus-visible")) target.scrollIntoView?.({ block: "nearest" });
+      });
+    };
+    setTimeout(attempt, 40);
+  };
+  /** The row the keyboard goes to once `booking` ended as `status`: its own if it stays. */
+  const rowAfter = (booking, status) => {
+    const stays = status && (view === "history" ? status !== OPEN : isUpcoming({ ...booking, status }));
+    if (stays) return booking.id;
+    const ids = groups.flatMap((group) => group.bookings.map((item) => item.id));
+    const place = ids.indexOf(booking.id);
+    return ids[place + 1] || ids[place - 1] || "";
+  };
+
+  /* ---------- saving ---------- */
+  const readAgain = () => {
+    announce();
+    return fetchBackend();
+  };
+  async function request(booking, method, body) {
+    const id = serverId(booking.server);
+    if (!workspace || !id) throw new Error("This booking has no number on the server, so it can't be changed here.");
+    const response = await fetch(`${API_BASE}/api/appointments/${encodeURIComponent(workspace)}/${encodeURIComponent(String(id))}`, {
+      method,
+      credentials: "include",
+      headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }).catch(() => {
+      // The answer was lost, and maybe not the change.
+      throw lostOn(booking, readAgain());
+    });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(payload?.error || `Appointment update failed (${response.status})`);
+    if (response.status === 404) {
+      if (method === "DELETE") return {};
+      throw problemOf(`${booking.clientName}'s booking has been deleted, so this was not saved.`, readAgain());
     }
-    return payload?.appointment || true;
+    if (response.status === 409) return { refused: true, now: payload?.appointment };
+    if (!response.ok) throw new Error(payload?.error || `The booking could not be ${method === "DELETE" ? "deleted" : "saved"} (HTTP ${response.status}).`);
+    return { stored: payload?.appointment };
   }
 
-  async function apiDeleteBackend(appt) {
-    const sid = serverIdOf(appt);
-    if (!userEmail || !sid) throw new Error("This appointment is missing its server ID.");
+  const timeFields = (stamp) => ({ appointment_time: stamp, date: stamp.slice(0, 10), time: stamp.slice(11, 16) });
+  const statusFields = (status) => ({ status, done: status !== OPEN, is_done: status !== OPEN, completed: status === "completed" });
 
-    const response = await fetch(
-      `${API_BASE}/api/appointments/${encodeURIComponent(userEmail)}/${encodeURIComponent(
-        String(sid)
-      )}`,
-      {
-        method: "DELETE",
-        credentials: "include",
-        headers: { Accept: "application/json" },
+  /**
+   * Saves `change`, and adds `note` to the notes. What someone else saved since
+   * this page read the booking stays: the change is made on top of it, or not
+   * at all if it is about the same thing. `since` is the save an undo takes
+   * back, which has to be the last one.
+   */
+  async function putBooking(booking, { note, ...change }, since) {
+    let row = booking.server;
+    for (let tries = since ? 1 : 3; tries; tries -= 1) {
+      const { stored, refused, now: newer } = await request(booking, "PUT", {
+        ...change,
+        ...(note ? { notes: withNote(row.notes, note) } : {}),
+        if_updated_at: since || row.updated_at || "",
+      });
+      if (!refused) {
+        // The list already agrees with the server while the next read is under way.
+        if (stored) {
+          setFeed((current) => (current.workspace !== workspace ? current : {
+            ...current,
+            rows: current.rows.map((item) => (String(serverId(item)) === String(serverId(booking.server)) ? { ...item, ...stored } : item)),
+          }));
+        }
+        return stored;
       }
-    );
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(payload?.error || `Appointment deletion failed (${response.status})`);
+      if (!newer || clashes(booking.server, newer, change)) break;
+      row = newer;
     }
-    return true;
+    throw newerThan(booking, readAgain());
   }
 
   // Appointments kept on a contact are saved as a change to those contacts
   // only, never as a blind whole-list replacement. Inside the dashboard its
   // shared save is used (confirmed list + revision, retry on conflict);
   // standalone, the latest list is loaded and saved with its revision.
-  async function updateLocalLeadAppointments(mutator) {
-    if (typeof setLeads !== "function" && typeof saveLeads !== "function") {
-      throw new Error("Customer records are unavailable.");
-    }
-    const safeCurrent = Array.isArray(leads) ? leads : [];
-    const next = mutator(safeCurrent);
-    const changes = diffLeads(safeCurrent, next);
-    if (!hasChanges(changes)) return safeCurrent;
-    if (typeof saveLeads === "function") {
-      const result = await saveLeads(next, safeCurrent);
-      if (result?.conflicts?.length) setActionError(conflictMessage(result.conflicts));
-      return result?.leads || next;
-    }
-    if (!userEmail) throw new Error("Your workspace session is unavailable.");
-    const result = await saveFreshLeadChanges(createLeadsApi(userEmail), [changes]);
-    if (result.conflicts.length) setActionError(conflictMessage(result.conflicts));
-    setLeads(result.leads);
-    return result.leads;
-  }
-
-  async function toggleDone(appt) {
-    if (["cancelled", "no_show"].includes(appt.status)) return;
-    const markingComplete = !appt.done;
-    const actionId = `done:${keyFor(appt)}`;
-    if (busyAction) return;
-    setBusyAction(actionId);
-    setActionError("");
-    if (isBackend(appt)) {
-      const newDone = markingComplete;
-      updateDoneOverrides(appt, newDone);
-      try {
-        await apiUpdateBackend(appt, { done: newDone, title: appt.title });
-        removeDoneOverrides(appt);
-        await fetchBackend();
-        ping("appointments:changed");
-        if (newDone) openVisitNote({ ...appt, done: true });
-      } catch (error) {
-        rollbackDoneOverrides(appt, !newDone);
-        setActionError(error?.message || "The appointment could not be updated.");
-      } finally {
-        setBusyAction("");
-      }
-      return;
-    }
-    try {
-      await updateLocalLeadAppointments((prev) =>
-        prev.map((l) => {
-          if (String(l.id) !== String(appt.lead.id)) return l;
-          return {
-            ...l,
-            appointments: (l.appointments || []).map((x, index) =>
-              localAppointmentKey(l.id, x, index) === String(appt._localKey)
-                ? { ...x, done: markingComplete, ...(x.status ? { status: markingComplete ? "completed" : "scheduled" } : {}) }
-                : x
-            ),
-          };
-        })
-      );
-      ping("appointments:changed");
-      if (markingComplete) openVisitNote({ ...appt, done: true });
-    } catch (error) {
-      setActionError(error?.message || "The appointment could not be updated.");
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  function openVisitNote(appt) {
-    setNoteAppointment(appt);
-    setVisitNote({
-      outcome: "Completed",
-      details: "",
-      preferences: "",
-      followUp: "",
-      rebook: "",
+  const tell = (text) => (onlyDialogs ? notify(text, { tone: "bad" }) : setMessage(text));
+  const settle = (conflicts = [], booking) => {
+    if (booking && conflicts.some(({ field }) => field === "appointments")) throw newerThan(booking);
+    if (conflicts.length) tell(conflictMessage(conflicts));
+  };
+  /**
+   * With `booking`, the change is about that visit: it fails if someone else's change was kept instead.
+   * With `onlyWith`, it is for the one client who has that address. Returns what was not saved.
+   */
+  async function updateLeads(change, booking, about = booking, onlyWith = "") {
+    if (typeof setLeads !== "function" && typeof saveLeads !== "function") throw new Error("Client records are unavailable.");
+    const current = Array.isArray(latestLeads.current) ? latestLeads.current : [];
+    const next = change(current);
+    const changes = diffLeads(current, next, onlyWith);
+    if (!hasChanges(changes)) return [];
+    const send = async () => {
+      if (typeof saveLeads === "function") return saveLeads(next, current, change, onlyWith);
+      if (!workspace) throw new Error("Your workspace session is unavailable.");
+      const result = await saveFreshLeadChanges(createLeadsApi(workspace), [changes]);
+      setLeads(result.leads);
+      return result;
+    };
+    const result = await send().catch((error) => {
+      if (!error?.lost || !about) throw error;
+      window.dispatchEvent(new Event("leads:changed"));
+      throw lostOn(about);
     });
+    settle(result?.conflicts, booking);
+    return result?.conflicts || [];
   }
 
-  async function saveVisitNote() {
-    if (!noteAppointment) return;
-    const capturedAt = new Date().toISOString();
-    const outcomeStatus = visitNote.outcome === "No-show" ? "no_show" : "completed";
-    const lines = [
-      `Visit outcome: ${visitNote.outcome}`,
-      visitNote.details && `Service notes: ${visitNote.details.trim()}`,
-      visitNote.preferences && `Customer preferences: ${visitNote.preferences.trim()}`,
-      visitNote.followUp && `Follow-up: ${visitNote.followUp.trim()}`,
-      visitNote.rebook && `Suggested rebook: ${visitNote.rebook}`,
-    ].filter(Boolean);
-    const summary = lines.join("\n");
-    if (!summary) return;
-
-    setNoteSaving(true);
-    setActionError("");
-    try {
-      if (isBackend(noteAppointment)) {
-        const previous = String(noteAppointment.notes || "").trim();
-        await apiUpdateBackend(noteAppointment, {
-          done: true,
-          status: outcomeStatus,
-          title: noteAppointment.title,
-          notes: [previous, summary].filter(Boolean).join("\n\n"),
-        });
-      }
-
-      await updateLocalLeadAppointments((prev) =>
-        prev.map((lead) => {
-          if (String(lead.id) !== String(noteAppointment.lead?.id)) return lead;
-          const updated = {
-            ...lead,
-            updates: [
-              ...(Array.isArray(lead.updates) ? lead.updates : []),
-              { id: uuid(), type: "note", text: summary, date: capturedAt, author: "user" },
-            ],
-            last_appointment_note: summary,
-            last_appointment_note_at: capturedAt,
-            rebook_recommended_for: visitNote.rebook || lead.rebook_recommended_for || "",
-          };
-          if (!isBackend(noteAppointment)) {
-            updated.appointments = (lead.appointments || []).map((item, index) => {
-              return localAppointmentKey(lead.id, item, index) === String(noteAppointment._localKey)
-                ? { ...item, done: true, status: outcomeStatus, notes: [item.notes, summary].filter(Boolean).join("\n\n") }
-                : item;
-            });
-          }
-          return updated;
-        })
-      );
-      await fetchBackend();
-      ping("appointments:changed");
-      setNoteAppointment(null);
-    } catch (error) {
-      alert(error?.message || "Could not save the visit note.");
-    } finally {
-      setNoteSaving(false);
-    }
-  }
-
-  async function reschedule(appt, days) {
-    if (["cancelled", "no_show"].includes(appt.status)) return;
-    const actionId = `reschedule:${keyFor(appt)}`;
-    if (busyAction) return;
-    setBusyAction(actionId);
-    setActionError("");
-    if (isBackend(appt)) {
-      const newDate = addDaysToDateKey(appt.date, days);
-      const newTime = appt.time;
-      const iso = withSeconds(newDate, newTime);
-      if (!iso) {
-        setActionError("This appointment has an invalid date or time.");
-        setBusyAction("");
-        return;
-      }
-      try {
-        updateTimeOverrides(appt, iso);
-        await apiUpdateBackend(appt, {
-          appointment_time: iso,
-          timezone: appt.timeZone || effectiveTimezone,
-          title: appt.title,
-          notes: appt.notes || "",
-        });
-        removeTimeOverrides(appt);
-        await fetchBackend();
-        ping("appointments:changed");
-      } catch (error) {
-        removeTimeOverrides(appt);
-        setActionError(error?.message || "The appointment could not be rescheduled.");
-      } finally {
-        setBusyAction("");
-      }
-      return;
-    }
-    try {
-      await updateLocalLeadAppointments((prev) =>
-        prev.map((l) => {
-          if (String(l.id) !== String(appt.lead.id)) return l;
-          return {
-            ...l,
-            appointments: (l.appointments || []).map((x, index) => {
-              if (localAppointmentKey(l.id, x, index) !== String(appt._localKey)) return x;
-              return { ...x, date: addDaysToDateKey(x.date, days) || x.date };
-            }),
-          };
-        })
-      );
-      ping("appointments:changed");
-    } catch (error) {
-      setActionError(error?.message || "The appointment could not be rescheduled.");
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  async function cancelAppointment(appt) {
-    if (busyAction || !window.confirm("Cancel this appointment? It will stay in History. The client won’t get an email.")) return;
-    setBusyAction(`cancel:${keyFor(appt)}`);
-    setActionError("");
-    try {
-      if (isBackend(appt)) {
-        await apiUpdateBackend(appt, { status: "cancelled" });
-        await fetchBackend();
-      } else {
-        await updateLocalLeadAppointments((prev) => prev.map((lead) =>
-          String(lead.id) !== String(appt.lead.id) ? lead : {
-            ...lead,
-            appointments: (lead.appointments || []).map((item, index) =>
-              localAppointmentKey(lead.id, item, index) === String(appt._localKey)
-                ? { ...item, status: "cancelled", done: true, completed: false, is_done: true }
-                : item
-            ),
-          }
-        ));
-      }
-      ping("appointments:changed");
-    } catch (error) {
-      setActionError(error?.message || "The appointment could not be cancelled.");
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  async function remove(appt) {
-    if (!window.confirm(`Delete “${appt.title || "Appointment"}”? This cannot be undone.`)) return;
-    const actionId = `delete:${keyFor(appt)}`;
-    if (busyAction) return;
-    setBusyAction(actionId);
-    setActionError("");
-    if (isBackend(appt)) {
-      hideOverrides(appt);
-      try {
-        await apiDeleteBackend(appt);
-        await fetchBackend();
-        ping("appointments:changed");
-      } catch (error) {
-        unhideOverrides(appt);
-        setActionError(error?.message || "The appointment could not be deleted.");
-      } finally {
-        setBusyAction("");
-      }
-      return;
-    }
-    try {
-      await updateLocalLeadAppointments((prev) =>
-        prev.map((l) =>
-          String(l.id) === String(appt.lead.id)
-            ? {
-                ...l,
-                appointments: (l.appointments || []).filter(
-                  (x, index) => localAppointmentKey(l.id, x, index) !== String(appt._localKey)
-                ),
-              }
-            : l
-        )
-      );
-      ping("appointments:changed");
-    } catch (error) {
-      setActionError(error?.message || "The appointment could not be deleted.");
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  function beginEdit(appt) {
-    if (["cancelled", "no_show"].includes(appt.status)) return;
-    setForm({
-      leadId: String(appt.lead.id || ""),
-      title: appt.title,
-      date: appt.date,
-      time: appt.time || "",
-      notes: appt.notes || "",
-    });
-    setEditing(appt);
-    setShowModal(true);
-  }
-
-  async function handleSave() {
-    const { leadId, title, date, time, notes } = form;
-    const appointmentTime = withSeconds(date, time);
-    if (!leadId || !title.trim() || !date || !time || !appointmentTime) {
-      setActionError("Choose a customer, title, valid date, and time.");
-      return;
-    }
-
-    setSaving(true);
-    setActionError("");
-    let saved = false;
-
-    try {
-      if (editing && editing._backend) {
-        const iso = date === editing.date && time === editing.time
-          ? editing._backend.appointment_time
-          : appointmentTime;
-
-        updateTimeOverrides(editing, iso);
-
-        await apiUpdateBackend(editing, {
-          appointment_time: iso,
-          timezone: editing.timeZone || effectiveTimezone,
-          title: title.trim(),
-          notes: notes || "",
-        });
-        removeTimeOverrides(editing);
-        await fetchBackend();
-        ping("appointments:changed");
-        saved = true;
-      } else if (editing) {
-        await updateLocalLeadAppointments((prev) => {
-          return prev.map((l) => {
-            const filtered = (l.appointments || []).filter(
-              (x, index) => localAppointmentKey(l.id, x, index) !== String(editing._localKey)
-            );
-            if (String(l.id) !== String(leadId)) {
-              return filtered.length === (l.appointments || []).length
-                ? l
-                : { ...l, appointments: filtered };
-            }
-            return {
-              ...l,
-              appointments: [...filtered, {
-                _localKey: editing._hasStoredKey ? editing._localKey : newLocalAppointmentKey(leadId),
-                title: title.trim(),
-                date,
-                time,
-                notes,
-                done: !!editing.done,
-              }],
-            };
-          });
-        });
-
-        ping("appointments:changed");
-        saved = true;
-      } else {
-        const selectedLead = (leads || []).find((l) => String(l.id) === String(leadId));
-        if (!selectedLead) {
-          throw new Error("Selected client not found.");
-        }
-
-        const fullName = String(selectedLead.name || "").trim();
-        const parts = fullName ? fullName.split(/\s+/) : [];
-        const leadFirstName =
-          parts[0] || selectedLead.first_name || selectedLead.firstName || "Client";
-        const leadLastName =
-          parts.length > 1
-            ? parts.slice(1).join(" ")
-            : selectedLead.last_name || selectedLead.lastName || "";
-
-        const appointmentPayload = {
-          lead_id: selectedLead.id || "",
-          lead_email: selectedLead.email || "",
-          lead_first_name: leadFirstName,
-          lead_last_name: leadLastName,
-          lead_full_name: fullName,
-          user_name: user?.name || "",
-          user_email: userEmail,
-          business_name: user?.business || user?.businessType || "",
-          appointment_time: appointmentTime,
-          timezone: effectiveTimezone,
-          appointment_location: selectedLead.location || user?.location || "",
-          duration: 30,
-          notes: notes || "",
-          status: "scheduled",
-          title: title.trim(),
-        };
-
-        const res = await fetch(
-          `${API_BASE}/api/appointments/${encodeURIComponent(userEmail)}`,
-          {
-            method: "POST",
-            credentials: "include",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            },
-            body: JSON.stringify(appointmentPayload),
-          }
-        );
-
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err?.error || "Failed to create appointment.");
-        }
-        const result = await res.json().catch(() => ({}));
-        setConfirmationNotice(bookingConfirmationWarning(result));
-
-        await fetchBackend();
-        ping("appointments:changed");
-        saved = true;
-      }
-    } catch (err) {
-      if (editing?._backend) removeTimeOverrides(editing);
-      console.error(err);
-      setActionError(err?.message || "Failed to save appointment.");
-    } finally {
-      setSaving(false);
-      if (saved) {
-        setShowModal(false);
-        setEditing(null);
-        setForm({ leadId: "", title: "", date: "", time: "", notes: "" });
-      }
-    }
-  }
-
-  const stat = {
-    overdue: buckets.overdue.length,
-    today: buckets.today.length,
-    week: buckets.next7.length,
-    upcoming:
-      buckets.overdue.length +
-      buckets.today.length +
-      buckets.next7.length +
-      buckets.later.length,
-    done: buckets.done.length,
+  const visitOf = (current, booking) => {
+    const lead = current.find(({ id }) => String(id) === booking.leadId);
+    return (lead?.appointments || []).find((item, index) => localAppointmentKey(lead.id, item, index) === booking.id);
   };
 
-  return (
-    <div
-      className="appointments-page"
-      style={{
-        padding: "28px",
-        background: BG,
-        minHeight: "100vh",
-        boxSizing: "border-box",
-      }}
-    >
-      <div
-        className="appointments-heading"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr auto",
-          alignItems: "center",
-          gap: 16,
-          marginBottom: 18,
-        }}
-      >
-        <div>
-          <div
-            style={{
-              color: TEXT,
-              fontWeight: 900,
-              fontSize: "2.05em",
-              letterSpacing: "-0.5px",
-            }}
-          >
-            Appointments
-          </div>
-          <div style={{ color: SUBTEXT, marginTop: 5, fontSize: 13 }}>
-            Manage scheduled work, track overdue items, and keep appointment changes synced.
-          </div>
-        </div>
+  /** The visit as it is kept now. If it is gone, ended another way than `from`, or has other `edits`, it stays as it is. */
+  const keptVisit = (current, booking, from = booking.status, edits = {}) => {
+    const visit = visitOf(current, booking);
+    const same = visit && appointmentStatus(visit) === from
+      && Object.keys(edits).every((field) => [booking.kept[field], edits[field]].some((value) => sameValue(visit[field] || "", value || "")));
+    if (!same) throw newerThan(booking);
+    return visit;
+  };
 
-        <button
-          onClick={() => {
-            setShowModal(true);
-            setEditing(null);
-            setActionError("");
-            setForm(freshAppointmentForm());
-          }}
-          style={{
-            background: GOLD,
-            color: "#191919",
-            border: "none",
-            borderRadius: 10,
-            fontWeight: 800,
-            padding: "10px 16px",
-            fontSize: "1.02em",
-            cursor: "pointer",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.2)",
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-          }}
-        >
-          <FaPlus /> Add Appointment
-        </button>
-      </div>
+  /** Change one appointment kept on a contact; return null from `change` to remove it. */
+  const updateLocal = (booking, change, from) => updateLeads((current) => {
+    const visit = keptVisit(current, booking, from);
+    return current.map((lead) => (String(lead.id) !== booking.leadId ? lead : {
+      ...lead,
+      appointments: lead.appointments.map((item) => (item === visit ? change(visit) : item)).filter(Boolean),
+    }));
+  }, booking);
 
-      {confirmationNotice && <p role="status">{confirmationNotice}</p>}
-      {(appointmentsError || actionError) && (
-        <div className="appointments-error" role="alert">
-          <span>{actionError || appointmentsError || "Appointments could not be refreshed. Your last loaded schedule remains visible."}</span>
-          <button
-            type="button"
-            disabled={loadingAppointments}
-            onClick={() => {
-              setActionError("");
-              fetchBackend();
-            }}
-          >
-            {loadingAppointments ? "Retrying…" : "Retry"}
-          </button>
-        </div>
-      )}
+  // Each booking is busy on its own: the others stay usable meanwhile.
+  const busy = useRef(new Set());
+  const withBooking = async (booking, work) => {
+    if (busy.current.has(booking.id)) throw new Error("The last change to this booking is still being saved. Try again in a moment.");
+    busy.current.add(booking.id);
+    setMessage("");
+    setProblems(({ [booking.id]: _gone, ...others }) => others);
+    try {
+      return { stored: await work() };
+    } finally {
+      busy.current.delete(booking.id);
+    }
+  };
 
-      {!appointmentsError && loadingAppointments && backendWorkspace !== userEmail && (
-        <div className="appointments-loading" role="status">Loading appointments…</div>
-      )}
+  /** Shows the new status at once, saves it, and lets go once the list has it too. An undo says which save and status it takes back. */
+  const saveStatus = (booking, status, { since, from } = {}) => withBooking(booking, async () => {
+    const held = { status };
+    let saved;
+    const letGo = () => setOutcomes((current) => {
+      if (current[booking.id] !== held) return current;
+      const { [booking.id]: _gone, ...others } = current;
+      return others;
+    });
+    setOutcomes((current) => ({ ...current, [booking.id]: held }));
+    try {
+      if (booking.server) {
+        saved = await putBooking(booking, statusFields(status), since);
+        fetchBackend().then(letGo);
+      } else {
+        await updateLocal(booking, (visit) => (status === "completed" || status === OPEN
+          ? {
+            ...visit,
+            done: status !== OPEN,
+            ...(visit.status ? { status } : {}),
+            ...("completed" in visit ? { completed: status !== OPEN } : {}),
+            ...("is_done" in visit ? { is_done: status !== OPEN } : {}),
+          }
+          : { ...visit, status, done: true, completed: false, is_done: true }), from);
+        letGo();
+      }
+      announce();
+      return saved;
+    } catch (error) {
+      if (error.reread) error.reread.then(letGo);
+      else letGo();
+      throw error;
+    }
+  });
 
-      <div
-        className="appointments-toolbar"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 12,
-          marginBottom: 18,
-          alignItems: "center",
-        }}
-      >
-        <div
-          className="appointments-search"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            background: CARD,
-            borderRadius: 10,
-            padding: "0 12px",
-            border: `1px solid ${BORDER}`,
-          }}
-        >
-          <FaSearch color={GOLD} style={{ marginRight: 8 }} />
-          <input
-            placeholder="Search by title, client, email, date..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: TEXT,
-              fontSize: "1.02em",
-              padding: "10px 0",
-              width: 280,
-            }}
-          />
-        </div>
+  const reportOn = (booking) => (error) => {
+    const problem = error.ownWords ? error.message : `Not saved. ${error?.message || "Please try again."}`;
+    // A booking that turns out to have changed may not be in this list any more.
+    if (onlyDialogs || error.ownWords) notify(problem, { tone: "bad" });
+    else setProblems((current) => ({ ...current, [booking.id]: problem }));
+    // The keyboard comes back with it, unless the person has gone on meanwhile.
+    if (!onlyDialogs && [document.body, landed.current].includes(document.activeElement)) focusRow(booking.id);
+    return false;
+  };
+  // Undo leaves with its button, so the keyboard goes to the booking it brought back.
+  const backTo = (booking) => (onlyDialogs ? onGone?.() : focusRow(booking.id));
+  const isBack = (booking) => `${booking.clientName}'s booking is back as it was.`;
+  const undoTo = (booking, status, from, { stored }) => ({
+    undo: async () => {
+      backTo(booking);
+      await saveStatus(booking, status, { since: stored?.updated_at, from });
+      return isBack(booking);
+    },
+  });
 
-        <div
-          style={{
-            display: "inline-flex",
-            border: `1px solid ${BORDER}`,
-            borderRadius: 10,
-            overflow: "hidden",
-          }}
-        >
-          <button
-            onClick={() => setShowCompleted(false)}
-            style={{
-              background: !showCompleted ? GOLD : "transparent",
-              color: !showCompleted ? "#191919" : TEXT,
-              padding: "8px 14px",
-              fontWeight: 900,
-              border: "none",
-              cursor: "pointer",
-            }}
-          >
-            Active
-          </button>
-          <button
-            onClick={() => setShowCompleted(true)}
-            style={{
-              background: showCompleted ? GOLD : "transparent",
-              color: showCompleted ? "#191919" : TEXT,
-              padding: "8px 14px",
-              fontWeight: 900,
-              border: "none",
-              cursor: "pointer",
-            }}
-          >
-            History
-          </button>
-        </div>
-      </div>
+  /* ---------- the dialogs ---------- */
+  const [dialog, setDialog] = useState(CLOSED);
+  const openDialog = useRef("");
+  openDialog.current = dialog.kind;
+  // The booking stays while its dialog leaves, so the words don't vanish first.
+  const closeDialog = () => {
+    openDialog.current = "";
+    setDialog((current) => (current.kind ? { ...current, kind: "", left: current.kind } : current));
+  };
+  // While it leaves, its buttons can still be pressed from the keyboard.
+  const whileOpen = (act) => (...given) => { if (openDialog.current) act(...given); };
+  const openBooking = (booking, focus = "") => setDialog({ kind: "booking", booking, focus });
 
-      <div
-        className="appointments-stats"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-          gap: 12,
-          marginBottom: 18,
-        }}
-      >
-        <StatCard icon={<FaExclamationTriangle />} label="Overdue" value={stat.overdue} color={RED} />
-        <StatCard icon={<FaSun />} label="Today" value={stat.today} color={GOLD} />
-        <StatCard icon={<FaCalendarWeek />} label="Next 7 days" value={stat.week} color={GREEN} />
-        <StatCard icon={<FaForward />} label="All upcoming" value={stat.upcoming} color={TEXT} />
-        <StatCard icon={<FaCheckCircle />} label="Completed" value={stat.done} color={GREEN} />
-      </div>
+  async function complete(booking) {
+    const next = rowAfter(booking, "completed");
+    focusRow(next);
+    setFresh(booking.id);
+    const saved = await saveStatus(booking, "completed").catch(reportOn(booking));
+    if (!saved) return;
+    if (openDialog.current) {
+      // Something else was opened meanwhile: it is not taken away for the note.
+      notify(`${booking.clientName}'s visit is complete.`, undoTo(booking, OPEN, "completed", saved));
+      return;
+    }
+    // The note goes on top of the save that was just made.
+    const completed = { ...booking, status: "completed", ...(booking.server ? { server: { ...booking.server, ...saved.stored } } : {}) };
+    setDialog({ kind: "note", booking: completed, next, undo: undoTo(booking, OPEN, "completed", saved) });
+  }
 
-      {!loadingAppointments && !appointmentsError && allAppointments.length === 0 ? (
-        <div className="appointments-empty">
-          <strong>No appointments yet</strong>
-          <span>Add an appointment to start building your schedule.</span>
-        </div>
-      ) : null}
+  async function missed(booking) {
+    focusRow(rowAfter(booking, "no_show"));
+    const saved = await saveStatus(booking, "no_show").catch(reportOn(booking));
+    if (saved) notify(`${booking.clientName} marked as a no-show.`, undoTo(booking, OPEN, "no_show", saved));
+  }
 
-      {!loadingAppointments && !appointmentsError && filtered.length > 0 && !showCompleted &&
-        buckets.overdue.length + buckets.today.length + buckets.next7.length + buckets.later.length === 0 ? (
-        <div className="appointments-empty">
-          <strong>No active appointments</strong>
-          <span>Completed visits, no-shows and cancelled appointments are in History.</span>
-        </div>
-      ) : null}
+  async function reopen(booking) {
+    focusRow(rowAfter(booking, OPEN));
+    closeDialog();
+    const saved = await saveStatus(booking, OPEN).catch(reportOn(booking));
+    if (saved) notify(`${booking.clientName}'s visit is no longer marked complete.`, undoTo(booking, "completed", OPEN, saved));
+  }
 
-      {!loadingAppointments && !appointmentsError && filtered.length > 0 && showCompleted &&
-        buckets.done.length + buckets.noShow.length + buckets.cancelled.length === 0 ? (
-        <div className="appointments-empty">
-          <strong>No appointment history yet</strong>
-          <span>Your scheduled appointments are in Active.</span>
-        </div>
-      ) : null}
+  async function cancel(booking) {
+    focusRow(rowAfter(booking, "cancelled"));
+    closeDialog();
+    const saved = await saveStatus(booking, "cancelled").catch(reportOn(booking));
+    if (saved) notify(`${booking.clientName}'s booking is cancelled.`, undoTo(booking, OPEN, "cancelled", saved));
+  }
 
-      {!showCompleted ? (
-        <>
-          <Section
-            title="Overdue"
-            color={RED}
-            subtitle="Appointments that should already have been handled"
-            items={buckets.overdue}
-            renderItem={(a) => (
-              <AppointmentCard
-                appt={a}
-                onDone={() => toggleDone(a)}
-                onEdit={() => beginEdit(a)}
-                onCancel={() => cancelAppointment(a)}
-                onDelete={() => remove(a)}
-                onResched={(d) => reschedule(a, d)}
-                disabled={!!busyAction}
-              />
-            )}
-          />
+  async function remove(booking) {
+    focusRow(rowAfter(booking));
+    closeDialog();
+    setRemoved((current) => ({ ...current, [booking.id]: true }));
+    const back = () => setRemoved(({ [booking.id]: _gone, ...others }) => others);
+    const gone = await withBooking(booking, async () => {
+      if (booking.server) {
+        await request(booking, "DELETE");
+        setFeed((current) => ({ ...current, rows: current.rows.filter((row) => String(serverId(row)) !== String(serverId(booking.server))) }));
+        fetchBackend().then(back);
+      } else {
+        await updateLocal(booking, () => null);
+        back();
+      }
+      announce();
+    }).catch((error) => {
+      if (error.reread) error.reread.then(back);
+      else back();
+      return reportOn(booking)(error);
+    });
+    if (!gone) return;
+    notify(`${booking.clientName}'s booking is deleted.`);
+    onGone?.();
+  }
 
-          <Section
-            title="Today"
-            color={GOLD}
-            subtitle="Appointments scheduled for today"
-            items={buckets.today}
-            renderItem={(a) => (
-              <AppointmentCard
-                appt={a}
-                onDone={() => toggleDone(a)}
-                onEdit={() => beginEdit(a)}
-                onCancel={() => cancelAppointment(a)}
-                onDelete={() => remove(a)}
-                onResched={(d) => reschedule(a, d)}
-                disabled={!!busyAction}
-              />
-            )}
-          />
+  async function saveBooking(form) {
+    const booking = dialog.booking;
+    const appointmentTime = buildAppointmentTimestamp(form.date, form.time);
+    if (!appointmentTime) throw new Error("Choose a valid day and time.");
+    const title = form.title.trim();
+    const notes = form.notes || "";
+    const moved = booking && (form.date !== booking.date || form.time !== booking.time);
+    const when = `${longDay(form.date, today)} at ${clockTime(form.time)}`;
 
-          <Section
-            title="Next 7 Days"
-            color={GREEN}
-            subtitle="Upcoming appointments this week"
-            items={buckets.next7}
-            renderItem={(a) => (
-              <AppointmentCard
-                appt={a}
-                onDone={() => toggleDone(a)}
-                onEdit={() => beginEdit(a)}
-                onCancel={() => cancelAppointment(a)}
-                onDelete={() => remove(a)}
-                onResched={(d) => reschedule(a, d)}
-                disabled={!!busyAction}
-              />
-            )}
-          />
+    if (!booking) {
+      const result = await createBooking({ ...form, title, notes }, appointmentTime);
+      const name = leads.find((lead) => String(lead.id) === String(form.leadId))?.name || "The client";
+      const unsent = Boolean(bookingConfirmationWarning(result));
+      const reason = result?.confirmation_reason;
+      // What the owner still has to do stays on the page. A client without an address was said in the form.
+      setMessage(!unsent || reason === "client_email_missing" ? ""
+        : reason === "sender_address_required" ? noAddressWords(user)
+          : `The confirmation email to ${name} could not be sent. Please let them know yourself.`);
+      closeDialog();
+      notify(savedBookingWords(name, when, result, unsent));
+      return;
+    }
 
-          <Section
-            title="Later"
-            color={SUBTEXT}
-            subtitle="Future appointments beyond 7 days"
-            items={buckets.later}
-            renderItem={(a) => (
-              <AppointmentCard
-                appt={a}
-                onDone={() => toggleDone(a)}
-                onEdit={() => beginEdit(a)}
-                onCancel={() => cancelAppointment(a)}
-                onDelete={() => remove(a)}
-                onResched={(d) => reschedule(a, d)}
-                disabled={!!busyAction}
-              />
-            )}
-          />
-        </>
-      ) : (
-        <>
-        <Section
-          title="Completed"
-          color={GREEN}
-          subtitle="Finished appointments"
-          items={[...buckets.done].sort((a, b) => b.sortKey - a.sortKey)}
-          renderItem={(a) => (
-            <AppointmentCard
-              appt={a}
-              onDone={() => toggleDone(a)}
-              onEdit={() => beginEdit(a)}
-              onDelete={() => remove(a)}
-              onResched={(d) => reschedule(a, d)}
-              disabled={!!busyAction}
-            />
-          )}
-        />
-        <Section
-          title="No-shows"
-          color={RED}
-          subtitle="Appointments marked as not attended"
-          items={[...buckets.noShow].sort((a, b) => b.sortKey - a.sortKey)}
-          renderItem={(a) => <AppointmentCard appt={a} onDelete={() => remove(a)} disabled={!!busyAction} />}
-        />
-        <Section
-          title="Cancelled"
-          color={SUBTEXT}
-          subtitle="Cancelled appointments stay out of your active schedule"
-          items={[...buckets.cancelled].sort((a, b) => b.sortKey - a.sortKey)}
-          renderItem={(a) => <AppointmentCard appt={a} onDelete={() => remove(a)} disabled={!!busyAction} />}
-        />
-        </>
-      )}
+    // Only what was changed here is sent: the rest may have changed elsewhere.
+    const before = { title: booking.title, notes: booking.notes, duration: booking.duration || DEFAULT_LENGTH };
+    const edits = Object.fromEntries(Object.entries({ title, notes, duration: form.duration }).filter(([field, value]) => value !== before[field]));
+    if (!moved && !Object.keys(edits).length && String(form.leadId) === booking.leadId) {
+      closeDialog();
+      return;
+    }
+    const { stored } = await withBooking(booking, async () => {
+      let saved;
+      if (booking.server) {
+        saved = await putBooking(booking, { ...edits, ...(moved ? timeFields(appointmentTime) : {}) });
+        await fetchBackend();
+      } else {
+        const key = booking.kept._localKey || newLocalAppointmentKey(form.leadId);
+        const local = { ...edits, ...(moved ? { date: form.date, time: form.time } : {}) };
+        await updateLeads((current) => {
+          if (!current.some((lead) => String(lead.id) === String(form.leadId))) throw new Error(CLIENT_GONE);
+          const visit = keptVisit(current, booking, booking.status, local);
+          return current.map((lead) => {
+            const visits = lead.appointments || [];
+            const kept = visits.filter((item) => item !== visit);
+            if (String(lead.id) === String(form.leadId)) return { ...lead, appointments: [...kept, { ...visit, ...local, _localKey: key }] };
+            return kept.length === visits.length ? lead : { ...lead, appointments: kept };
+          });
+        }, booking);
+      }
+      announce();
+      return saved;
+    }).catch((error) => {
+      throw error.newer ? new Error(`${error.message} Close this and open it again to see it.`) : error;
+    });
+    closeDialog();
+    const untold = booking.status === OPEN && isAhead(form.date, form.time, booking.timeZone) ? ` ${noEmailTo(booking.clientName)}` : "";
+    notify(moved ? `${sentence(`${booking.clientName} is moved to ${when}`)}${untold}` : `${booking.clientName}'s booking is saved.`, booking.server ? {
+      undo: async () => {
+        backTo(booking);
+        await withBooking(booking, async () => {
+          await putBooking(booking, {
+            ...Object.fromEntries(Object.keys(edits).map((field) => [field, before[field]])),
+            ...(moved ? timeFields(booking.server.appointment_time) : {}),
+          }, stored?.updated_at);
+          await fetchBackend();
+          announce();
+        });
+        return isBack(booking);
+      },
+    } : {});
+  }
 
-      {showModal && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "#000a",
-            zIndex: 1100,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div
-            className="appointments-modal-card"
-            style={{
-              background: CARD,
-              borderRadius: 18,
-              padding: "28px 30px",
-              minWidth: 420,
-              maxWidth: 560,
-              width: "92%",
-              boxShadow: "0 2px 22px rgba(0,0,0,0.5)",
-              border: `2px solid ${GOLD}`,
-            }}
-          >
-            <h3 style={{ color: GOLD, fontWeight: 900, marginBottom: 16 }}>
-              {editing ? "Edit Appointment" : "Add Appointment"}
-            </h3>
+  async function createBooking({ leadId, title, notes, duration }, appointmentTime) {
+    const lead = leads.find((item) => String(item.id) === String(leadId));
+    if (!lead) throw new Error(CLIENT_GONE);
+    const fullName = safe(lead.name).trim();
+    const names = fullName ? fullName.split(/\s+/) : [];
+    const response = await fetch(`${API_BASE}/api/appointments/${encodeURIComponent(workspace)}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        lead_id: lead.id || "",
+        lead_email: lead.email || "",
+        lead_first_name: names[0] || lead.first_name || lead.firstName || "Client",
+        lead_last_name: names.length > 1 ? names.slice(1).join(" ") : lead.last_name || lead.lastName || "",
+        lead_full_name: fullName,
+        user_name: user?.name || "",
+        user_email: workspace,
+        business_name: user?.business || user?.businessType || "",
+        appointment_time: appointmentTime,
+        // Without one the server uses the workspace's own.
+        timezone: zone || undefined,
+        appointment_location: lead.location || user?.location || "",
+        duration,
+        notes,
+        status: OPEN,
+        title,
+      }),
+    }).catch(() => {
+      throw problemOf(`RetainAI could not be reached. ${fullName || "The client"}'s booking may have been added, so check before trying again.`, readAgain());
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result?.error || "The booking could not be added. Please try again.");
+    await fetchBackend();
+    announce();
+    return result;
+  }
 
-            <div style={{ marginBottom: 14 }}>
-              <label
-                style={{
-                  color: TEXT,
-                  marginRight: 8,
-                  fontWeight: 900,
-                  display: "block",
-                  marginBottom: 6,
-                }}
-              >
-                Client
-              </label>
-              <LiveLeadSearch
-                leads={leads}
-                value={form.leadId}
-                onChange={(id) => setForm((f) => ({ ...f, leadId: id }))}
-                disabled={!!editing?._backend}
-              />
-              {editing?._backend ? (
-                <div className="appointments-field-hint">The customer cannot be changed after an appointment is created.</div>
-              ) : null}
-            </div>
+  // A booking can outlive its client's record; its note is then on the booking alone.
+  const hasClient = (booking) => leads.some((lead) => String(lead.id) === booking?.leadId);
+  const written = useRef({});
+  async function saveVisitNote(note) {
+    const booking = dialog.booking;
+    const status = note.outcome === "No-show" ? "no_show" : "completed";
+    const summary = [
+      `Visit outcome: ${note.outcome}`,
+      note.details && `Service notes: ${note.details.trim()}`,
+      note.preferences && `Preferences: ${note.preferences.trim()}`,
+      note.followUp && `Follow-up: ${note.followUp.trim()}`,
+      note.rebook && `Suggested rebook: ${formatDateKey(note.rebook, { month: "long", day: "numeric", year: "numeric" })}`,
+    ].filter(Boolean).join("\n");
+    // Pressed again after a lost answer, it is still the same note.
+    if (written.current.dialog !== dialog) written.current = { dialog, id: uuid(), at: new Date().toISOString() };
+    const { id: noteId, at: capturedAt } = written.current;
 
-            <Field label="Title">
-              <input
-                value={form.title}
-                onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-                style={inputStyle}
-                placeholder="Appointment title"
-              />
-            </Field>
+    if (booking.server) await putBooking(booking, { ...statusFields(status), note: summary });
+    // Found by its address alone, the client can have changed since the dialog opened.
+    const onlyWith = booking.server && !booking.server.lead_id ? booking.email.trim().toLowerCase() : "";
+    const notSaved = await updateLeads((current) => {
+      // Its own note is there already when the answer to an earlier press was lost.
+      const mine = (current.find(({ id }) => String(id) === booking.leadId)?.updates || []).some((item) => item?.id === noteId);
+      const kept = booking.server ? null : mine ? visitOf(current, booking) : keptVisit(current, booking);
+      const noted = (visit) => (visit === kept ? { ...visit, done: true, status, notes: withNote(visit.notes, summary) } : visit);
+      return current.map((lead) => (String(lead.id) !== booking.leadId ? lead : {
+        ...lead,
+        updates: [...(Array.isArray(lead.updates) ? lead.updates : []).filter((item) => item?.id !== noteId), { id: noteId, type: "note", text: summary, date: capturedAt, author: "user" }],
+        last_appointment_note: summary,
+        last_appointment_note_at: capturedAt,
+        rebook_recommended_for: note.rebook || lead.rebook_recommended_for || "",
+        ...(kept ? { appointments: lead.appointments.map(noted) } : {}),
+      }));
+    }, undefined, booking, onlyWith);
+    await fetchBackend();
+    announce();
+    closeDialog();
+    focusRow(dialog.next);
+    notify(hasClient(booking) && !notSaved.some(({ reason }) => reason === "address_moved") ? sentence(`Saved to ${booking.clientName}`) : "Saved to this booking.");
+  }
 
-            <Field label="Date">
-              <input
-                type="date"
-                value={form.date}
-                onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
-                style={inputStyle}
-              />
-            </Field>
+  const skipVisitNote = () => {
+    const { booking, next, undo } = dialog;
+    closeDialog();
+    focusRow(next);
+    if (undo) notify(`${booking.clientName}'s visit is complete.`, undo);
+  };
 
-            <Field label="Time">
-              <input
-                type="time"
-                value={form.time}
-                onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
-                style={inputStyle}
-                required
-              />
-            </Field>
+  // The reminder sent after a visit links here with ?capture=1.
+  const captured = useRef(false);
+  useEffect(() => {
+    if (onlyDialogs || captured.current || !bookings.length || new URLSearchParams(window.location.search).get("capture") !== "1") return;
+    const last = bookings.filter((booking) => booking.status === OPEN && (booking.server
+      ? booking.at <= Date.now()
+      : compareAppointmentToNow(booking.date, booking.time || "00:00", booking.timeZone) <= 0)).pop();
+    if (!last) return;
+    captured.current = true;
+    setDialog({ kind: "note", booking: last });
+  }, [bookings, onlyDialogs]);
 
-            <div className="appointments-timezone-note">
-              Times are saved in {effectiveTimezone.replace(/_/g, " ")}.
-            </div>
+  // "Add booking" on another page, or on a client, links here with ?book=<client id>
+  // or ?book=new. It opens the form once: a reload or Back must not open it again.
+  const addButton = useRef(null);
+  const book = onlyDialogs ? "" : new URLSearchParams(window.location.search).get("book") || "";
+  const inList = leads.some(({ id }) => String(id) === book);
+  // The clients on screen can be an earlier list, so one who is missing may still come.
+  const waiting = !inList && !(book === "new" && leads.length) && (clientFeed ? clientFeed.loading : book !== "new" && !leads.length);
+  useEffect(() => {
+    if (!book || waiting) return;
+    const address = new URL(window.location.href);
+    address.searchParams.delete("book");
+    window.history.replaceState(window.history.state, "", address);
+    if (openDialog.current) return;
+    // The form gives the keyboard back to where it was: the button that was pressed is gone.
+    addButton.current?.focus({ preventScroll: true });
+    setDialog({ kind: "booking", booking: null, leadId: inList ? book : "" });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book, waiting]);
 
-            <Field label="Notes">
-              <textarea
-                rows={4}
-                value={form.notes}
-                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-                style={{
-                  ...inputStyle,
-                  resize: "vertical",
-                  lineHeight: 1.45,
-                }}
-                placeholder="Optional appointment notes..."
-              />
-            </Field>
+  useEffect(() => {
+    const booking = opened && bookings.find(({ id }) => id === opened.id);
+    if (booking) openBooking(booking);
+  // Once for each press: the list may change while the dialog is open.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened]);
 
-            <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                style={{
-                  background: GOLD,
-                  color: "#232323",
-                  fontWeight: 900,
-                  border: "none",
-                  borderRadius: 8,
-                  padding: "11px 16px",
-                  cursor: "pointer",
-                  flex: 1,
-                  opacity: saving ? 0.75 : 1,
-                }}
-              >
-                {saving ? "Saving..." : editing ? "Save" : "Add"}
-              </button>
-              <button
-                onClick={() => {
-                  setShowModal(false);
-                  setEditing(null);
-                }}
-                style={{
-                  background: "transparent",
-                  color: TEXT,
-                  fontWeight: 900,
-                  border: `1.3px solid ${GOLD}`,
-                  borderRadius: 8,
-                  padding: "11px 16px",
-                  cursor: "pointer",
-                  flex: 1,
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {noteAppointment && (
-        <div className="visit-note-backdrop" role="dialog" aria-modal="true" aria-label="Add post-appointment note">
-          <div className="visit-note-sheet">
-            <div className="visit-note-handle" aria-hidden />
-            <div className="visit-note-kicker">Visit complete</div>
-            <h3>How did it go with {getLeadDisplayName(noteAppointment.lead)}?</h3>
-            <p>Capture the useful details now. They will be added to the customer record and appointment.</p>
-
-            <div className="visit-note-outcomes" aria-label="Visit outcome">
-              {["Completed", "Needs follow-up", "No-show"].map((outcome) => (
-                <button
-                  type="button"
-                  key={outcome}
-                  className={visitNote.outcome === outcome ? "active" : ""}
-                  onClick={() => setVisitNote((current) => ({ ...current, outcome }))}
-                >
-                  {outcome}
-                </button>
-              ))}
-            </div>
-
-            <label>
-              What was done?
-              <textarea
-                rows={3}
-                value={visitNote.details}
-                onChange={(event) => setVisitNote((current) => ({ ...current, details: event.target.value }))}
-                placeholder="Service provided, result, important context…"
-              />
-            </label>
-            <label>
-              Preferences to remember
-              <input
-                value={visitNote.preferences}
-                onChange={(event) => setVisitNote((current) => ({ ...current, preferences: event.target.value }))}
-                placeholder="Style, product, timing, communication preference…"
-              />
-            </label>
-            <div className="visit-note-grid">
-              <label>
-                Follow-up
-                <input
-                  value={visitNote.followUp}
-                  onChange={(event) => setVisitNote((current) => ({ ...current, followUp: event.target.value }))}
-                  placeholder="Call tomorrow, send care tips…"
-                />
-              </label>
-              <label>
-                Recommend rebooking
-                <input
-                  type="date"
-                  value={visitNote.rebook}
-                  onChange={(event) => setVisitNote((current) => ({ ...current, rebook: event.target.value }))}
-                />
-                <span className="visit-note-recommendation">
-                  Suggested for your business: {suggestedRebookWeeks} weeks
-                  <button
-                    type="button"
-                    onClick={() => setVisitNote((current) => ({
-                      ...current,
-                       rebook: dateWeeksFromNow(suggestedRebookWeeks, effectiveTimezone),
-                    }))}
-                  >
-                    Use suggestion
-                  </button>
-                </span>
-              </label>
-            </div>
-
-            <div className="visit-note-actions">
-              <button type="button" className="secondary" onClick={() => setNoteAppointment(null)}>Skip for now</button>
-              <button type="button" className="primary" disabled={noteSaving} onClick={saveVisitNote}>
-                {noteSaving ? "Saving…" : "Save to customer"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ===== UI Bits ===== */
-function StatCard({ icon, label, value, color }) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      style={{
-        background: CARD,
-        border: `1px solid ${BORDER}`,
-        borderRadius: 14,
-        padding: "13px 14px",
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-      }}
-    >
-      <div
-        style={{
-          width: 40,
-          height: 40,
-          borderRadius: 12,
-          display: "grid",
-          placeItems: "center",
-          background: SOFT,
-          color,
-          fontSize: 17,
-          flex: "0 0 40px",
-        }}
-      >
-        {icon}
-      </div>
-      <div style={{ flex: 1 }}>
-        <div style={{ color: SUBTEXT, fontWeight: 800, fontSize: 12 }}>{label}</div>
-        <div style={{ color: TEXT, fontWeight: 900, fontSize: 20 }}>{value}</div>
-      </div>
-    </div>
-  );
-}
-
-function Section({ title, color, subtitle, items, renderItem }) {
-  if (!items || items.length === 0) return null;
-
-  return (
-    <div style={{ marginTop: 16 }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "baseline",
-          gap: 10,
-          marginBottom: 10,
-          paddingLeft: 2,
-          flexWrap: "wrap",
-        }}
-      >
-        <span
-          style={{
-            width: 10,
-            height: 10,
-            borderRadius: "50%",
-            background: color,
-            display: "inline-block",
-          }}
-        />
-        <div style={{ color: TEXT, fontWeight: 900 }}>{title}</div>
-        <div style={{ color: SUBTEXT, fontWeight: 800, fontSize: 12 }}>({items.length})</div>
-        {subtitle ? (
-          <div style={{ color: SUBTEXT, fontSize: 12, marginLeft: 4 }}>{subtitle}</div>
-        ) : null}
-      </div>
-
-      <div
-        className="appointments-card-grid"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
-          gap: 14,
-        }}
-      >
-        {items.map((a) => (
-          <div key={keyFor(a)}>{renderItem(a)}</div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function AppointmentCard({ appt, onDone, onEdit, onCancel, onDelete, onResched, disabled = false }) {
-  const meta = statusMeta(appt);
-
-  return (
-    <div
-      className="appointment-card"
-      role="article"
-      aria-label={appt.title}
-      style={{
-        background: CARD,
-        border: `1px solid ${BORDER}`,
-        borderLeft: `6px solid ${meta.color}`,
-        borderRadius: 14,
-        padding: "15px 16px",
-        minHeight: 112,
-        display: "flex",
-        flexWrap: "wrap",
-        gap: 14,
-        alignItems: "center",
-        boxShadow: "0 2px 18px rgba(0,0,0,0.25)",
-        opacity: appt.done ? 0.7 : 1,
-      }}
-    >
-      <div
-        style={{
-          width: 42,
-          height: 42,
-          borderRadius: 12,
-          display: "grid",
-          placeItems: "center",
-          background: SOFT,
-          flex: "0 0 42px",
-        }}
-      >
-        <FaCalendarAlt color={GOLD} />
-      </div>
-
-      <div style={{ flex: "1 1 200px", minWidth: 0, overflowWrap: "anywhere" }}>
-        <div
-          style={{
-            color: TEXT,
-            fontWeight: 900,
-            lineHeight: 1.15,
-            fontSize: 16,
-            wordBreak: "break-word",
-          }}
-        >
-          {appt.title}
-        </div>
-
-        <div
-          style={{
-            color: SUBTEXT,
-            marginTop: 4,
-            fontWeight: 700,
-            fontSize: 13,
-          }}
-        >
-          {appt.lead?.name || getLeadDisplayName(appt.lead)}
-          {appt.lead?.email && getLeadDisplayName(appt.lead) !== appt.lead.email ? (
-            <span style={{ marginLeft: 8, color: "#7f8a92", fontWeight: 600 }}>
-              {appt.lead.email}
-            </span>
-          ) : null}
-        </div>
-
-        <div
-          style={{
-            color: meta.color,
-            fontWeight: 800,
-            marginTop: 7,
-            display: "flex",
-            gap: 10,
-            alignItems: "center",
-            flexWrap: "wrap",
-            fontSize: 13,
-          }}
-        >
-          <span>{appt.time ? `${monthLabel(appt.date)} • ${appt.time}` : monthLabel(appt.date)}</span>
-          {appt.time && appt.timeZone ? (
-            <span title={appt.timeZone} style={{ color: SUBTEXT, fontWeight: 600 }}>
-              {appointmentTimezoneLabel(appt.timeZone)}
-            </span>
-          ) : null}
-          <span
-            style={{
-              background: "rgba(255,255,255,0.04)",
-              border: `1px solid ${BORDER}`,
-              color: meta.color,
-              borderRadius: 999,
-              padding: "3px 8px",
-              fontSize: 11,
-              fontWeight: 900,
-            }}
-          >
-            {meta.label}
-          </span>
-        </div>
-
-        {appt.notes ? (
-          <div
-            style={{
-              color: SUBTEXT,
-              marginTop: 6,
-              fontSize: 13,
-              lineHeight: 1.45,
-              wordBreak: "break-word",
-            }}
-          >
-            {appt.notes}
-          </div>
-        ) : null}
-
-        {!appt.done && (
-          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-            <Chip icon={<FaClock />} onClick={() => onResched(1)} disabled={disabled}>
-              +1 day
-            </Chip>
-            <Chip onClick={() => onResched(3)} disabled={disabled}>+3 days</Chip>
-            <Chip onClick={() => onResched(7)} disabled={disabled}>+1 week</Chip>
-          </div>
+  /* ---------- the page ---------- */
+  const row = (booking, dated) => {
+    const open = booking.status === OPEN;
+    const canCancel = !KEPT_ELSEWHERE.includes(booking.source);
+    const time = booking.time ? clockTime(booking.time) : "Any time";
+    return (
+      <BookingRow
+        key={booking.id}
+        id={`${view}-${booking.id}`}
+        label={booking.title}
+        when={dated ? shortDay(booking.date) : time}
+        under={dated ? time : lengthWords(booking.duration)}
+        name={booking.clientName}
+        detail={booking.title}
+        note={booking.notes}
+        zone={booking.timeZone && booking.timeZone !== zone ? booking.timeZone : ""}
+        problem={problems[booking.id]}
+        className={`${dated ? "is-dated" : ""}${fresh === booking.id ? " is-fresh" : ""}`}
+        onOpen={() => openBooking(booking)}
+        state={open ? null : <BookingState status={booking.status} />}
+        actions={started(booking) ? (
+          <>
+            <button type="button" className="product-button" aria-label={`Complete ${booking.clientName}`} onClick={() => complete(booking)}>Complete</button>
+            <button type="button" className="product-button quiet" aria-label={`No-show ${booking.clientName}`} onClick={() => missed(booking)}>No-show</button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="product-button quiet" aria-label={`Reschedule ${booking.clientName}`} onClick={() => openBooking(booking, "day")}>Reschedule</button>
+            {canCancel ? <button type="button" className="product-button quiet bk-wide bk-lesser" aria-label={`Cancel booking for ${booking.clientName}`} onClick={() => setDialog({ kind: "cancel", booking })}>Cancel booking</button> : null}
+          </>
         )}
-      </div>
-
-      <div className="appointment-card-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-        {onDone ? (
-        <button
-          onClick={onDone}
-          disabled={disabled}
-          style={{
-            background: appt.done ? GREEN : "transparent",
-            color: appt.done ? "#172119" : GOLD,
-            border: `2px solid ${GOLD}`,
-            borderRadius: 8,
-            padding: "7px 12px",
-            fontWeight: 900,
-            cursor: "pointer",
-          }}
-        >
-          {appt.done ? "Undo" : "Done"}
-        </button>
-        ) : null}
-
-        {onEdit ? (
-        <button
-          onClick={onEdit}
-          disabled={disabled}
-          style={{
-            background: "transparent",
-            color: GOLD,
-            border: `1.5px solid ${GOLD}`,
-            borderRadius: 8,
-            padding: "7px 10px",
-            fontWeight: 800,
-            cursor: "pointer",
-          }}
-        >
-          Edit
-        </button>
-        ) : null}
-
-        {onCancel && !["square", "calendly"].includes(appt._backend?.source || appt.source) && (
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={disabled}
-            style={{ minHeight: 44, background: "transparent", color: GOLD, border: `1.5px solid ${GOLD}`, borderRadius: 8, padding: "7px 10px", fontWeight: 800, cursor: "pointer" }}
-          >
-            Cancel appointment
-          </button>
-        )}
-        <button
-          onClick={onDelete}
-          disabled={disabled}
-          style={{
-            background: "transparent",
-            color: RED,
-            border: `1.5px solid ${RED}`,
-            borderRadius: 8,
-            padding: "7px 10px",
-            fontWeight: 800,
-            cursor: "pointer",
-          }}
-        >
-          Delete
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function Chip({ children, onClick, icon, disabled = false }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        background: SOFT,
-        color: TEXT,
-        border: `1px solid ${BORDER}`,
-        borderRadius: 999,
-        padding: "5px 10px",
-        fontWeight: 800,
-        fontSize: 12,
-        cursor: "pointer",
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-      }}
-    >
-      {icon || null}
-      {children}
-    </button>
-  );
-}
-
-function Field({ label, children }) {
-  return (
-    <div style={{ marginBottom: 12 }}>
-      <label
-        style={{
-          color: TEXT,
-          marginRight: 8,
-          fontWeight: 900,
-          display: "block",
-          marginBottom: 6,
-        }}
-      >
-        {label}
-      </label>
-      {children}
-    </div>
-  );
-}
-
-const inputStyle = {
-  padding: "10px 12px",
-  borderRadius: 8,
-  fontWeight: 700,
-  fontSize: "1.02em",
-  background: BG,
-  color: TEXT,
-  border: `1.5px solid ${BORDER}`,
-  width: "100%",
-  boxSizing: "border-box",
-};
-
-function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
-  const [search, setSearch] = useState("");
-
-  const selected = leads.find((l) => String(l.id) === String(value));
-
-  const filtered = !search
-    ? leads
-    : leads.filter(
-        (l) =>
-          normText(l.name || "").includes(normText(search)) ||
-          normText(l.email || "").includes(normText(search))
-      );
-
-  return (
-    <>
-      <input
-        type="text"
-        placeholder="Search client name or email..."
-        value={selected ? selected.name : search}
-        onChange={(e) => {
-          setSearch(e.target.value);
-          onChange("");
-        }}
-        disabled={disabled}
-        style={inputStyle}
       />
+    );
+  };
+  const clock = timeKeyNow(zone, now);
+  const rowsOf = (group) => {
+    const rows = group.bookings.map((booking) => row(booking, group.dated));
+    if (view === "upcoming" && group.key === today) {
+      const next = group.bookings.findIndex((booking) => booking.time > clock);
+      rows.splice(next === -1 ? rows.length : next, 0, <NowRule key="now" time={clock} />);
+    }
+    return rows;
+  };
+  // One booking in a day needs no counting.
+  const lineOf = (group) => group.count
+    || (view === "history" ? tally(group.bookings) : group.bookings.length > 1 ? `${group.bookings.length} booked` : "");
 
-      <div
-        style={{
-          maxHeight: 160,
-          overflowY: "auto",
-          border: `1px solid ${BORDER}`,
-          borderRadius: 8,
-          background: BG,
-          marginTop: 6,
+  const editing = dialog.booking;
+  const start = editing
+    ? { leadId: editing.leadId, title: editing.title, date: editing.date, time: editing.time, duration: editing.duration || DEFAULT_LENGTH, notes: editing.notes }
+    : { leadId: dialog.leadId || "", title: "", ...(zone ? soonest(zone) : { date: "", time: "" }), duration: DEFAULT_LENGTH, notes: "" };
+  // Asked from the editor, the question lies over it: keeping the booking goes back to what was typed.
+  const asking = dialog.kind === "cancel" || dialog.kind === "delete";
+  const editorOpen = dialog.kind === "booking" || (asking && Boolean(dialog.over));
+  const takenOn = (date) => (editorOpen ? bookings : [])
+    .filter((booking) => booking.date === date && booking.status === OPEN && booking.time && booking.id !== editing?.id)
+    .map((booking) => clockTime(booking.time));
+
+  const nothing = !loading && !loadError && !bookings.length;
+  const zoneWords = appointmentTimezoneLabel(zone);
+
+  const dialogs = (
+    <>
+      <BookingDialog
+        open={editorOpen}
+        booking={editing}
+        start={start}
+        focus={dialog.focus}
+        leads={leads}
+        user={user}
+        timeZone={editing?.timeZone || zone}
+        services={services}
+        takenOn={takenOn}
+        fixedClient={Boolean(editing?.server)}
+        started={Boolean(editing && started(editing))}
+        canCancel={Boolean(editing && !KEPT_ELSEWHERE.includes(editing.source))}
+        onSave={saveBooking}
+        onClose={closeDialog}
+        onComplete={whileOpen((booking) => {
+          closeDialog();
+          complete(booking);
+        })}
+        onMissed={whileOpen((booking) => {
+          closeDialog();
+          missed(booking);
+        })}
+        onReopen={whileOpen(reopen)}
+        onCancelBooking={whileOpen((booking) => setDialog({ kind: "cancel", booking, over: true }))}
+        onDelete={whileOpen((booking) => setDialog({ kind: "delete", booking, over: true }))}
+      />
+      <ConfirmDialog
+        open={asking}
+        booking={editing}
+        action={asking ? dialog.kind : dialog.left}
+        onConfirm={whileOpen(() => asking && (dialog.kind === "cancel" ? cancel(editing) : remove(editing)))}
+        onClose={() => {
+          if (asking && dialog.over) setDialog({ kind: "booking", booking: editing, left: dialog.kind });
+          else if (asking) closeDialog();
         }}
-      >
-        {filtered.length === 0 && (
-          <div style={{ color: GOLD, padding: 10, fontWeight: 700 }}>No clients found.</div>
+      />
+      <VisitNoteDialog
+        open={dialog.kind === "note"}
+        booking={editing}
+        toClient={hasClient(editing)}
+        timeZone={zone}
+        weeks={usualWeeks(user)}
+        onSave={saveVisitNote}
+        onClose={whileOpen(skipVisitNote)}
+      />
+    </>
+  );
+  if (onlyDialogs) return dialogs;
+
+  return (
+    <div className="appts">
+      <div className="appts-bar">
+        <div className="appts-views" role="group" aria-label="Which bookings">
+          <button type="button" aria-pressed={view === "upcoming"} onClick={() => changeView("upcoming")}>Upcoming</button>
+          <button type="button" aria-pressed={view === "history"} onClick={() => changeView("history")}>History</button>
+        </div>
+        <label className="appts-search">
+          <span className="ui-sr">Search bookings</span>
+          <LuSearch aria-hidden="true" />
+          <input
+            type="search"
+            className="product-input"
+            value={search}
+            placeholder="Search client, service or date"
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setRowsShown(ROWS_SHOWN);
+            }}
+          />
+        </label>
+        <button ref={addButton} type="button" className="product-button primary" onClick={() => setDialog({ kind: "booking", booking: null })}>
+          <LuPlus aria-hidden="true" /> Add booking
+        </button>
+      </div>
+
+      {loadError ? (
+        <div className="ui-notice bad" role="alert">
+          <span>{!bookings.length ? "Bookings could not be loaded."
+            : feed.workspace === workspace ? "Bookings could not be refreshed. This is the list from the last time they loaded."
+              : "Bookings could not be loaded. Only visits kept with a client are shown."}</span>
+          <button type="button" className="product-button" onClick={fetchBackend} disabled={loading}>{loading ? "Trying" : "Try again"}</button>
+        </div>
+      ) : null}
+      <div role="status">
+        {message ? (
+          <div className="ui-notice">
+            <span>{message}</span>
+            {message === NO_ADDRESS && onOpenBusinessSettings ? (
+              <button type="button" className="product-button" onClick={onOpenBusinessSettings}>Open Settings</button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div ref={list} onClickCapture={pressOnce}>
+        {/* The first rows are simply there; only what changes later moves. */}
+        <FlipScope key={groups.length ? "rows" : "none"} dep={order} className="bk appts-list">
+          {groups.map((group) => (
+            <section key={`${view}-${group.key}`} className="bk-group" aria-labelledby={`appts-${group.key}`}>
+              <header className="bk-head" data-flip={`head-${view}-${group.key}`}>
+                <h2 id={`appts-${group.key}`}>{group.title}{group.date ? <><i>, </i><span>{group.date}</span></> : null}</h2>
+                {group.when ? <span>{group.when}</span> : null}
+                {lineOf(group) ? <span>{lineOf(group)}</span> : null}
+                {group.line ? <p>{group.line}</p> : null}
+              </header>
+              <ul className="bk-list">
+                {rowsOf(group)}
+                {group.key === "past" && past.length > pastShown.length ? (
+                  <li className="bk-more">
+                    <button
+                      type="button"
+                      className="product-button quiet"
+                      onClick={() => {
+                        setAllPast(true);
+                        focusRow(past[pastShown.length].id);
+                      }}
+                    >
+                      Show {past.length - pastShown.length} older
+                    </button>
+                  </li>
+                ) : null}
+              </ul>
+            </section>
+          ))}
+        </FlipScope>
+      </div>
+
+      {rest.length > listed.length ? (
+        <button
+          type="button"
+          className="product-button appts-more"
+          onClick={() => {
+            setRowsShown((current) => current + ROWS_SHOWN * 2);
+            focusRow(rest[listed.length].id);
+          }}
+        >
+          Show {Math.min(rest.length - listed.length, ROWS_SHOWN * 2)} more
+        </button>
+      ) : null}
+      {groups.length && zoneWords ? <p className="appts-zone" title={zone}>Times are in {zoneWords}.</p> : null}
+
+      <p className="ui-sr" role="status">
+        {!query || (loading && !bookings.length) ? "" : inView.length ? `${plural(inView.length, "booking")} found.` : "No matching bookings."}
+      </p>
+      {groups.length ? null : loading && !bookings.length ? <p className="ui-loading" role="status">Loading bookings</p>
+        : loadError && !bookings.length ? null : (
+          <div className="bk-empty">
+            {nothing && !leads.length ? (
+              <>
+                <h2>Start with a client</h2>
+                <p>A booking belongs to a client. Add your first one, then book their visit here.</p>
+                <button type="button" className="product-button" onClick={() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: "dashboard" }))}>Open clients</button>
+              </>
+            ) : nothing ? (
+              <>
+                <h2>No bookings yet</h2>
+                <p>Add the next visit you have planned. It shows here, on the calendar and on Today.</p>
+              </>
+            ) : query ? (
+              <>
+                <h2>No {view === "upcoming" ? "upcoming" : "past"} booking matches “{search.trim()}”</h2>
+                {inOther ? (
+                  <button type="button" className="product-button" onClick={() => { changeView(view === "upcoming" ? "history" : "upcoming"); focusRow(); }}>
+                    See {inOther} in {view === "upcoming" ? "History" : "Upcoming"}
+                  </button>
+                ) : <p>Try a first name, a service or a month.</p>}
+              </>
+            ) : view === "upcoming" ? (
+              <>
+                <h2>Nothing booked ahead</h2>
+                <p>Visits that are over are in History.</p>
+              </>
+            ) : (
+              <>
+                <h2>Nothing in History yet</h2>
+                <p>A booking moves here once it is complete, missed or cancelled.</p>
+              </>
+            )}
+          </div>
         )}
 
-        {filtered.map((l) => {
-          const active = value === String(l.id);
-          return (
-            <div
-              key={l.id}
-              style={{
-                padding: "9px 12px",
-                color: active ? "#232323" : TEXT,
-                background: active ? GOLD : "transparent",
-                cursor: "pointer",
-                fontWeight: 900,
-              }}
-              onClick={() => {
-                if (disabled) return;
-                onChange(String(l.id));
-                setSearch(l.name || "");
-              }}
-            >
-              {l.name || "Unnamed client"}
-              <span
-                style={{
-                  color: active ? "#232323" : GOLD,
-                  marginLeft: 7,
-                  fontWeight: 700,
-                  fontSize: 12,
-                }}
-              >
-                {l.email}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </>
+      {dialogs}
+    </div>
   );
 }

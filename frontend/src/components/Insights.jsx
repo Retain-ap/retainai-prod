@@ -1,416 +1,425 @@
-import { upcomingWeek, appointmentName } from "./myDay";
-import FeedNotice, { unavailable } from "./FeedNotice";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LuChevronDown } from "react-icons/lu";
+import { rebookingSuggestions } from "../rebooking";
+import { plural, rhythmWords, visitWords } from "../visitState";
+import { clientName, comingBack, drifting, inWords, longDay, midSentence, monthName, newClients } from "../insights";
+import { appointmentDateKey, dayKeyNow, getBrowserTimeZone } from "./appointmentDateTime";
 import { clientActivity } from "./clientActivity";
-import React, { useMemo } from "react";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  FaArrowRight,
-  FaCalendarCheck,
-  FaChartLine,
-  FaClock,
-  FaFire,
-  FaHeart,
-  FaRegLightbulb,
-  FaUserCheck,
-  FaUsers,
-} from "react-icons/fa";
-import { getWorkspaceEmail } from "../workspaceIdentity";
-import {
-  appointmentMonthKey,
-  getBrowserTimeZone,
-  formatDateKey,
-} from "./appointmentDateTime";
+import { onSchedule } from "./clientHealth";
+import { clientVisits } from "./clientVisits";
+import FeedNotice, { unavailable } from "./FeedNotice";
+import TabMarker from "./TabMarker";
 import "./product-system.css";
+import "./VisitLine.css";
 import "./Insights.css";
 
-const HEALTH_COLORS = ["#57d38c", "#f7cb53", "#ff9f66", "#ff6b6b"];
-const SOURCE_COLORS = ["#f7cb53", "#57d38c", "#70a7ff", "#b891ff", "#ff9f66", "#7d8797"];
+const DRIFTING_SHOWN = 6;
+const PEOPLE_SHOWN = 12;
+// Past their usual visit by less than a week is late, not drifting away.
+const DRIFT_DAYS = 7;
 
-function contactName(contact) {
-  return contact?.name || contact?.first_name || contact?.email || "Unnamed client";
-}
+// A month and its day stay on one line.
+const whole = (text) => text.replace(" ", "\u00a0");
+const day = (dateKey, today) => whole(longDay(dateKey, today));
 
-function monthKey(value, timeZone = "") {
-  return appointmentMonthKey(value, timeZone) || null;
-}
-
-function shortMonth(key) {
-  if (!key) return "";
-  const [year, month] = key.split("-").map(Number);
-  return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: "short" });
-}
-
-
-function compactNumber(value) {
-  return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value || 0);
-}
-
-function Metric({ onClick, icon, label, value, detail, tone = "" }) {
+/** The people behind a count. Each opens their own record where that is possible. */
+function People({ list, onOpenClient }) {
+  const [all, setAll] = useState(false);
+  const names = useRef(null);
+  const shown = all ? list : list.slice(0, PEOPLE_SHOWN);
+  // The button that showed everyone is gone, so go on from the first new name.
+  useLayoutEffect(() => {
+    if (all) (names.current.children[PEOPLE_SHOWN].querySelector("button") || names.current).focus({ preventScroll: true });
+  }, [all]);
   return (
-    <article className={`insights-metric ${tone}`}>
-      <div className="insights-metric-icon">{icon}</div>
-      <div>
-        <span>{label}</span>
-        {onClick ? <button className="product-button" style={{minWidth:44,minHeight:44}} aria-label={label + " " + value} onClick={onClick}>{value}</button> : <strong>{value}</strong>}
-        <small>{detail}</small>
-      </div>
-    </article>
+    <ul className="insights-people" ref={names} tabIndex={-1}>
+      {shown.map((lead, index) => (
+        <li key={lead.id || lead.email || index}>
+          {onOpenClient
+            ? <button type="button" className="ui-link" aria-haspopup="dialog" onClick={() => onOpenClient(lead)}>{clientName(lead)}</button>
+            : clientName(lead)}
+        </li>
+      ))}
+      {list.length > shown.length ? (
+        <li><button type="button" className="product-button" onClick={() => setAll(true)}>Show all {list.length}</button></li>
+      ) : null}
+    </ul>
   );
 }
 
-const SOURCE_NAMES = { import: "Imported list", manual: "Added by hand", direct: "Direct", calendly: "Calendly", square: "Square", whatsapp: "WhatsApp", instagram: "Instagram", google: "Google" };
-function sourceLabel(name) {
-  const key = String(name || "").trim();
-  return SOURCE_NAMES[key.toLowerCase()] || key.charAt(0).toUpperCase() + key.slice(1);
-}
+const cameBack = (count) => `${plural(count, "client")} came back`;
 
-function EmptyState({ children }) {
-  return <div className="insights-empty">{children}</div>;
-}
+/* Months side by side. Each column is a tab that names the people it counts,
+   so the chart can be read, checked and used with a keyboard. */
+function MonthChart({ report, today, onOpenClient }) {
+  const { months, now, before, soFar } = report;
+  const [picked, setPicked] = useState("");
+  const chosen = months.find((item) => item.month === picked) || now;
+  const tabs = useRef(null);
+  const max = Math.max(...months.map((item) => item.total), 1);
+  const split = soFar && months.some((item) => item.early < item.total);
+  // Written inside the bar where it is tall enough: the month compared with, and the one picked.
+  const early = (item) => (item === before || item === chosen) && item.early < item.total && item.early / max >= 0.16;
 
-function ChartTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
+  const move = (event) => {
+    const at = months.indexOf(chosen);
+    const next = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: months.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const target = months[Math.max(0, Math.min(months.length - 1, next))];
+    setPicked(target.month);
+    tabs.current?.querySelector(`[data-month="${target.month}"]`)?.focus();
+  };
+
+  // Starts with the month as it is written under the bar, for people who say what they see.
+  const said = (item) => {
+    const words = `${monthName(item.month, "", "short")}: ${cameBack(item.total)} in ${monthName(item.month, today)}`;
+    if (item.current) return `${words} so far`;
+    return soFar && item.early < item.total ? `${words}, ${item.early} of them by ${longDay(`${item.month}-${String(item.cut).padStart(2, "0")}`)}` : words;
+  };
+
   return (
-    <div className="insights-tooltip">
-      <strong>{label}</strong>
-      {payload.map((item) => (
-        <span key={item.dataKey} style={{ color: item.color }}>
-          {item.name}: {item.value}
-        </span>
-      ))}
+    <div className="insights-evidence">
+      <div className="insights-months" role="tablist" aria-label="Clients who came back, by month" ref={tabs} onKeyDown={move} style={{ "--max": max }}>
+        <TabMarker active={`${chosen.month}${months.length}`} />
+        {months.map((item) => (
+          <button
+            key={item.month}
+            type="button"
+            role="tab"
+            id={`insights-tab-${item.month}`}
+            data-month={item.month}
+            aria-selected={item === chosen}
+            aria-controls="insights-month-people"
+            aria-label={said(item)}
+            tabIndex={item === chosen ? 0 : -1}
+            className="insights-month"
+            onClick={() => setPicked(item.month)}
+          >
+            <span className="insights-column" aria-hidden="true">
+              <b>{item.total}</b>
+              {item.total > item.early ? <i className="insights-bar is-open" style={{ "--n": item.total - item.early }} /> : null}
+              {item.early > 0 ? (
+                <i className="insights-bar" style={{ "--n": item.early }}>
+                  {early(item) ? item.early : null}
+                </i>
+              ) : null}
+            </span>
+            <span className="insights-month-name" aria-hidden="true">{monthName(item.month, "", "short")}</span>
+          </button>
+        ))}
+      </div>
+      {split ? (
+        <p className="insights-key">
+          <span><i className="insights-swatch" aria-hidden="true" /> By day {report.now.cut} of the month</span>
+          <span><i className="insights-swatch is-open" aria-hidden="true" /> Later in the month</span>
+        </p>
+      ) : null}
+      <div role="tabpanel" id="insights-month-people" aria-labelledby={`insights-tab-${chosen.month}`} className="insights-month-people">
+        <p className="insights-people-title">{chosen.total ? "Who came back in" : "No client came back in"} {whole(monthName(chosen.month, today))}{chosen.current ? " so far" : ""}</p>
+        <People key={chosen.month} list={chosen.people.map((item) => item.lead)} onOpenClient={onOpenClient} />
+      </div>
+      <details className="insights-table">
+        <summary>Show as a table <LuChevronDown aria-hidden="true" /></summary>
+        <table>
+          <thead>
+            <tr><th scope="col">Month</th>{split ? <th scope="col">Back by day {now.cut}</th> : null}<th scope="col">Back in all</th><th scope="col">First visits</th></tr>
+          </thead>
+          <tbody>
+            {[...months].reverse().map((item) => (
+              <tr key={item.month}>
+                <th scope="row">{monthName(item.month, today)}{item.current ? " so far" : ""}</th>
+                {split ? <td>{item.early}</td> : null}
+                <td>{item.total}</td>
+                <td>{item.firstVisits}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </div>
   );
 }
 
-export default function Insights({ onClients, clientFeed, appointmentFeed, onAttention, events, leads = [], user }) {
-  const workspaceEmail = getWorkspaceEmail(user);
-  const visibleAppointments = useMemo(() => events || appointmentFeed?.appointments || [], [events, appointmentFeed?.appointments]);
-  const appointmentsTimezone = appointmentFeed?.timezone;
-  const loadingAppointments = appointmentFeed?.loading;
-  const appointmentsError = appointmentFeed?.error && !appointmentFeed?.updated;
-  const analytics = useMemo(() => {
-    const contacts = Array.isArray(leads) ? leads : [];
-    const now = new Date();
-    const analyticsTimezone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
-    const upcoming = upcomingWeek(visibleAppointments, analyticsTimezone, now);
+const VERDICT = {
+  more: "More regulars are coming back",
+  fewer: "Fewer regulars are coming back",
+  same: "About as many regulars are coming back",
+};
 
-    const activity = clientActivity(contacts, visibleAppointments, analyticsTimezone);
-    const healthBucket = contact => {
-      const {days, status} = activity.get(contact);
-      if (status === "active") return "Healthy";
-      if (status === "warning") return "Cooling";
-      return days !== null && days <= 30 ? "At risk" : "Inactive";
-    };
-    const healthCounts = { Healthy: 0, Cooling: 0, "At risk": 0, "Inactive": 0 };
-    contacts.forEach((contact) => {
-      healthCounts[healthBucket(contact)] += 1;
-    });
-    const healthData = Object.entries(healthCounts).map(([name, value]) => ({ name, value }));
+const unmarkedWords = (count, month) => `${plural(count, "past booking")} in ${month} ${count === 1 ? "is" : "are"} not marked completed, no-show or cancelled in Calendar`;
 
-    const sourceMap = {};
-    contacts.forEach((contact) => {
-      const source = String(contact?.source || "Direct").trim() || "Direct";
-      sourceMap[source] = (sourceMap[source] || 0) + 1;
-    });
-    const sourceData = Object.entries(sourceMap)
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 6);
-
-    const months = new Map();
-    const seed = new Date(now.getFullYear(), now.getMonth() - 5, 1);
-    for (let index = 0; index < 6; index += 1) {
-      const date = new Date(seed.getFullYear(), seed.getMonth() + index, 1);
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-      months.set(key, { key, month: shortMonth(key), contacts: 0, appointments: 0 });
-    }
-    contacts.forEach((contact) => {
-      const key = monthKey(contact?.createdAt || contact?.created_at, analyticsTimezone);
-      if (months.has(key)) months.get(key).contacts += 1;
-    });
-    visibleAppointments.forEach((appointment) => {
-      const key = monthKey(
-        appointment?.appointment_time || appointment?.created_at,
-        appointment?.timezone || analyticsTimezone
-      );
-      if (months.has(key)) months.get(key).appointments += 1;
-    });
-
-    const queue = contacts
-      .map((contact) => {
-        const bucket = healthBucket(contact);
-        const age = activity.get(contact).days;
-        const priority = bucket === "Inactive" ? 4 : bucket === "At risk" ? 3 : bucket === "Cooling" ? 2 : 1;
-        return {
-          id: contact?.id || contact?.email || contactName(contact),
-          name: contactName(contact),
-          email: contact?.email || "",
-          bucket,
-          age,
-          priority:
-            priority +
-            ((contact?.tags || []).some((tag) => String(tag).toLowerCase() === "vip") ? 1 : 0),
-          suggestion:
-            bucket === "Inactive"
-              ? "Send a personal win-back message"
-              : bucket === "At risk"
-              ? "Check in before the relationship cools"
-              : "Keep the relationship moving",
-        };
-      })
-      .filter((item) => item.bucket !== "Healthy")
-      .sort((a, b) => b.priority - a.priority || (b.age || 0) - (a.age || 0))
-      .slice(0, 6);
-
-    const active = healthCounts.Healthy;
-    const appointmentContactKeys = new Set(
-      visibleAppointments
-        .flatMap((item) => [item?.lead_id, String(item?.lead_email || "").toLowerCase()])
-        .filter(Boolean)
-    );
-    const bookedContacts = contacts.filter(
-      (contact) =>
-        appointmentContactKeys.has(contact?.id) ||
-        appointmentContactKeys.has(String(contact?.email || "").toLowerCase())
-    ).length;
-
-    return {
-      total: contacts.length,
-      active,
-      atRisk: contacts.length - active,
-      upcoming,
-      healthData,
-      sourceData,
-      trend: Array.from(months.values()),
-      queue,
-      bookingRate: contacts.length ? Math.round((bookedContacts / contacts.length) * 100) : 0,
-    };
-  }, [appointmentsTimezone, leads, user?.timezone, visibleAppointments]);
-
-  const headline =
-    analytics.atRisk > 0
-      ? `${analytics.atRisk} ${analytics.atRisk === 1 ? "client needs" : "clients need"} attention`
-      : "Your client relationships look healthy";
-
-  const notice = <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />;
-  if (unavailable(clientFeed) || unavailable(appointmentFeed)) return notice;
-  if (!analytics.total) return <div className="product-card">{notice}<h1>Insights</h1>
-    <p>Add a client to see who needs a follow-up.</p>
-    <button className="product-button" style={{minHeight:44}} onClick={onClients}>Open clients</button>
-  </div>;
+function Returning({ report, today, onOpenClient, onClients }) {
+  const { ready, soFar, now, before, since, unmarked, returnedThisMonth } = report;
+  let title;
+  let words;
+  if (!since) {
+    title = "No completed visits recorded yet";
+    words = "Mark a booking complete in Calendar when the client has been in. Once there are about three months of completed visits, this page says whether more clients are coming back than the month before.";
+  } else if (!ready) {
+    title = "It is too early to compare months";
+    words = `Completed visits are recorded here since ${day(since, today)}. From ${day(report.readyOn, today)}, this page compares how many clients came back with the month before.`;
+  } else {
+    title = report.direction === "none"
+      ? `No client ${soFar ? `has come back in ${monthName(now.month)} so far` : `came back in ${monthName(now.month, today)}`}`
+      : VERDICT[report.direction] || `${monthName(now.month)} may be busier than it looks`;
+    const name = whole(monthName(before.month, today));
+    words = soFar
+      ? `${cameBack(now.early)} between ${monthName(now.month)}\u00a01 and\u00a0${now.cut}. ${before.whole ? `In all of ${name}` : `In the same days of ${name}`} it was ${before.early}.`
+      : `${cameBack(now.total)} in ${monthName(now.month, today)}. In ${name} it was ${before.total}. ${monthName(today.slice(0, 7))} is compared from ${day(`${today.slice(0, 7)}-08`)}.`;
+  }
   return (
-    <div className="product-page insights-page">
-      {notice}
-      <header className="product-hero insights-hero">
-        <div>
-          <div className="product-eyebrow">Relationship intelligence</div>
-          <h1>Insights</h1>
-          <p>{headline}. Use this page to decide who to contact and what to improve next.</p>
+    <section className="insights-finding is-first" aria-labelledby="insights-returning">
+      <div className="insights-says">
+        <h2 id="insights-returning">{title}</h2>
+        <p>{words}</p>
+        {report.direction === "none" ? <p>If clients have been in, mark their bookings complete in Calendar and they are counted here.</p> : null}
+        {unmarked ? <p>{unmarkedWords(unmarked, monthName(now.month))}, so more clients may have come back.</p> : null}
+        {ready ? (
+          <p className="insights-basis">
+            Someone comes back when a visit is marked complete after an earlier one. The first months of records are left out, because few clients could have returned by then.
+          </p>
+        ) : null}
+        {!since && onClients ? <button type="button" className="product-button" onClick={onClients}>Open clients</button> : null}
+      </div>
+      {ready ? <MonthChart report={report} today={today} onOpenClient={onOpenClient} /> : null}
+      {!ready && returnedThisMonth.length ? (
+        <div className="insights-evidence">
+          <p className="insights-people-title">{cameBack(returnedThisMonth.length)} in {monthName(today.slice(0, 7))} so far</p>
+          <People list={returnedThisMonth.map((item) => item.lead)} onOpenClient={onOpenClient} />
         </div>
-        <div className="insights-workspace">
-          <span>Workspace</span>
-          <strong>{workspaceEmail || "Current account"}</strong>
-          {!clientFeed?.error && !appointmentFeed?.error && clientFeed?.updated && <small>Last updated {new Date(clientFeed.updated).toLocaleString()}</small>}
-        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// Marks every so many weeks, few enough that their names never touch.
+function scaleSteps(span) {
+  const step = [1, 2, 4, 8, 13, 26].find((weeks) => span / (weeks * 7) < 4) || 52;
+  return Array.from({ length: Math.floor(span / (step * 7)) }, (_, index) => (index + 1) * step);
+}
+
+/* Every line starts at the client's last visit, so the lines compare how far
+   each one has stretched. Same marks as the visit lines on Today. */
+function DriftChart({ items, today, onOpenClient }) {
+  const span = Math.max(...items.map((item) => item.intervalDays - item.daysUntilDue));
+  const steps = scaleSteps(span);
+  return (
+    <div className="insights-drift" style={{ "--span": span }}>
+      <div className="insights-drift-scale" aria-hidden="true">
+        <span className="insights-ticks">
+          <em style={{ "--n": 0 }}>Last visit</em>
+          {steps.map((weeks) => <em key={weeks} className={weeks * 7 > span * 0.92 ? "is-end" : ""} style={{ "--n": weeks * 7 }}>{plural(weeks, "week")}</em>)}
+        </span>
+      </div>
+      <ul>
+        {items.map((item) => (
+          <li key={item.lead.id || item.lead.email}>
+            <div className="insights-drift-who">
+              {onOpenClient
+                ? <button type="button" className="va-name" aria-haspopup="dialog" onClick={() => onOpenClient(item.lead)}>{clientName(item.lead)}</button>
+                : <strong className="va-name">{clientName(item.lead)}</strong>}
+              <span className="va-detail">{rhythmWords(item)}</span>
+            </div>
+            <span className="vl insights-stretch" aria-hidden="true">
+              {steps.map((weeks) => <u key={weeks} style={{ "--n": weeks * 7 }} />)}
+              <i className="vl-next" style={{ "--n": 0, "--w": item.intervalDays }} />
+              <i className="vl-bar" style={{ "--n": item.intervalDays, "--w": -item.daysUntilDue }} />
+              <i className="vl-ring is-late" style={{ "--n": item.intervalDays }} />
+              <i className="vl-visit" style={{ "--n": 0 }} />
+            </span>
+            <strong className="insights-drift-late">{visitWords(item, today)}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Drifting({ report, attention, known, today, onOpenClient, onOpenClients, onAttention }) {
+  const { regulars, once, uneven, pastDue, quiet, quietRegulars } = report;
+  const have = (count) => (count === 1 ? "One client has" : `${count} clients have`);
+  const within = uneven ? "whose usual gap is known is within it" : "with two or more completed visits is within their usual gap";
+  const items = report.drifting.slice(0, DRIFTING_SHOWN);
+  const away = items.filter((item) => -item.daysUntilDue >= DRIFT_DAYS);
+  const lead = (away.length > 3 ? away.slice(0, 2) : away).map((item) => clientName(item.lead));
+  let title;
+  let words;
+  if (items.length) {
+    title = !away.length
+      ? `${items.length === 1 ? `${clientName(items[0].lead)} is` : `${report.drifting.length} regulars are`} just past their usual visit`
+      : away.length === 1 ? `${lead[0]} is drifting away`
+        : away.length > 3 ? `${inWords(lead)} have drifted furthest` : `${inWords(lead)} are drifting away`;
+    words = `${items.length === 1 ? "They are past their own usual gap between visits." : "Each is past their own usual gap between visits, furthest first."} The ring is when they normally return, and the yellow runs from there to today.`;
+  } else if (quietRegulars.length) {
+    title = quietRegulars.length === 1 ? `${clientName(quietRegulars[0].lead)} has gone quiet` : `${quietRegulars.length} regulars have gone quiet`;
+    words = `They are late by more than two of their usual gaps, and by at least three months. Every other client ${within}, booked, or was contacted in the last week.`;
+  } else if (regulars) {
+    title = "No regular is past their usual visit";
+    words = `Every client ${within}, booked, or was contacted in the last week. Anyone who falls behind their own rhythm shows here.`;
+  } else if (known) {
+    title = once && !uneven ? "Usual gaps appear after a second visit" : "No usual gap to go by yet";
+    words = [
+      once ? `${have(once)} one completed visit. After their second, RetainAI knows how long each of them usually waits and shows who is falling behind it.` : "",
+      uneven ? `${have(uneven)} more than one completed visit, but less than a week or more than a year apart, so their usual gap isn't known yet.` : "",
+    ].filter(Boolean).join(" ");
+  } else {
+    title = attention
+      ? `${have(attention)} had no contact or visit in the last 7 days`
+      : "You have been in touch with everyone in the last 7 days";
+    words = "Who is drifting is measured against each client's own usual gap, which takes two completed visits to learn. Until then, recent contact is what this page can go by.";
+  }
+  return (
+    <section className="insights-finding" aria-labelledby="insights-drifting">
+      <div className="insights-says">
+        <h2 id="insights-drifting">{title}</h2>
+        <p>{words}</p>
+        {onOpenClients && (pastDue || quiet) ? (
+          <p className="insights-links">
+            {pastDue ? <button type="button" className="ui-link" onClick={() => onOpenClients("due")}>{pastDue > items.length ? `See all ${pastDue} clients past due` : "Open past due clients"}</button> : null}
+            {quiet ? <button type="button" className="ui-link" onClick={() => onOpenClients("quiet")}>See {plural(quiet, "client")} gone quiet</button> : null}
+          </p>
+        ) : null}
+        {!known && attention && onAttention ? (
+          <button type="button" className="product-button" onClick={onAttention}>{attention === 1 ? "See this client" : `See these ${attention} clients`}</button>
+        ) : null}
+      </div>
+      {items.length ? <DriftChart items={items} today={today} onOpenClient={onOpenClient} /> : null}
+    </section>
+  );
+}
+
+function Sources({ report, onOpenClient, onClients }) {
+  const { rows, unknown, listed, total, top } = report;
+  const max = Math.max(...rows.map((row) => row.total), unknown.length, 1);
+  const returned = rows.reduce((sum, row) => sum + row.returned, 0) + unknown.filter((item) => item.returned).length;
+  const outside = listed ? `${plural(listed, "client")} came in on an imported list, so when and how they found you isn't known.` : "";
+  const howTo = "Give a client a tag such as Referral, Walk-in or Instagram and they are counted by it here.";
+  let title;
+  let words;
+  if (!total) {
+    title = "No new clients in the last 12 months";
+    words = `Clients you add one by one, and those who come through your website form or bookings, are counted here by what brought them.`;
+  } else if (!rows.length) {
+    title = "What brought new clients isn't recorded yet";
+    words = `${plural(total, "client")} joined in the last 12 months without a source.`;
+  } else {
+    title = rows.length === 1
+      ? `Every new client with a source came from one place: ${midSentence(rows[0].name)}`
+      : top.length === rows.length ? `New clients came ${rows[0].total === rows[rows.length - 1].total ? "evenly" : "almost evenly"} from ${rows.length} sources`
+        : top.length < 3 ? `${inWords(top.map((name, index) => (index ? midSentence(name) : name)))} brought the most new clients`
+          : "No one source stands out for new clients";
+    words = `${plural(total, "new client")} in the last 12 months. ${returned === total ? "All of them have" : returned === 1 ? "1 of them has" : returned ? `${returned} of them have` : "None of them have"} come back for a second visit.`;
+  }
+  const list = [...rows, ...(unknown.length ? [{ name: "Not recorded", people: unknown, total: unknown.length, returned: unknown.filter((item) => item.returned).length, blank: true }] : [])];
+  return (
+    <section className="insights-finding" aria-labelledby="insights-sources">
+      <div className="insights-says">
+        <h2 id="insights-sources">{title}</h2>
+        <p>{words}</p>
+        {outside || unknown.length || rows.length < 2 ? (
+          <p className="insights-basis">{[outside, unknown.length || rows.length < 2 ? howTo : ""].filter(Boolean).join(" ")}</p>
+        ) : null}
+        {!rows.length && onClients ? <button type="button" className="product-button" onClick={onClients}>Open clients</button> : null}
+      </div>
+      {total ? (
+        <ul className="insights-sources" style={{ "--max": max }}>
+          {list.map((row) => (
+            <li key={row.name}>
+              <details>
+                <summary>
+                  <span className="insights-source-name">{row.name}</span>
+                  <span className={`insights-source-bar${row.blank ? " is-blank" : ""}`} aria-hidden="true">
+                    {row.returned ? <i className="insights-bar" style={{ "--n": row.returned }} /> : null}
+                    {row.total > row.returned ? <i className="insights-bar is-open" style={{ "--n": row.total - row.returned }} /> : null}
+                  </span>
+                  <span className="insights-source-words"><b>{row.total}</b> new, <b>{row.returned}</b> came back</span>
+                  <LuChevronDown aria-hidden="true" />
+                </summary>
+                <People list={row.people.map((item) => item.lead)} onOpenClient={onOpenClient} />
+              </details>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+/** A day that turns over at midnight, for an app left open. */
+function useToday(zone) {
+  const [today, setToday] = useState(() => dayKeyNow(zone));
+  useEffect(() => {
+    const check = () => setToday(dayKeyNow(zone));
+    check();
+    const timer = setInterval(check, 60 * 1000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [zone]);
+  return today;
+}
+
+export default function Insights({
+  clientFeed, appointmentFeed, leads, events, user,
+  onClients, onAttention, onOpenClient, onOpenClients,
+}) {
+  const clients = useMemo(() => (Array.isArray(leads) ? leads : []), [leads]);
+  const appointments = useMemo(() => events || appointmentFeed?.appointments || [], [events, appointmentFeed?.appointments]);
+  const zone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
+  const today = useToday(zone);
+
+  const rhythm = useMemo(
+    () => rebookingSuggestions({ leads: clients, appointments, user, today, timeZone: zone }),
+    [clients, appointments, user, today, zone]
+  );
+  const returning = useMemo(() => comingBack(rhythm, today, appointments), [rhythm, today, appointments]);
+  const drift = useMemo(() => drifting(rhythm), [rhythm]);
+  const sources = useMemo(
+    () => newClients(clients, rhythm, today, (value) => (value ? appointmentDateKey(value, zone) : "")),
+    [clients, rhythm, today, zone]
+  );
+  const attention = useMemo(() => {
+    if (rhythm.length) return 0;
+    const activity = clientActivity(clients, appointments, zone);
+    const visits = clientVisits({ leads: clients, appointments, user, today, timeZone: zone });
+    return clients.filter((lead) => activity.get(lead).status !== "active" && !onSchedule(lead, visits.get(lead))).length;
+  }, [rhythm.length, clients, appointments, user, today, zone]);
+
+  const waiting = unavailable(clientFeed) || unavailable(appointmentFeed);
+  const empty = !waiting && !clients.length;
+  return (
+    <div className="insights">
+      <header className="insights-head">
+        <h1>Insights</h1>
+        {!waiting && returning.since ? (
+          <p>Worked out from {plural(returning.visits, "completed visit")} since {day(returning.since, today)}.</p>
+        ) : null}
       </header>
+      <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />
 
-      <section className="insights-metric-grid" aria-label="Key relationship metrics">
-        <Metric icon={<FaUsers />} label="Total clients" value={compactNumber(analytics.total)} detail="People in this workspace" />
-        <Metric icon={<FaUserCheck />} label="Recently engaged" value={compactNumber(analytics.active)} detail="Activity in the last 7 days" tone="healthy" />
-        <Metric icon={<FaFire />} label="Needs attention" value={analytics.atRisk} onClick={onAttention} detail="No contact or visit in 7 days" tone={analytics.atRisk ? "warning" : "healthy"} />
-        <Metric
-          icon={<FaCalendarCheck />}
-          label="Next 7 days"
-          onClick={() => document.getElementById("insights-week")?.focus()}
-          value={appointmentsError ? "—" : analytics.upcoming.length}
-          detail={appointmentsError ? "Appointment data unavailable" : "Upcoming appointments"}
-        />
-        <Metric icon={<FaChartLine />} label="Client-to-booking" value={`${analytics.bookingRate}%`} detail="Clients with an appointment" />
-      </section>
+      {empty ? (
+        <section className="insights-empty">
+          <p>There is nothing to show until you have clients and completed visits. Then this page answers three questions:</p>
+          <dl>
+            <div><dt>Are more regulars coming back?</dt><dd>After about three months of completed visits.</dd></div>
+            <div><dt>Who is drifting away?</dt><dd>As soon as a client has two completed visits.</dd></div>
+            <div><dt>What brought new clients?</dt><dd>As soon as a new client has a source or a tag for it.</dd></div>
+          </dl>
+          <button type="button" className="product-button primary" onClick={onClients}>Open clients</button>
+        </section>
+      ) : null}
 
-      <section className="insights-primary-grid">
-        <article className="product-card insights-chart-card">
-          <div className="product-card-header">
-            <div>
-              <div className="product-eyebrow">Six-month movement</div>
-              <h2>Growth and bookings</h2>
-              <p className="product-card-copy">New clients compared with appointments created.</p>
-            </div>
-          </div>
-          <div className="insights-chart-legend" aria-hidden="true">
-            <span><i style={{ background: "#f7cb53" }} /> New clients</span>
-            <span><i style={{ background: "#57d38c" }} /> Appointments</span>
-          </div>
-          <div className="insights-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={analytics.trend} margin={{ top: 10, right: 6, left: -22, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="contactsFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f7cb53" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#f7cb53" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid stroke="rgba(255,255,255,.06)" vertical={false} />
-                <XAxis dataKey="month" stroke="#7d8797" tickLine={false} axisLine={false} />
-                <YAxis stroke="#7d8797" tickLine={false} axisLine={false} allowDecimals={false} />
-                <Tooltip content={<ChartTooltip />} />
-                <Area type="monotone" dataKey="contacts" name="New clients" stroke="#f7cb53" fill="url(#contactsFill)" strokeWidth={3} />
-                <Area type="monotone" dataKey="appointments" name="Appointments" stroke="#57d38c" fill="transparent" strokeWidth={2} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        <article className="product-card">
-          <div className="product-card-header">
-            <div>
-              <div className="product-eyebrow">Client health</div>
-              <h2>Relationship mix</h2>
-              <p className="product-card-copy">Based on the recency of each client interaction.</p>
-            </div>
-          </div>
-          {analytics.total ? (
-            <>
-              <div className="insights-donut">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={analytics.healthData} dataKey="value" nameKey="name" innerRadius={64} outerRadius={92} paddingAngle={3}>
-                      {analytics.healthData.map((entry, index) => <Cell key={entry.name} fill={HEALTH_COLORS[index]} aria-label={`${entry.name}: ${entry.value}`} />)}
-                    </Pie>
-                    <Tooltip content={<ChartTooltip />} />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div><strong>{analytics.total}</strong><span>clients</span></div>
-              </div>
-              <div className="insights-legend">
-                {analytics.healthData.map((item, index) => (
-                  <div key={item.name}><i style={{ background: HEALTH_COLORS[index] }} /><span>{item.name}</span><strong>{item.value}</strong></div>
-                ))}
-              </div>
-            </>
-          ) : <EmptyState>Import clients to see relationship health.</EmptyState>}
-        </article>
-      </section>
-
-      <section className="insights-secondary-grid">
-        <article className="product-card">
-          <div className="product-card-header">
-            <div>
-              <div className="product-eyebrow">Recommended next actions</div>
-              <h2>Retention queue</h2>
-              <p className="product-card-copy">The relationships most likely to benefit from attention now.</p>
-            </div>
-          </div>
-          <div className="insights-action-list">
-            {analytics.queue.map((item) => (
-              <div className="insights-action-row" key={item.id}>
-                <div className="insights-avatar">{item.name.slice(0, 2).toUpperCase()}</div>
-                <div>
-                  <strong>{item.name}</strong>
-                  <span>{item.suggestion}</span>
-                  <small>{item.age === null ? "No previous activity" : `${item.age} days since activity`}</small>
-                </div>
-                <span className={`status-pill ${item.bucket === "Inactive" ? "past_due" : "trial"}`}>{item.bucket}</span>
-                <button className="insights-icon-button" title="Open Clients" onClick={() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: "dashboard" }))}>
-                  <FaArrowRight />
-                </button>
-              </div>
-            ))}
-            {!analytics.queue.length && <EmptyState>No urgent follow-ups right now.</EmptyState>}
-          </div>
-        </article>
-
-        <article className="product-card">
-          <div className="product-card-header">
-            <div>
-              <div className="product-eyebrow">Acquisition</div>
-              <h2>Where clients come from</h2>
-              <p className="product-card-copy">Use reliable sources to decide where to focus marketing.</p>
-            </div>
-          </div>
-          {analytics.sourceData.length ? (
-            <>
-              <ul className="insights-source-list" aria-label="Clients by source">
-                {analytics.sourceData.map((item, index) => {
-                  const share = analytics.total ? Math.round((item.value / analytics.total) * 100) : 0;
-                  return (
-                    <li key={item.name}>
-                      <div><span>{sourceLabel(item.name)}</span><span><b>{item.value}</b> <small>· {share}%</small></span></div>
-                      <div className="insights-source-track" aria-hidden="true">
-                        <i style={{ width: `${Math.max(share, 2)}%`, background: SOURCE_COLORS[index] }} />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              {analytics.sourceData.length === 1 && (
-                <p className="insights-source-note">Every client so far has one source. Tag new clients by how they found you (referral, Instagram, walk-in) to see which channel brings regulars.</p>
-              )}
-            </>
-          ) : <EmptyState>Client-source data will appear after import.</EmptyState>}
-        </article>
-      </section>
-
-      <section className="insights-bottom-grid">
-        <article className="product-card">
-          <div className="product-card-header">
-            <div>
-              <div className="product-eyebrow">Schedule</div>
-              <h2 tabIndex={-1} id="insights-week" style={{scrollMarginTop:90}}>Next 7 days</h2>
-              <p className="product-card-copy">The next client commitments across your workspace.</p>
-            </div>
-          </div>
-          <div className="insights-appointment-list">
-            {analytics.upcoming.map((appointment, index) => (
-              <div key={appointment.id || `${appointment.lead_email}-${index}`}>
-                <div className="insights-calendar-icon"><FaCalendarCheck /></div>
-                <div>
-                  <strong>{appointmentName(appointment)}</strong>
-                  <span>{appointment.title || appointment.service || "Appointment"}</span>
-                </div>
-                <time>{formatDateKey(appointment.date, { month: "short", day: "numeric" })} · {appointment.time}</time>
-              </div>
-            ))}
-            {!analytics.upcoming.length && (
-              <EmptyState>
-                {loadingAppointments
-                  ? "Loading appointments..."
-                  : appointmentsError
-                  ? "Appointments could not be loaded. Refresh to try again."
-                  : "No upcoming appointments."}
-              </EmptyState>
-            )}
-          </div>
-        </article>
-
-        <article className="product-card insights-briefing">
-          <div className="insights-briefing-icon"><FaRegLightbulb /></div>
-          <div>
-            <div className="product-eyebrow">AI owner briefing</div>
-            <h2>{headline}</h2>
-            <p>
-              {analytics.atRisk
-                ? "Start with the retention queue, send one personal message, and record the outcome. Small daily follow-ups compound into stronger retention."
-                : "Keep your momentum by confirming upcoming appointments and asking recent clients for referrals or reviews."}
-            </p>
-          </div>
-          <div className="insights-briefing-facts">
-            <span><FaHeart /> {analytics.active} engaged clients</span>
-            <span><FaClock /> {analytics.upcoming.length} bookings in the next 7 days</span>
-          </div>
-        </article>
-      </section>
+      {!waiting && !empty ? (
+        <>
+          <Returning report={returning} today={today} onOpenClient={onOpenClient} onClients={onClients} />
+          <Drifting report={drift} attention={attention} known={rhythm.length > 0} today={today}
+            onOpenClient={onOpenClient} onOpenClients={onOpenClients} onAttention={onAttention} />
+          <Sources report={sources} onOpenClient={onOpenClient} onClients={onClients} />
+        </>
+      ) : null}
     </div>
   );
 }

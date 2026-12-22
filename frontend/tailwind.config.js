@@ -4,14 +4,13 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        gold: "#FFD700",
-        goldHover: "#e6c200",
-        dark: "#0F0F0F",
-        brand: {
-          black: "#0f0f0f",
-          gold: "#FFD700",
-          goldHover: "#e6c200",
-        },
+        // Values live in src/tokens.css.
+        page: "var(--ui-page)",
+        field: "var(--ui-field)",
+        line: "var(--ui-line)",
+        ink: "var(--ui-ink)",
+        "ink-2": "var(--ui-ink-2)",
+        action: "var(--ui-action)",
       },
     },
   },

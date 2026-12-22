@@ -2,7 +2,10 @@ import React, { useEffect, useState } from "react";
 import { Navigate } from "react-router";
 import { apiUrl } from "../apiBase";
 import { readLocal, removeLocal, writeLocal } from "../browserStorage";
+import { dropHeldDrafts } from "../businessProfile";
 import { clearClientCache } from "../clientCache";
+import AuthPage, { useKeepPlace } from "./AuthPage";
+import { LateText } from "./WorkspaceFrame";
 
 const key = "retainai:sign-out-pending";
 let memoryLock = false;
@@ -40,6 +43,7 @@ function retry() {
 
 export function startSignOut() {
   clearClientCache();
+  dropHeldDrafts();
   if (!writeLocal(key, "1")) {
     memoryLock = true;
     try { sessionStorage.setItem(key, "1"); } catch { /* Keep the in-memory lock. */ }
@@ -53,11 +57,14 @@ export default function SignOutGate({ children, workspace = false }) {
   const [finished, setFinished] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [trying, setTrying] = useState(false);
+  useKeepPlace(trying);
 
   useEffect(() => {
     function changed(event) {
       if (event.key !== key) return;
       clearClientCache();
+      if (event.newValue) dropHeldDrafts();
       if (event.newValue) { setFinished(false); setFailed(false); setPending(true); }
       else setFinished(true);
     }
@@ -70,6 +77,7 @@ export default function SignOutGate({ children, workspace = false }) {
     let active = true;
     const run = () => retry().then(ok => {
       if (!active) return;
+      setTrying(false);
       if (ok) setFinished(true);
       else setFailed(true);
     });
@@ -83,13 +91,16 @@ export default function SignOutGate({ children, workspace = false }) {
 
   if (finished && workspace) return <Navigate to="/login" replace />;
   if (!pending || finished) return children;
-  if (!failed) return <div className="auth-gate" role="status"><p>Signing you out…</p></div>;
+  // Both states use the log in page, because that is where this leads.
+  if (!failed) return <AuthPage><LateText>Signing you out…</LateText></AuthPage>;
   return (
-    <div className="auth-gate" role="alert">
-      <h1>Signed out on this device</h1>
-      <p>We still need to confirm sign-out with RetainAI. We’ll retry when you’re back online.</p>
-      <button type="button" className="auth-gate-retry" style={{ minHeight: 44 }}
-        onClick={() => setAttempt(value => value + 1)}>Try again</button>
-    </div>
+    <AuthPage>
+      <div role="alert">
+        <h1>Signed out on this device</h1>
+        <p className="auth-lead">We still need to confirm sign-out with RetainAI. We’ll retry when you’re back online.</p>
+      </div>
+      <button type="button" className="product-button primary" disabled={trying}
+        onClick={() => { setTrying(true); setAttempt(value => value + 1); }}>{trying ? "Trying again…" : "Try again"}</button>
+    </AuthPage>
   );
 }

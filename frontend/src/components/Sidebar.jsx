@@ -3,30 +3,54 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import { FocusTrap, FocusTrapFeatures } from "@headlessui/react";
 import "./Sidebar.css";
 import {
-  FaCalendarAlt,
-  FaEnvelopeOpenText,
-  FaBell,
-  FaChartBar,
-  FaChevronLeft,
-  FaChevronRight,
-  FaRobot,
-  FaDesktop,
-  FaCog,
-  FaFileInvoiceDollar,
-  FaUserPlus,
-  FaTimes,
-  FaHome,
-  FaSun,
-  FaAddressBook,
-  FaCrown,
-  FaSearch,
-} from "react-icons/fa";
-import defaultAvatar from "../assets/default-avatar.svg";
+  LuBell,
+  LuCalendarDays,
+  LuChartNoAxesColumn,
+  LuChevronsUpDown,
+  LuCrown,
+  LuFileText,
+  LuLogOut,
+  LuMessageSquare,
+  LuMonitorDown,
+  LuPanelLeftClose,
+  LuPanelLeftOpen,
+  LuPenLine,
+  LuRepeat,
+  LuSearch,
+  LuSettings,
+  LuSun,
+  LuUserPlus,
+  LuUsers,
+  LuWorkflow,
+  LuX,
+} from "react-icons/lu";
+import TabMarker from "./TabMarker";
+import { Wordmark } from "./BrandMark";
 import { promptInstall, canPromptInstall } from "../pwaInstall";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
 
+// The four places an owner works in all day come first and are also in the
+// phone's bottom bar (BottomBar.jsx).
+const NAV_GROUPS = [
+  [
+    ["myday", "Today", LuSun],
+    ["dashboard", "Clients", LuUsers],
+    ["calendar", "Calendar", LuCalendarDays],
+    ["messages", "Messages", LuMessageSquare],
+  ],
+  [
+    ["overview", "Overview", LuRepeat],
+    ["analytics", "Insights", LuChartNoAxesColumn],
+    ["invoices", "Invoices", LuFileText],
+  ],
+  [
+    ["ai-prompts", "AI Studio", LuPenLine],
+    ["automations", "Automations", LuWorkflow],
+    ["notifications", "Notifications", LuBell],
+  ],
+];
+
 export default function Sidebar({
-  logo,
   onLogout,
   user,
   setSection,
@@ -66,6 +90,21 @@ export default function Sidebar({
     if (!mobileOpen) setProfileOpen(false);
   }, [mobileOpen]);
 
+  // The account menu takes the keyboard when it opens. It closes on Escape, on
+  // a press anywhere else, and when the keyboard leaves it.
+  const account = useRef(null);
+  const accountCard = useRef(null);
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+    // The card itself: its first button may be Log out.
+    accountCard.current?.focus({ preventScroll: true });
+    const onPress = (event) => {
+      if (!account.current?.contains(event.target)) setProfileOpen(false);
+    };
+    document.addEventListener("pointerdown", onPress);
+    return () => document.removeEventListener("pointerdown", onPress);
+  }, [profileOpen, collapsed]);
+
   const handleAddToDesktop = useCallback(
     async (e) => {
       e.stopPropagation();
@@ -94,7 +133,7 @@ export default function Sidebar({
     [isStandalone, isiOS]
   );
 
-  const userLogo = user?.logo || logo || defaultAvatar;
+  const userLogo = user?.logo || "";
   const initials = user?.name
     ? user.name
         .split(" ")
@@ -129,7 +168,6 @@ export default function Sidebar({
     [setSection, isMobile, onMobileClose]
   );
 
-  // ----- NEW: brand, type, and role logic -----
   const brand =
     user?.business || user?.businessName || user?.lineOfBusiness || "Your Business";
   const businessType = (user?.businessType || "").trim();
@@ -140,7 +178,6 @@ export default function Sidebar({
   const role =
     (user?.role && String(user.role)) ||
     (user?.invited_by || user?.invitedBy || user?.created_by ? "Team member" : "Owner");
-  // --------------------------------------------
 
   return (
     <FocusTrap as="aside"
@@ -161,206 +198,32 @@ export default function Sidebar({
         isMobile ? " mobile" : ""
       }${mobileOpen ? " mobile-open" : ""}`}
     >
-      {isMobile && (
-        <button
-          type="button"
-          ref={closeButton}
-          className="sidebar-mobile-close"
-          onClick={onMobileClose}
-          aria-label="Close navigation"
-        >
-          <FaTimes />
+      <div className="sidebar-top">
+        <button type="button" className="sidebar-brand" onClick={() => goTo("myday")} aria-label="RetainAI, go to Today">
+          <Wordmark size={22} />
         </button>
-      )}
-      <div
-        className="sidebar-profile"
-        role="button"
-        tabIndex={0}
-        aria-haspopup="menu"
-        aria-expanded={profileOpen}
-        aria-label="Account menu, including Log out"
-        title={collapsed ? displayName : undefined}
-        onClick={toggleProfile}
-        onKeyDown={(e) => {
-          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            toggleProfile();
-          }
-        }}
-      >
-        {userLogo ? (
-          <img src={userLogo} alt="Profile" className="sidebar-avatar" />
-        ) : (
-          <div className="sidebar-avatar-initials" aria-hidden>
-            {initials}
-          </div>
-        )}
-        {!collapsed && (
-          <div className="sidebar-profile-info">
-            <div className="sidebar-profile-name">{displayName}</div>
-            {user?.platformOwner && <div className="sidebar-owner-badge">Platform owner</div>}
-            {user?.name && user.name.trim() !== "" && (
-              <div className="sidebar-profile-email">{user?.email}</div>
-            )}
-          </div>
-        )}
-
-        {profileOpen && !collapsed && (
-          <div
-            className="sidebar-dropdown-card"
-            role="dialog"
-            onClick={(e) => e.stopPropagation()} // keep it open while clicking inside
-          >
-            <div className="dropdown-header">
-              <div className="dropdown-title">{displayName}</div>
-              <div className="dropdown-email">{user?.email}</div>
-              {/* Brand + type shown in header for quick context */}
-              <div className="dropdown-brand">
-                {brand}
-                {businessType ? ` — ${businessType}` : ""}
-              </div>
-            </div>
-
-            <div className="dropdown-row">
-              <span className="dropdown-label">Role</span>
-              <span className="dropdown-value">{role}</span>
-            </div>
-            <div className="dropdown-row">
-              <span className="dropdown-label">Business</span>
-              <span className="dropdown-value">
-                {businessType || "Not set"}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              className="dropdown-btn"
-              onClick={handleAddToDesktop}
-              disabled={!installReady && !isiOS && !isStandalone}
-              title={
-                isStandalone
-                  ? "Already installed"
-                  : isiOS
-                  ? "iOS: Share → Add to Home Screen"
-                  : installReady
-                  ? "Install RetainAI"
-                  : "Prompt not ready yet"
-              }
-            >
-              <FaDesktop style={{ marginRight: 7, fontSize: 17 }} />
-              {isStandalone ? "Installed" : "Add to desktop"}
-            </button>
-
-            <button type="button" className="dropdown-btn logout" onClick={onLogout}>
-              Log out
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Nav */}
-      <nav className="sidebar-nav" aria-label="Main navigation">
-        {user?.platformOwner && (
-          <>
-            {!collapsed && <div className="sidebar-nav-label sidebar-owner-label">Platform</div>}
-            <button
-              type="button"
-              className={`sidebar-owner-console-btn${section === "owner" ? " active" : ""}`}
-              onClick={() => goTo("owner")}
-            {...railLabel("Owner Console")}
-            >
-              <FaCrown /> {!collapsed && "Owner Console"}
-            </button>
-          </>
-        )}
-        {!collapsed && <div className="sidebar-nav-label">Today</div>}
-        <button
-          type="button"
-          className={section === "myday" ? "active" : ""}
-          onClick={() => goTo("myday")}
-        {...railLabel("My day")}
-        >
-          <FaSun /> {!collapsed && "My day"}
-        </button>
-        <button
-          type="button"
-          className={section === "overview" ? "active" : ""}
-          onClick={() => goTo("overview")}
-        {...railLabel("Overview")}
-        >
-          <FaHome /> {!collapsed && "Overview"}
-        </button>
-        <button
-          type="button"
-          className={section === "dashboard" ? "active" : ""}
-          onClick={() => goTo("dashboard")}
-        {...railLabel("Clients")}
-        >
-          <FaAddressBook /> {!collapsed && "Clients"}
-        </button>
-        <button
-          type="button"
-          className={section === "calendar" ? "active" : ""}
-          onClick={() => goTo("calendar")}
-        {...railLabel("Calendar")}
-        >
-          <FaCalendarAlt /> {!collapsed && "Calendar"}
-        </button>
-        <button
-          type="button"
-          className={section === "messages" ? "active" : ""}
-          onClick={() => goTo("messages")}
-        {...railLabel("Messages")}
-        >
-          <FaEnvelopeOpenText /> {!collapsed && "Messages"}
-        </button>
-        {!collapsed && <div className="sidebar-nav-label">Grow</div>}
-        <button
-          type="button"
-          className={section === "analytics" ? "active" : ""}
-          onClick={() => goTo("analytics")}
-        {...railLabel("Insights")}
-        >
-          <FaChartBar /> {!collapsed && "Insights"}
-        </button>
-        <button
-          type="button"
-          className={section === "ai-prompts" ? "active" : ""}
-          onClick={() => goTo("ai-prompts")}
-        {...railLabel("AI Studio")}
-        >
-          <FaRobot /> {!collapsed && "AI Studio"}
-        </button>
-        <button
-          type="button"
-          className={section === "notifications" ? "active" : ""}
-          onClick={() => goTo("notifications")}
-        {...railLabel("Notifications")}
-        >
-          <FaBell /> {!collapsed && "Notifications"}
-        </button>
-        <button
-          type="button"
-          className={section === "automations" ? "active" : ""}
-          onClick={() => goTo("automations")}
-        {...railLabel("Automations")}
-        >
-          <FaRobot /> {!collapsed && "Automations"}
-        </button>
-        {!collapsed && capabilities.canManageBilling && (
-          <div className="sidebar-nav-label">Business</div>
-        )}
-        {capabilities.canManageBilling && (
+        {isMobile ? (
           <button
             type="button"
-            className={section === "invoices" ? "active" : ""}
-            onClick={() => goTo("invoices")}
-          {...railLabel("Invoices")}
+            ref={closeButton}
+            className="sidebar-mobile-close"
+            onClick={onMobileClose}
+            aria-label="Close navigation"
           >
-            <FaFileInvoiceDollar /> {!collapsed && "Invoices"}
+            <LuX aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={() => setCollapsed(!collapsed)}
+            aria-label={collapsed ? "Open sidebar" : "Close sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? <LuPanelLeftOpen aria-hidden="true" /> : <LuPanelLeftClose aria-hidden="true" />}
           </button>
         )}
-      </nav>
+      </div>
 
       <button
         type="button"
@@ -371,52 +234,153 @@ export default function Sidebar({
             new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
           );
         }}
-        aria-label="Search or jump to a page"
-        title="Search RetainAI (Ctrl+K)"
+        aria-label="Quick search: find a page or a client"
+        title="Find a page or a client (Ctrl+K)"
       >
-        <FaSearch style={{ fontSize: 16 }} />
-        {!collapsed && "Quick search"}
+        <LuSearch aria-hidden="true" />
+        {!collapsed && <span>Quick search</span>}
+        {!collapsed && <kbd aria-hidden="true">Ctrl K</kbd>}
       </button>
 
-      {/* Invite Team */}
-      {capabilities.canInviteTeam && (
+      <nav className="sidebar-nav" aria-label="Main navigation">
+        <TabMarker active={`${section}-${collapsed}`} axis="y" />
+        {user?.platformOwner && (
+          <button
+            type="button"
+            className={`sidebar-owner-console-btn${section === "owner" ? " active" : ""}`}
+            aria-current={section === "owner" ? "page" : undefined}
+            onClick={() => goTo("owner")}
+            {...railLabel("Owner console")}
+          >
+            <LuCrown aria-hidden="true" /> {!collapsed && "Owner console"}
+          </button>
+        )}
+        {NAV_GROUPS.map((group, index) => (
+          <div className="sidebar-nav-group" key={index}>
+            {group
+              .filter(([key]) => key !== "invoices" || capabilities.canManageBilling)
+              .map(([key, label, Icon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={section === key ? "active" : ""}
+                  aria-current={section === key ? "page" : undefined}
+                  onClick={() => goTo(key)}
+                  {...railLabel(label)}
+                >
+                  <Icon aria-hidden="true" /> {!collapsed && label}
+                </button>
+              ))}
+          </div>
+        ))}
+      </nav>
+
+      <div className="sidebar-foot">
+        <TabMarker active={`${section}-${collapsed}`} axis="y" />
+        {capabilities.canInviteTeam && (
+          <button
+            type="button"
+            className="sidebar-invite-btn"
+            onClick={() => {
+              if (typeof onInviteTeam === "function") onInviteTeam();
+              else goTo("settings");
+              if (isMobile && typeof onMobileClose === "function") onMobileClose();
+            }}
+            aria-label="Invite team members"
+            title="Invite team members"
+          >
+            <LuUserPlus aria-hidden="true" />
+            {!collapsed && "Invite team"}
+          </button>
+        )}
+
         <button
           type="button"
-          className="sidebar-invite-btn"
-          onClick={() => {
-            if (typeof onInviteTeam === "function") onInviteTeam();
-            else goTo("settings");
-            if (isMobile && typeof onMobileClose === "function") onMobileClose();
-          }}
-          aria-label="Invite team members"
-          title="Invite team members"
+          className={`sidebar-settings-btn${section === "settings" ? " active" : ""}`}
+          aria-current={section === "settings" ? "page" : undefined}
+          onClick={() => goTo("settings")}
+          {...railLabel("Settings")}
         >
-          <FaUserPlus style={{ fontSize: 18 }} />
-          {!collapsed && "Invite Team"}
+          <LuSettings aria-hidden="true" />
+          {!collapsed && "Settings"}
         </button>
-      )}
 
-      {/* Settings */}
-      <button
-        type="button"
-        className="sidebar-settings-btn"
-        onClick={() => goTo("settings")}
-        {...railLabel("Settings")}
-      >
-        <FaCog style={{ fontSize: 18 }} />
-        {!collapsed && "Settings"}
-      </button>
+        <div className="sidebar-account" ref={account} onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setProfileOpen(false);
+        }} onKeyDown={(event) => {
+          if (event.key === "Escape" && profileOpen) {
+            event.stopPropagation();
+            setProfileOpen(false);
+            account.current?.querySelector(".sidebar-profile")?.focus();
+          }
+        }}>
+          {profileOpen && !collapsed && (
+            <div ref={accountCard} tabIndex={-1} className="sidebar-dropdown-card" role="dialog" aria-label="Account">
+              <dl>
+                <div>
+                  <dt>Business</dt>
+                  <dd>{brand}{businessType && businessType !== brand ? `, ${businessType}` : ""}</dd>
+                </div>
+                <div>
+                  <dt>Role</dt>
+                  <dd>{role}</dd>
+                </div>
+              </dl>
+              <button
+                type="button"
+                className="dropdown-btn"
+                onClick={handleAddToDesktop}
+                disabled={!installReady && !isiOS && !isStandalone}
+                title={
+                  isStandalone
+                    ? "Already installed"
+                    : isiOS
+                    ? "iOS: Share → Add to Home Screen"
+                    : installReady
+                    ? "Install RetainAI"
+                    : "Prompt not ready yet"
+                }
+              >
+                <LuMonitorDown aria-hidden="true" />
+                {isStandalone ? "Installed" : "Add to desktop"}
+              </button>
 
-      <button
-        type="button"
-        className="sidebar-toggle"
-        onClick={() => setCollapsed(!collapsed)}
-        aria-label={collapsed ? "Open sidebar" : "Close sidebar"}
-        title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      >
-        {collapsed ? <FaChevronRight /> : <FaChevronLeft />}
-        {!collapsed && <span>Collapse</span>}
-      </button>
+              <button type="button" className="dropdown-btn logout" onClick={onLogout}>
+                <LuLogOut aria-hidden="true" />
+                Log out
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar-profile"
+            aria-haspopup="dialog"
+            aria-expanded={profileOpen && !collapsed}
+            title={collapsed ? displayName : undefined}
+            onClick={toggleProfile}
+          >
+            {userLogo ? (
+              <img src={userLogo} alt="" className="sidebar-avatar" />
+            ) : (
+              <span className="sidebar-avatar-initials" aria-hidden="true">
+                {initials.slice(0, 2)}
+              </span>
+            )}
+            {!collapsed && (
+              <span className="sidebar-profile-info">
+                <span className="sidebar-profile-name">{displayName}</span>
+                {user?.platformOwner ? (
+                  <span className="sidebar-profile-email">Platform owner</span>
+                ) : user?.name && user.name.trim() !== "" ? (
+                  <span className="sidebar-profile-email">{user?.email}</span>
+                ) : null}
+              </span>
+            )}
+            <span className="ui-sr"> Account menu, including Log out</span>
+            {!collapsed && <LuChevronsUpDown aria-hidden="true" className="sidebar-profile-caret" />}
+          </button>
+        </div>
+      </div>
     </FocusTrap>
   );
 }

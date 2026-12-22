@@ -1,14 +1,14 @@
 import { workspaceRequest } from "../workspaceRequest";
 import React, { useEffect, useState } from "react";
-import { FaCheckCircle, FaRegCircle } from "react-icons/fa";
+import { LuCircleCheck } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
 import { readLocal, writeLocal } from "../browserStorage";
 
 const options = [
-  ["calendar", "Connect calendar", "integrations"],
-  ["whatsapp", "Connect WhatsApp", "integrations"],
-  ["stripe", "Connect Stripe", "integrations"],
-  ["team", "Invite a teammate", "team"],
+  ["calendar", "Connect calendar", "integrations", "Calendar connected"],
+  ["whatsapp", "Connect WhatsApp", "integrations", "WhatsApp connected"],
+  ["stripe", "Connect Stripe", "integrations", "Stripe connected"],
+  ["team", "Invite a teammate", "team", "Teammate invited"],
 ];
 
 export default function OnboardingGuide({ user, onSettings }) {
@@ -34,17 +34,28 @@ export default function OnboardingGuide({ user, onSettings }) {
   }, [user.email]);
 
   const done = { ...ready, stripe: user.stripe_connected === true };
-  return options.map(([id, label, tab]) => skipped.includes(id) ? null : (
-    <li key={id} className={done[id] ? "optional done" : "optional"}>
-      {done[id] ? <FaCheckCircle aria-hidden="true" /> : <FaRegCircle aria-hidden="true" />}
-      <span>{done[id] ? label + " · Done" :
-        <button className="product-button" onClick={() => onSettings(tab)}>{label}</button>}
-        <small>Optional</small>
-      </span>
-      {!done[id] && <button className="product-button" aria-label={"Skip " + label} onClick={() => {
-        writeLocal(key + id, "1");
-        setSkipped(previous => [...previous, id]);
-      }}>Skip</button>}
-    </li>
-  ));
+  const shown = options.filter(([id]) => !skipped.includes(id));
+  if (!shown.length) return null;
+  return (
+    <div className="setup-optional">
+      <h3>Optional</h3>
+      <ul>
+        {shown.map(([id, label, tab, finished]) => (
+          <li key={id} className={done[id] ? "done" : ""}>
+            {done[id] ? (
+              <><LuCircleCheck aria-hidden="true" /> <span>{finished}</span></>
+            ) : (
+              <>
+                <button type="button" className="ui-link" onClick={() => onSettings(tab)}>{label}</button>
+                <button type="button" className="setup-skip" aria-label={"Skip " + label} onClick={() => {
+                  writeLocal(key + id, "1");
+                  setSkipped((previous) => [...previous, id]);
+                }}>Skip</button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

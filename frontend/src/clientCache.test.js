@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { clearClientCache } from "./clientCache";
+import { AUTOMATION_DRAFT, clearClientCache } from "./clientCache";
 
 beforeEach(() => localStorage.clear());
 
@@ -69,4 +69,10 @@ test("clears other session data even if damaged settings cannot be removed", () 
   } finally {
     deletes.mockRestore();
   }
+});
+
+test("forgets an automation that was being edited in this tab", () => {
+  sessionStorage.setItem(AUTOMATION_DRAFT, "{}");
+  clearClientCache();
+  expect(sessionStorage.getItem(AUTOMATION_DRAFT)).toBeNull();
 });

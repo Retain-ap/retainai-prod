@@ -1,218 +1,130 @@
 // File: frontend/src/components/StripeConnectCard.jsx
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { SiStripe } from "react-icons/si";
 import { apiUrl } from "../apiBase";
+import { AppRow, ConfirmDialog, Said, StateButton } from "./SettingsParts";
+import { fetchJson } from "./settingsRequest";
 
-export default function StripeConnectCard({ user, refreshUser }) {
-  const [loading, setLoading] = useState(false);
+/** Where the Stripe account stands, in words, for every place that shows it. */
+export function stripeState(user) {
+  if (user?.stripe_connected === true) return { key: "ready", word: "Connected", tone: "good" };
+  if (user?.stripe_status === "unknown") return { key: "unknown", word: "Status unknown", tone: "bad" };
+  if (user?.stripe_account_id) return { key: "pending", word: "Finish setup", tone: "bad" };
+  return { key: "none", word: "Not connected", tone: "" };
+}
+
+const LINES = {
+  ready: "Clients can pay your invoices by card. Payouts, balances and account settings are in Stripe.",
+  unknown: "We could not check your Stripe account just now.",
+  pending: "Stripe still needs a few details before you can send invoices.",
+  none: "Send invoices and let clients pay you by card.",
+};
+
+export default function StripeConnectCard({ user, refreshUser, message }) {
+  const [busy, setBusy] = useState(""); // which button is working
   const [error, setError] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const [ask, setAsk] = useState(null);
+  const { key, word, tone } = stripeState(user);
 
-  const isConnected = user?.stripe_connected === true;
+  const address = (path) => apiUrl(`${path}?user_email=${encodeURIComponent(user.email)}`);
 
-  const unknown = user?.stripe_status === "unknown";
-  const pending = !unknown && !isConnected && Boolean(user?.stripe_account_id);
+  // Back from Stripe with the browser's Back button, the page can be the very
+  // one that was left, still saying Opening.
+  useEffect(() => {
+    const settle = (event) => { if (event.persisted) setBusy(""); };
+    window.addEventListener("pageshow", settle);
+    return () => window.removeEventListener("pageshow", settle);
+  }, []);
 
-  async function fetchJson(url, options = {}) {
-    const res = await fetch(url, {
-      credentials: "include",
-      cache: "no-store",
-      ...options,
-      headers: {
-        Accept: "application/json",
-        ...(options.headers || {}),
-      },
-    });
-
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    const raw = await res.text();
-
-    let data = {};
-    if (contentType.includes("application/json") && raw) {
-      try {
-        data = JSON.parse(raw);
-      } catch {
-        throw new Error(`Invalid JSON response (${res.status})`);
-      }
-    }
-
-    if (!res.ok) {
-      throw new Error(data?.error || `Request failed (${res.status})`);
-    }
-
-    return data;
-  }
-
-  async function fetchStripeUrl(path, fallbackError) {
-    if (!user?.email) {
-      throw new Error("Missing user email");
-    }
-
-    const url = apiUrl(
-      `${path}?user_email=${encodeURIComponent(user.email)}`
-    );
-
-    const data = await fetchJson(url, { method: "GET" });
-
-    if (!data?.url) {
-      throw new Error(data?.error || fallbackError || "Missing redirect URL");
-    }
-
-    return data.url;
-  }
-
-  async function handleDashboard() {
-    setLoading(true);
+  const open = async (path) => {
+    setBusy(path);
     setError("");
-
     try {
-      const url = await fetchStripeUrl(
-        "stripe/dashboard-link",
-        "Could not open Stripe dashboard"
-      );
-      window.location.assign(url);
+      const data = await fetchJson(address(path), { cache: "no-store" });
+      if (!data?.url) throw new Error("No address to open");
+      window.location.assign(data.url);
     } catch {
+      setBusy("");
       setError("Could not reach Stripe. Please try again.");
-    } finally {
-      setLoading(false);
     }
-  }
+  };
 
-  async function handleLinkExisting() {
-    setLoading(true);
+  const check = async () => {
+    setBusy("check");
     setError("");
-
     try {
-      const url = await fetchStripeUrl(
-        "stripe/oauth/connect",
-        "Failed to link existing Stripe account"
-      );
-      window.location.assign(url);
+      await refreshUser?.();
     } catch {
-      setError("Could not reach Stripe. Please try again.");
+      setError("Could not check Stripe. Please try again.");
     } finally {
-      setLoading(false);
+      setBusy("");
     }
-  }
+  };
 
-  async function handleSignup() {
-    setLoading(true);
-    setError("");
-
+  const disconnect = async () => {
     try {
-      const url = await fetchStripeUrl(
-        "stripe/connect-url",
-        "Failed to create Stripe account"
-      );
-      window.location.assign(url);
+      await fetchJson(address("stripe/disconnect"), { method: "POST", cache: "no-store" });
     } catch {
-      setError("Could not reach Stripe. Please try again.");
-    } finally {
-      setLoading(false);
+      throw new Error("Could not reach Stripe. Please try again.");
     }
-  }
+    await refreshUser?.();
+  };
 
-  async function handleDisconnect() {
-    if (!user?.email) {
-      setError("Missing user email");
-      return;
-    }
-
-    setLoading(true);
-    setError("");
-
-    try {
-      await fetchJson(
-        apiUrl(`stripe/disconnect?user_email=${encodeURIComponent(user.email)}`),
-        { method: "POST" }
-      );
-
-      if (typeof refreshUser === "function") {
-        await refreshUser();
-      }
-    } catch {
-      setError("Could not reach Stripe. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleRefresh() {
-    setError("");
-
-    if (typeof refreshUser === "function") {
-      setLoading(true);
-      try {
-        await refreshUser();
-      } catch {
-        setError("Could not check Stripe. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-    }
-  }
+  const opener = (path, name, className = "") => (
+    <StateButton state={busy === path ? "busy" : "idle"} words={[name, "Opening"]} className={className} onClick={() => { if (!busy) open(path); }} />
+  );
+  const checker = (className) => (
+    <StateButton className={className} state={busy === "check" ? "busy" : "idle"} words={["Check again", "Checking"]} about="with Stripe" onClick={() => { if (!busy) check(); }} />
+  );
+  const note = error ? { text: error, error: true } : message;
 
   return (
-    <article className={`account-card account-card-stripe${isConnected ? " is-connected" : ""}`}>
-      <div className="account-card-top">
-        <div className="account-brand-icon stripe" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M7.8 4.5h8.4v2.1H11.7c-2.1 0-3.3 1.2-3.3 3s1.2 3 3.3 3H16c2.1 0 3.6 1.2 3.6 3.9 0 2.7-1.8 4.5-5.4 4.5H8.1v-2.1h6.6c1.8 0 2.7-1.2 2.7-2.7 0-1.5-.9-2.7-2.7-2.7H8.1v-2.1H16c1.8 0 3-1.2 3-2.7s-1.2-2.7-3-2.7H7.8v-2.1z" />
-          </svg>
-        </div>
-        <span className={`account-status-badge ${isConnected ? "connected" : "disconnected"}`}>
-          <span />
-          {isConnected ? "Connected" : unknown ? "Status unknown" : pending ? "Finish setup" : "Not connected"}
-        </span>
-      </div>
-
-      <div className="account-card-copy">
-        <h3>Stripe Payments</h3>
-        <p>Accept payments and manage your connected Stripe business account.</p>
-      </div>
-
-      <div className="account-card-content">
-        <div className="account-detail-box">
-          {isConnected
-            ? "Payments are enabled for this workspace. Open Stripe for payouts, balances, and account settings."
-            : unknown ? "We could not check Stripe. Refresh to try again."
-            : pending ? "Finish setup with Stripe to start sending invoices."
-            : "Link an existing Stripe account or create a new one through RetainAI."}
-        </div>
-        {user?.stripe_account_id ? (
-          <div className="account-id-row">
-            <span>Account</span>
-            <code>{user.stripe_account_id}</code>
-          </div>
+    <>
+      <AppRow
+        mark={<SiStripe className="stripe" />}
+        name="Stripe"
+        state={word}
+        tone={tone}
+        account={user?.stripe_account_id}
+        action={key === "ready" ? opener("stripe/dashboard-link", "Open Stripe")
+          : key === "pending" ? opener("stripe/connect-url", "Resume setup")
+          : key === "unknown" ? checker()
+          : (
+            <button type="button" className="product-button" aria-expanded={choosing} onClick={() => setChoosing((value) => !value)}>
+              Connect <span className="ui-sr">Stripe</span>
+            </button>
+          )}
+        more={note?.text || choosing || key !== "none" ? (
+          <>
+            <Said {...note} />
+            {key === "none" && choosing ? (
+              <div className="set-form">
+                <p>Stripe opens in this tab and brings you back here.</p>
+                <div className="set-actions">
+                  {opener("stripe/oauth/connect", "Link existing account")}
+                  {opener("stripe/connect-url", "Create account")}
+                </div>
+              </div>
+            ) : null}
+            {key !== "none" ? (
+              <div className="set-actions set-foot">
+                {key === "unknown" ? null : checker("quiet")}
+                {user?.stripe_account_id ? (
+                  <button type="button" className="product-button quiet set-red" onClick={() => setAsk({
+                    title: "Disconnect Stripe?",
+                    text: "You won't be able to send invoices from RetainAI until you connect again. Your Stripe account, its payments and its payouts stay as they are.",
+                    act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
+                  })}>Disconnect <span className="ui-sr">Stripe</span></button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
         ) : null}
-        {error ? <div role="alert" className="account-inline-message error">{error}</div> : null}
-      </div>
-
-      <div className="account-card-actions">
-        {isConnected || unknown || pending ? (
-          <>
-            {pending && <button className="account-primary-btn stripe" style={{ minHeight: 44 }} onClick={handleSignup} disabled={loading}>
-              Resume setup
-            </button>}
-            {isConnected && <button className="account-primary-btn stripe" onClick={handleDashboard} disabled={loading}>
-              {loading ? "Opening…" : "Open Stripe"}
-            </button>}
-            <button className="account-secondary-btn" onClick={handleRefresh} disabled={loading}>
-              Refresh
-            </button>
-            <button className="account-danger-btn" onClick={handleDisconnect} disabled={loading}>
-              Disconnect
-            </button>
-          </>
-        ) : (
-          <>
-            <button className="account-primary-btn stripe" onClick={handleLinkExisting} disabled={loading}>
-              {loading ? "Redirecting…" : "Link existing account"}
-            </button>
-            <button className="account-secondary-btn" onClick={handleSignup} disabled={loading}>
-              Create account
-            </button>
-          </>
-        )}
-      </div>
-    </article>
+      >
+        <p>{LINES[key]}</p>
+      </AppRow>
+      <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
+    </>
   );
 }

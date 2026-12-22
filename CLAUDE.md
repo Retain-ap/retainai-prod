@@ -27,6 +27,7 @@ or the diff becomes the whole file.
 
 ## Frontend layout rules
 
+- Read `docs/DESIGN.md` before changing how anything looks, reads or moves.
 - Do not add `isolation`, `transform` or a `z-index` stacking context to
   `.crm-main-content`: it traps drawers and dialogs under the fixed mobile header
   (z 190) and sidebar (z 200). Full-screen overlays use z-index 1100 or higher.

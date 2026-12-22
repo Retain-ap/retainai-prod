@@ -117,17 +117,13 @@ export default function CalendlyBookingsCard() {
   if (hidden) return null;
   return (
     <section className="product-card" aria-label="Calendly bookings">
-      <div className="product-card-header">
-        <div>
-          <h2>Calendly (read-only)</h2>
-          <p className="product-card-copy">
-            Imports your Calendly bookings, cancellations and reschedules so rebooking and the Value Receipt use real visits.
-            RetainAI reads your scheduled events and uses each invitee's email only to match contacts you already have. It never
-            changes Calendly, adds contacts, records consent or messages anyone.
-          </p>
-        </div>
-      </div>
-      {message && <div className={`product-alert ${message.ok ? "success" : "danger"}`} role="status">{message.text}</div>}
+      <h2>Calendly (read-only)</h2>
+      <p className="product-card-copy">
+        Imports your Calendly bookings, cancellations and reschedules so rebooking and the Value Receipt use real visits.
+        RetainAI reads your scheduled events and uses each invitee's email only to match contacts you already have. It never
+        changes Calendly, adds contacts, records consent or messages anyone.
+      </p>
+      {message && <div className={`ui-notice ${message.ok ? "good" : "bad"}`} role="status"><span>{message.text}</span></div>}
       {!status && !message && <p className="product-card-copy">Checking Calendly…</p>}
       {status && !status.configured && !status.connected && !status.needs_reconnect && (
         <p className="product-card-copy" data-testid="calendly-unavailable">
@@ -136,19 +132,19 @@ export default function CalendlyBookingsCard() {
         </p>
       )}
       {status && status.configured && !status.connected && !status.needs_reconnect && (
-        <button type="button" className="product-button primary" onClick={connect} disabled={Boolean(busy)}>
+        <button type="button" className="product-button" onClick={connect} disabled={Boolean(busy)}>
           {busy === "connect" ? "Opening Calendly…" : "Connect Calendly"}
         </button>
       )}
       {status && (status.connected || status.needs_reconnect) && (
         <div className="google-import-actions">
-          <p className="product-card-copy" style={{ width: "100%" }}>
+          <p className="product-card-copy">
             {status.needs_reconnect ? "Calendly no longer accepts RetainAI's access. Reconnect the same Calendly account to keep importing. Bookings already imported stay in RetainAI." : `Connected to Calendly user ${status.account}.`}
             {" "}Last sync: {when(status.last_sync?.at)}.
             {status.sync_in_progress && status.connected ? " A sync is partway through; press Sync now to continue it." : ""}
           </p>
-          {status.connected && <button type="button" className="product-button primary" onClick={sync} disabled={Boolean(busy)}>{busy === "sync" ? "Syncing…" : "Sync now"}</button>}
-          {status.configured && status.needs_reconnect && <button type="button" className="product-button primary" onClick={connect} disabled={Boolean(busy)}>{busy === "connect" ? "Opening Calendly…" : "Reconnect Calendly"}</button>}
+          {status.connected && <button type="button" className="product-button" onClick={sync} disabled={Boolean(busy)}>{busy === "sync" ? "Syncing…" : "Sync now"}</button>}
+          {status.configured && status.needs_reconnect && <button type="button" className="product-button" onClick={connect} disabled={Boolean(busy)}>{busy === "connect" ? "Opening Calendly…" : "Reconnect Calendly"}</button>}
           <button type="button" className="product-button danger" onClick={disconnect} disabled={Boolean(busy)}>{busy === "disconnect" ? "Disconnecting…" : "Disconnect"}</button>
         </div>
       )}

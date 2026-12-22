@@ -78,6 +78,20 @@ class AutomationRuns(unittest.TestCase):
             receipts = api.dispatch_safety.read_state(api.FILE_EMAIL_DISPATCH)["workspaces"][self.owner]
             self.assertTrue(all(r["provider_id"] == "wamid.1" and r["status"] == "sent" for r in receipts.values()))
 
+    def test_a_template_is_recorded_in_the_words_the_client_got(self):
+        api.within_24h.return_value = False
+        self.client["name"] = r"Ada \1 Example"
+        api.choose_wa_template.return_value = ("check_in", "en", 2, {
+            "body_text": "Hi {{1}}, {{2}} has openings this week.", "body_param_keys": ["1", "2"]})
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "My own words", "template": {
+            "name": "check_in", "language": "en", "params": ["{{lead.full_name}}", "{{business_name}}"]}}]
+        self.tick()
+        self.wa.assert_called_once()
+        words = r"Hi Ada \1 Example, Salon has openings this week."
+        self.assertEqual(self.chat.call_args.args[2]["text"], words)
+        info = next(event["info"] for event in self.runs()["c"]["events"] if event.get("info"))
+        self.assertEqual((info["text"], info["template"]["name"]), (words, "check_in"))
+
     def test_whatsapp_waits_for_a_connection_with_one_notice(self):
         self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
         api.wa_credentials.return_value = {"token": "", "phone_id": "", "source": "disconnected"}
@@ -546,6 +560,101 @@ class AutomationRuns(unittest.TestCase):
         self.assertIn("support", row["failure_reason"].lower())
         self.assertEqual(row["messages_held"], 1)
 
+    def test_a_create_sent_twice_is_one_automation(self):
+        client = api.app.test_client()
+        self.users[self.owner]["security_version"] = 0
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: self.flows}})
+        for name in ("Check in", "Check in, softer"):
+            sent = client.post("/api/automations/", json={"flow": {"id": "made-here", "name": name, "steps": []}})
+            self.assertEqual(sent.get_json()["flow"]["id"], "made-here")
+        self.assertEqual([(flow["id"], flow.get("name")) for flow in api.load_user_flows(self.owner)],
+                         [("flow", self.flow.get("name")), ("made-here", "Check in, softer")])
+
+    def test_a_create_sent_again_does_not_replace_what_someone_changed_since(self):
+        client = api.app.test_client()
+        self.users[self.owner]["security_version"] = 0
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: []}})
+        mine = {"id": "made-here", "name": "Check in", "steps": []}
+        create = lambda flow: client.post("/api/automations/", json={"flow": flow})
+        self.assertEqual(create(mine).status_code, 200)
+        self.assertEqual(client.put("/api/automations/made-here", json={"flow": {"name": "Theirs"}}).status_code, 200)
+        refused = create(mine)
+        self.assertEqual((refused.status_code, refused.get_json()["code"], refused.get_json()["flow"]["name"]),
+                         (409, "automation_changed", "Theirs"))
+        self.assertEqual([flow["name"] for flow in api.load_user_flows(self.owner)], ["Theirs"])
+        # The same words as are kept now are no conflict.
+        self.assertEqual(create({**mine, "name": "Theirs"}).status_code, 200)
+        self.assertEqual(client.post("/api/automations/enable/made-here", json={"enabled": True}).status_code, 200)
+        self.assertEqual(create(mine).status_code, 409)
+        self.assertTrue(api.load_user_flows(self.owner)[0]["enabled"])
+
+    def test_a_flow_that_needs_the_booking_link_stays_off_until_there_is_one(self):
+        client = api.app.test_client()
+        self.users[self.owner]["security_version"] = 0
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        needs_link = (
+            [{"type": "send_email", "body": "Book here: {{booking_link}}"}],
+            [{"type": "send_email", "subject": "Time for a visit"}],
+            [{"type": "wait", "minutes": 5}, {"type": "if_no_reply", "then": [{"type": "send_whatsapp", "text": "{{booking_link}}"}]}],
+            [{"type": "ai_draft"}, {"type": "send_whatsapp"}],
+            [{"type": "ai_draft"}, {"type": "send_email", "body": "{{last_ai_text}}"}],
+        )
+        self.flow["trigger"] = {"type": "no_reply", "days": 30}
+        for steps in needs_link:
+            with self.subTest(steps=steps):
+                self.profile.pop("booking_link", None)
+                self.flow.update(enabled=False, steps=steps)
+                api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: self.flows}})
+                refused = client.post("/api/automations/enable/flow", json={"enabled": True})
+                self.assertEqual(refused.status_code, 422, refused.data)
+                self.assertIn("booking link", refused.get_json()["validation_errors"][0])
+                self.assertFalse(api.load_user_flows(self.owner)[0]["enabled"])
+                self.profile["booking_link"] = "https://book.example/salon"
+                # A WhatsApp step can still be refused for its template, never for the link.
+                again = client.post("/api/automations/enable/flow", json={"enabled": True})
+                self.assertNotIn("booking link", again.get_data(as_text=True))
+                self.assertEqual(again.status_code, 422 if "send_whatsapp" in str(steps) else 200)
+        self.profile.pop("booking_link")
+        self.assertEqual(api.flow_activation_errors({"steps": [{"type": "send_email", "body": "Hello"}]}, self.owner), [])
+        thanks = {"trigger": {"type": "appointment_completed"}, "steps": [{"type": "ai_draft"}, {"type": "send_email", "body": "{{last_ai_text}}"}]}
+        self.assertEqual(api.flow_activation_errors(thanks, self.owner), [])
+
+    def test_an_automation_that_emails_waits_for_the_mailing_address(self):
+        email = {"steps": [{"type": "wait", "days": 1}, {"type": "send_email", "body": "Hello"}]}
+        with patch.object(api, "_workspace_sender_details", return_value={"address": "", "contact": ""}):
+            self.assertIn("step 2: add your business mailing address", api.flow_activation_errors(email, self.owner)[0])
+            self.assertEqual(api.flow_activation_errors({"steps": [{"type": "add_tag", "tag": "x"}]}, self.owner), [])
+        self.assertEqual(api.flow_activation_errors(email, self.owner), [])
+
+    def test_messages_use_the_workspace_name_until_automations_has_its_own(self):
+        self.users[self.owner]["business"] = "Maple Hair"
+        self.profile["business_name"] = " "
+        self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple Hair")
+        self.profile["business_name"] = "Maple"
+        self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple")
+
+    def test_saving_another_setting_does_not_store_the_workspace_name(self):
+        self.users[self.owner]["business"] = "Maple Hair"
+        self.profile = {"timezone": "America/Toronto"}
+        client = api.app.test_client()
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        path = "/api/automations/user/profile"
+        with patch.object(api, "save_user_profile", lambda user, profile: setattr(self, "profile", profile)):
+            shown = client.get(path).json["profile"]
+            self.assertEqual((shown["business_name"], shown["workspace_business_name"]), ("", "Maple Hair"))
+            client.post(path, json={**shown, "booking_link": "https://example.com/book"})
+            self.users[self.owner]["business"] = "Maple Studio"
+            self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple Studio")
+            client.post(path, json={**shown, "business_name": "Maple"})
+            self.assertEqual(client.get(path).json["profile"]["business_name"], "Maple")
+        self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple")
+
     def test_automation_permissions_follow_stored_role_not_cookie(self):
         client = api.app.test_client()
         actor = "team@example.com"
@@ -600,6 +709,15 @@ class AutomationRuns(unittest.TestCase):
         self.tick()
         self.tick()
         self.assertEqual(self.mail.call_count, 2)
+
+    def test_a_booking_in_the_first_or_last_year_stops_nobodys_reminder(self):
+        self.flow["trigger"] = {"type": "appointment_reminder"}
+        self.visit("last", "scheduled", appointment_time="9999-12-31T23:59:59")
+        self.visit("last-elsewhere", "scheduled", appointment_time="9999-12-31T23:59:59-12:00")
+        self.visit("first", "scheduled", appointment_time="0001-01-01T00:00:00Z")
+        self.visit("slot", "scheduled", appointment_time="2026-11-19T09:00")
+        self.tick()
+        self.mail.assert_called_once()
 
     def test_a_reminder_with_two_messages_sends_both_once(self):
         self.flow["trigger"] = {"type": "appointment_reminder"}
