@@ -1,0 +1,47 @@
+import { groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
+
+const zone = "America/Toronto";
+const now = new Date("2026-12-22T15:00:00Z");
+const news = (extra) => normalizeNotification({ id: "n", ...extra }, 0);
+
+test("news is grouped by the day it arrived where the reader is", () => {
+  const items = [
+    news({ id: "today", timestamp: "2026-12-22T05:30:00Z" }),
+    // 04:30 UTC on the 22nd is still the evening of the 21st in Toronto.
+    news({ id: "yesterday", timestamp: "2026-12-22T04:30:00Z" }),
+    news({ id: "earlier", timestamp: "2026-12-12T15:00:00Z" }),
+    news({ id: "undated" }),
+  ];
+  expect(groupNews(items, zone, now).map((group) => [group.title, group.rows.map((row) => row._id)])).toEqual([
+    ["Today", ["today"]],
+    ["Yesterday", ["yesterday"]],
+    ["Earlier", ["earlier", "undated"]],
+  ]);
+});
+
+test("the time is a clock for recent news and a date for older news", () => {
+  expect(newsTime(news({ timestamp: "2026-12-22T14:05:00Z" }), "today", zone, now)).toMatch(/^9:05\sAM$/);
+  expect(newsTime(news({ timestamp: "2026-12-12T14:05:00Z" }), "earlier", zone, now)).toBe("Dec 12");
+  expect(newsTime(news({ timestamp: "2025-12-12T14:05:00Z" }), "earlier", zone, now)).toBe("Dec 12, 2025");
+  expect(newsTime(news({}), "earlier", zone, now)).toBe("");
+});
+
+test("a booking still to come is told apart from news and says when it is", () => {
+  const notif = news({ id: "appt_upcoming_7", lead_name: "Jonah Friesen", timestamp: "2026-12-22T19:15:00Z" });
+  expect(isUpcoming(notif)).toBe(true);
+  expect(upcomingLine(notif, zone, now)).toMatch(/^Jonah Friesen is booked today at 2:15\sPM\.$/);
+  expect(upcomingLine({ ...notif, at: new Date("2026-12-23T19:15:00Z") }, zone, now)).toMatch(/booked tomorrow at/);
+  expect(isUpcoming(news({ subject: "Upcoming appointment" }))).toBe(false);
+});
+
+test("each line says who and what once", () => {
+  expect(newsLine(news({ subject: "Email received", type: "inbound", channel: "email", lead_name: "Lily Pham", message: "Hello" })))
+    .toEqual({ who: "Lily Pham", what: "replied by email", said: "Hello" });
+  expect(newsLine(news({ subject: "WhatsApp received", type: "inbound", channel: "whatsapp", message: "Hello" })))
+    .toEqual({ who: "Someone", what: "wrote on WhatsApp", said: "Hello" });
+  // The sentence repeats its subject, and older ones name the client by address.
+  expect(newsLine(news({ subject: "Invoice paid", message: "priya@example.test paid $145.00.", lead_email: "priya@example.test", lead_name: "Priya Sharma" })))
+    .toEqual({ who: "", what: "Priya Sharma paid $145.00.", said: "" });
+  expect(newsLine(news({ subject: "WhatsApp is not connected", message: "Reconnect it in Settings." })))
+    .toEqual({ who: "", what: "WhatsApp is not connected", said: "Reconnect it in Settings." });
+});

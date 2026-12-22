@@ -1,22 +1,32 @@
-import FeedNotice, { unavailable } from "./FeedNotice";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { FaCheck, FaCopy, FaMagic, FaPaperPlane, FaSearch, FaShieldAlt, FaSpinner } from "react-icons/fa";
+import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
+import { rebookingSuggestions } from "../rebooking";
+import { daysFromToday, visitState, visitWords } from "../visitState";
+import { dayKeyNow, formatDateKey, getBrowserTimeZone } from "./appointmentDateTime";
+import { contactUpdates } from "./contactUpdates";
+import FeedNotice, { unavailable } from "./FeedNotice";
+import { followUpContext } from "./followUpContext";
+import { useNotify } from "./Notices";
+import VisitLine from "./VisitLine";
 import { BUSINESS_SETTINGS_PATH, HELD_DRAFT_MAX_CHARS, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
+import "./product-system.css";
 import "./AiPrompts.css";
 
 const PLAYBOOKS = [
-  { key: "followup", label: "Follow-up", description: "Continue the conversation and make the next step easy.", instruction: "Write a friendly, personalized follow-up with one clear next step." },
-  { key: "reengage", label: "Re-engage", description: "Reconnect naturally with a client who has gone quiet.", instruction: "Write a gentle, empathetic message to re-engage an inactive client without pressure." },
-  { key: "birthday", label: "Birthday", description: "Create a warm relationship-building birthday note.", instruction: "Write a warm, personalized birthday greeting that feels genuine and not promotional." },
-  { key: "apology", label: "Service recovery", description: "Acknowledge a known concern and offer a practical next step.", instruction: "Acknowledge only the concern recorded in the client context and avoid unsupported admissions." },
-  { key: "upsell", label: "Recommendation", description: "Suggest an option only when client context supports it.", instruction: "Make a low-pressure recommendation without inventing products, prices, benefits, or preferences." },
+  { key: "followup", label: "Follow-up", description: "Carries on the conversation and makes the next step easy." },
+  { key: "reengage", label: "Reconnect", description: "A gentle hello to someone who has gone quiet." },
+  { key: "birthday", label: "Birthday", description: "A birthday greeting, with nothing to sell." },
+  { key: "apology", label: "Apology", description: "Answers a concern you have written down, and offers a next step." },
+  { key: "upsell", label: "Recommendation", description: "Suggests something only when what you know about them supports it." },
 ];
 
 // send-ai-message accepts up to 5000 characters; the box and held draft match it.
 const DRAFT_MAX_CHARS = HELD_DRAFT_MAX_CHARS;
 const TONES = ["Warm", "Professional", "Friendly", "Concise"];
 const LENGTHS = ["Short", "Standard", "Detailed"];
+const CLIENTS_SHOWN = 40;
+const NO_VISITS = [];
 const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
 const SUBJECTS = {
   followup: (name) => firstName(name) ? `Checking in, ${firstName(name)}` : "Checking in",
@@ -26,7 +36,52 @@ const SUBJECTS = {
   upsell: () => "An option you may find helpful",
 };
 
-export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], user = {}, onSendAIPromptEmail, onOpenBusinessSettings, initialFocus = null, onFocusApplied }) {
+/** One client's line, as wide as the page. */
+function ClientLine({ item, today }) {
+  const days = item.visitDates.map((day) => -daysFromToday(day, today));
+  const last = days[days.length - 1] || 0;
+  const recent = days[Math.max(0, days.length - 4)] || 0;
+  const span = Math.max(last + 12, Math.min(200, Math.max(60, recent + 8)));
+  return (
+    <div className="letter-line va-scale">
+      <div className={`va${span > 200 ? " is-long" : ""}`} style={{ "--span": span }}>
+        <span className="letter-today" aria-hidden="true">Today</span>
+        <VisitLine item={item} today={today} dates="always" />
+      </div>
+    </div>
+  );
+}
+
+/** What the draft is written from, besides the extra context below it. */
+function RecordFacts({ lead, playbook }) {
+  const notes = contactUpdates(lead).filter((note) => String(note.text || "").trim())
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const tags = (Array.isArray(lead.tags) ? lead.tags : []).map(String).filter((tag) => tag.trim());
+  const contacted = /^\d{4}-\d{2}-\d{2}/.exec(String(lead.last_contacted || lead.lastContacted || ""))?.[0];
+  const birthday = playbook === "birthday" ? String(lead.birthday || "").slice(0, 10) : "";
+  const facts = [
+    notes.length && ["Notes", notes.slice(0, 3).map((note) => <span key={`${note.date}${note.text}`} className="letter-fact">{note.text}</span>)],
+    tags.length && ["Tags", tags.join(", ")],
+    contacted && ["Last contacted", formatDateKey(contacted, { month: "short", day: "numeric", year: "numeric" })],
+    birthday && ["Birthday", formatDateKey(birthday, { month: "long", day: "numeric" }) || birthday],
+  ].filter(Boolean);
+  return (
+    <>
+      {facts.length ? (
+        <dl className="letter-facts">
+          {facts.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}
+        </dl>
+      ) : <p className="letter-none">No notes or tags saved for this client yet.</p>}
+      <p className="ui-hint">Your recent messages with them are used too.</p>
+    </>
+  );
+}
+
+/**
+ * A letter to one client. appointments, timeZone and appointmentFeed are
+ * optional: with them the screen also shows the client's line of visits.
+ */
+export default function AiPromptsDashboard({ appointments = null, appointmentFeed, timeZone, onOpenClient, clientFeed, onClients, leads = [], user = {}, onSendAIPromptEmail, onOpenBusinessSettings, initialFocus = null, onFocusApplied }) {
   const [search, setSearch] = useState("");
   const [focusedLead, setFocusedLead] = useState(null);
   const [activePlaybook, setActivePlaybook] = useState(PLAYBOOKS[0].key);
@@ -40,6 +95,13 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
   const [error, setError] = useState("");
   const [needsBusinessName, setNeedsBusinessName] = useState(false);
   const [missingFocus, setMissingFocus] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [clientsShown, setClientsShown] = useState(CLIENTS_SHOWN);
+  const [sentDraft, setSentDraft] = useState("");
+  const notify = useNotify();
+  const titleRef = useRef(null);
+  const searchRef = useRef(null);
+  const letterRef = useRef(null);
   const copied = status === "Copied to clipboard.";
 
   useEffect(() => {
@@ -54,15 +116,32 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
   // One held draft per workspace and signed-in person; "" (nothing held) when unknown.
   const heldScope = heldDraftScope("ai-studio", user);
 
+  const zone = timeZone || user?.timezone || getBrowserTimeZone();
+  const today = dayKeyNow(zone);
+  const visitsKnown = Array.isArray(appointments) && !unavailable(appointmentFeed);
+  const visits = useMemo(() => {
+    const known = visitsKnown ? appointments : NO_VISITS;
+    return new Map(rebookingSuggestions({ leads, appointments: known, user, today, timeZone: zone }).map((item) => [item.lead, item]));
+  }, [appointments, leads, today, user, visitsKnown, zone]);
+
+  // The people longest past their usual visit come first; the rest keep their order.
+  const orderedLeads = useMemo(() => {
+    const late = (lead) => {
+      const item = visits.get(lead);
+      return visitState(item) === "late" ? -item.daysUntilDue : 0;
+    };
+    return visits.size ? [...leads].sort((a, b) => late(b) - late(a)) : leads;
+  }, [leads, visits]);
+
   const filteredLeads = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return leads;
-    return leads.filter((lead) =>
+    if (!query) return orderedLeads;
+    return orderedLeads.filter((lead) =>
       [lead.name, lead.email, lead.status, ...(lead.tags || [])]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(query))
     );
-  }, [leads, search]);
+  }, [orderedLeads, search]);
 
   // Put back a draft held while the owner went to Settings to add a business name.
   // It is removed only after it is back on screen for this account's same
@@ -96,6 +175,8 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
     focusAppliedRef.current = true;
     const lead = leads.find((item) => String(item.id) === String(initialFocus.leadId));
     setMissingFocus(!lead);
+    setChoosing(false);
+    setSentDraft("");
     if (!lead) {
       setFocusedLead(null);
       setDraft("");
@@ -126,23 +207,65 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
     }
   };
 
-  const selectLead = (lead) => {
-    setMissingFocus(false);
-    setFocusedLead(lead);
-    setDraft("");
-    setContext("");
+  // Words that were on screen can be brought back.
+  const offerUndo = (text) => {
+    if (!draft.trim() || draft === sentDraft) return;
+    const before = { focusedLead, activePlaybook, context, draft };
+    notify(text, {
+      undo: () => {
+        setFocusedLead(before.focusedLead);
+        setActivePlaybook(before.activePlaybook);
+        setContext(before.context);
+        setDraft(before.draft);
+        setChoosing(false);
+      },
+    });
+  };
+
+  const clearMessages = () => {
     setError("");
     setNeedsBusinessName(false);
     setStatus("");
   };
 
+  const showLetter = () => {
+    setChoosing(false);
+    // The pressed row is gone from the page: carry on from the letter's title.
+    requestAnimationFrame(() => {
+      titleRef.current?.focus({ preventScroll: true });
+      titleRef.current?.scrollIntoView?.({ block: "nearest" });
+    });
+  };
+
+  const selectLead = (lead) => {
+    setMissingFocus(false);
+    if (focusedLead && currentRecipient === lead) {
+      showLetter();
+      return;
+    }
+    offerUndo(`Draft for ${focusedLead?.name || "the last client"} cleared.`);
+    // Someone due for a visit starts with the dates that say so, ready to edit.
+    const visit = visits.get(lead);
+    setFocusedLead(lead);
+    setDraft("");
+    setSentDraft("");
+    setContext(["late", "soon"].includes(visitState(visit)) ? followUpContext(visit).slice(0, 800) : "");
+    clearMessages();
+    showLetter();
+  };
+
+  const chooseAnother = () => {
+    setChoosing(true);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  };
+
   const selectPlaybook = (playbookKey) => {
+    if (playbookKey === activePlaybook) return;
+    offerUndo("Draft cleared for the new kind of message.");
     setActivePlaybook(playbookKey);
     setDraft("");
-    setContext("");
-    setError("");
-    setNeedsBusinessName(false);
-    setStatus("");
+    setSentDraft("");
+    clearMessages();
   };
 
   const generateDraft = async () => {
@@ -168,7 +291,9 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
       if (isBusinessProfileRequired(data)) return showError(data, "RetainAI could not create a draft.");
       if (!response.ok || !data.prompt) throw new Error(data.error || "RetainAI could not create a draft.");
       setDraft(String(data.prompt).replace(/^(subject:.*)$/gim, "").trim());
-      setStatus("Draft ready — review it before sending.");
+      setSentDraft("");
+      setStatus("Draft ready. Review it before sending.");
+      requestAnimationFrame(() => letterRef.current?.scrollIntoView?.({ block: "nearest" }));
     } catch (err) {
       showError(err, "RetainAI could not create a draft.");
     } finally {
@@ -204,8 +329,10 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
       ? "Record marketing email permission in the client's contact details before sending."
       : "";
 
+  // The same words go out once; editing them makes it a new message.
+  const alreadySent = Boolean(sentDraft) && draft === sentDraft && pendingAction !== "send";
   const sendDraft = async () => {
-    if (loading) return;
+    if (loading || alreadySent) return;
     if (permissionMessage) return showError({ message: permissionMessage });
     if (!focusedLead?.email) return showError({ message: "This client needs an email address before you can send." });
     if (!draft.trim()) return showError({ message: "Create or write a message before sending." });
@@ -235,6 +362,7 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
         if (isBusinessProfileRequired(data)) return showError(data, "Message could not be sent.");
         if (!response.ok) throw new Error(data.error || "Message could not be sent.");
       }
+      setSentDraft(draft);
       setStatus("Message sent successfully.");
     } catch (err) {
       showError(err, "Message could not be sent.");
@@ -244,64 +372,144 @@ export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], 
   };
 
   if (unavailable(clientFeed)) return <FeedNotice clientFeed={clientFeed} />;
-  if (!leads.length) return <div className="ai-root"><section className="ai-hero">
-    <p>Add a client to draft a personal message for them.</p>
-    <button className="product-button" style={{minHeight:44}} onClick={onClients}>Open clients</button>
-  </section></div>;
+  if (!leads.length) {
+    return (
+      <div className="studio-empty">
+        <h2>No clients yet</h2>
+        <p>Add a client to draft a personal message for them.</p>
+        <button type="button" className="product-button primary" onClick={onClients}>Open clients</button>
+      </div>
+    );
+  }
+
+  const letter = Boolean(focusedLead);
+  const record = currentRecipient || focusedLead;
+  const visit = record ? visits.get(record) : null;
+  const playbook = PLAYBOOKS.find((item) => item.key === activePlaybook) || PLAYBOOKS[0];
+  const canSend = Boolean(draft.trim()) && !permissionMessage && !alreadySent;
+
   return (
-    <div className="ai-root">
-      <section className="ai-hero">
-        <div>
-          <h2>Draft a client message</h2>
-          <p>Choose a client, write or generate a draft, then review it before sending.</p>
+    <div className="studio">
+      <section className={`studio-choose${letter && !choosing ? " is-away" : ""}`} aria-labelledby="studio-choose-title">
+        <h2 id="studio-choose-title">{missingFocus ? "That client is no longer in your client list" : "Who is it for?"}</h2>
+        {missingFocus ? <p role="status">They may have been removed or merged. Choose a client from the list to start a draft.</p> : null}
+        <div className="studio-find">
+          <label className="studio-search">
+            <LuSearch aria-hidden="true" />
+            <input ref={searchRef} className="product-input" value={search} onChange={(event) => { setSearch(event.target.value); setClientsShown(CLIENTS_SHOWN); }} placeholder="Name, email or tag" aria-label="Search clients" autoComplete="off" />
+          </label>
+          {letter ? <button type="button" className="product-button" onClick={showLetter}>Back to the draft</button> : null}
         </div>
-      </section>
-      <div className="ai-workspace">
-        <aside className="ai-contacts-panel">
-          <div className="ai-panel-heading"><div><span>1</span><strong>Choose a client</strong></div><small>{filteredLeads.length} available</small></div>
-          <label className="ai-search"><FaSearch /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search clients…" aria-label="Search clients" /></label>
-          <div className="ai-contact-list">
-            {filteredLeads.length === 0 ? <div className="ai-empty">No matching clients. <button className="product-button" style={{minHeight:44}} onClick={() => setSearch("")}>Clear search</button></div> : filteredLeads.map((lead) => (
-              <button key={lead.id || lead.email} type="button" className={`ai-contact${currentRecipient === lead ? " active" : ""}`} disabled={loading} aria-pressed={currentRecipient === lead} onClick={() => selectLead(lead)}><span className="ai-avatar">{(lead.name || lead.email || "C").charAt(0).toUpperCase()}</span><span><strong>{lead.name || "Unnamed client"}</strong><small>{lead.email || "No email address"}</small></span>{currentRecipient === lead && <FaCheck />}</button>
-            ))}
+        {filteredLeads.length ? (
+          <ul className="studio-clients">
+            {filteredLeads.slice(0, clientsShown).map((lead) => {
+              const item = visits.get(lead);
+              const chosen = Boolean(currentRecipient) && currentRecipient === lead;
+              return (
+                <li key={lead.id || lead.email}>
+                  <button type="button" className={chosen ? "active" : undefined} disabled={loading} aria-pressed={chosen} onClick={() => selectLead(lead)}>
+                    <strong>{lead.name || "Unnamed client"}</strong>
+                    <span>{lead.email || "No email address"}</span>
+                    {item ? <em data-state={visitState(item)}>{visitWords(item, today)}</em> : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="studio-none">
+            <p>No matching clients.</p>
+            <button type="button" className="product-button" onClick={() => setSearch("")}>Clear search</button>
           </div>
-        </aside>
-        <main className="ai-compose-panel">
-          {!focusedLead ? <div className="ai-welcome"><FaMagic />{missingFocus ? <><h3>That client is no longer in your client list</h3><p role="status">They may have been removed or merged. Choose a client from the list to start a draft.</p></> : <><h3>Choose a client to begin</h3><p>RetainAI will use their saved notes, tags, and relationship context to prepare a personalized draft.</p></>}</div> : (
-            <>
-              <div className="ai-selected-customer"><span className="ai-avatar">{(focusedLead.name || "C").charAt(0).toUpperCase()}</span><div><small>Writing for</small><strong>{focusedLead.name || "Unnamed client"}</strong><span>{focusedLead.email || "No email address"}</span></div></div>
-              <div className="ai-step"><div className="ai-step-title"><span>2</span><div><strong>Select a playbook</strong><small>Start with a proven relationship moment.</small></div></div><div className="ai-playbooks">{PLAYBOOKS.map((playbook) => <button key={playbook.key} type="button" className={activePlaybook === playbook.key ? "active" : ""} disabled={loading} aria-pressed={activePlaybook === playbook.key} onClick={() => selectPlaybook(playbook.key)}><strong>{playbook.label}</strong><small>{playbook.description}</small></button>)}</div></div>
-              <div className="ai-step"><div className="ai-step-title"><span>3</span><div><strong>Shape the message</strong><small>Control the voice and add only details you know are accurate.</small></div></div><div className="ai-control-grid"><label>Tone<select value={tone} onChange={(event) => setTone(event.target.value)}>{TONES.map((item) => <option key={item}>{item}</option>)}</select></label><label>Length<select value={length} onChange={(event) => setLength(event.target.value)}>{LENGTHS.map((item) => <option key={item}>{item}</option>)}</select></label></div><label className="ai-context">Extra context <span>optional</span><textarea value={context} onChange={(event) => setContext(event.target.value)} placeholder="Example: They asked about booking again next month." maxLength={800} /><small>{context.length}/800</small></label><button type="button" className="ai-generate" onClick={generateDraft} aria-disabled={loading}>{pendingAction === "generate" ? <FaSpinner className="ai-busy-icon" aria-hidden="true" /> : <FaMagic aria-hidden="true" />} {pendingAction === "generate" ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}</button></div>
-              <div className="ai-step ai-draft-step">
-                <div className="ai-step-title"><span>4</span><strong>Review and send</strong></div>
-                <textarea className="ai-draft" value={draft} readOnly={loading}
+        )}
+        {filteredLeads.length > clientsShown ? (
+          <button type="button" className="product-button studio-more" onClick={() => setClientsShown((count) => count + CLIENTS_SHOWN)}>Show more</button>
+        ) : null}
+      </section>
+
+      {letter ? (
+        <section className={`letter${choosing ? " is-away" : ""}`} aria-labelledby="letter-title">
+          <div className="letter-head">
+            <h2 id="letter-title" ref={titleRef} tabIndex={-1}><span>Writing for</span> {focusedLead.name || "Unnamed client"}</h2>
+            <button type="button" className="product-button quiet" disabled={loading} onClick={chooseAnother}>Choose another client</button>
+          </div>
+          {visit ? <ClientLine item={visit} today={today} /> : visitsKnown ? <p className="letter-none">No completed visits recorded.</p> : null}
+
+          <div className="letter-body">
+            <div className="letter-from">
+              <h3>What the draft uses</h3>
+              <RecordFacts lead={record} playbook={activePlaybook} />
+              <div className="ui-field">
+                <label htmlFor="letter-context">Extra context</label>
+                <textarea id="letter-context" className="product-input" rows={3} value={context} onChange={(event) => setContext(event.target.value)} placeholder="Example: They asked about booking again next month." maxLength={800} aria-describedby="letter-context-hint" />
+                <p id="letter-context-hint" className="ui-hint letter-context-hint"><span>Add only what you know is right.</span> <span className="ui-num">{context.length}/800</span></p>
+              </div>
+            </div>
+
+            <div className="letter-write">
+              <div className="letter-kinds" role="group" aria-label="Kind of message" aria-describedby="letter-kind-hint">
+                {PLAYBOOKS.map((item) => (
+                  <button key={item.key} type="button" className={`product-button${activePlaybook === item.key ? " active" : ""}`} disabled={loading} aria-pressed={activePlaybook === item.key} onClick={() => selectPlaybook(item.key)}>{item.label}</button>
+                ))}
+              </div>
+              <p id="letter-kind-hint" className="ui-hint">{playbook.description}</p>
+              <div className="letter-tune">
+                <label>Tone<select className="product-input" value={tone} onChange={(event) => setTone(event.target.value)}>{TONES.map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label>Length<select className="product-input" value={length} onChange={(event) => setLength(event.target.value)}>{LENGTHS.map((item) => <option key={item}>{item}</option>)}</select></label>
+                <button type="button" className={`product-button letter-create${draft ? "" : " primary"}`} onClick={generateDraft} aria-disabled={loading}>
+                  {pendingAction === "generate" ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}
+                </button>
+              </div>
+
+              <div className="letter-sheet" ref={letterRef} data-busy={pendingAction === "generate" || undefined}>
+                <dl>
+                  <div><dt>To</dt><dd>{focusedLead.email || "No email address"}</dd></div>
+                  <div><dt>Subject</dt><dd>{(SUBJECTS[activePlaybook] || SUBJECTS.followup)(focusedLead.name)}</dd></div>
+                </dl>
+                <textarea
+                  value={draft}
+                  readOnly={loading}
                   onChange={(event) => { setDraft(event.target.value); setStatus(""); }}
                   placeholder="Your generated message will appear here. You can also write your own."
-                  aria-label="Message draft" maxLength={DRAFT_MAX_CHARS} aria-describedby="ai-draft-count" />
-                <small id="ai-draft-count" className="ai-draft-count">{draft.length}/{DRAFT_MAX_CHARS}</small>
-                {error && <div className="ai-feedback error" role="alert">{error}{needsBusinessName && <> <a className="ai-settings-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>Add business name in Settings</a></>}</div>}
-                <div role="status" aria-atomic="true" className={copied ? "ai-copy-announcement" : undefined}>
-                  {status && !error && <div className={`ai-feedback ${pendingAction === "send" ? "pending" : "success"}`}>
-                    {!loading && <FaCheck aria-hidden="true" />} {status}
-                  </div>}
-                </div>
-                <div className="ai-actions">
-                  <button type="button" className="ai-secondary" onClick={copyDraft} disabled={!draft.trim()} aria-disabled={loading || !draft.trim()}>
-                    {copied ? <FaCheck aria-hidden="true" /> : <FaCopy aria-hidden="true" />}
-                    {copied ? "Copied" : pendingAction === "copy" ? "Copying…" : "Copy"}
-                  </button>
-                  <button type="button" className="ai-send" onClick={sendDraft}
-                    disabled={!draft.trim() || Boolean(permissionMessage)} aria-disabled={loading || !draft.trim() || Boolean(permissionMessage)}>
-                    {pendingAction === "send" ? <FaSpinner className="ai-busy-icon" aria-hidden="true" /> : <FaPaperPlane aria-hidden="true" />}
-                    {pendingAction === "send" ? "Sending…" : "Send email"}
-                  </button>
-                </div>
-                <p className="ai-compliance"><FaShieldAlt /> {permissionMessage || "Confirm the message is accurate and appropriate before sending. Avoid sensitive personal or medical details."}</p>
+                  aria-label="Message draft"
+                  maxLength={DRAFT_MAX_CHARS}
+                  aria-describedby="ai-draft-count letter-permission"
+                />
+                <small id="ai-draft-count" className="ui-num">{draft.length}/{DRAFT_MAX_CHARS}</small>
               </div>
-            </>
-          )}
-        </main>
-      </div>
+
+              {error ? (
+                <p className="letter-error" role="alert">
+                  {error}{needsBusinessName ? <> <a className="ui-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>Add business name in Settings</a></> : null}
+                </p>
+              ) : null}
+              <p role="status" aria-atomic="true" className={copied || pendingAction === "send" ? "ui-sr" : "letter-status"}>{error ? "" : status}</p>
+
+              <div className={`letter-permission${permissionMessage ? " is-held" : ""}`} id="letter-permission">
+                <p>{permissionMessage || "Confirm the message is accurate and appropriate before sending. Avoid sensitive personal or medical details."}</p>
+                {permissionMessage && onOpenClient && currentRecipient ? (
+                  <button type="button" className="product-button" onClick={() => onOpenClient(currentRecipient)}>Open client</button>
+                ) : null}
+              </div>
+              <div className="letter-actions">
+                <button
+                  type="button"
+                  className={`product-button letter-send${canSend ? " primary" : ""}`}
+                  onClick={sendDraft}
+                  disabled={!canSend && !alreadySent}
+                  aria-disabled={loading || !canSend}
+                >
+                  {pendingAction === "send" ? "Sending…" : alreadySent ? "Email sent" : "Send email"}
+                </button>
+                <button type="button" className="product-button letter-copy" onClick={copyDraft} disabled={!draft.trim()} aria-disabled={loading || !draft.trim()}>
+                  {copied ? <LuCheck aria-hidden="true" /> : <LuCopy aria-hidden="true" />}
+                  {copied ? "Copied" : pendingAction === "copy" ? "Copying…" : "Copy"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

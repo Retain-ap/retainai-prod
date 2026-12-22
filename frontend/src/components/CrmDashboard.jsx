@@ -443,7 +443,6 @@ function CrmDashboard({ authenticatedUser }) {
 
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [editLead, setEditLead] = useState(null);
-  const [draftNotification, setDraftNotification] = useState(null);
   // A customer to open in AI Studio from the rebooking list (nothing is sent until reviewed).
   const [studioFocus, setStudioFocus] = useState(null);
   // Stable, so AI Studio's focus effect does not re-run on every dashboard render.
@@ -951,21 +950,6 @@ function CrmDashboard({ authenticatedUser }) {
     setSection("myday");
     navigate("/login", { replace: true });
   };
-
-  function handleSendNotification(lead, aiResponse) {
-    setDraftNotification({
-      subject: `Follow-up with ${lead.name || "Client"}`,
-      message: aiResponse,
-      leadId: lead.id,
-      leadEmail: lead.email,
-      userEmail: effectiveEmail || user?.email || "",
-    });
-    openSection("notification-send");
-  }
-
-  function handleAfterSendNotification(leadId) {
-    openSection("messages");
-  }
 
   // Send AI prompt email through the authenticated POST endpoint only.
   async function handleSendAIPromptEmail(
@@ -1494,7 +1478,6 @@ function CrmDashboard({ authenticatedUser }) {
               onOpenAppointments={openAppointments}
               onImportLeads={openImports}
               onUpdateLead={handleUpdateLead}
-              onSendNotification={handleSendNotification}
             />
           </>
         )}
@@ -1622,11 +1605,9 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "notification-send" && (
           <Notifications
             user={user}
-            draft={draftNotification}
-            clearDraft={() => setDraftNotification(null)}
             leads={leads}
             setSection={openSection}
-            afterSend={handleAfterSendNotification}
+            afterSend={(leadId) => setDrawerLead(leads.find((lead) => String(lead.id) === String(leadId)) || null)}
           />
         )}
 
@@ -1638,6 +1619,10 @@ function CrmDashboard({ authenticatedUser }) {
             onOpenBusinessSettings={openBusinessSettings}
             initialFocus={studioFocus}
             onFocusApplied={clearStudioFocus}
+            appointments={crmAppointments}
+            appointmentFeed={appointmentFeed}
+            timeZone={appointmentsTimezone || getBrowserTimeZone()}
+            onOpenClient={setDrawerLead}
           />
         )}
 

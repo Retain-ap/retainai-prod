@@ -1,32 +1,49 @@
-// src/components/Notifications.jsx
 import React, { useEffect, useState } from "react";
 import { apiUrl } from "../apiBase";
 import { workspaceRequest } from "../workspaceRequest";
+import { getBrowserTimeZone } from "./appointmentDateTime";
 import { namedNotifications } from "./notificationClients";
-import { useNotify } from "./Notices";
+import { groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
 import TabMarker from "./TabMarker";
 import "./product-system.css";
+import "./NotificationsCenter.css";
 
 const FILTERS = [["all", "All"], ["reminder", "Reminders"], ["ai", "AI"]];
 
-function formatTimeAgo(ts) {
-  const seconds = Math.floor((Date.now() - new Date(ts)) / 1000);
-  if (!Number.isFinite(seconds)) return "";
-  const ago = (count, unit) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
-  if (seconds < 60) return "Just now";
-  if (seconds < 3600) return ago(Math.floor(seconds / 60), "minute");
-  if (seconds < 86400) return ago(Math.floor(seconds / 3600), "hour");
-  return new Date(ts).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead }) {
+  return (
+    <li className={`news-row${notif.read ? "" : " is-unread"}`}>
+      {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
+      <div className="news-body">
+        <p className="news-line">
+          {line.who ? <><span>{line.who}</span>{line.said && line.what === notif.subject ? ": " : " "}</> : null}
+          <span>{line.what}</span>
+        </p>
+        {line.said ? <p className="news-said">{line.said}</p> : null}
+      </div>
+      {when ? <time className="news-time" dateTime={notif.at.toISOString()}>{when}</time> : null}
+      <div className="news-actions">
+        {notif.leadId ? (
+          <button type="button" className="product-button quiet" onClick={() => onOpenLead(notif.leadId)}>Open client</button>
+        ) : null}
+        {notif.read ? null : (
+          <button type="button" className="product-button quiet" onClick={() => onMarkRead(notif.id)}>Mark as read</button>
+        )}
+      </div>
+      {failed ? <p className="news-error" role="alert">This was not marked as read. Please try again.</p> : null}
+    </li>
+  );
 }
 
-/** The older address for notifications, /app?section=notification-send. */
+/** The earlier notifications page, still reachable at its old address. */
 export default function Notifications({ user, leads = [], setSection, afterSend }) {
   const [notifs, setNotifs] = useState([]);
   const [filter, setFilter] = useState("all");
   const [state, setState] = useState("loading");
   const [attempt, setAttempt] = useState(0);
-  const notify = useNotify();
+  const [failedId, setFailedId] = useState(null);
   const userEmail = user?.email;
+  const timeZone = user?.timezone || getBrowserTimeZone();
 
   useEffect(() => {
     if (!userEmail) return;
@@ -43,76 +60,72 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
     return () => controller.abort();
   }, [userEmail, attempt]);
 
-  // Read at once on screen, and unread again if the server did not take it.
-  async function markAsRead(id) {
-    const set = (read) => setNotifs((prev) => prev.map((n) => (n.id === id ? { ...n, read } : n)));
-    set(true);
-    try {
-      const response = await fetch(apiUrl(`notifications/${encodeURIComponent(userEmail)}/read`), {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
-      });
-      if (!response.ok) throw new Error();
-    } catch {
-      set(false);
-      notify("That could not be marked as read. Please try again.", { tone: "bad" });
-    }
+  const setRead = (id, read) => setNotifs((prev) => prev.map((n) => n.id === id ? { ...n, read } : n));
+
+  // The row changes at once and changes back only if it could not be saved.
+  function markAsRead(id) {
+    setFailedId(null);
+    setRead(id, true);
+    fetch(apiUrl(`notifications/${encodeURIComponent(userEmail)}/read`), {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    })
+      .then((r) => { if (!r.ok) throw new Error(); })
+      .catch(() => { setRead(id, false); setFailedId(id); });
   }
 
   function openLead(id) {
-    setSection?.("dashboard");
-    afterSend?.(id);
+    setSection && setSection("dashboard");
+    afterSend && afterSend(id);
   }
 
   const shown = filter === "all" ? notifs : notifs.filter((n) => n.type === filter);
+  const now = new Date();
+  const items = namedNotifications(shown, leads).map(normalizeNotification);
+  const groups = [
+    ...groupNews(items.filter((notif) => !isUpcoming(notif)), timeZone, now),
+    { key: "upcoming", title: "Coming up", rows: items.filter(isUpcoming).sort((a, b) => (a.at || 0) - (b.at || 0)) },
+  ].filter((group) => group.rows.length);
 
   return (
-    <div className="product-page">
-      {/* The workspace shell writes this page's own h1. */}
-      <h2 className="ui-sr">Notifications</h2>
-      <div className="product-tabs" role="group" aria-label="Show">
-        <TabMarker active={filter} />
-        {FILTERS.map(([key, label]) => (
-          <button key={key} type="button" className={`product-tab${filter === key ? " active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-            {label}
-          </button>
-        ))}
-      </div>
+    <div className="news">
+      {state === "ready" && !notifs.length ? null : <div className="news-tools">
+        <div className="product-tabs" role="group" aria-label="Show">
+          <TabMarker active={filter} />
+          {FILTERS.map(([key, label]) => (
+            <button key={key} type="button" className={`product-tab${filter === key ? " active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>
+          ))}
+        </div>
+      </div>}
 
-      {state === "error" ? (
-        <div role="alert" className="ui-notice bad">
-          <span>Your notifications could not be loaded.</span>
+      {shown.length ? groups.map((group) => (
+        <section key={group.key} className="news-group" aria-labelledby={`news-${group.key}`}>
+          <h2 id={`news-${group.key}`}>{group.title}</h2>
+          <ul>
+            {group.rows.map((notif) => (
+              <NotificationCard key={notif._id} notif={notif}
+                line={group.key === "upcoming" ? { what: upcomingLine(notif, timeZone, now) } : newsLine(notif)}
+                when={group.key === "upcoming" ? "" : newsTime(notif, group.key, timeZone, now)} failed={failedId !== null && failedId === notif.id} onMarkRead={markAsRead} onOpenLead={openLead} />
+            ))}
+          </ul>
+        </section>
+      )) : state === "loading" ? <p className="ui-loading" role="status">Loading notifications</p> : state === "error" ? (
+        <div className="ui-notice bad">
+          <span role="alert">Notifications could not be loaded.</span>
           <button type="button" className="product-button" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
         </div>
-      ) : state === "loading" && !notifs.length ? (
-        <p role="status" className="ui-loading">Loading notifications…</p>
-      ) : !shown.length ? (
-        <div className="insight-row">
-          <span>{filter === "all" ? "Client replies and appointment reminders will appear here." : "Nothing of this kind yet."}</span>
-          {filter === "all"
-            ? <button type="button" className="product-button" onClick={() => setSection?.("myday")}>Open Today</button>
-            : <button type="button" className="product-button" onClick={() => setFilter("all")}>Show all</button>}
+      ) : filter !== "all" ? (
+        <div className="news-empty">
+          <p>No notifications of this kind.</p>
+          <button type="button" className="product-button" onClick={() => setFilter("all")}>Show all</button>
         </div>
       ) : (
-        <div className="insight-list">
-          {namedNotifications(shown, leads).map((notif) => {
-            const client = notif.lead_name || notif.lead_email || notif.leadEmail || notif.email;
-            return (
-              <div className="insight-row" key={notif.id}>
-                <div className="insight-row-main">
-                  <strong>{notif.title || notif.subject}</strong>
-                  {client ? <small>Client {client}</small> : null}
-                  <small>{formatTimeAgo(notif.timestamp)}{notif.read ? ", read" : ""}</small>
-                </div>
-                <div className="rebook-actions">
-                  {notif.read ? null : <button type="button" className="product-button quiet" onClick={() => markAsRead(notif.id)}>Mark as read</button>}
-                  {notif.leadId ? <button type="button" className="product-button" onClick={() => openLead(notif.leadId)}>Open client</button> : null}
-                </div>
-              </div>
-            );
-          })}
+        <div className="news-empty">
+          <h2>No news yet</h2>
+          <p>Client replies and appointment reminders will appear here.</p>
+          <button type="button" className="product-button primary" onClick={() => setSection("myday")}>Open Today</button>
         </div>
       )}
     </div>
