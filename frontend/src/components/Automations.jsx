@@ -42,7 +42,7 @@ function NumberField({ label, hint, value, min = 1, max, fractions, onChange }) 
         onChange={(event) => {
           const text = event.target.value;
           setTyped(text);
-          // The scheduler counts whole days, hours and messages, but it can wait for part of one.
+          // The server reads triggers, look-backs and limits as whole numbers. A wait can be part of a day or an hour.
           const amount = fractions ? Number(text) : Math.trunc(Number(text));
           if (text !== "" && amount >= min) onChange(max ? Math.min(amount, max) : amount);
         }}
