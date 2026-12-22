@@ -11,6 +11,17 @@ function jsonResponse(body, status = 200) {
   };
 }
 
+test("bulk read continues after a failure and keeps only the failed alert unread", async () => {
+  global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse({ notifications: [
+    { id: "a", timestamp: new Date().toISOString(), subject: "Upcoming appointment" }, { id: "b", timestamp: new Date().toISOString(), subject: "Appointment no-show" },
+  ] })).mockResolvedValueOnce(jsonResponse({}, 500)).mockResolvedValueOnce(jsonResponse({ ok: true }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Mark visible as read" }));
+  expect(await screen.findByText(/1 notification could not be marked as read/)).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Mark as Read" })).toHaveLength(1);
+  expect(global.fetch).toHaveBeenCalledTimes(3);
+});
+
 test("uses workspace identity and rolls back a failed optimistic read", async () => {
   global.fetch = vi
     .fn()

@@ -26,6 +26,7 @@ import subscription_sync
 import dispatch_safety
 import stripe_readiness
 import invoice_usage
+import value_receipt
 import automation_state
 import marketing_consent
 from email_text import email_text_from_html
@@ -49,10 +50,11 @@ from oauth_state import issue_oauth_state, consume_oauth_state
 
 from storage import (
     load_users, save_users, get_user, create_user,
-    load_leads, save_leads, save_user_leads, migrate_json_to_sqlite_if_needed,
+    save_leads, save_user_leads, migrate_json_to_sqlite_if_needed,
     DATA_ROOT, USE_SQLITE, SQLITE_PATH,
-    leads_lock, leads_revision, load_user_leads, set_marketing_permission,
+    leads_lock, leads_revision, set_marketing_permission,
 )
+from contact_email import clean_alert, clean_booking, clean_contact, is_placeholder, load_leads, load_user_leads
 
 # ----------------------------
 # BOOT + CONFIG
@@ -925,7 +927,7 @@ def save_notifications(data):
     _legacy_save_json(NOTIFICATIONS_FILE, data)
 
 def load_appointments():
-    raw = _legacy_load_json(APPOINTMENTS_FILE)
+    raw = value_receipt._read(APPOINTMENTS_FILE)
     if not isinstance(raw, dict):
         return {}
 
@@ -942,7 +944,7 @@ def load_appointments():
         for email, rows in nested.items():
             if isinstance(rows, list):
                 canonical.setdefault(str(email).strip().lower(), rows)
-    return canonical
+    return {owner: [clean_booking(row) for row in rows] for owner, rows in canonical.items()}
 
 def save_appointments(data):
     canonical = {
@@ -1231,7 +1233,7 @@ def _normalize_notification_item(n: dict, idx: int = 0) -> dict:
     item.setdefault("channel", item.get("channel") or "app")
     item.setdefault("lead_email", item.get("lead_email") or item.get("email") or "")
     item.setdefault("lead_name", item.get("lead_name") or item.get("leadName") or "")
-    return item
+    return clean_alert(item)
 
 def _trim_email_reply_text(text: str) -> str:
     s = (text or "").strip()
@@ -1547,7 +1549,13 @@ def _build_upcoming_appointment_notifications(user_email: str) -> list:
         except (TypeError, ValueError):
             continue
 
-        if now <= appt_dt <= soon_cutoff:
+        try:
+            status = _appointment_status(appt.get("status") or (
+                "completed" if any(appt.get(k) is True for k in ("done", "completed", "is_done")) else "scheduled"
+            ))
+        except ValueError:
+            continue
+        if status == "scheduled" and now <= appt_dt <= soon_cutoff:
             out.append({
                 "id": f"appt_upcoming_{appt.get('id')}",
                 "subject": "Upcoming appointment",
@@ -1561,7 +1569,6 @@ def _build_upcoming_appointment_notifications(user_email: str) -> list:
                 "derived": True,
             })
 
-        status = str(appt.get("status") or "").strip().lower().replace("_", "-")
         if status == "no-show":
             out.append({
                 "id": f"appt_noshow_{appt.get('id')}",
@@ -1999,6 +2006,8 @@ def send_email_with_template(
     reply_to_email=None,
     unsubscribe_url=None,
 ):
+    if is_placeholder(to_email):
+        return False
     if not SENDGRID_API_KEY:
         print("[SENDGRID] SENDGRID_API_KEY missing; skipping email send.")
         return False
@@ -2040,12 +2049,15 @@ def _ics_escape(value):
     )
 
 
+def _calendar_interval_utc(appt):
+    # Duration is elapsed time, including across a daylight-saving change.
+    start = _parse_appointment_datetime(appt["appointment_time"], appt.get("timezone"))
+    start = start.astimezone(datetime.timezone.utc)
+    return start, start + datetime.timedelta(minutes=int(appt.get("duration", 30)))
+
+
 def create_ics_file(appt):
-    timezone_name = _appointment_timezone_name(appt.get("timezone"))
-    dt_start = _parse_appointment_datetime(appt["appointment_time"], timezone_name)
-    dt_end = dt_start + datetime.timedelta(minutes=int(appt.get("duration", 30)))
-    dt_start_utc = dt_start.astimezone(datetime.timezone.utc)
-    dt_end_utc = dt_end.astimezone(datetime.timezone.utc)
+    dt_start_utc, dt_end_utc = _calendar_interval_utc(appt)
     dt_stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     safe_uid = _ics_escape(appt.get("id"))
     summary = _ics_escape(f"Appointment with {appt.get('user_name', '')} at {appt.get('business_name', '')}")
@@ -2088,10 +2100,9 @@ def serve_ics(filename):
 
 def make_google_calendar_link(appt):
     timezone_name = _appointment_timezone_name(appt.get("timezone"))
-    dt_start = _parse_appointment_datetime(appt["appointment_time"], timezone_name)
-    dt_end = dt_start + datetime.timedelta(minutes=int(appt.get("duration", 30)))
-    start_str = dt_start.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    end_str = dt_end.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dt_start, dt_end = _calendar_interval_utc(appt)
+    start_str = dt_start.strftime("%Y%m%dT%H%M%SZ")
+    end_str = dt_end.strftime("%Y%m%dT%H%M%SZ")
     title = f"Appointment with {appt.get('user_name', '')} at {appt.get('business_name', '')}"
     details = f"Appointment with {appt.get('user_name', '')} at {appt.get('business_name', '')}."
     query = urllib.parse.urlencode({
@@ -2875,7 +2886,7 @@ def api_save_leads():
                     "revision": current_revision,
                     "leads": current,
                 }), 409
-            save_user_leads(email, leads)
+            save_user_leads(email, [clean_contact(row) for row in leads])
             # Return exactly what was stored (customer unsubscribes may have
             # been kept) together with its revision.
             saved = load_user_leads(email)
@@ -2969,8 +2980,12 @@ def get_notifications(user_email):
         notes = []
 
     normalized = []
+    acknowledged = set()
     for idx, n in enumerate(notes):
         if not isinstance(n, dict):
+            continue
+        if n.get("appointment_receipt"):
+            acknowledged.add(n["appointment_receipt"])
             continue
         if _visible_notification(n, user_email):
             normalized.append(_normalize_notification_item(n, idx))
@@ -2978,15 +2993,17 @@ def get_notifications(user_email):
     # Merge in derived appointment notifications
     derived = _build_upcoming_appointment_notifications(user_email)
 
-    # Deduplicate by id
-    seen = set()
-    merged = []
+    # Stored and derived no-shows describe the same event, even on older rows
+    # with a random notification ID. Preserve either copy's acknowledgement.
+    seen = {}
     for item in normalized + derived:
-        nid = str(item.get("id") or "")
-        if nid in seen:
-            continue
-        seen.add(nid)
-        merged.append(item)
+        key = str(item.get("id") or "")
+        if item.get("appointment_id") and item.get("subject") == "Appointment no-show":
+            key = f"appt_noshow_{item['appointment_id']}"
+        first = seen.setdefault(key, item)
+        if item.get("read") or key in acknowledged:
+            first["read"] = True
+    merged = list(seen.values())
 
     merged.sort(key=_notification_sort_ts, reverse=True)
     return jsonify({"notifications": merged}), 200
@@ -3019,7 +3036,7 @@ def mark_notification_read(user_email, notif_id):
     for idx, n in enumerate(user_notes):
         if not isinstance(n, dict):
             continue
-        nid = str(n.get("id") or n.get("_id") or n.get("uuid") or idx)
+        nid = str(_normalize_notification_item(n, idx)["id"])
         if nid == notif_id and _visible_notification(n, user_email):
             n["read"] = True
             found = True
@@ -3031,6 +3048,12 @@ def mark_notification_read(user_email, notif_id):
         if (0 <= idx < len(user_notes) and isinstance(user_notes[idx], dict)
                 and _visible_notification(user_notes[idx], user_email)):
             user_notes[idx]["read"] = True
+            found = True
+
+    if not found and notif_id.startswith(("appt_upcoming_", "appt_noshow_")):
+        if any(n["id"] == notif_id for n in _build_upcoming_appointment_notifications(user_email)):
+            # Store only the receipt. The current calendar determines visibility.
+            user_notes.append({"id": notif_id, "appointment_receipt": notif_id, "read": True})
             found = True
 
     if not found:
@@ -3466,6 +3489,8 @@ def _appointment_email_footer(workspace, owner, appt):
 
 
 def send_appointment_confirmation_email(appt):
+    if not appt.get("lead_email") or is_placeholder(appt["lead_email"]):
+        return False
     try:
         users = load_users() or {}
         workspace = users.get(appt.get("user_email"), {}) if isinstance(users, dict) else {}
@@ -3535,6 +3560,7 @@ def create_appointment(user_email):
     if not lead:
         return jsonify({"error": "Lead not found in this workspace"}), 404
 
+    lead = clean_contact(lead)
     lead_email = str(lead.get("email") or "").strip().lower()
     if lead_email and not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", lead_email):
         return jsonify({"error": "The selected lead has an invalid email address"}), 400
@@ -3612,11 +3638,12 @@ def create_appointment(user_email):
     # Generate every deterministic side effect before committing the record.
     # A calendar-file error must not leave a saved appointment that the client
     # retries and duplicates.
-    create_ics_file(appt)
+    with value_receipt._locked(APPOINTMENTS_FILE):
+        create_ics_file(appt)
 
-    appointments = load_appointments() or {}
-    appointments.setdefault(workspace_email, []).append(appt)
-    save_appointments(appointments)
+        appointments = load_appointments() or {}
+        appointments.setdefault(workspace_email, []).append(appt)
+        save_appointments(appointments)
 
     display_time = parsed_appointment_time.strftime("%B %d, %Y, %I:%M %p %Z")
 
@@ -3624,31 +3651,36 @@ def create_appointment(user_email):
     google_calendar_link = make_google_calendar_link(appt)
 
     confirmation_sent = False
-    footer = _appointment_email_footer(workspace, workspace_email, appt) if lead_email else None
-    held = bool(lead_email and not footer)
+    held = False
     held_message = "Appointment saved. Add your business mailing address in Settings before sending confirmation emails."
-    if lead_email and footer:
-        confirmation_sent = send_email_with_template(
-            to_email=appt["lead_email"],
-            template_id=SG_TEMPLATE_APPT_CONFIRM,
-            unsubscribe_url=footer["unsubscribe_url"],
-            dynamic_data={
-                **footer,
-                "lead_first_name": appt["lead_first_name"],
-                "lead_last_name": appt["lead_last_name"],
-                "lead_full_name": appt["lead_full_name"],
-                "user_name": appt["user_name"],
-                "business_name": appt["business_name"],
-                "display_time": display_time,
-                "appointment_location": appt["appointment_location"],
-                "google_calendar_link": google_calendar_link,
-                "ics_file_url": ics_file_url,
-                "user_email": appt["user_email"],
-            },
-            subject=f"Your appointment with {appt.get('business_name') or 'us'} is confirmed",
-            from_email=Email(SENDER_EMAIL, appt.get("business_name") or "Your Business"),
-            reply_to_email=make_inbound_reply_address(workspace_email, lead_email),
-        )
+    try:
+        footer = _appointment_email_footer(workspace, workspace_email, appt) if lead_email else None
+        held = bool(lead_email and not footer)
+        if lead_email and footer:
+            confirmation_sent = send_email_with_template(
+                to_email=appt["lead_email"],
+                template_id=SG_TEMPLATE_APPT_CONFIRM,
+                unsubscribe_url=footer["unsubscribe_url"],
+                dynamic_data={
+                    **footer,
+                    "lead_first_name": appt["lead_first_name"],
+                    "lead_last_name": appt["lead_last_name"],
+                    "lead_full_name": appt["lead_full_name"],
+                    "user_name": appt["user_name"],
+                    "business_name": appt["business_name"],
+                    "display_time": display_time,
+                    "appointment_location": appt["appointment_location"],
+                    "google_calendar_link": google_calendar_link,
+                    "ics_file_url": ics_file_url,
+                    "user_email": appt["user_email"],
+                },
+                subject=f"Your appointment with {appt.get('business_name') or 'us'} is confirmed",
+                from_email=Email(SENDER_EMAIL, appt.get("business_name") or "Your Business"),
+                reply_to_email=make_inbound_reply_address(workspace_email, lead_email),
+            )
+    except Exception:
+        # The booking is saved. Returning a failure could prompt a duplicate.
+        app.logger.warning("[APPOINTMENT] Confirmation could not be sent")
 
     add_notification(
         user_email=workspace_email,
@@ -3676,14 +3708,17 @@ def create_appointment(user_email):
         "message": (
             "Appointment created and confirmation sent."
             if confirmation_sent else
-            "Appointment created without an email confirmation."
+            "Appointment saved. This client has no email address, so no confirmation was sent."
             if not lead_email else
-            held_message if held else "Appointment created, but the confirmation email could not be sent."
+            held_message if held else "Appointment saved. The email service could not send the confirmation. Please contact the client directly."
         ),
         "appointment": appt,
         "confirmation_sent": bool(confirmation_sent),
         "confirmation_skipped": not bool(lead_email) or held,
-        "confirmation_reason": "sender_address_required" if held else None,
+        "confirmation_reason": (
+            None if confirmation_sent else "sender_address_required" if held else
+            "client_email_missing" if not lead_email else "delivery_failed"
+        ),
     }), 201
 
 
@@ -3693,81 +3728,86 @@ def update_appointment(user_email, appt_id):
     workspace_email = _session_org_email()
     workspace_timezone = _workspace_appointment_timezone(workspace_email)
 
-    appointments = load_appointments() or {}
-    user_appts = appointments.get(workspace_email, [])
-    updated = False
-    updated_obj = None
+    with value_receipt._locked(APPOINTMENTS_FILE):
+        appointments = load_appointments() or {}
+        user_appts = appointments.get(workspace_email, [])
+        updated = False
+        updated_obj = None
 
-    for i, appt in enumerate(user_appts):
-        if str(appt.get("id") or "") == str(appt_id):
-            candidate = dict(appt)
-            try:
-                candidate_timezone = _appointment_timezone_name(
-                    data.get("timezone") if "timezone" in data else candidate.get("timezone"),
-                    fallback=workspace_timezone,
-                )
-                if "appointment_time" in data:
-                    candidate["appointment_time"] = _appointment_time(
-                        data.get("appointment_time"), candidate_timezone
+        for i, appt in enumerate(user_appts):
+            if str(appt.get("id") or "") == str(appt_id):
+                candidate = dict(appt)
+                try:
+                    candidate_timezone = _appointment_timezone_name(
+                        data.get("timezone") if "timezone" in data else candidate.get("timezone"),
+                        fallback=workspace_timezone,
                     )
-                elif "timezone" in data and candidate.get("appointment_time"):
-                    candidate["appointment_time"] = _appointment_time(
-                        candidate.get("appointment_time"), candidate_timezone
+                    if "appointment_time" in data:
+                        candidate["appointment_time"] = _appointment_time(
+                            data.get("appointment_time"), candidate_timezone
+                        )
+                    elif "timezone" in data and candidate.get("appointment_time"):
+                        candidate["appointment_time"] = _appointment_time(
+                            candidate.get("appointment_time"), candidate_timezone
+                        )
+                    candidate["timezone"] = candidate_timezone
+                    if "duration" in data:
+                        candidate["duration"] = _appointment_duration(data.get("duration"))
+                    if "title" in data:
+                        candidate["title"] = _appointment_text(data.get("title"), "title", 160, required=True)
+                    if "notes" in data:
+                        candidate["notes"] = _appointment_text(data.get("notes"), "notes", 4000)
+                    if "appointment_location" in data:
+                        candidate["appointment_location"] = _appointment_text(
+                            data.get("appointment_location"), "appointment_location", 300
+                        )
+                    if "status" in data:
+                        candidate["status"] = _appointment_status(data.get("status"))
+                    explicit_done = next(
+                        (
+                            bool(data.get(boolean_field))
+                            for boolean_field in ("done", "completed", "is_done")
+                            if boolean_field in data
+                        ),
+                        None,
                     )
-                candidate["timezone"] = candidate_timezone
-                if "duration" in data:
-                    candidate["duration"] = _appointment_duration(data.get("duration"))
-                if "title" in data:
-                    candidate["title"] = _appointment_text(data.get("title"), "title", 160, required=True)
-                if "notes" in data:
-                    candidate["notes"] = _appointment_text(data.get("notes"), "notes", 4000)
-                if "appointment_location" in data:
-                    candidate["appointment_location"] = _appointment_text(
-                        data.get("appointment_location"), "appointment_location", 300
+                    if "status" not in data and explicit_done is not None:
+                        candidate["status"] = "completed" if explicit_done else "scheduled"
+                    candidate["status"] = _appointment_status(
+                        candidate.get("status") or (
+                            "completed"
+                            if any(candidate.get(key) is True for key in ("done", "completed", "is_done"))
+                            else "scheduled"
+                        )
                     )
-                if "status" in data:
-                    candidate["status"] = _appointment_status(data.get("status"))
-                explicit_done = next(
-                    (
-                        bool(data.get(boolean_field))
-                        for boolean_field in ("done", "completed", "is_done")
-                        if boolean_field in data
-                    ),
-                    None,
-                )
-                if "status" not in data and explicit_done is not None:
-                    candidate["status"] = "completed" if explicit_done else "scheduled"
-                candidate["status"] = _appointment_status(
-                    candidate.get("status") or (
-                        "completed"
-                        if any(candidate.get(key) is True for key in ("done", "completed", "is_done"))
-                        else "scheduled"
-                    )
-                )
-                terminal = candidate["status"] in {"completed", "cancelled", "no-show"}
-                candidate["done"] = terminal
-                candidate["completed"] = candidate["status"] == "completed"
-                candidate["is_done"] = terminal
-            except ValueError as exc:
-                return jsonify({"error": str(exc)}), 400
-            candidate["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-            create_ics_file(candidate)
-            user_appts[i] = candidate
-            updated = True
-            updated_obj = candidate
-            break
+                    terminal = candidate["status"] in {"completed", "cancelled", "no-show"}
+                    candidate["done"] = terminal
+                    candidate["completed"] = candidate["status"] == "completed"
+                    candidate["is_done"] = terminal
+                except ValueError as exc:
+                    return jsonify({"error": str(exc)}), 400
+                candidate["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+                create_ics_file(candidate)
+                user_appts[i] = candidate
+                updated = True
+                updated_obj = candidate
+                break
 
-    if not updated:
-        return jsonify({"error": "Appointment not found"}), 404
+        if not updated:
+            return jsonify({"error": "Appointment not found"}), 404
 
-    appointments[workspace_email] = user_appts
-    save_appointments(appointments)
+        appointments[workspace_email] = user_appts
+        save_appointments(appointments)
 
     if updated and updated_obj:
+        missed = updated_obj.get("status") == "no-show"
         add_notification(
             user_email=workspace_email,
-            subject="Appointment updated",
-            message=f"Appointment updated for {updated_obj.get('lead_first_name') or updated_obj.get('lead_email') or 'lead'}.",
+            subject="Appointment no-show" if missed else "Appointment updated",
+            message=(
+                f"{updated_obj.get('lead_first_name') or updated_obj.get('lead_email') or 'Client'} was marked as a no-show."
+                if missed else f"Appointment updated for {updated_obj.get('lead_first_name') or updated_obj.get('lead_email') or 'client'}."
+            ),
             channel="appointment",
             lead_email=updated_obj.get("lead_email") or "",
             extra={
@@ -3776,45 +3816,33 @@ def update_appointment(user_email, appt_id):
             },
         )
 
-        if str(updated_obj.get("status") or "").strip().lower().replace("_", "-") == "no-show":
-            add_notification(
-                user_email=workspace_email,
-                subject="Appointment no-show",
-                message=f"{updated_obj.get('lead_first_name') or updated_obj.get('lead_email') or 'Lead'} was marked as a no-show.",
-                channel="appointment",
-                lead_email=updated_obj.get("lead_email") or "",
-                extra={
-                    "lead_name": updated_obj.get("lead_first_name") or "",
-                    "appointment_id": updated_obj.get("id"),
-                },
-            )
-
     return jsonify({"updated": updated, "appointment": updated_obj}), 200
 
 @app.route("/api/appointments/<user_email>/<appt_id>", methods=["DELETE"])
 def delete_appointment(user_email, appt_id):
     workspace_email = _session_org_email()
 
-    appointments = load_appointments() or {}
-    user_appts = appointments.get(workspace_email, []) or []
+    with value_receipt._locked(APPOINTMENTS_FILE):
+        appointments = load_appointments() or {}
+        user_appts = appointments.get(workspace_email, []) or []
 
-    removed = None
-    kept = []
-    for a in user_appts:
-        if a.get("id") == appt_id and removed is None:
-            removed = a
-        else:
-            kept.append(a)
+        removed = None
+        kept = []
+        for a in user_appts:
+            if a.get("id") == appt_id and removed is None:
+                removed = a
+            else:
+                kept.append(a)
 
-    if not removed:
-        return jsonify({"error": "Appointment not found"}), 404
+        if not removed:
+            return jsonify({"error": "Appointment not found"}), 404
 
-    appointments[workspace_email] = kept
-    save_appointments(appointments)
+        appointments[workspace_email] = kept
+        save_appointments(appointments)
 
-    fname = _appointment_ics_path(appt_id)
-    if fname and os.path.exists(fname):
-        os.remove(fname)
+        fname = _appointment_ics_path(appt_id)
+        if fname and os.path.exists(fname):
+            os.remove(fname)
 
     if removed:
         add_notification(
@@ -3943,8 +3971,8 @@ def serialize_invoice(inv):
 
     return {
         "id": inv.id,
-        "customer_name": cust_name,
-        "customer_email": inv.customer_email,
+        "customer_name": "" if is_placeholder(cust_name) else cust_name,
+        "customer_email": "" if is_placeholder(inv.customer_email) else inv.customer_email,
         "amount_total": round(amount_total, 2),
         "amount_due": round(amount_due, 2),
         "amount_paid": round(amount_paid, 2),
@@ -4134,7 +4162,7 @@ def create_stripe_invoice():
     if not all([user_email, customer_name, customer_email, description]):
         return jsonify({"error": "Missing required fields"}), 400
     customer_name = str(customer_name).strip()
-    customer_email = _norm_email(customer_email)
+    customer_email = "" if is_placeholder(customer_email) else _norm_email(customer_email)
     description = str(description).strip()
     if len(customer_name) > 160 or len(description) > 1000:
         return jsonify({"error": "Invoice fields are too long"}), 400
@@ -4307,7 +4335,7 @@ def resend_invoice_email():
         cust = inv.customer
 
         customer_email = _safe_get(cust, "email", default=None) or inv.customer_email
-        if not customer_email:
+        if not customer_email or is_placeholder(customer_email):
             return jsonify({"error": "invoice_customer_email_missing"}), 409
 
         customer_name = html.escape(str(inv.metadata.get("customer_name") or "there"))
@@ -8659,7 +8687,7 @@ def send_ai_message():
     )
     if not isinstance(workspace_lead, dict):
         return jsonify({"ok": False, "error": "lead_not_found"}), 404
-    lead = dict(workspace_lead)
+    lead = clean_contact(workspace_lead)
     to_email = str(lead.get("email") or "").strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to_email) or len(to_email) > 320:
         return jsonify({"ok": False, "error": "The selected customer needs a valid email address."}), 422
@@ -9482,6 +9510,8 @@ def send_email_sendgrid_auto(
     business_address: str = "",
     business_contact: str = "",
 ) -> bool:
+    if is_placeholder(to_email):
+        return False
     business_name = (business_name or "").strip()
     if not business_name:
         raise ValueError("A business name is required for automated customer email.")
@@ -9666,7 +9696,7 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
         if not can_send(run, CHANNEL_EMAIL, per_hours=per_hours):
             return False
         email = lead.get("email")
-        if not email:
+        if not email or is_placeholder(email):
             _record_automation_action(run, "send_email", "skipped", {"reason": "Customer has no email address."})
             return True
         if not marketing_consent.confirmed(lead):

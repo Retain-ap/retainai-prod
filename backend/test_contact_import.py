@@ -151,6 +151,31 @@ class ImportApiTests(unittest.TestCase):
     def _leads(self, email=None):
         return retainai.load_leads().get(email or self.owner, [])
 
+    def test_google_phone_only_and_legacy_address_replaced_on_next_import(self):
+        person = {"resourceName": "people/abc", "phoneNumbers": [{"value": "4165552222"}]}
+        mapped = app_imports._map_person_to_lead(person)
+        self.assertFalse(mapped["email"])
+        app_imports._upsert_leads_google(self.owner, [mapped])
+        contact, = self._leads()
+        fake = "people_123@GOOGLE.local"
+        contact.update(email=fake, emails=[fake], name=fake)
+        retainai.save_user_leads(self.owner, [contact])
+        self.assertNotIn("google.local", self.client.get("/api/leads").get_data(as_text=True).lower())
+        self.users[self.owner].update(business="Studio", mailingAddress="10 Fiction St")
+        with patch.object(retainai, "create_ics_file"), patch.object(retainai, "add_notification"), patch.object(
+            retainai, "send_email_with_template", return_value=True
+        ) as send:
+            booking = {"lead_id": contact["id"], "appointment_time": "2030-07-01T12:00"}
+            url = "/api/appointments/" + self.owner
+            self.assertTrue(self.client.post(url, json=booking).get_json()["confirmation_skipped"])
+            send.assert_not_called()
+            person["emailAddresses"] = [{"value": "real@example.com"}]
+            app_imports._upsert_leads_google(self.owner, [app_imports._map_person_to_lead(person)])
+            updated, = self._leads()
+            self.assertEqual((updated["id"], updated["email"]), (contact["id"], "real@example.com"))
+            self.assertTrue(self.client.post(url, json=booking).get_json()["confirmation_sent"])
+            self.assertEqual(send.call_args.kwargs["to_email"], "real@example.com")
+
     def test_preview_reports_outcomes_and_commit_saves_without_consent_or_automation(self):
         content = _csv(["Name", "Email", "Phone"],
                        ["Sam Lee", "sam@example.com", "4165550111"],

@@ -443,7 +443,7 @@ def to_appointment(event, invitee, lead, *, workspace, timezone_name, status, re
         "lead_full_name": lead.get("name") or "",
         "user_email": workspace,
         "title": str(event.get("name") or "Calendly booking")[:160],
-        "appointment_time": start.astimezone(zone).strftime("%Y-%m-%dT%H:%M:%S"),
+        "appointment_time": start.astimezone(zone).isoformat(),
         "timezone": getattr(zone, "key", "UTC"),
         "duration": max(5, min(duration, 1440)),
         "status": status,

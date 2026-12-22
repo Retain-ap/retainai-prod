@@ -1,4 +1,5 @@
 // src/components/LeadDrawer.jsx
+import { withoutPlaceholder } from "./contactEmail";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
 import { QRCodeSVG } from "qrcode.react";
@@ -6,20 +7,7 @@ import { apiUrl } from "../apiBase";
 import { readLocal } from "../browserStorage";
 
 
-function migrateNotesToUpdates(lead) {
-  if (lead?.updates && Array.isArray(lead.updates)) return lead.updates;
-  if (lead?.notes) {
-    return [
-      {
-        type: "note",
-        text: lead.notes,
-        date: lead.createdAt || lead.created_at || new Date().toISOString(),
-        author: "user",
-      },
-    ];
-  }
-  return [];
-}
+import { contactUpdates } from "./contactUpdates";
 
 function formatDateTime(v) {
   if (!v) return "—";
@@ -102,17 +90,18 @@ function getUserEmailFromStorage() {
 }
 
 export default function LeadDrawer({
-  lead,
+  lead: contact,
   onClose,
   onEdit,
   onDelete,
   onUpdateLead,
   onEmailPermissionChange,
 }) {
+  const lead = useMemo(() => withoutPlaceholder(contact), [contact]);
   const [activeTab, setActiveTab] = useState("Details");
   const [showQR, setShowQR] = useState(false);
 
-  const [updates, setUpdates] = useState(migrateNotesToUpdates(lead));
+  const [updates, setUpdates] = useState(contactUpdates(lead));
   const [reminders, setReminders] = useState(
     Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []
   );
@@ -124,7 +113,7 @@ export default function LeadDrawer({
   const emailConsentStatus = permission?.email_opt_out ? "withdrawn" : (permission?.email_consent_status || "unknown");
 
   useEffect(() => {
-    setUpdates(migrateNotesToUpdates(lead));
+    setUpdates(contactUpdates(lead));
     setReminders(Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
     setPermission(lead);
   }, [lead]);
@@ -177,6 +166,9 @@ export default function LeadDrawer({
       // Without the dashboard: load the latest list, write only these fields
       // and save with its revision, so nothing changed elsewhere is lost.
       const result = await saveFreshLeadChanges(createLeadsApi(userEmail), [leadPatchChanges(lead, patch)]);
+      if (result.conflicts.some(item => item.reason === "field_changed")) {
+        throw new Error("Someone else changed this client. Review their changes and try again.");
+      }
       if (result.conflicts.some((item) => item.reason === "missing")) {
         throw new Error("This customer was deleted elsewhere. Reload to see the current list.");
       }
@@ -572,7 +564,7 @@ export default function LeadDrawer({
             {updates.length === 0 ? (
               <EmptyState
                 title="No notes yet"
-                text="Notes, voice notes, and AI updates for this lead will appear here."
+                text="Notes and AI updates for this client will appear here."
               />
             ) : (
               <div style={{ display: "grid", gap: 12 }}>
@@ -601,7 +593,6 @@ export default function LeadDrawer({
                     >
                       <span>
                         {u.type === "note" && "Note"}
-                        {u.type === "voice" && "Voice Note"}
                         {u.type === "ai" && "AI Suggestion"}
                         {!u.type && "Update"}
                       </span>
@@ -616,22 +607,13 @@ export default function LeadDrawer({
                       </div>
                     )}
 
-                    {u.type === "voice" && (
-                      <div>
-                        <audio controls src={u.audioUrl} style={{ width: "100%", marginBottom: 10 }} />
-                        <div style={{ color: "#e7ebee", lineHeight: 1.5 }}>
-                          <strong>Transcript:</strong> {u.transcript || "—"}
-                        </div>
-                      </div>
-                    )}
-
                     {u.type === "ai" && (
                       <div style={{ color: "#7ce6b1", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
                         {u.text}
                       </div>
                     )}
 
-                    {!["note", "voice", "ai"].includes(u.type) && (
+                    {!["note", "ai"].includes(u.type) && (
                       <div style={{ color: "#f0f3f5", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
                         {u.text || "—"}
                       </div>

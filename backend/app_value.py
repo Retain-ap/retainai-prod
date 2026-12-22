@@ -12,7 +12,8 @@ import os
 from flask import Blueprint, Response, jsonify, request
 
 import value_receipt as vr
-from storage import DATA_ROOT, load_user_leads
+from storage import DATA_ROOT
+from contact_email import load_user_leads
 
 value_bp = Blueprint("value_receipt", __name__)
 

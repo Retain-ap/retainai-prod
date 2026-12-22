@@ -13,8 +13,8 @@ import {
 } from "react-icons/fa";
 import { API_BASE } from "../apiBase";
 import { getWorkspaceEmail } from "../workspaceIdentity";
-import { appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
-import { createLeadsApi, diffLeads, hasChanges, saveFreshLeadChanges } from "../leadSync";
+import { bookingConfirmationWarning, appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
+import { conflictMessage, createLeadsApi, diffLeads, hasChanges, saveFreshLeadChanges } from "../leadSync";
 import {
   addDaysToDateKey,
   appointmentDateTimeParts,
@@ -756,10 +756,12 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
     if (!hasChanges(changes)) return safeCurrent;
     if (typeof saveLeads === "function") {
       const result = await saveLeads(next, safeCurrent);
+      if (result?.conflicts?.length) setActionError(conflictMessage(result.conflicts));
       return result?.leads || next;
     }
     if (!userEmail) throw new Error("Your workspace session is unavailable.");
     const result = await saveFreshLeadChanges(createLeadsApi(userEmail), [changes]);
+    if (result.conflicts.length) setActionError(conflictMessage(result.conflicts));
     setLeads(result.leads);
     return result.leads;
   }
@@ -852,10 +854,12 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
       await updateLocalLeadAppointments((prev) =>
         prev.map((lead) => {
           if (String(lead.id) !== String(noteAppointment.lead?.id)) return lead;
-          const prior = String(lead.notes || "").trim();
           const updated = {
             ...lead,
-            notes: [prior, summary].filter(Boolean).join("\n\n"),
+            updates: [
+              ...(Array.isArray(lead.updates) ? lead.updates : []),
+              { id: uuid(), type: "note", text: summary, date: capturedAt, author: "user" },
+            ],
             last_appointment_note: summary,
             last_appointment_note_at: capturedAt,
             rebook_recommended_for: visitNote.rebook || lead.rebook_recommended_for || "",
@@ -935,6 +939,34 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
     }
   }
 
+  async function cancelAppointment(appt) {
+    if (busyAction || !window.confirm("Cancel this appointment? It will stay in History. The client won’t get an email.")) return;
+    setBusyAction(`cancel:${keyFor(appt)}`);
+    setActionError("");
+    try {
+      if (isBackend(appt)) {
+        await apiUpdateBackend(appt, { status: "cancelled" });
+        await fetchBackend();
+      } else {
+        await updateLocalLeadAppointments((prev) => prev.map((lead) =>
+          String(lead.id) !== String(appt.lead.id) ? lead : {
+            ...lead,
+            appointments: (lead.appointments || []).map((item, index) =>
+              localAppointmentKey(lead.id, item, index) === String(appt._localKey)
+                ? { ...item, status: "cancelled", done: true, completed: false, is_done: true }
+                : item
+            ),
+          }
+        ));
+      }
+      ping("appointments:changed");
+    } catch (error) {
+      setActionError(error?.message || "The appointment could not be cancelled.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
   async function remove(appt) {
     if (!window.confirm(`Delete “${appt.title || "Appointment"}”? This cannot be undone.`)) return;
     const actionId = `delete:${keyFor(appt)}`;
@@ -1003,7 +1035,9 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
 
     try {
       if (editing && editing._backend) {
-        const iso = appointmentTime;
+        const iso = date === editing.date && time === editing.time
+          ? editing._backend.appointment_time
+          : appointmentTime;
 
         updateTimeOverrides(editing, iso);
 
@@ -1095,7 +1129,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
           throw new Error(err?.error || "Failed to create appointment.");
         }
         const result = await res.json().catch(() => ({}));
-        setConfirmationNotice(result.confirmation_reason ? result.message : "");
+        setConfirmationNotice(bookingConfirmationWarning(result));
 
         await fetchBackend();
         ping("appointments:changed");
@@ -1336,6 +1370,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                 appt={a}
                 onDone={() => toggleDone(a)}
                 onEdit={() => beginEdit(a)}
+                onCancel={() => cancelAppointment(a)}
                 onDelete={() => remove(a)}
                 onResched={(d) => reschedule(a, d)}
                 disabled={!!busyAction}
@@ -1353,6 +1388,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                 appt={a}
                 onDone={() => toggleDone(a)}
                 onEdit={() => beginEdit(a)}
+                onCancel={() => cancelAppointment(a)}
                 onDelete={() => remove(a)}
                 onResched={(d) => reschedule(a, d)}
                 disabled={!!busyAction}
@@ -1370,6 +1406,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                 appt={a}
                 onDone={() => toggleDone(a)}
                 onEdit={() => beginEdit(a)}
+                onCancel={() => cancelAppointment(a)}
                 onDelete={() => remove(a)}
                 onResched={(d) => reschedule(a, d)}
                 disabled={!!busyAction}
@@ -1387,6 +1424,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                 appt={a}
                 onDone={() => toggleDone(a)}
                 onEdit={() => beginEdit(a)}
+                onCancel={() => cancelAppointment(a)}
                 onDelete={() => remove(a)}
                 onResched={(d) => reschedule(a, d)}
                 disabled={!!busyAction}
@@ -1736,7 +1774,7 @@ function Section({ title, color, subtitle, items, renderItem }) {
   );
 }
 
-function AppointmentCard({ appt, onDone, onEdit, onDelete, onResched, disabled = false }) {
+function AppointmentCard({ appt, onDone, onEdit, onCancel, onDelete, onResched, disabled = false }) {
   const meta = statusMeta(appt);
 
   return (
@@ -1896,6 +1934,16 @@ function AppointmentCard({ appt, onDone, onEdit, onDelete, onResched, disabled =
         </button>
         ) : null}
 
+        {onCancel && !["square", "calendly"].includes(appt._backend?.source || appt.source) && (
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={disabled}
+            style={{ minHeight: 44, background: "transparent", color: GOLD, border: `1.5px solid ${GOLD}`, borderRadius: 8, padding: "7px 10px", fontWeight: 800, cursor: "pointer" }}
+          >
+            Cancel appointment
+          </button>
+        )}
         <button
           onClick={onDelete}
           disabled={disabled}

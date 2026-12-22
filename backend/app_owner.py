@@ -13,8 +13,9 @@ from flask import Blueprint, Response, jsonify, request, send_file, session
 from werkzeug.security import generate_password_hash
 
 from app_team import _all_members
+from contact_email import load_leads
 from export_privacy import clean_export
-from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_leads, load_users, save_users
+from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_users, save_users
 
 
 owner_bp = Blueprint("owner_bp", __name__)

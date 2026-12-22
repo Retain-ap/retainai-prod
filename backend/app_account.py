@@ -9,8 +9,9 @@ from flask import Blueprint, Response, jsonify, request, session
 
 from app_team import _all_members
 from billing_checkout_policy import belongs_to_another_account
+from contact_email import load_leads
 from export_privacy import clean_export
-from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_leads, load_users, save_user_leads, save_users
+from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_users, save_user_leads, save_users
 from account_history import record_account_deletion
 
 

@@ -1,124 +1,23 @@
 // src/components/LeadModal.jsx
 
-import React, { useState, useRef } from "react";
+import { isPlaceholder, withoutPlaceholder } from "./contactEmail";
+import React, { useState } from "react";
 import Tags from "./Tags";
 import { QRCodeSVG } from "qrcode.react";
 
-function migrateNotesToUpdates(lead) {
-  if (lead?.updates && Array.isArray(lead.updates)) return lead.updates;
-  if (lead?.notes) {
-    return [{
-      type: "note",
-      text: lead.notes,
-      date: lead.createdAt || new Date().toISOString(),
-      author: "user",
-    }];
-  }
-  return [];
-}
+import { contactUpdates } from "./contactUpdates";
 
-function VoiceRecorder({ onSave }) {
-  const [recording, setRecording] = useState(false);
-  const [audioUrl, setAudioUrl] = useState(null);
-  const [transcript, setTranscript] = useState("");
-  const [mediaRecorder, setMediaRecorder] = useState(null);
-  const chunks = useRef([]);
-
-  const handleStart = async () => {
-    setTranscript("");
-    if (!navigator.mediaDevices) {
-      alert("Mic not supported in this browser.");
-      return;
-    }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mr = new window.MediaRecorder(stream);
-    mr.ondataavailable = e => chunks.current.push(e.data);
-    mr.onstop = () => {
-      const blob = new Blob(chunks.current, { type: "audio/webm" });
-      const url = URL.createObjectURL(blob);
-      setAudioUrl(url);
-      setTranscript("Voice note transcribed (demo).");
-      onSave(blob, url, "Voice note transcribed (demo).");
-      chunks.current = [];
-    };
-    setMediaRecorder(mr);
-    mr.start();
-    setRecording(true);
-  };
-
-  const handleStop = () => {
-    if (mediaRecorder) {
-      mediaRecorder.stop();
-      setRecording(false);
-    }
-  };
-
-  return (
-    <div style={{ margin: "12px 0" }}>
-      <div>
-        {!recording && (
-          <button
-            type="button"
-            style={{
-              background: "#232323",
-              color: "#fff",
-              border: "1.2px solid #313336",
-              borderRadius: 7,
-              padding: "9px 23px",
-              fontWeight: 700,
-              marginRight: 14,
-              cursor: "pointer",
-            }}
-            onClick={handleStart}
-          >
-            🎤 Start Recording
-          </button>
-        )}
-        {recording && (
-          <button
-            type="button"
-            style={{
-              background: "#e66565",
-              color: "#fff",
-              border: "none",
-              borderRadius: 7,
-              padding: "9px 23px",
-              fontWeight: 700,
-              marginRight: 14,
-              cursor: "pointer",
-            }}
-            onClick={handleStop}
-          >
-            ⏹ Stop Recording
-          </button>
-        )}
-        {audioUrl && (
-          <audio controls src={audioUrl} style={{ display: "block", marginTop: 9 }} />
-        )}
-        {transcript && (
-          <div style={{
-            color: "#bbb", background: "#232323", borderRadius: 7,
-            padding: "7px 10px", marginTop: 6
-          }}>
-            Transcript: {transcript}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export default function LeadModal({ lead, tags, onClose, onSave }) {
+export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
+  const lead = withoutPlaceholder(contact);
   const [name, setName] = useState(lead?.name || "");
   const [email, setEmail] = useState(lead?.email || "");
   const [phone, setPhone] = useState(lead?.phone || "");
   const [birthday, setBirthday] = useState(lead?.birthday ? lead.birthday.slice(0, 10) : "");
   const [leadTags, setLeadTags] = useState(lead?.tags || []);
-  const [updates, setUpdates] = useState(migrateNotesToUpdates(lead));
+  const [savedUpdates, setUpdates] = useState(Array.isArray(lead?.updates) ? lead.updates : []);
+  const updates = contactUpdates({ ...lead, updates: savedUpdates });
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [newUpdateText, setNewUpdateText] = useState("");
-  const [addingVoice, setAddingVoice] = useState(false);
-  const [voiceData, setVoiceData] = useState({ blob: null, url: null, transcript: "" });
 
   function handleSave() {
     onSave({
@@ -128,46 +27,23 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
       phone,
       birthday: birthday || undefined,
       tags: leadTags,
-      createdAt: lead?.createdAt || new Date().toISOString(),
-      updates,
-      notes: updates.length > 0 ? updates[updates.length - 1].text : "",
+      ...(!lead && { createdAt: new Date().toISOString() }),
+      updates: savedUpdates,
     });
   }
 
-  function handleAddUpdate(type = "note") {
-    if (type === "voice") {
-      setAddingVoice(true);
-      setShowUpdateModal(true);
-      return;
-    }
-    setAddingVoice(false);
-    setShowUpdateModal(true);
-  }
-
   function handleSaveUpdate() {
-    let update;
-    if (addingVoice && voiceData.url) {
-      update = {
-        type: "voice",
-        date: new Date().toISOString(),
-        author: "user",
-        audioUrl: voiceData.url,
-        transcript: voiceData.transcript,
-      };
-    } else {
-      if (!newUpdateText.trim()) return;
-      update = {
-        type: "note",
-        text: newUpdateText.trim(),
-        date: new Date().toISOString(),
-        author: "user",
-      };
-    }
+    if (!newUpdateText.trim()) return;
+    const update = {
+      id: window.crypto?.randomUUID?.() || `note_${Date.now()}_${Math.random()}`,
+      type: "note",
+      text: newUpdateText.trim(),
+      date: new Date().toISOString(),
+      author: "user",
+    };
     setUpdates(prev => [...prev, update]);
     setShowUpdateModal(false);
     setNewUpdateText("");
-    setVoiceData({ blob: null, url: null, transcript: "" });
-    setAddingVoice(false);
   }
 
   // --- KEY: Responsive, scrollable modal ---
@@ -202,13 +78,13 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
             alignItems: "center",
             justifyContent: "center"
           }}
-          onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); setAddingVoice(false); setVoiceData({}); }}
+          onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); }}
         >
           <div
             style={{
               background: "#232324",
               borderRadius: 13,
-              minWidth: 320,
+              boxSizing: "border-box",
               maxWidth: 410,
               boxShadow: "0 2px 16px #000c",
               padding: "28px 33px",
@@ -222,32 +98,25 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
             onClick={e => e.stopPropagation()}
           >
             <h3 style={{ margin: "0 0 12px 0", fontWeight: 700 }}>
-              {addingVoice ? "Add Voice Note" : "Add Update"}
+              Add Update
             </h3>
-            {addingVoice ? (
-              <VoiceRecorder
-                onSave={(blob, url, transcript) => {
-                  setVoiceData({ blob, url, transcript });
-                }}
-              />
-            ) : (
-              <textarea
-                placeholder="Write an update…"
-                value={newUpdateText}
-                onChange={e => setNewUpdateText(e.target.value)}
-                style={{
-                  padding: "10px",
-                  fontSize: "1.07em",
-                  minHeight: 55,
-                  border: "1.2px solid #303236",
-                  borderRadius: 7,
-                  background: "#202124",
-                  color: "#fff",
-                  resize: "vertical",
-                }}
-              />
-            )}
-            <div style={{ display: "flex", gap: 12 }}>
+            <textarea
+              aria-label="Update"
+              placeholder="Write an update…"
+              value={newUpdateText}
+              onChange={e => setNewUpdateText(e.target.value)}
+              style={{
+                padding: "10px",
+                fontSize: "1.07em",
+                minHeight: 55,
+                border: "1.2px solid #303236",
+                borderRadius: 7,
+                background: "#202124",
+                color: "#fff",
+                resize: "vertical",
+              }}
+            />
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <button
                 type="button"
                 style={{
@@ -256,6 +125,7 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
                   fontWeight: 600,
                   border: "none",
                   borderRadius: 7,
+                  minHeight: 44,
                   padding: "10px 22px",
                   cursor: "pointer",
                   fontSize: "1em",
@@ -272,11 +142,12 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
                   fontWeight: 600,
                   border: "none",
                   borderRadius: 7,
+                  minHeight: 44,
                   padding: "10px 22px",
                   cursor: "pointer",
                   fontSize: "1em",
                 }}
-                onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); setAddingVoice(false); setVoiceData({}); }}
+                onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); }}
               >
                 Cancel
               </button>
@@ -315,6 +186,8 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
           onClick={onClose}
           style={{
             position: "absolute",
+            minWidth: 44,
+            minHeight: 44,
             right: 18,
             top: 16,
             background: "none",
@@ -341,10 +214,12 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
           {/* Fields */}
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <input
-              required
+              required={!lead || Boolean(lead.name)}
               value={name}
               placeholder="Full Name"
+              aria-label="Full Name"
               style={{
+                minHeight: 44,
                 padding: "10px",
                 fontSize: "1.02em",
                 border: "1.2px solid #313336",
@@ -355,11 +230,13 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
               onChange={e => setName(e.target.value)}
             />
             <input
-              required
+              required={!phone.trim()}
               type="email"
+              aria-label="Email"
               value={email}
               placeholder="Email"
               style={{
+                minHeight: 44,
                 padding: "10px",
                 fontSize: "1.02em",
                 border: "1.2px solid #313336",
@@ -367,13 +244,21 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
                 background: "#242529",
                 color: "#eee",
               }}
-              onChange={e => setEmail(e.target.value)}
+              onChange={e => {
+                e.target.setCustomValidity(isPlaceholder(e.target.value) ? "Enter a real email address or use a phone number." : "");
+                setEmail(e.target.value);
+              }}
             />
             <input
               type="tel"
+              aria-label="Phone Number"
+              required={!email.trim()}
+              pattern={email.trim() ? undefined : "(?:[^0-9]*[0-9]){7,}[^0-9]*"}
+              title="Enter a phone number with at least 7 digits."
               value={phone}
               placeholder="Phone Number"
               style={{
+                minHeight: 44,
                 padding: "10px",
                 fontSize: "1.02em",
                 border: "1.2px solid #313336",
@@ -385,9 +270,11 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
             />
             <input
               type="date"
+              aria-label="Birthday"
               value={birthday}
               onChange={e => setBirthday(e.target.value)}
               style={{
+                minHeight: 44,
                 padding: "10px",
                 fontSize: "1.02em",
                 border: "1.2px solid #313336",
@@ -430,19 +317,12 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
               }}>
                 <div style={{ fontSize: 13, color: "#999", fontWeight: 700 }}>
                   {u.type === "note" && "Note"}
-                  {u.type === "voice" && "Voice Note"}
                   {u.type === "ai" && "AI"}
                   <span style={{ color: "#aaa", fontWeight: 400, marginLeft: 6 }}>
                     {u.date ? new Date(u.date).toLocaleString() : ""}
                   </span>
                 </div>
                 {u.type === "note" && <div style={{ color: "#eee" }}>{u.text}</div>}
-                {u.type === "voice" && (
-                  <div>
-                    <audio controls src={u.audioUrl} style={{ margin: "7px 0" }} />
-                    <div style={{ fontSize: 13, color: "#eee" }}>Transcript: {u.transcript}</div>
-                  </div>
-                )}
                 {u.type === "ai" && (
                   <div style={{ color: "#1bc982" }}>
                     <strong>AI Suggestion:</strong> {u.text}
@@ -461,29 +341,14 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
                 fontWeight: 600,
                 border: "none",
                 borderRadius: 7,
+                minHeight: 44,
                 padding: "8px 17px",
                 cursor: "pointer",
                 fontSize: "1em",
               }}
-              onClick={() => handleAddUpdate("note")}
+              onClick={() => setShowUpdateModal(true)}
             >
               + Add Update
-            </button>
-            <button
-              type="button"
-              style={{
-                background: "#353638",
-                color: "#fff",
-                fontWeight: 600,
-                border: "none",
-                borderRadius: 7,
-                padding: "8px 17px",
-                cursor: "pointer",
-                fontSize: "1em",
-              }}
-              onClick={() => handleAddUpdate("voice")}
-            >
-              + Voice Note
             </button>
           </div>
           {/* Call QR code if phone provided */}
@@ -513,6 +378,7 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
               fontWeight: 600,
               border: "none",
               borderRadius: 7,
+              minHeight: 44,
               padding: "10px 22px",
               cursor: "pointer",
               fontSize: "1em",
@@ -529,6 +395,7 @@ export default function LeadModal({ lead, tags, onClose, onSave }) {
               fontWeight: 600,
               border: "none",
               borderRadius: 7,
+              minHeight: 44,
               padding: "10px 22px",
               cursor: "pointer",
               fontSize: "1em",
