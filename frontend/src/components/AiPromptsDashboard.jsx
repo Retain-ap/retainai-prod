@@ -1,3 +1,4 @@
+import FeedNotice, { unavailable } from "./FeedNotice";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FaCheck, FaCopy, FaMagic, FaPaperPlane, FaSearch, FaShieldAlt, FaSpinner } from "react-icons/fa";
 import { apiUrl } from "../apiBase";
@@ -6,10 +7,10 @@ import "./AiPrompts.css";
 
 const PLAYBOOKS = [
   { key: "followup", label: "Follow-up", description: "Continue the conversation and make the next step easy.", instruction: "Write a friendly, personalized follow-up with one clear next step." },
-  { key: "reengage", label: "Re-engage", description: "Reconnect naturally with a customer who has gone quiet.", instruction: "Write a gentle, empathetic message to re-engage an inactive customer without pressure." },
+  { key: "reengage", label: "Re-engage", description: "Reconnect naturally with a client who has gone quiet.", instruction: "Write a gentle, empathetic message to re-engage an inactive client without pressure." },
   { key: "birthday", label: "Birthday", description: "Create a warm relationship-building birthday note.", instruction: "Write a warm, personalized birthday greeting that feels genuine and not promotional." },
-  { key: "apology", label: "Service recovery", description: "Acknowledge a known concern and offer a practical next step.", instruction: "Acknowledge only the concern recorded in the customer context and avoid unsupported admissions." },
-  { key: "upsell", label: "Recommendation", description: "Suggest an option only when customer context supports it.", instruction: "Make a low-pressure recommendation without inventing products, prices, benefits, or preferences." },
+  { key: "apology", label: "Service recovery", description: "Acknowledge a known concern and offer a practical next step.", instruction: "Acknowledge only the concern recorded in the client context and avoid unsupported admissions." },
+  { key: "upsell", label: "Recommendation", description: "Suggest an option only when client context supports it.", instruction: "Make a low-pressure recommendation without inventing products, prices, benefits, or preferences." },
 ];
 
 // send-ai-message accepts up to 5000 characters; the box and held draft match it.
@@ -25,7 +26,7 @@ const SUBJECTS = {
   upsell: () => "An option you may find helpful",
 };
 
-export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIPromptEmail, onOpenBusinessSettings, initialFocus = null, onFocusApplied }) {
+export default function AiPromptsDashboard({ clientFeed, onClients, leads = [], user = {}, onSendAIPromptEmail, onOpenBusinessSettings, initialFocus = null, onFocusApplied }) {
   const [search, setSearch] = useState("");
   const [focusedLead, setFocusedLead] = useState(null);
   const [activePlaybook, setActivePlaybook] = useState(PLAYBOOKS[0].key);
@@ -65,13 +66,13 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
 
   // Put back a draft held while the owner went to Settings to add a business name.
   // It is removed only after it is back on screen for this account's same
-  // customer; while customers are still loading it stays where it is.
+  // client; while clients are still loading it stays where it is.
   // Set once a rebooking focus has been applied in this visit, so clearing the
-  // focus afterwards cannot let an older held draft replace the chosen customer.
+  // focus afterwards cannot let an older held draft replace the chosen client.
   const focusAppliedRef = useRef(false);
 
   useEffect(() => {
-    // A customer chosen from the rebooking list wins; a held draft stays stored for later.
+    // A client chosen from the rebooking list wins; a held draft stays stored for later.
     if (initialFocus || focusAppliedRef.current) return;
     const held = peekHeldDraft(heldScope);
     if (!held) return;
@@ -86,11 +87,11 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
     consumeHeldDraft(heldScope, held);
   }, [heldScope, initialFocus, leads]);
 
-  // Open on a customer chosen from the rebooking list, with factual context the
+  // Open on a client chosen from the rebooking list, with factual context the
   // owner can edit. This only prepares the screen: nothing is generated or sent.
   useEffect(() => {
     if (!initialFocus?.leadId || !leads.length) return;
-    // Any explicit request, even for a customer who no longer exists, keeps an
+    // Any explicit request, even for a client who no longer exists, keeps an
     // unrelated held draft from appearing in its place.
     focusAppliedRef.current = true;
     const lead = leads.find((item) => String(item.id) === String(initialFocus.leadId));
@@ -200,13 +201,13 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
   const permissionMessage = currentRecipient?.email_opt_out
     ? "This address is unsubscribed from marketing emails."
     : currentRecipient?.email_consent_status !== "confirmed"
-      ? "Record marketing email permission in the customer's contact details before sending."
+      ? "Record marketing email permission in the client's contact details before sending."
       : "";
 
   const sendDraft = async () => {
     if (loading) return;
     if (permissionMessage) return showError({ message: permissionMessage });
-    if (!focusedLead?.email) return showError({ message: "This customer needs an email address before you can send." });
+    if (!focusedLead?.email) return showError({ message: "This client needs an email address before you can send." });
     if (!draft.trim()) return showError({ message: "Create or write a message before sending." });
     if (draft.trim().length > DRAFT_MAX_CHARS) return showError({ message: `Shorten the message to ${DRAFT_MAX_CHARS} characters or fewer before sending.` });
     setPendingAction("send");
@@ -242,28 +243,33 @@ export default function AiPromptsDashboard({ leads = [], user = {}, onSendAIProm
     }
   };
 
+  if (unavailable(clientFeed)) return <FeedNotice clientFeed={clientFeed} />;
+  if (!leads.length) return <div className="ai-root"><section className="ai-hero">
+    <p>Add a client to draft a personal message for them.</p>
+    <button className="product-button" style={{minHeight:44}} onClick={onClients}>Open clients</button>
+  </section></div>;
   return (
     <div className="ai-root">
       <section className="ai-hero">
         <div>
-          <h2>Draft a customer message</h2>
-          <p>Choose a customer, write or generate a draft, then review it before sending.</p>
+          <h2>Draft a client message</h2>
+          <p>Choose a client, write or generate a draft, then review it before sending.</p>
         </div>
       </section>
       <div className="ai-workspace">
         <aside className="ai-contacts-panel">
-          <div className="ai-panel-heading"><div><span>1</span><strong>Choose a customer</strong></div><small>{filteredLeads.length} available</small></div>
-          <label className="ai-search"><FaSearch /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers…" aria-label="Search customers" /></label>
+          <div className="ai-panel-heading"><div><span>1</span><strong>Choose a client</strong></div><small>{filteredLeads.length} available</small></div>
+          <label className="ai-search"><FaSearch /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search clients…" aria-label="Search clients" /></label>
           <div className="ai-contact-list">
-            {filteredLeads.length === 0 ? <div className="ai-empty">No matching customers.</div> : filteredLeads.map((lead) => (
-              <button key={lead.id || lead.email} type="button" className={`ai-contact${currentRecipient === lead ? " active" : ""}`} disabled={loading} aria-pressed={currentRecipient === lead} onClick={() => selectLead(lead)}><span className="ai-avatar">{(lead.name || lead.email || "C").charAt(0).toUpperCase()}</span><span><strong>{lead.name || "Unnamed customer"}</strong><small>{lead.email || "No email address"}</small></span>{currentRecipient === lead && <FaCheck />}</button>
+            {filteredLeads.length === 0 ? <div className="ai-empty">No matching clients. <button className="product-button" style={{minHeight:44}} onClick={() => setSearch("")}>Clear search</button></div> : filteredLeads.map((lead) => (
+              <button key={lead.id || lead.email} type="button" className={`ai-contact${currentRecipient === lead ? " active" : ""}`} disabled={loading} aria-pressed={currentRecipient === lead} onClick={() => selectLead(lead)}><span className="ai-avatar">{(lead.name || lead.email || "C").charAt(0).toUpperCase()}</span><span><strong>{lead.name || "Unnamed client"}</strong><small>{lead.email || "No email address"}</small></span>{currentRecipient === lead && <FaCheck />}</button>
             ))}
           </div>
         </aside>
         <main className="ai-compose-panel">
-          {!focusedLead ? <div className="ai-welcome"><FaMagic />{missingFocus ? <><h3>That customer is no longer in your contacts</h3><p role="status">They may have been removed or merged. Choose a customer from the list to start a draft.</p></> : <><h3>Choose a customer to begin</h3><p>RetainAI will use their saved notes, tags, and relationship context to prepare a personalized draft.</p></>}</div> : (
+          {!focusedLead ? <div className="ai-welcome"><FaMagic />{missingFocus ? <><h3>That client is no longer in your client list</h3><p role="status">They may have been removed or merged. Choose a client from the list to start a draft.</p></> : <><h3>Choose a client to begin</h3><p>RetainAI will use their saved notes, tags, and relationship context to prepare a personalized draft.</p></>}</div> : (
             <>
-              <div className="ai-selected-customer"><span className="ai-avatar">{(focusedLead.name || "C").charAt(0).toUpperCase()}</span><div><small>Writing for</small><strong>{focusedLead.name || "Unnamed customer"}</strong><span>{focusedLead.email || "No email address"}</span></div></div>
+              <div className="ai-selected-customer"><span className="ai-avatar">{(focusedLead.name || "C").charAt(0).toUpperCase()}</span><div><small>Writing for</small><strong>{focusedLead.name || "Unnamed client"}</strong><span>{focusedLead.email || "No email address"}</span></div></div>
               <div className="ai-step"><div className="ai-step-title"><span>2</span><div><strong>Select a playbook</strong><small>Start with a proven relationship moment.</small></div></div><div className="ai-playbooks">{PLAYBOOKS.map((playbook) => <button key={playbook.key} type="button" className={activePlaybook === playbook.key ? "active" : ""} disabled={loading} aria-pressed={activePlaybook === playbook.key} onClick={() => selectPlaybook(playbook.key)}><strong>{playbook.label}</strong><small>{playbook.description}</small></button>)}</div></div>
               <div className="ai-step"><div className="ai-step-title"><span>3</span><div><strong>Shape the message</strong><small>Control the voice and add only details you know are accurate.</small></div></div><div className="ai-control-grid"><label>Tone<select value={tone} onChange={(event) => setTone(event.target.value)}>{TONES.map((item) => <option key={item}>{item}</option>)}</select></label><label>Length<select value={length} onChange={(event) => setLength(event.target.value)}>{LENGTHS.map((item) => <option key={item}>{item}</option>)}</select></label></div><label className="ai-context">Extra context <span>optional</span><textarea value={context} onChange={(event) => setContext(event.target.value)} placeholder="Example: They asked about booking again next month." maxLength={800} /><small>{context.length}/800</small></label><button type="button" className="ai-generate" onClick={generateDraft} aria-disabled={loading}>{pendingAction === "generate" ? <FaSpinner className="ai-busy-icon" aria-hidden="true" /> : <FaMagic aria-hidden="true" />} {pendingAction === "generate" ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}</button></div>
               <div className="ai-step ai-draft-step">

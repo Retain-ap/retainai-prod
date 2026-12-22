@@ -78,7 +78,7 @@ function weekdayShort() {
 }
 
 function getLeadName(lead) {
-  return lead?.name || lead?.email || "Lead";
+  return lead?.name || lead?.email || "Client";
 }
 
 function noteStorageKey(email) {
@@ -138,7 +138,7 @@ function normalizeLocalAppointments(leads = [], fallbackTimezone = "") {
   const out = [];
 
   (leads || []).forEach((lead) => {
-    (lead.appointments || []).forEach((appt, idx) => {
+    (Array.isArray(lead.appointments) ? lead.appointments : []).forEach((appt, idx) => {
       const dt = safeDate(`${appt.date}T${appt.time || "00:00"}`);
       if (!dt) return;
 
@@ -288,6 +288,7 @@ function StandaloneCalendar(props) {
 }
 
 function CalendarView({
+  onClients, clientFeed,
   appointmentFeed,
   user,
   leads = [],
@@ -528,7 +529,11 @@ function CalendarView({
           <div>
             <div style={{ color: TEXT, fontWeight: 900, fontSize: 18 }}>Calendar</div>
             <div style={{ color: SUBTEXT, marginTop: 6, lineHeight: 1.45, fontSize: 13 }}>
-              View appointments, Google events, birthdays, and internal notes in one place.
+              {!loadingBackendAppointments && !backendAppointmentsError && !visibleBackendAppointments.length
+                ? !leads.length && onClients && !clientFeed?.loading && !clientFeed?.error
+                  ? <>Add a client to book your first appointment. <button className="product-button" style={{minHeight:44}} onClick={onClients}>Open clients</button></>
+                  : "Select a day and choose Add appointment to start your schedule."
+                : "View appointments, Google events, birthdays and notes in one place."}
             </div>
           </div>
 
@@ -580,7 +585,7 @@ function CalendarView({
             }}
           >
             <MiniStat
-              label="Backend appointments"
+              label="Appointments this month"
               value={backendAppointmentsError ? "—" : currentMonthStats.backendAppointments}
             />
             <MiniStat label="Google events" value={currentMonthStats.googleEvents} />
@@ -798,7 +803,7 @@ function CalendarView({
               }}
             >
               <div style={{ color: TEXT, fontWeight: 800, marginBottom: 6 }}>No activity yet</div>
-              There is nothing scheduled or recorded for this day yet.
+              {backendAppointmentsError ? "Check the connection and try again." : loadingBackendAppointments ? "Loading appointments…" : "Choose Add appointment to book a visit for this day."}
             </div>
           ) : (
             <div

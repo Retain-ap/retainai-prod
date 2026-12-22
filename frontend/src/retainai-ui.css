@@ -910,6 +910,23 @@ video {
   box-sizing: border-box;
 }
 
+.auth-login-card input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.auth-login-card label:has(> input[type="checkbox"]) {
+  white-space: nowrap;
+  min-height: 44px;
+  flex: none;
+}
+
+.auth-login-card div:has(> label > input[type="checkbox"]):has(> button) {
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
 .auth-login-card input:focus-visible {
   outline: 3px solid #f5d87e;
   outline-offset: 2px;

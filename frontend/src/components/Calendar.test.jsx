@@ -193,3 +193,10 @@ test("an older UTC record retains its recorded wall time and explicitly displays
   expect(await screen.findByText("UTC")).toHaveAttribute("title", "UTC");
   expect(screen.queryByText("Toronto time")).not.toBeInTheDocument();
 });
+
+test("an empty calendar without clients offers the first step", () => {
+  const open = vi.fn();
+  render(<Calendar appointmentFeed={{appointments:[]}} leads={[]} onClients={open} />);
+  fireEvent.click(screen.getByRole("button",{name:"Open clients"}));
+  expect(open).toHaveBeenCalled();
+});

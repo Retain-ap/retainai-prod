@@ -2,6 +2,8 @@
 // component so the numbers can be tested without rendering.
 import {
   addDaysToDateKey,
+  appointmentDateKey,
+  appointmentTimeKey,
   calendarDayDistance,
   compareAppointmentToNow,
   dayKeyNow,
@@ -23,6 +25,21 @@ export function appointmentName(appointment) {
     appointment?.lead_email ||
     "Client"
   );
+}
+
+// Seven workspace calendar dates, including the remainder of today.
+export function upcomingWeek(appointments, zone, now = new Date()) {
+  const today = dayKeyNow(zone, now);
+  const end = addDaysToDateKey(today, 6);
+  return appointments.flatMap(row => {
+    if (!row || isCancelled(row) || row.done || row.completed || row.is_done ||
+        ["completed", "complete", "done"].includes(String(row.status).toLowerCase())) return [];
+    const raw = row.appointment_time || row.start;
+    const date = raw ? appointmentDateKey(raw, zone) : row.date;
+    const time = raw ? appointmentTimeKey(raw, zone) : row.time || "00:00";
+    if (!date || date > end || !(compareAppointmentToNow(date, time, zone, now) >= 0)) return [];
+    return [{...row, date, time}];
+  }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 }
 
 // Today's bookings (earliest first) and the count for the next 7 days.

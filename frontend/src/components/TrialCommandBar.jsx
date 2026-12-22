@@ -1,3 +1,6 @@
+import { workspaceRequest } from "../workspaceRequest";
+import { readLocal, writeLocal } from "../browserStorage";
+import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import React, { useState } from "react";
 import { apiUrl } from "../apiBase";
 
@@ -5,46 +8,55 @@ export default function TrialCommandBar({ user }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const days = Number(user?.trialDaysRemaining || 0);
-  const visible = !user?.platformOwner && (user?.trialActive || user?.billingRequired);
-  if (!visible) return null;
+  const key = "retainai:trial-dismissed:" + getWorkspaceEmail(user);
+  const today = new Date().toDateString();
+  const [hidden, setHidden] = useState(() => readLocal(key));
+  const dismissible = user?.trialActive && !user.billingRequired && days > 3;
+  if (user?.platformOwner || !getWorkspaceCapabilities(user).isWorkspaceOwner ||
+      !(user?.trialActive || user?.billingRequired) || (dismissible && hidden === today)) return null;
+
+  const manage = Boolean(user.hasBillingProfile);
+  const end = new Date(user.trialEndsAt || NaN);
+  const date = Number.isFinite(end.getTime())
+    ? end.toLocaleDateString("en-CA", { month:"short", day:"numeric" }) : "";
+  const until = date ? "until " + date : "for " + days + " more days";
+  const text = user.billingRequired ? "Reactivate your workspace" :
+    user.cancelAtPeriodEnd ? "Your trial ends " + (date ? "on " + date : "in " + days + " days") + " and won't renew." :
+    "Free trial " + until + "." + (manage ? " Then C$20 a month plus tax." : "");
+  const short = user.billingRequired ? "Plan required" :
+    (user.cancelAtPeriodEnd ? "Ends " : "Free " + (date ? "until " : "for ")) + (date || days + " days") + (user.cancelAtPeriodEnd ? " · No renewal" : manage ? " · C$20/mo + tax" : "");
 
   const openBilling = async () => {
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(apiUrl("billing/checkout"), {
+      const response = await workspaceRequest(apiUrl(manage ? "billing/portal" : "billing/checkout"), {
         method: "POST",
         credentials: "include",
       });
-      const data = await response.json().catch(() => ({}));
+      const data = response.data;
       if (!response.ok || !data.url) {
         throw new Error(data.error || "Could not open billing.");
       }
       window.location.assign(data.url);
-    } catch (error) {
-      setMessage(error.message);
+    } catch {
+      setMessage("Could not open billing. Please try again.");
       setBusy(false);
     }
   };
 
   return (
     <aside className={`trial-command-bar ${days <= 3 ? "urgent" : ""}`}>
-      <div>
-        <strong>
-          {user?.billingRequired
-            ? "Your workspace is ready to reactivate"
-            : `${days} day${days === 1 ? "" : "s"} left in your RetainAI trial`}
-        </strong>
-        <span>
-          {user?.billingRequired
-            ? "Your customer data remains protected."
-            : "Keep every relationship insight, playbook, and follow-up working."}
-        </span>
-        {message && <small>{message}</small>}
-      </div>
+      <strong className="trial-full">{text}</strong>
+      <strong className="trial-short" aria-label={text}>{short}</strong>
       <button type="button" onClick={openBilling} disabled={busy}>
-        {busy ? "Opening secure billing…" : "Choose plan"}
+        {busy ? "Opening…" : manage ? "Manage plan" : "Choose plan"}
       </button>
+      {dismissible && <button type="button" aria-label="Dismiss for today" onClick={() => {
+        writeLocal(key, today);
+        setHidden(today);
+      }}>×</button>}
+      {message && <small role="alert">{message}</small>}
     </aside>
   );
 }

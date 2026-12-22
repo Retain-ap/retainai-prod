@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -51,4 +52,18 @@ test.each([
   expect(screen.getByText("Enter the current code from your authenticator app or one of your RetainAI recovery codes to finish signing in.")).toBeInTheDocument();
   expect(code).toHaveAttribute("autocomplete", "one-time-code");
   expect(screen.getByRole("button", { name: "Verify code" })).toBeDisabled();
+});
+
+test("Remember me stays together with a touch-sized label", () => {
+  const style = document.createElement("style");
+  style.textContent = fs.readFileSync("src/retainai-ui.css", "utf8");
+  document.head.appendChild(style);
+  try {
+    render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+    const checkbox = screen.getByRole("checkbox",{name:"Remember me"});
+    const label = getComputedStyle(screen.getByText("Remember me"));
+    expect(getComputedStyle(checkbox).width).not.toBe("100%");
+    expect(label.whiteSpace).toBe("nowrap");
+    expect(label.minHeight).toBe("44px");
+  } finally { style.remove(); }
 });

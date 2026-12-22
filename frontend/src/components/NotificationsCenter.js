@@ -1,3 +1,5 @@
+import { namedNotifications } from "./notificationClients";
+import { workspaceRequest } from "../workspaceRequest";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { API_BASE } from "../config";
 import { getWorkspaceEmail } from "../workspaceIdentity";
@@ -198,7 +200,7 @@ function NotificationRow({ notif, onMarkAsRead }) {
         <div className="notif-meta">
           {notif.lead_name || notif.lead_email ? (
             <span className="notif-lead">
-              Lead: <b>{notif.lead_name || notif.lead_email}</b>
+              Client <b>{notif.lead_name || notif.lead_email}</b>
             </span>
           ) : null}
           <span className="notif-time">{notif.displayTime}</span>
@@ -215,7 +217,7 @@ function NotificationRow({ notif, onMarkAsRead }) {
   );
 }
 
-export default function NotificationsCenter({ user }) {
+export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   const API = (() => {
     const env = (v) => (v && v.trim()) || "";
     const fromEnv = env(process.env.REACT_APP_API_URL) || env(process.env.REACT_APP_API_BASE);
@@ -237,12 +239,12 @@ export default function NotificationsCenter({ user }) {
     setError("");
 
     try {
-      const res = await fetch(`${API}/api/notifications/${encodeURIComponent(workspaceEmail)}`, {
+      const res = await workspaceRequest(`${API}/api/notifications/${encodeURIComponent(workspaceEmail)}`, {
         credentials: "include",
         cache: "no-store",
         headers: { Accept: "application/json" },
       });
-      const data = await res.json().catch(() => ({}));
+      const data = res.data;
       if (!res.ok) {
         throw new Error(data?.error || `Notifications are unavailable (HTTP ${res.status}).`);
       }
@@ -300,11 +302,13 @@ export default function NotificationsCenter({ user }) {
     }
   };
 
+  const named = useMemo(() => namedNotifications(notifications, leads), [notifications, leads]);
+
   const filtered = useMemo(() => {
     let list =
       filter === "all"
-        ? notifications
-        : notifications.filter((n) => (filter === "unread" ? !n.read : n.read));
+        ? named
+        : named.filter((n) => (filter === "unread" ? !n.read : n.read));
 
     const q = safeStr(query).trim().toLowerCase();
     if (q) {
@@ -317,7 +321,7 @@ export default function NotificationsCenter({ user }) {
     }
 
     return [...list].sort((a, b) => b._sortTime - a._sortTime);
-  }, [notifications, filter, query]);
+  }, [named, filter, query]);
 
   const visible = filtered.slice(0, visibleCount);
   const grouped = useMemo(() => groupNotifications(visible), [visible]);
@@ -398,10 +402,10 @@ export default function NotificationsCenter({ user }) {
 
           <div className="notif-toolbar-right">
             <input
-              className="notif-search"
+              className="notif-search" aria-label="Search notifications"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search subject, lead, or message..."
+              placeholder="Search subject, client, or message..."
             />
             {visible.filter((n) => !n.read).length ? (
               <button className="notif-mark-all" onClick={() => markAllVisibleAsRead(visible)} type="button">
@@ -415,7 +419,11 @@ export default function NotificationsCenter({ user }) {
       {loading ? (
         <div className="notif-empty">Loading notifications...</div>
       ) : filtered.length === 0 ? (
-        <div className="notif-empty">No notifications found.</div>
+        <div className="notif-empty">
+          {query || filter !== "all" ? <>No matching notifications. <button className="notif-filter-btn" style={{minHeight:44}} onClick={() => { setQuery(""); setFilter("all"); }}>{query ? "Clear search" : "Show all"}</button></>
+            : error ? <button className="notif-filter-btn" style={{minHeight:44}} onClick={load}>Try again</button>
+            : <>Client replies and appointment reminders will appear here. <button className="notif-filter-btn" style={{minHeight:44}} onClick={onMyDay}>Open My day</button></>}
+        </div>
       ) : (
         <>
           <Section title="Today" items={grouped.today}>

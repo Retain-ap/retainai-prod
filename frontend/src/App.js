@@ -47,6 +47,24 @@ const CrmDashboard = lazy(() =>
     })
 );
 
+export class WorkspaceBoundary extends React.Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="auth-gate" role="alert">
+      <h1>Your workspace couldn't open</h1>
+      <p>Check your connection and reload the page.</p>
+      <button type="button" className="auth-gate-retry" style={{ minHeight: 44 }}
+        onClick={() => window.location.reload()}>Reload</button>
+    </main>;
+  }
+}
+
 function WorkspaceLoading() {
   return (
     <div
@@ -196,11 +214,13 @@ export function AppRoutes() {
       <Route
         path="/app/*"
         element={
-          <Suspense fallback={<WorkspaceLoading />}>
-            <ProtectedRoute>
-              <CrmDashboard />
-            </ProtectedRoute>
-          </Suspense>
+          <WorkspaceBoundary>
+            <Suspense fallback={<WorkspaceLoading />}>
+              <ProtectedRoute>
+                <CrmDashboard />
+              </ProtectedRoute>
+            </Suspense>
+          </WorkspaceBoundary>
         }
       />
       <Route path="/accept-invite" element={<AcceptInvite />} /> {/* ← added */}

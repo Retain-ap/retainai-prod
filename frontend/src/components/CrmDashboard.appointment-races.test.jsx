@@ -142,3 +142,14 @@ test("My day reuses the initial dashboard read but still refreshes on a change",
   await act(async () => reads[1].resolve(response([])));
   expect(screen.getByText(/Nothing booked today/)).toBeInTheDocument();
 });
+
+test("a stalled appointment body reaches retry", async () => {
+  vi.useFakeTimers();
+  try {
+    global.fetch = vi.fn(async url => ({ok:true,json:async () =>
+      String(url).includes("/appointments/") ? new Promise(() => {}) : {leads:[]}}));
+    render(<MemoryRouter initialEntries={["/app?section=myday"]}><CrmDashboard authenticatedUser={member} /></MemoryRouter>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(screen.getByText(/Could not refresh appointments/)).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});
