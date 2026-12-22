@@ -1,4 +1,5 @@
 // src/components/Messages.jsx
+import { bookingConfirmationWarning } from "./appointmentStatus";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SiWhatsapp } from "react-icons/si";
 import { API_BASE } from "../config";
@@ -1387,7 +1388,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         ping("appointments:changed");
         return;
       }
-      setBanner(j.confirmation_reason ? j.message : `Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
+      setBanner(bookingConfirmationWarning(j) || `Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
       markConsumed(suggestionSnapshot);
       setSuggestion(null);
       ping("appointments:changed");

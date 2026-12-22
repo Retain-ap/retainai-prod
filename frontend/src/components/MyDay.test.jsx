@@ -156,6 +156,16 @@ describe("MyDay screen", () => {
     expect(screen.getByText("1 overdue")).toBeInTheDocument();
   });
 
+  it("uses the latest submitted name and phone for a returning client", () => {
+    const repeat = { ...leads[1], website_requests: [
+      { at: NOW.toISOString(), name: "Wen", phone: "4165552222", note: "Service: Windows" },
+    ] };
+    render(<MyDay user={owner} leads={[repeat]} appointments={[]} timeZone={ZONE} />);
+    const requests = within(screen.getByRole("region", { name: "New requests from your website" }));
+    expect(requests.getByText("Wen")).toBeInTheDocument();
+    expect(requests.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:4165552222");
+  });
+
   it("shows the latest request without needing to replace long contact notes", async () => {
     const repeat = { ...leads[1], notes: "Private owner notes", website_requests: [
       { at: NOW.toISOString(), note: "Website request 2026-12-12 | Service: Windows" },

@@ -171,6 +171,10 @@
 }
 
 .myday-contact a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
   color: var(--ra-blue, #66a5ff);
   font-weight: 700;
 }

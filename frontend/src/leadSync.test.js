@@ -92,6 +92,34 @@ test("the stored list keeps a customer's unsubscribe, so the next save cannot dr
   expect(server.leads[1]).toMatchObject({ email_opt_out: true, email_consent_source: "customer_unsubscribe_link" });
 });
 
+test("two tabs keep both new notes, independent tag additions and removals on retry", async () => {
+  const old = { text: "Legacy" };
+  const base = { ...ana, updates: [old], tags: ["remove", "keep"] };
+  const server = fakeServer([base]);
+  const first = await server.load();
+  const second = await server.load();
+  const a = { id: "1", text: "One" };
+  const b = { id: "2", text: "Two" };
+  await save(server, first, [diffLeads([base], [{ ...base, updates: [old, a], tags: ["keep", "A"] }])]);
+  const change = diffLeads([base], [{ ...base, updates: [old, b], tags: ["remove", "keep", "B"] }]);
+  const result = await save(server, second, [change]);
+  expect(result.conflicts).toEqual([]);
+  expect(server.leads[0]).toMatchObject({ updates: [old, a, b], tags: ["keep", "A", "B"] });
+  expect(applyLeadChanges(server.leads, change).leads).toEqual(server.leads);
+});
+
+test("a same-field conflict keeps the stored value, names the field and saves unrelated changes", async () => {
+  const server = fakeServer([ana]);
+  const confirmed = await server.load();
+  server.change([{ ...ana, phone: "2" }]);
+  const shown = [{ ...ana, phone: "3", name: "Annie" }];
+  const reload = rebaseOnReload({ serverLeads: server.leads, pendingBase: [ana], shown });
+  const result = await save(server, confirmed, [diffLeads([ana], shown)]);
+  expect(server.leads[0]).toMatchObject({ phone: "2", name: "Annie" });
+  expect(conflictMessage(result.conflicts)).toMatch(/Ana.*phone/i);
+  expect(reload.conflicts).toEqual(result.conflicts);
+});
+
 test("two tabs saving from the same revision keep both edits, field by field", async () => {
   const server = fakeServer([ana, ben]);
   const tabOne = await server.load();

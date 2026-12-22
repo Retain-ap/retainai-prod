@@ -1,4 +1,6 @@
 // File: src/components/CrmDashboard.jsx
+import { withoutPlaceholder } from "./contactEmail";
+import { bookingConfirmationWarning } from "./appointmentStatus";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import Sidebar from "./Sidebar";
@@ -20,7 +22,7 @@ import { useSettings } from "./SettingsContext";
 import Automations from "./Automations";
 import InviteTeamModal from "./InviteTeamModal";
 import { apiUrl } from "../apiBase";
-import { conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
+import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
 import { FaBars } from "react-icons/fa";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
@@ -454,7 +456,7 @@ function CrmDashboard({ authenticatedUser }) {
     const cachedLeads = safeParseJSON(readLocal(leadsKey(effectiveEmail)), []);
     const cachedTags = safeParseJSON(readLocal(tagsKey(effectiveEmail)), []);
 
-    const lsLeads = Array.isArray(cachedLeads) ? cachedLeads : [];
+    const lsLeads = Array.isArray(cachedLeads) ? cachedLeads.map(withoutPlaceholder) : [];
     const lsTags = Array.isArray(cachedTags) ? cachedTags : [];
 
     setLeads(lsLeads);
@@ -486,6 +488,7 @@ function CrmDashboard({ authenticatedUser }) {
           shown: leadsRef.current,
         });
         pendingBaseRef.current = rebased.pendingBase;
+        if (rebased.conflicts.length) alert(conflictMessage(rebased.conflicts));
         const shownLeads = rebased.shown;
         leadsRef.current = shownLeads;
         setLeads(shownLeads);
@@ -766,7 +769,11 @@ function CrmDashboard({ authenticatedUser }) {
     let newLeads;
 
     if (lead.id) {
-      newLeads = leads.map((l) => (String(l.id) === String(lead.id) ? lead : l));
+      // A reload while the editor was open may have changed the list.
+      // Measure this edit against the contact the user actually opened.
+      const result = applyLeadChanges(leads, diffLeads([editLead], [lead]));
+      if (result.conflicts.length) alert(conflictMessage(result.conflicts));
+      newLeads = result.leads;
     } else {
       const now = new Date().toISOString();
       lead.id = makeId(); // ✅ string id
@@ -1210,7 +1217,8 @@ function CrmDashboard({ authenticatedUser }) {
       if (!response.ok) throw new Error(payload?.error || "Could not create the appointment.");
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
-      if (payload.confirmation_reason) alert(payload.message);
+      const warning = bookingConfirmationWarning(payload);
+      if (warning) alert(warning);
       setShowQuickAdd(false);
       setQuickAddDate(null);
     } catch (error) {

@@ -293,11 +293,13 @@ export default function NotificationsCenter({ user }) {
   };
 
   const markAllVisibleAsRead = async (items) => {
+    let failed = 0;
     for (const notif of items.filter((n) => !n.read)) {
       // eslint-disable-next-line no-await-in-loop
       const updated = await markAsRead(notif);
-      if (!updated) break;
+      if (!updated) failed += 1;
     }
+    if (failed) setError(`${failed} notification${failed === 1 ? "" : "s"} could not be marked as read. Please try again.`);
   };
 
   const filtered = useMemo(() => {

@@ -35,6 +35,42 @@ afterEach(() => {
   delete global.fetch;
 });
 
+test("editing a title keeps the second 1:30 during the fall clock change", async () => {
+  const row = { id: "fall", lead_id: lead.id, title: "Visit", timezone: "America/Toronto", appointment_time: "2026-11-01T01:30:00-05:00" };
+  const writes = [];
+  global.fetch = vi.fn(async (url, options = {}) => {
+    if (options.method === "PUT") writes.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ appointments: [row] }) };
+  });
+  render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByPlaceholderText("Appointment title"), { target: { value: "New title" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes[0]?.appointment_time).toEqual(row.appointment_time));
+});
+
+test("only manual bookings offer cancellation, with delete still available", async () => {
+  const manual = { id: "m", lead_id: lead.id, appointment_time: "2099-01-15T10:00:00", title: "Manual" };
+  const rows = [manual, { ...manual, id: "s", title: "Synced", source: "square" }];
+  const writes = [];
+  global.fetch = vi.fn(async (url, options = {}) => {
+    if (options.method === "PUT") {
+      writes.push(JSON.parse(options.body));
+      Object.assign(manual, writes[0]);
+      return { ok: true, json: async () => ({ appointment: manual }) };
+    }
+    return { ok: true, json: async () => ({ appointments: rows.map(row => ({ ...row })) }) };
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<Appointments user={user} leads={[]} setLeads={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel appointment" }));
+  await waitFor(() => expect(writes).toMatchObject([{ status: "cancelled", completed: false }]));
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  const history = within(await screen.findByRole("article", { name: "Manual" }));
+  expect(history.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+  confirm.mockRestore();
+});
+
 test("standalone: completing an appointment saves only that change onto the latest list", async () => {
   // Since this screen loaded, the contact was renamed elsewhere and a contact was imported.
   const calls = mockServer([{ ...lead, name: "Jamie Renamed" }, imported]);
@@ -210,6 +246,9 @@ test("saving a no-show note records the outcome on a local appointment", async (
   fireEvent.click(dialog.getByRole("button", { name: "No-show" }));
   fireEvent.click(dialog.getByRole("button", { name: "Save to customer" }));
   await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(2));
+  expect(saveLeads.mock.calls[1][0][0].updates).toMatchObject([
+    { type: "note", text: "Visit outcome: No-show", id: expect.any(String), date: expect.any(String) },
+  ]);
   expect(saveLeads.mock.calls[1][0][0].appointments[0]).toMatchObject({ status: "no_show", done: true, notes: "Visit outcome: No-show" });
 });
 

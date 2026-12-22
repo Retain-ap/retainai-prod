@@ -261,21 +261,26 @@ export default function MyDay({
             <span className="myday-pill">{clients.requests.length}</span>
           </div>
           <ul className="myday-list">
-            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead) => (
-              <li key={lead.id || lead.email}>
-                <span className="myday-who">
-                  <strong>{lead.name || lead.email || lead.phone}</strong>
-                  <span>{String(lead.website_requests?.[0]?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
-                  <span className="myday-contact">
-                    {lead.phone ? <a href={`tel:${lead.phone}`}>Call</a> : null}
-                    {lead.email ? <a href={`mailto:${lead.email}`}>Email</a> : null}
+            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead) => {
+              const request = lead.website_requests?.[0];
+              const phone = request?.phone || lead.phone;
+              const email = request?.email || lead.email;
+              return (
+                <li key={lead.id || lead.email}>
+                  <span className="myday-who">
+                    <strong>{request?.name || lead.name || email || phone}</strong>
+                    <span>{String(request?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
+                    <span className="myday-contact">
+                      {phone ? <a href={`tel:${phone}`}>Call</a> : null}
+                      {email ? <a href={`mailto:${email}`}>Email</a> : null}
+                    </span>
                   </span>
-                </span>
-                <button type="button" className="myday-small" onClick={() => markHandled(lead)}>
-                  Done
-                </button>
-              </li>
-            ))}
+                  <button type="button" className="myday-small" onClick={() => markHandled(lead)}>
+                    Done
+                  </button>
+                </li>
+              );
+            })}
           </ul>
           {!showAll && clients.requests.length > 5 && (
             <button type="button" className="myday-small" onClick={() => setShowAll(true)}>

@@ -17,7 +17,8 @@ import calendly_bookings as cal
 import value_receipt as vr
 from oauth_state import consume_oauth_state, issue_oauth_state
 from secret_store import decrypt_secret, encrypt_secret
-from storage import DATA_ROOT, load_user_leads
+from storage import DATA_ROOT
+from contact_email import load_user_leads
 
 calendly_bp = Blueprint("calendly", __name__)
 CONNECTIONS_FILE = os.path.join(DATA_ROOT, "calendly_connections.json")
@@ -336,7 +337,9 @@ def calendly_sync():
     except vr.EvidenceStoreError:
         return jsonify({"error": "Calendly connection details can't be read right now."}), 503
 
-    index = cal.email_index(load_user_leads(workspace))
+    contacts = load_user_leads(workspace)
+    index = cal.email_index(contacts)
+    by_id = {str(c.get("id")): c for c in contacts if isinstance(c, dict)}
     timezone_name = ctx["timezone"]
     finished = step["state"] in ("complete", "truncated")
     results = {"events": step["events"], "invitees": len(step["pairs"]), "imported": 0, "updated": 0, "unchanged": 0,
@@ -351,19 +354,12 @@ def calendly_sync():
         if not status:
             results["skipped"] += 1
             continue
-        matches = index.get(str(invitee.get("email") or "").strip().lower()) or []
-        if len(matches) != 1:
-            # Only one existing contact may match; nobody is added from Calendly.
-            results["unmatched"] += 1
-            continue
-        results["cancelled"] += status == "cancelled"
-        results["rescheduled"] += rescheduled
-        mapped.append(cal.to_appointment(event, invitee, matches[0], workspace=workspace, timezone_name=timezone_name,
-                                         status=status, rescheduled=rescheduled))
+        key = f"calendly:{cal.uuid_from_uri(event['uri'])}:{cal.uuid_from_uri(invitee['uri'])}"
+        mapped.append((key, event, invitee, status, rescheduled))
     results["at"] = vr._iso(now)
     appointments_path = os.path.join(DATA_ROOT, "appointments.json")
     fields = ("status", "appointment_time", "duration", "calendly_status", "calendly_invitee_status",
-              "calendly_rescheduled", "lead_id", "title", "timezone")
+              "calendly_rescheduled", "calendly_new_invitee", "lead_id", "lead_email", "title", "timezone")
 
     def commit(data):
         current = data.get(workspace) or {}
@@ -377,8 +373,34 @@ def calendly_sync():
             rows = list(all_appointments.get(workspace) or [])
             positions = {str(row.get("id")): i for i, row in enumerate(rows)
                          if isinstance(row, dict) and str(row.get("id") or "").startswith("calendly:")}
-            for appointment in mapped:
-                position = positions.get(appointment["id"])
+            # Calendly can replace an invitee when moving a visit. Resolve
+            # provider links before processing either side, in any page order.
+            replacements = {row["calendly_new_invitee"]: row for row in rows
+                            if isinstance(row, dict) and row.get("calendly_new_invitee")}
+            for key, _, invitee, _, rescheduled in mapped:
+                if rescheduled and key in positions and invitee.get("new_invitee"):
+                    replacements[cal.uuid_from_uri(invitee["new_invitee"])] = rows[positions[key]]
+            for key, event, invitee, status, rescheduled in mapped:
+                position = positions.get(key)
+                if position is not None:
+                    row = rows[position]
+                    lead = by_id.get(str(row.get("lead_id"))) or {
+                        "id": row.get("lead_id"), "email": row.get("lead_email"), "name": row.get("lead_full_name")
+                    }
+                else:
+                    previous = replacements.get(cal.uuid_from_uri(invitee["uri"]))
+                    if previous:
+                        lead = by_id.get(str(previous.get("lead_id")))
+                    else:
+                        matches = index.get(str(invitee.get("email") or "").strip().lower()) or []
+                        lead = matches[0] if len(matches) == 1 else None
+                    if not lead:
+                        results["unmatched"] += 1
+                        continue
+                results["cancelled"] += status == "cancelled"
+                results["rescheduled"] += rescheduled
+                appointment = cal.to_appointment(event, invitee, lead, workspace=workspace, timezone_name=timezone_name,
+                                                 status=status, rescheduled=rescheduled)
                 if position is None:
                     rows.append(appointment)
                     positions[appointment["id"]] = len(rows) - 1

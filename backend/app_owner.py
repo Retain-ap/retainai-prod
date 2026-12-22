@@ -12,7 +12,8 @@ from uuid import uuid4
 from flask import Blueprint, Response, jsonify, request, send_file, session
 from werkzeug.security import generate_password_hash
 
-from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_leads, load_users, save_users
+from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_users, save_users
+from contact_email import load_leads
 
 
 owner_bp = Blueprint("owner_bp", __name__)

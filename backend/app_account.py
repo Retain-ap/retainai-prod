@@ -7,7 +7,8 @@ from uuid import uuid4
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
-from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_leads, load_users, save_user_leads, save_users
+from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_users, save_user_leads, save_users
+from contact_email import load_leads
 from account_history import record_account_deletion
 
 

@@ -1,9 +1,10 @@
 # backend/app_imports.py
 from flask import Blueprint, request, jsonify, redirect, Response, session
-import os, time, json, requests, hashlib, csv, io, re
+import os, time, json, requests, csv, io, re
 from urllib.parse import urlencode, urlparse
 from uuid import uuid4
-from storage import DATA_ROOT, leads_lock, load_leads, save_user_leads
+from storage import DATA_ROOT, leads_lock, save_user_leads
+from contact_email import is_placeholder, load_leads
 import contact_import
 from oauth_state import issue_oauth_state, consume_oauth_state, safe_same_origin_redirect
 from secret_store import encrypt_secret, decrypt_secret
@@ -244,21 +245,6 @@ def _fetch_connections(access_token, *, page_token=None, request_sync_token=Fals
     return r.json()
 
 # ---------- Mapping & identity hardening ----------
-def _sha10(s: str) -> str:
-    return hashlib.sha1((s or "").encode("utf-8")).hexdigest()[:10]
-
-def _stable_pseudo_email(resource_name: str, name: str, emails: list, phones: list) -> str:
-    """
-    Create a stable, unique pseudo-email for contacts lacking an email,
-    so the UI still treats each contact as distinct AND stable across re-imports.
-    """
-    if resource_name:
-        h = _sha10(resource_name)
-        return f"people_{h}@google.local"
-    base = f"{(name or '').strip()}|{sorted(emails or [])}|{sorted(phones or [])}|google"
-    h = _sha10(base)
-    return f"people_{h}@google.local"
-
 def _map_person_to_lead(person):
     names = person.get("names") or []
     display_name = ""
@@ -267,13 +253,12 @@ def _map_person_to_lead(person):
             (names[0].get("givenName") or "") + " " + (names[0].get("familyName") or "")
         ).strip()
 
-    emails = [e.get("value") for e in (person.get("emailAddresses") or []) if e.get("value")]
+    emails = [e.get("value") for e in (person.get("emailAddresses") or []) if e.get("value") and not is_placeholder(e["value"])]
     phones = [p.get("value") for p in (person.get("phoneNumbers") or []) if p.get("value")]
 
     resource_name = person.get("resourceName")  # e.g., "people/abc123"
 
-    # If no real email, synthesize a unique, stable pseudo email
-    primary_email = emails[0] if emails else _stable_pseudo_email(resource_name, display_name, emails, phones)
+    primary_email = emails[0] if emails else ""
 
     birthday = None
     for b in (person.get("birthdays") or []):
@@ -293,7 +278,7 @@ def _map_person_to_lead(person):
     notes = bios[0].get("value") if bios else None
 
     return {
-        "name": display_name or primary_email,
+        "name": display_name or primary_email or (phones[0] if phones else ""),
         "emails": emails,
         "email": primary_email,
         "phones": phones,
@@ -372,7 +357,7 @@ def _upsert_leads_google(user_email, mapped):
 
             t["emails"] = merge_list(t.get("emails") or ([t.get("email")] if t.get("email") else []), emails)
             if not t.get("email"):
-                t["email"] = row.get("email") or (t["emails"][0] if t.get("emails") else _stable_pseudo_email(ext, row.get("name"), emails, phones))
+                t["email"] = row.get("email") or (t["emails"][0] if t.get("emails") else "")
 
             if ext and not t.get("external_id"):
                 t["external_id"] = ext
@@ -923,7 +908,7 @@ def google_debug_list():
         for p in conns[:10]:
             names = p.get("names") or []
             name = names[0].get("displayName") if names else None
-            emails = [e.get("value") for e in (p.get("emailAddresses") or []) if e.get("value")]
+            emails = [e.get("value") for e in (p.get("emailAddresses") or []) if e.get("value") and not is_placeholder(e["value"])]
             phones = [ph.get("value") for ph in (p.get("phoneNumbers") or []) if ph.get("value")]
             sample.append({"name": name, "emails": emails, "phones": phones})
         return jsonify({"count": len(conns), "sample": sample})

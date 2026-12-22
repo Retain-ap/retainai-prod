@@ -11,7 +11,6 @@ import unittest
 import uuid
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
-from zoneinfo import ZoneInfo
 
 _TEST_DATA = tempfile.TemporaryDirectory()
 os.environ.setdefault("DATA_ROOT", _TEST_DATA.name)
@@ -105,6 +104,43 @@ class FakeCalendly:
 
 
 class CalendlyTests(unittest.TestCase):
+    def test_rescheduled_invitee_follows_provider_link_after_email_change(self):
+        self.fake.events = [event("OLD", 3)]
+        self.fake.invitees = {"OLD": [invitee("OLD", "I1")]}
+        client, _, _ = self.connect()
+        self.assertEqual(self.sync(client).get_json()["imported"], 1)
+        storage.save_user_leads(self.owner, [{"id": "ana", "email": "corrected@example.com"}])
+        self.fake.events = [event("NEW", 4), event("OLD", 3, "canceled")]
+        self.fake.invitees = {
+            "NEW": [invitee("NEW", "I2")],
+            "OLD": [invitee("OLD", "I1", status="canceled", rescheduled=True,
+                            new_invitee=f"{API}/scheduled_events/NEW/invitees/I2")],
+        }
+        result = self.sync(client).get_json()
+        self.assertEqual((result["updated"], result["imported"], result["unmatched"]), (1, 1, 0))
+        rows = {r["calendly_event_id"]: r for r in self.appointments()}
+        self.assertEqual(rows["OLD"]["status"], "cancelled")
+        self.assertEqual((rows["NEW"]["status"], rows["NEW"]["lead_id"]), ("scheduled", "ana"))
+
+    def test_move_and_cancel_keep_original_contact_after_email_change(self):
+        self.fake.events = [event("B", 3)]
+        self.fake.invitees = {"B": [invitee("B", "I")]}
+        client, _, _ = self.connect()
+        self.assertEqual(self.sync(client).get_json()["imported"], 1)
+        original, = self.appointments()
+        storage.save_user_leads(self.owner, [{"id": "ana", "email": "corrected@example.com"}])
+        self.fake.events = [event("B", 4)]
+        self.assertEqual(self.sync(client).get_json()["updated"], 1)
+        moved, = self.appointments()
+        self.assertNotEqual(moved["appointment_time"], original["appointment_time"])
+        storage.save_user_leads(self.owner, [
+            {"id": "ana", "email": "corrected@example.com"}, {"id": "other", "email": "ana@example.com"}
+        ])
+        self.fake.events = [event("B", 4, "canceled")]
+        self.assertEqual(self.sync(client).get_json()["updated"], 1)
+        row, = self.appointments()
+        self.assertEqual((row["id"], row["lead_id"], row["status"]), (original["id"], "ana", "cancelled"))
+
     def setUp(self):
         for path in (app_calendly.CONNECTIONS_FILE, os.path.join(storage.DATA_ROOT, "appointments.json")):
             if os.path.exists(path):
@@ -341,7 +377,7 @@ class CalendlyTests(unittest.TestCase):
         past = rows["PAST"]
         self.assertEqual((past["timezone"], past["invitee_timezone"], past["lead_id"], past["source"]),
                          ("America/Toronto", "Europe/Paris", "ana", "calendly"))
-        local = dt.datetime.fromisoformat(past["appointment_time"]).replace(tzinfo=__import__("zoneinfo").ZoneInfo("America/Toronto"))
+        local = dt.datetime.fromisoformat(past["appointment_time"])
         self.assertEqual(local.astimezone(dt.timezone.utc), cal._utc(past["calendly_start_utc"]))
         self.assertNotIn("private", json.dumps(self.appointments()))  # booking answers are not stored
         self.assertEqual(storage.load_user_leads(self.owner), [{"id": "ana", "name": "Ana", "email": "ana@example.com"}])
@@ -367,9 +403,11 @@ class CalendlyTests(unittest.TestCase):
         self.assertNotIn("timezone", self.users[self.owner])
         self.users[self.owner]["timezone"] = "UTC"  # legacy account value must not win
         cases = {
-            "BEFORE-DST": ("2026-11-01T04:30:00Z", "2026-11-01T00:30:00"),
-            "AFTER-DST": ("2026-11-01T08:30:00Z", "2026-11-01T03:30:00"),
-            "PREVIOUS-DAY": ("2026-11-02T02:30:00Z", "2026-11-01T21:30:00"),
+            "BEFORE-DST": ("2026-11-01T04:30:00Z", "2026-11-01T00:30:00-04:00"),
+            "FIRST": ("2026-11-01T05:30:00Z", "2026-11-01T01:30:00-04:00"),
+            "SECOND": ("2026-11-01T06:30:00Z", "2026-11-01T01:30:00-05:00"),
+            "AFTER-DST": ("2026-11-01T08:30:00Z", "2026-11-01T03:30:00-05:00"),
+            "PREVIOUS-DAY": ("2026-11-02T02:30:00Z", "2026-11-01T21:30:00-05:00"),
         }
         self.fake.events = [dict(event(key, 1), start_time=start,
                                  end_time=cal._iso(cal._utc(start) + dt.timedelta(minutes=10)))
@@ -383,7 +421,7 @@ class CalendlyTests(unittest.TestCase):
                 response = self.sync(client)
             self.assertEqual(response.status_code, 200)
             resolved.assert_called_once_with(self.owner)
-        self.assertEqual(response.get_json()["imported"], 3)
+        self.assertEqual(response.get_json()["imported"], len(cases))
         rows = {row["calendly_event_id"]: row for row in self.appointments()}
         for key, (start, local_time) in cases.items():
             with self.subTest(event=key):
@@ -409,8 +447,8 @@ class CalendlyTests(unittest.TestCase):
             row = self.appointments()[0]
             self.assertEqual((row["id"], row["lead_id"], row["calendly_start_utc"]), (original_id, "ana", start))
             self.assertEqual((row["created_at"], row["updated_at"]), (original["created_at"], original["updated_at"]))
-            self.assertEqual((row["appointment_time"], row["timezone"]), ("2026-11-14T10:00:00", "America/Toronto"))
-            local = dt.datetime.fromisoformat(row["appointment_time"]).replace(tzinfo=ZoneInfo(row["timezone"]))
+            self.assertEqual((row["appointment_time"], row["timezone"]), ("2026-11-14T10:00:00-05:00", "America/Toronto"))
+            local = dt.datetime.fromisoformat(row["appointment_time"])
             self.assertEqual(local.astimezone(dt.timezone.utc), cal._utc(start))
             self.assertEqual((row["status"], row["notes"], row["completed"]), ("no-show", "Owner's private note", False))
             again = self.sync(client).get_json()
