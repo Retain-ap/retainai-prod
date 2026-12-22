@@ -1,0 +1,46 @@
+.ui-toast {
+  position: fixed;
+  z-index: 1200;
+  left: calc(var(--ui-sidebar) + var(--ui-gutter));
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 32px));
+  min-height: 52px;
+  padding: 4px 18px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ink);
+  color: var(--ui-page);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px);
+  transition: opacity var(--t-fast) var(--e-in), transform var(--t-fast) var(--e-in), visibility 0s linear var(--t-fast);
+}
+.ui-toast.is-shown {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-panel) var(--e-out), visibility 0s;
+}
+.ui-toast.bad { background: var(--ui-bad); }
+.ui-toast > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.ui-toast button {
+  flex: none;
+  min-width: 64px;
+  min-height: 44px;
+  margin-right: -12px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+.ui-toast button:focus-visible { outline-color: var(--ui-page); outline-offset: -4px; }
+@media (max-width: 900px) {
+  .ui-toast { right: 16px; bottom: calc(16px + var(--ui-bottom)); left: 16px; max-width: none; justify-content: space-between; }
+}

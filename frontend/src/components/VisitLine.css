@@ -1,0 +1,289 @@
+/* The visit line. Every mark sits at  --tx + n * --d :
+     --tx  where the Today rule stands, measured from the left of the list
+     --d   the width of one day
+     --n   days from today, negative in the past
+   A list sets --tx and --d once, so every line in it shares one scale. */
+
+.va-scale {
+  container: visits / inline-size;
+  position: relative;
+  /* The scale runs to the edges of the page; --pad puts the words back. */
+  margin-inline: calc(var(--ui-gutter, 0px) * -1);
+}
+
+.va {
+  --pad: var(--ui-gutter, 0px);
+  --who: 208px;
+  --act: 288px;
+  --room: 128px;                 /* from Today to the actions */
+  --from: calc(var(--pad) + var(--who) + 8px);
+  --span: 200;                   /* days of history that fit */
+  --tx: calc(100cqw - var(--pad) - var(--act) - 18px - var(--room));
+  --d: calc((var(--tx) - var(--from)) / var(--span));
+  --dot: 10px;
+  --ring: 14px;
+  --tick: 20px;
+  --bar: 16px;
+  --edge: 1.5px;
+  --label-gap: 9px;
+  position: relative;
+}
+
+/* ---------- one line ---------- */
+.vl { position: relative; display: block; min-width: 0; pointer-events: none; }
+.vl i,
+.vl-label { position: absolute; display: block; left: calc(var(--tx) + var(--n, 0) * var(--d)); }
+.vl-line,
+.vl-next { top: 50%; height: 1.5px; margin-top: -0.75px; width: calc(var(--w) * var(--d)); }
+.vl-line { background: var(--ui-ink); }
+.vl-next { background: repeating-linear-gradient(90deg, var(--ui-ink) 0 3px, transparent 3px 7px); }
+.vl-visit {
+  top: 50%;
+  width: var(--dot);
+  height: var(--dot);
+  margin: calc(var(--dot) / -2) 0 0 calc(var(--dot) / -2);
+  border-radius: 50%;
+  background: var(--ui-ink);
+}
+.vl-bar {
+  top: 50%;
+  width: calc(var(--w) * var(--d));
+  height: var(--bar);
+  margin-top: calc(var(--bar) / -2);
+  border: solid var(--ui-ink);
+  border-width: var(--edge) 0;
+  background: var(--ui-page);
+  transform-origin: 0 50%;
+}
+.vl-bar::before { content: ""; position: absolute; inset: 0; background: var(--ui-due); transition: opacity var(--t-panel) linear; }
+.vl-ring {
+  top: 50%;
+  width: var(--ring);
+  height: var(--ring);
+  margin: calc(var(--ring) / -2) 0 0 calc(var(--ring) / -2);
+  border: 2.25px solid var(--ui-ink);
+  border-radius: 50%;
+  background: var(--ui-page);
+  transition: background-color var(--t-panel) linear;
+}
+.vl-ring.is-late { background: var(--ui-due); }
+/* Someone has reached out: the wait is no longer the owner's to act on. */
+.vl[data-state="waiting"] .vl-bar::before { opacity: 0; }
+.vl[data-state="waiting"] .vl-ring.is-late { background: var(--ui-page); }
+/* Booked is a full disc, completed is the same disc with a tick in it. */
+.vl-booked {
+  top: 50%;
+  width: var(--ring);
+  height: var(--ring);
+  margin: calc(var(--ring) / -2) 0 0 calc(var(--ring) / -2);
+  border-radius: 50%;
+  background: var(--ui-action);
+}
+.vl-tick {
+  top: 50%;
+  width: var(--tick);
+  height: var(--tick);
+  margin: calc(var(--tick) / -2) 0 0 calc(var(--tick) / -2);
+  border-radius: 50%;
+  background: var(--ui-action);
+}
+.vl-tick svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--ui-on-action);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vl-label {
+  top: 50%;
+  width: max-content;
+  max-width: calc(100cqw - var(--tx) - var(--n, 0) * var(--d) - var(--label-gap) - 6px);
+  margin-left: var(--label-gap);
+  transform: translateY(-50%);
+  color: var(--ui-ink);
+  font-size: 1rem;
+  font-stretch: 80%;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 1.1;
+}
+.vl-label.after-ring { --label-gap: 14px; }
+/* Too far ahead for the scale: the line runs a little past Today, then words. */
+.vl.is-far :is(.vl-ring, .vl-booked) { display: none; }
+.vl.is-far .vl-next { width: calc(var(--n) * -1 * var(--d) + 22px); }
+.vl.is-far .vl-label { left: var(--tx); margin-left: 28px; max-width: calc(var(--room) - 34px); }
+.vl[data-state="none"] .vl-label { position: static; max-width: none; margin: 0; transform: none; color: var(--ui-ink-2); font-weight: 500; }
+.vl-date {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-s);
+  font-stretch: 78%;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0;
+  white-space: nowrap;
+  transition: opacity var(--t-press) linear;
+}
+/* Close to Today a date is set to the left, clear of the rule. */
+.vl-date.by-today { right: -2px; left: auto; transform: none; }
+.vl-tick > .by-today { right: calc(100% - 4px); }
+.vl.has-dates .vl-date { opacity: 1; }
+
+/* ---------- the scale above a list ---------- */
+.va-ruler {
+  position: relative;
+  height: 40px;
+  overflow: clip;
+  color: var(--ui-ink-2);
+}
+.va-ruler > * { position: absolute; left: calc(var(--tx) + var(--n, 0) * var(--d)); }
+.va-month { bottom: 6px; margin-left: 5px; font-size: var(--ui-text-s); font-stretch: 80%; line-height: 1; }
+.va-month-mark { bottom: 0; width: 1px; height: 9px; background: var(--ui-line-strong); }
+.va-now {
+  bottom: 21px;
+  padding: 0 6px;
+  transform: translateX(-50%);
+  background: var(--ui-page);
+  color: var(--ui-ink);
+  font-size: 0.9375rem;
+  font-stretch: 84%;
+  font-weight: 700;
+  line-height: 1;
+}
+.va-ruler::after { content: ""; position: absolute; bottom: 0; left: var(--tx); width: 1.5px; height: 18px; margin-left: -0.75px; background: var(--ui-ink); }
+/* Months are left out where they would run under the names. */
+.va-ruler { clip-path: inset(0 0 0 calc(var(--from) - 6px)); }
+
+/* ---------- a list of lines ---------- */
+.va-section { position: relative; }
+/* The Today rule runs through headings and rows without a break. */
+.va-section::before { content: ""; position: absolute; top: 0; bottom: 0; left: var(--tx); width: 1.5px; margin-left: -0.75px; background: var(--ui-ink); }
+.va-head { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 22px var(--pad) 10px; }
+.va-head > * { background: var(--ui-page); }
+.va-head h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.va-count { padding-right: 8px; color: var(--ui-ink-2); font-family: var(--ui-font); font-variant-numeric: tabular-nums; font-weight: 500; letter-spacing: 0; }
+.va-section > ul { position: relative; margin: 0; padding: 0; border-top: 1px solid var(--ui-line); list-style: none; }
+.va-note { position: relative; margin: 0; padding: 14px var(--pad); border-top: 1px solid var(--ui-line); color: var(--ui-ink-2); }
+.va-note > span { background: var(--ui-page); padding-right: 8px; }
+
+.va-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--who) minmax(0, 1fr) var(--act);
+  align-items: center;
+  min-height: 64px;
+  padding: 0 var(--pad);
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-page);
+  isolation: isolate;
+}
+.va-rule { position: absolute; z-index: -1; top: 0; bottom: 0; left: var(--tx); width: 1.5px; margin-left: -0.75px; background: var(--ui-ink); }
+.va-who { min-width: 0; padding: 8px 0; }
+.va-name {
+  display: block;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-ink);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.3;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crm-main-content button.va-name { min-height: 0; }
+/* The whole row opens the client; the buttons in it sit above this. */
+button.va-name::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+button.va-name:focus-visible { outline: none; }
+button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outline-offset: -3px; border-radius: 4px; }
+.va-detail {
+  display: block;
+  overflow: hidden;
+  color: var(--ui-ink-2);
+  font-size: 0.9375rem;
+  font-stretch: 84%;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.va-detail::first-letter { text-transform: uppercase; }
+.va-row > .vl { position: absolute; inset: 0; clip-path: inset(0 -400px 0 calc(var(--from) - 6px)); }
+.va-actions { position: relative; z-index: 2; grid-column: 3; display: flex; background: inherit; align-items: center; gap: 4px; justify-self: start; }
+.va-actions .product-button { padding-inline: 14px; white-space: nowrap; }
+.va-actions .product-button.quiet { padding-inline: 10px; font-stretch: 88%; }
+/* Words that reach the Today rule break it instead of being crossed out. */
+.va-actions .product-button.quiet { background: inherit; }
+.va-row:focus-within .vl-date { opacity: 1; }
+@media (hover: hover) {
+  .va-row:hover { background: var(--ui-field); }
+  .va-row:hover .vl-date { opacity: 1; }
+}
+
+/* Where the three columns no longer fit, the line takes its own row at the
+   full width of the page and the buttons follow it. */
+@container visits (max-width: 900px) {
+  .va {
+    --act: 0px;
+    --room: 168px;
+    --from: 0px;
+    --tx: calc(100cqw - var(--room));
+  }
+  .va-row { grid-template-columns: minmax(0, 1fr) auto; padding-block: 10px 8px; row-gap: 2px; }
+  .va-who { padding: 0; }
+  .va-row > .vl:not(.has-dates) .vl-date { display: none; }
+  .va-row > .vl { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 2; height: 38px; margin-inline: calc(var(--pad) * -1); clip-path: none; }
+  .va-actions { grid-column: 2; grid-row: 1; margin-right: calc(var(--room) - var(--pad) + 6px); }
+  .va-ruler { height: 32px; clip-path: none; }
+  .va-now { bottom: 6px; }
+  .va-ruler::after { display: none; }
+}
+@container visits (max-width: 620px) {
+  .va { --room: 122px; --span: 72; }
+  .va-head { padding-block: 16px 8px; }
+  .va-row { grid-template-columns: minmax(0, 1fr); padding-block: 11px; }
+  .va-actions { grid-column: 1; grid-row: 3; margin: 2px 0 0; }
+  .va-row > .vl { height: 36px; }
+  .vl.is-ahead :is(.vl-ring, .vl-booked) { display: none; }
+  .vl.is-ahead .vl-next { width: calc(var(--n) * -1 * var(--d) + 12px); }
+  .vl:is(.is-ahead, .is-far) .vl-label { left: var(--tx); margin-left: 17px; max-width: calc(var(--room) - 20px); }
+  .vl.is-far .vl-next { width: calc(var(--n) * -1 * var(--d) + 12px); }
+}
+
+/* The row that changes list passes over the others. */
+.va-row.is-travelling { z-index: 3; box-shadow: 0 -1px 0 var(--ui-ink), 0 1px 0 var(--ui-ink); }
+
+/* Completing a booking: the disc grows and the tick is written into it. */
+.va-row.is-fresh .vl-tick { animation: vl-pop var(--t-panel) var(--e-out) backwards; }
+.va-row.is-fresh .vl-tick path { stroke-dasharray: 14; animation: vl-write 220ms var(--e-out) 80ms backwards; }
+.va-row.is-fresh .vl-label { animation: vl-appear var(--t-panel) linear 160ms backwards; }
+@keyframes vl-pop { from { transform: scale(.7); } }
+@keyframes vl-write { from { stroke-dashoffset: 14; } }
+
+/* The first time a list is seen, each late bar grows out to today, top down.
+   One short pass, never repeated. */
+.va.is-drawing .vl-bar { animation: vl-grow 420ms var(--e-out) backwards; }
+.va.is-drawing .vl-label { animation: vl-appear var(--t-fast) linear 260ms backwards; }
+.va.is-drawing .va-row:nth-child(2) .vl-bar { animation-delay: 50ms; }
+.va.is-drawing .va-row:nth-child(3) .vl-bar { animation-delay: 100ms; }
+.va.is-drawing .va-row:nth-child(4) .vl-bar { animation-delay: 150ms; }
+.va.is-drawing .va-row:nth-child(n + 5) .vl-bar { animation-delay: 200ms; }
+@keyframes vl-grow { from { transform: scaleX(0); } }
+@keyframes vl-appear { from { opacity: 0; } }
+
+@media (forced-colors: active) {
+  .vl i, .va-rule, .va-section::before { forced-color-adjust: none; }
+}

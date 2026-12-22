@@ -115,6 +115,24 @@ p + .product-button { margin-top: 12px; }
   .product-button.danger:hover:not(:disabled) { background: var(--ui-bad-soft); }
 }
 
+/* A button that reads as a link, for "show the rest" and the like. */
+.ui-link {
+  min-height: var(--ui-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-action);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+@media (hover: hover) {
+  .ui-link:hover { color: var(--ui-ink); }
+}
+
 .product-input {
   width: 100%;
   min-height: var(--ui-target);

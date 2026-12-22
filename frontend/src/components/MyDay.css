@@ -1,261 +1,67 @@
-/* "My day": a calm, phone-first owner screen. Large type, few numbers. */
-.myday {
-  max-width: 720px;
-  margin: 0 auto;
-  padding-bottom: 32px;
-  color: var(--ra-text, #f7f8fb);
-}
+/* Today: what is booked, who is past due, and what is waiting on the owner.
+   The list of lines itself is in VisitLine.css. */
+.myday { min-width: 0; }
 
 .myday-hero {
-  margin-bottom: 18px;
-}
-
-.myday-date {
-  margin: 0 0 4px;
-  color: var(--ra-muted, #9da3b2);
-  font-size: 0.95rem;
-}
-
-.myday-hero h1 {
-  margin: 0;
-  font-size: clamp(1.7rem, 5vw, 2.3rem);
-  line-height: 1.15;
-}
-
-.myday-business {
-  margin: 6px 0 0;
-  color: var(--ra-gold, #f7cb53);
-  font-weight: 700;
-}
-
-.myday-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
-}
-
-.myday-actions button,
-.myday-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-height: 52px;
-  padding: 0 16px;
-  border: 1px solid var(--ra-border-strong, rgba(247, 203, 83, 0.28));
-  border-radius: 14px;
-  background: var(--ra-surface-2, #171a21);
-  color: var(--ra-text, #f7f8fb);
-  font-size: 1rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.myday-primary {
-  margin-top: 6px;
-  background: var(--ra-gold, #f7cb53);
-  border-color: var(--ra-gold, #f7cb53);
-  color: #111;
-}
-
-.myday-primary:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.myday-actions button:focus-visible,
-.myday-primary:focus-visible,
-.myday-small:focus-visible {
-  outline: 3px solid var(--ra-gold-soft, #ffe59a);
-  outline-offset: 2px;
-}
-
-.myday-card {
-  margin-bottom: 14px;
-  padding: 18px;
-  border: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
-  border-radius: var(--ra-radius, 18px);
-  background: var(--ra-surface, #111319);
-}
-
-.myday-card--alert {
-  border-color: var(--ra-border-strong, rgba(247, 203, 83, 0.28));
-}
-
-.myday-card h2 {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 10px;
-  font-size: 1.15rem;
-}
-
-.myday-card-head {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 10px;
-}
-
-.myday-pill {
-  flex: none;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--ra-surface-3, #1d2028);
-  color: var(--ra-muted, #9da3b2);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.myday-empty {
-  margin: 0;
-  color: var(--ra-muted, #9da3b2);
-  font-size: 1rem;
-  line-height: 1.5;
-}
-
-.myday-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.myday-list li {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 0;
-  border-top: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
-}
-
-.myday-list li:first-child {
-  border-top: 0;
-}
-
-.myday-list li.is-done {
-  opacity: 0.55;
-}
-
-.myday-time {
-  flex: none;
-  min-width: 78px;
-  color: var(--ra-gold, #f7cb53);
-  font-size: 1.05rem;
-  font-weight: 800;
-}
-
-.myday-who {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  overflow-wrap: anywhere;
-  gap: 2px;
-  min-width: 0;
-}
-
-.myday-who strong {
-  font-size: 1.05rem;
-}
-
-.myday-who span {
-  overflow: hidden;
-  color: var(--ra-muted, #9da3b2);
-  text-overflow: ellipsis;
-}
-
-.myday-contact {
-  display: flex;
-  gap: 14px;
-  margin-top: 4px;
-}
-
-.myday-contact a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  min-width: 44px;
-  color: var(--ra-blue, #66a5ff);
-  font-weight: 700;
-}
-
-.myday-small {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  min-height: 40px;
-  padding: 0 14px;
-  border: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
-  border-radius: 10px;
-  background: var(--ra-surface-2, #171a21);
-  color: var(--ra-text, #f7f8fb);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.myday-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
+  gap: 14px 24px;
   margin-bottom: 14px;
 }
+.myday-hero h1 { margin: 0; font-size: var(--ui-h1); line-height: 1.1; }
+.myday-hero p { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 4px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.myday-hero p span { color: var(--ui-ink); font-weight: 500; }
+.myday-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.myday-actions svg,
+.myday-link svg { flex: none; width: 20px; height: 20px; }
 
-.myday-stat {
+/* Requests are a stranger waiting for an answer, so they come first. */
+.myday-requests { margin: 8px calc(var(--ui-gutter) * -1) 10px; padding: 16px var(--ui-gutter) 10px; background: var(--ui-field); }
+.myday-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.myday-head h2,
+.myday-setup h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.myday-requests ul { margin: 0; padding: 0; list-style: none; }
+.myday-requests li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; padding: 10px 0; }
+.myday-requests li + li { border-top: 1px solid var(--ui-line); }
+.myday-who { flex: 1 1 260px; min-width: 0; }
+.myday-who strong { display: block; font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.myday-who span { display: block; color: var(--ui-ink-2); line-height: 1.4; overflow-wrap: anywhere; }
+.myday-reach { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Bookings carry the time instead of a rhythm. */
+.is-booking .va-detail b { color: var(--ui-ink); font-weight: 650; }
+.myday-done { display: inline-flex; align-items: center; gap: 6px; min-height: var(--ui-target); color: var(--ui-action); font-stretch: 88%; font-weight: 600; }
+.myday-done svg { width: 20px; height: 20px; }
+.va.is-empty .va-section::before { display: none; }
+
+.myday-figures {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 16px;
-  border: 1px solid var(--ra-border, rgba(255, 255, 255, 0.09));
-  border-radius: 16px;
-  background: var(--ra-surface, #111319);
+  flex-wrap: wrap;
+  gap: 18px 56px;
+  margin: 36px 0 0;
 }
+.myday-figures div { min-width: 0; }
+.myday-figures dt { color: var(--ui-ink-2); }
+.myday-figures dd { margin: 0; font-family: var(--ui-font-head); font-size: 1.75rem; font-variant-numeric: tabular-nums; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; }
+.myday-figures .myday-hint { color: var(--ui-ink-2); font-family: var(--ui-font); font-size: var(--ui-text-s); font-weight: 400; letter-spacing: 0; line-height: 1.45; }
+.myday-figures .myday-hint.bad,
+.myday-error { color: var(--ui-bad); font-weight: 600; }
+.myday-note { max-width: 65ch; margin: 10px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 
-.myday-stat-label {
-  color: var(--ra-muted, #9da3b2);
-  font-size: 0.9rem;
-  font-weight: 700;
-}
+.myday-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 28px 40px; margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--ui-line); }
+.myday-setup p { max-width: 56ch; margin: 6px 0 14px; color: var(--ui-ink-2); line-height: 1.5; }
+.myday-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.myday-link code { flex: 1 1 240px; min-width: 0; padding: 11px 12px; background: var(--ui-field); font-size: var(--ui-text-s); overflow-wrap: anywhere; user-select: all; }
 
-.myday-stat-value {
-  font-size: 1.6rem;
-  line-height: 1.1;
-}
-
-.myday-stat-hint {
-  color: var(--ra-muted, #9da3b2);
-  font-size: 0.85rem;
-}
-
-.myday-stat--good .myday-stat-value {
-  color: var(--ra-green, #4ed38a);
-}
-
-.myday-stat--warn .myday-stat-hint {
-  color: var(--ra-red, #ff6b75);
-  font-weight: 700;
-}
-
-.myday-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.myday-link code {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  user-select: all;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--ra-surface-3, #1d2028);
-  font-size: 0.85rem;
-  white-space: normal;
-}
-
-.myday-note {
-  margin: -4px 0 14px;
-  font-size: 0.85rem;
+/* On a phone a booking is one compact row; its line appears once there is
+   something new to say, the next expected visit. */
+@container visits (max-width: 620px) {
+  .va-row.is-booking { grid-template-columns: minmax(0, 1fr) auto; }
+  .va-row.is-booking .va-who,
+  .va-row.is-booking .va-who > * { background: inherit; }
+  .va-row.is-booking .va-who > * { width: fit-content; max-width: 100%; }
+  .va-row.is-booking .va-actions { grid-column: 2; grid-row: 1; margin: 0 -8px 0 0; }
+  .va-row.is-booking > .vl:not(:has(.vl-label)) { display: none; }
 }

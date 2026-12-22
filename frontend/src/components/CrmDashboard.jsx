@@ -29,6 +29,8 @@ import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChange
 import { LuRefreshCw, LuSearch } from "react-icons/lu";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
+import ClientDrawer from "./ClientDrawer";
+import { NoticeProvider, useNotify } from "./Notices";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
@@ -200,7 +202,13 @@ function makeId() {
 function CrmDashboard({ authenticatedUser }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const openAttention = () => navigate("/app?section=dashboard&filter=attention");
+  const notify = useNotify();
+  // Clients, showing one group: attention, due, quiet, booked or waiting.
+  const openClients = useCallback(
+    (filter) => navigate(`/app?section=dashboard${filter ? `&filter=${encodeURIComponent(filter)}` : ""}`),
+    [navigate]
+  );
+  const openAttention = () => openClients("attention");
   const { settings, setUser } = useSettings();
   const sessionCapabilities = useMemo(
     () => getWorkspaceCapabilities(authenticatedUser),
@@ -422,10 +430,11 @@ function CrmDashboard({ authenticatedUser }) {
     return () => media.removeEventListener?.("change", sync);
   }, []);
 
+  const [drawerLead, setDrawerLead] = useState(null);
   useEffect(() => {
     setMobileNavOpen(false);
+    setDrawerLead(null);
   }, [section]);
-  const [drawerLead, setDrawerLead] = useState(null);
 
   // Google Calendar bits
   const [googleEvents, setGoogleEvents] = useState([]);
@@ -891,57 +900,6 @@ function CrmDashboard({ authenticatedUser }) {
     }
   };
 
-  // Lead contacted (backend optional; we ALWAYS update locally + persist)
-  const handleLeadContacted = async (lead) => {
-    const email = effectiveEmail;
-    if (!email || !lead?.id) return;
-
-    const now = new Date().toISOString();
-
-    // instant UI update
-    setLeads((prev) => {
-      const next = prev.map((l) =>
-        String(l.id) === String(lead.id)
-          ? {
-              ...l,
-              last_contacted: now,
-              last_activity_at: now,
-              updated_at: now,
-              status: "active",
-            }
-          : l
-      );
-
-      saveLeadsToBackend(next, prev);
-      return next;
-    });
-
-    setDrawerLead((prev) => {
-      if (!prev || String(prev.id) !== String(lead.id)) return prev;
-      return {
-        ...prev,
-        last_contacted: now,
-        last_activity_at: now,
-        updated_at: now,
-        status: "active",
-      };
-    });
-
-    // optional backend endpoint if it exists
-    try {
-      await fetch(apiUrl("leads/contacted"), {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          "X-User-Email": email,
-        },
-        body: JSON.stringify({ leadId: String(lead.id), at: now }),
-      });
-    } catch {}
-  };
-
   const handleLogout = () => {
     profileRequests.current?.abort();
     startSignOut();
@@ -1014,15 +972,40 @@ function CrmDashboard({ authenticatedUser }) {
     [openSection]
   );
 
-  // Records that the owner reached this client (on the server, one contact only).
+  // Show what the server recorded on one contact at once. Waiting for a reload
+  // put the client back in the list they had just left, for a moment.
+  const showRecordedContact = useCallback((id, recorded) => {
+    const fields = ["last_outreach_at", "last_contacted", "last_activity_at", "updated_at", "status"];
+    const update = (item) => {
+      if (!item || !recorded || String(item.id) !== String(id)) return item;
+      const next = { ...item };
+      fields.forEach((field) => {
+        if (field in recorded) next[field] = recorded[field];
+        else if (field !== "updated_at" && recorded.id) delete next[field];
+      });
+      return next;
+    };
+    const apply = (list) => list.map(update);
+    if (pendingBaseRef.current) pendingBaseRef.current = apply(pendingBaseRef.current);
+    leadsRef.current = apply(leadsRef.current);
+    setLeads(leadsRef.current);
+    setDrawerLead(update);
+    window.dispatchEvent(new Event("leads:changed"));
+  }, []);
+
+  // Records that the owner reached this client (on the server, one contact
+  // only), and offers to take it back while it is still the latest thing recorded.
   const handleMarkContacted = useCallback(async (lead) => {
-    const response = await fetch(apiUrl("leads/contacted"), {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ leadId: lead?.id }),
-    });
-    const data = await response.json().catch(() => ({}));
+    const send = async (path, body) => {
+      const response = await fetch(apiUrl(path), {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { response, data: await response.json().catch(() => ({})) };
+    };
+    const { response, data } = await send("leads/contacted", { leadId: lead?.id });
     if (!response.ok || data?.ok !== true) {
       throw new Error(
         data?.error === "lead_not_found"
@@ -1030,20 +1013,31 @@ function CrmDashboard({ authenticatedUser }) {
           : `The contact could not be recorded (HTTP ${response.status}).`
       );
     }
-    // Show what the server recorded at once. Waiting for the reload below put
-    // the client back in the list they had just left, for a moment.
-    const recorded = {};
-    ["last_outreach_at", "last_contacted", "last_activity_at", "updated_at", "status"].forEach((field) => {
-      if (data.lead && field in data.lead) recorded[field] = data.lead[field];
-    });
-    const apply = (list) =>
-      list.map((item) => (String(item?.id) === String(lead?.id) ? { ...item, ...recorded } : item));
-    if (pendingBaseRef.current) pendingBaseRef.current = apply(pendingBaseRef.current);
-    leadsRef.current = apply(leadsRef.current);
-    setLeads(leadsRef.current);
-    window.dispatchEvent(new Event("leads:changed"));
+    showRecordedContact(lead?.id, data.lead);
+    const undo = data.previous && data.lead?.last_outreach_at
+      ? async () => {
+        const back = await send("leads/contacted/undo", {
+          leadId: lead?.id, at: data.lead.last_outreach_at, previous: data.previous,
+        });
+        if (!back.response.ok || back.data?.ok !== true) {
+          throw new Error(back.data?.error === "contact_changed"
+            ? "Something newer is recorded for this client, so this was left as it is."
+            : "That could not be undone. Try again from the client's details.");
+        }
+        showRecordedContact(lead?.id, back.data.lead);
+      }
+      : undefined;
+    notify(`${lead?.name || lead?.email || "Client"} marked as contacted.`, { undo });
     return data.lead;
-  }, []);
+  }, [notify, showRecordedContact]);
+
+  const markContactedHere = useCallback(async (lead) => {
+    try {
+      await handleMarkContacted(lead);
+    } catch (error) {
+      notify(error?.message || "The contact could not be recorded.", { tone: "bad" });
+    }
+  }, [handleMarkContacted, notify]);
 
   // Refresh user (best-effort; backend may not support this)
   const handleRefreshUser = useCallback(async () => {
@@ -1103,6 +1097,33 @@ function CrmDashboard({ authenticatedUser }) {
     );
     return [...backend, ...unmatchedLegacy];
   }, [backendAppointments, leads]);
+
+  // Records how one booking ended, from Today. The calendar's list keeps its own
+  // controls for everything else about a booking.
+  const reloadAppointments = appointmentFeed.reload;
+  const handleBookingOutcome = useCallback(async (appointment, status) => {
+    const id = appointment?._backend?.id;
+    if (!appointmentWorkspace || !id) throw new Error("Open this booking in Calendar to change it.");
+    const put = async (value) => {
+      const response = await fetch(
+        apiUrl(`appointments/${encodeURIComponent(appointmentWorkspace)}/${encodeURIComponent(String(id))}`),
+        {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ status: value }),
+        }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload?.error || `The booking could not be updated (HTTP ${response.status}).`);
+      await reloadAppointments();
+    };
+    await put(status);
+    const name = appointment.lead?.name || appointment.lead?.email || "Booking";
+    notify(status === "completed" ? `${name}'s visit is complete.` : `${name} marked as a no-show.`, {
+      undo: () => put("scheduled"),
+    });
+  }, [appointmentWorkspace, notify, reloadAppointments]);
 
   // Google connection
   const checkGoogleConnection = useCallback(async () => {
@@ -1354,6 +1375,7 @@ function CrmDashboard({ authenticatedUser }) {
             appointments={crmAppointments}
             user={user}
             onUpdateLead={handleUpdateLead}
+            onOpenClient={setDrawerLead}
             onOpenImports={openImports}
             onOpenAppointments={openAppointments}
             onOpenMessages={() => openSection("messages")}
@@ -1379,6 +1401,13 @@ function CrmDashboard({ authenticatedUser }) {
             onUpdateLead={handleUpdateLead}
             onOpenSection={openSection}
             onOpenAppointments={openAppointments}
+            onOpenClient={setDrawerLead}
+            onOpenClients={openClients}
+            onOpenImports={openImports}
+            onSettings={(tab) => navigate("/app?tab=" + tab)}
+            onDraftFollowUp={handleDraftFollowUp}
+            onMarkContacted={handleMarkContacted}
+            onBookingOutcome={handleBookingOutcome}
           />
         )}
 
@@ -1398,6 +1427,8 @@ function CrmDashboard({ authenticatedUser }) {
               appointments={crmAppointments}
               onAttention={openAttention}
               attentionOnly={new URLSearchParams(location.search).get("filter") === "attention"}
+              filter={new URLSearchParams(location.search).get("filter") || ""}
+              onFilter={openClients}
               onShowAll={() => openSection("dashboard")}
               leads={leads}
               clientFeed={clientFeed} appointmentFeed={appointmentFeed}
@@ -1414,23 +1445,13 @@ function CrmDashboard({ authenticatedUser }) {
               drawerLead={drawerLead}
               setDrawerLead={setDrawerLead}
               onEmailPermissionChange={handleEmailPermissionChange}
-              onContactedLead={handleLeadContacted}
+              onContactedLead={markContactedHere}
+              onDraftFollowUp={handleDraftFollowUp}
+              onOpenAppointments={openAppointments}
               onImportLeads={openImports}
               onUpdateLead={handleUpdateLead}
               onSendNotification={handleSendNotification}
             />
-
-            {showLeadModal && (
-              <LeadModal
-                lead={editLead}
-                tags={tags}
-                onClose={() => {
-                  setShowLeadModal(false);
-                  setEditLead(null);
-                }}
-                onSave={handleSaveLead}
-              />
-            )}
           </>
         )}
 
@@ -1585,9 +1606,49 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "owner" && user?.platformOwner && <OwnerConsole />}
       </div>
 
+      {/* Clients has its own copy, beside its list. */}
+      {section !== "dashboard" && (
+        <ClientDrawer
+          lead={drawerLead}
+          setLead={setDrawerLead}
+          leads={leads}
+          appointments={crmAppointments}
+          timeZone={appointmentsTimezone || user?.timezone || getBrowserTimeZone()}
+          user={user}
+          onEditLead={(lead) => {
+            setEditLead(lead);
+            setShowLeadModal(true);
+          }}
+          onDeleteLead={handleDeleteLead}
+          onContactedLead={markContactedHere}
+          onUpdateLead={handleUpdateLead}
+          onEmailPermissionChange={handleEmailPermissionChange}
+          onDraftFollowUp={handleDraftFollowUp}
+          onOpenAppointments={openAppointments}
+        />
+      )}
+
+      {showLeadModal && (
+        <LeadModal
+          lead={editLead}
+          tags={tags}
+          onClose={() => {
+            setShowLeadModal(false);
+            setEditLead(null);
+          }}
+          onSave={handleSaveLead}
+        />
+      )}
+
       <InviteTeamModal open={showInviteModal} user={user} onClose={() => setShowInviteModal(false)} />
     </div>
   );
 }
 
-export default CrmDashboard;
+export default function CrmDashboardWithNotices(props) {
+  return (
+    <NoticeProvider>
+      <CrmDashboard {...props} />
+    </NoticeProvider>
+  );
+}

@@ -47,6 +47,9 @@ video {
      Anything sticky or fixed inside the app offsets itself by these. */
   --ui-top: 0px;
   --ui-bottom: 0px;
+  /* The space at both sides of a section. Rules that run to the edge of the
+     page pull out by this much. */
+  --ui-gutter: 32px;
 }
 
 .crm-root {
@@ -67,7 +70,7 @@ video {
   max-width: 100%;
   min-height: 100vh;
   margin-left: var(--ui-sidebar);
-  padding: 28px 32px 40px;
+  padding: 28px var(--ui-gutter) 40px;
   background: var(--ui-page);
 }
 .crm-main-content.is-wide { margin-left: var(--ui-sidebar-rail); }
@@ -105,6 +108,7 @@ video {
   :root {
     --ui-top: calc(var(--ui-header) + env(safe-area-inset-top, 0px));
     --ui-bottom: calc(var(--ui-bar) + env(safe-area-inset-bottom, 0px));
+    --ui-gutter: 20px;
   }
 
   .crm-mobile-header {
@@ -188,7 +192,7 @@ video {
     width: 100%;
     min-height: 100dvh;
     margin-left: 0;
-    padding: calc(var(--ui-top) + 18px) 20px calc(var(--ui-bottom) + 28px);
+    padding: calc(var(--ui-top) + 18px) var(--ui-gutter) calc(var(--ui-bottom) + 28px);
     overflow-x: hidden;
   }
   .crm-main-content.crm-section-settings { padding: var(--ui-top) 0 var(--ui-bottom); }
@@ -232,7 +236,7 @@ video {
 }
 
 @media (max-width: 620px) {
-  .crm-main-content:not(.crm-section-settings) { padding-inline: 16px; }
+  :root { --ui-gutter: 16px; }
 
   /* Phones stack page layouts; small fixed rows (calendar grid, label/value
      pairs, timeline dots) opt out with .ra-keep-grid. Tablets keep columns. */

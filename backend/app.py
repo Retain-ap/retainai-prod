@@ -2975,6 +2975,10 @@ def _record_lead_contacted(owner_email: str, lead_id: str, contacted_at: str) ->
     return None
 
 
+# What marking a contact changes, and what undoing it puts back.
+_CONTACT_FIELDS = ("last_contacted", "last_activity_at", "last_outreach_at", "status")
+
+
 @app.post("/api/leads/contacted")
 @_holds_leads_lock
 def api_mark_lead_contacted():
@@ -2990,8 +2994,10 @@ def api_mark_lead_contacted():
     leads_by_user = load_leads() or {}
     leads = leads_by_user.get(email, []) if isinstance(leads_by_user, dict) else []
     updated = None
+    previous = {}
     for lead in leads:
         if isinstance(lead, dict) and str(lead.get("id") or "") == lead_id:
+            previous = {field: lead.get(field) for field in _CONTACT_FIELDS}
             lead["last_contacted"] = contacted_at
             lead["last_activity_at"] = contacted_at
             lead["updated_at"] = contacted_at
@@ -3002,7 +3008,46 @@ def api_mark_lead_contacted():
     if updated is None:
         return jsonify({"ok": False, "error": "lead_not_found"}), 404
     save_user_leads(email, leads)
-    return jsonify({"ok": True, "lead": updated}), 200
+    # The page keeps `previous` for a moment so a mistaken press can be undone.
+    return jsonify({"ok": True, "lead": updated, "previous": previous}), 200
+
+
+@app.post("/api/leads/contacted/undo")
+@_holds_leads_lock
+def api_undo_lead_contacted():
+    """Take back a "Mark as contacted" pressed by mistake.
+
+    Only while that press is still the latest thing recorded on the contact: if
+    anything has been sent, received or marked since, nothing changes.
+    """
+    email = _req_user_email()
+    payload = request.get_json(silent=True) or {}
+    lead_id = str(payload.get("leadId") or "").strip()
+    recorded_at = str(payload.get("at") or "").strip()
+    previous = payload.get("previous")
+    if not email or not lead_id or not recorded_at or not isinstance(previous, dict) or not set(_CONTACT_FIELDS) <= set(previous):
+        return jsonify({"ok": False, "error": "leadId, at and previous are required"}), 400
+    if any(value is not None and (not isinstance(value, str) or len(value) > 64)
+           for value in (previous.get(field) for field in _CONTACT_FIELDS)):
+        return jsonify({"ok": False, "error": "previous is not valid"}), 400
+
+    leads_by_user = load_leads() or {}
+    leads = leads_by_user.get(email, []) if isinstance(leads_by_user, dict) else []
+    for lead in leads:
+        if not isinstance(lead, dict) or str(lead.get("id") or "") != lead_id:
+            continue
+        if any(str(lead.get(field) or "") != recorded_at
+               for field in ("last_outreach_at", "last_contacted", "last_activity_at")):
+            return jsonify({"ok": False, "error": "contact_changed"}), 409
+        for field in _CONTACT_FIELDS:
+            if previous.get(field) is None:
+                lead.pop(field, None)
+            else:
+                lead[field] = previous[field]
+        lead["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        save_user_leads(email, leads)
+        return jsonify({"ok": True, "lead": lead}), 200
+    return jsonify({"ok": False, "error": "lead_not_found"}), 404
 
 # Notifications
 

@@ -170,6 +170,7 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
       intervalDays: interval,
       basis,
       completedVisits: entry.completed.length,
+      visitDates: entry.completed.map((day) => new Date(day).toISOString().slice(0, 10)),
       lastVisit: new Date(lastVisit).toISOString().slice(0, 10),
       dueDate: new Date(due).toISOString().slice(0, 10),
       daysUntilDue: Math.round((due - todayMs) / DAY),

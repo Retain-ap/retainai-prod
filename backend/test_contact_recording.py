@@ -88,6 +88,39 @@ class ContactRecordingTests(unittest.TestCase):
         self.assertEqual((lead["last_activity_at"], lead["last_outreach_at"], lead["status"]), (lead["last_contacted"], lead["last_contacted"], "active"))
         self.assertEqual(self.client.post("/api/leads/contacted", json={"leadId": "missing"}, headers=ORIGIN).status_code, 404)
 
+    def _undo(self, marked, lead_id="due"):
+        return self.client.post("/api/leads/contacted/undo", headers=ORIGIN, json={
+            "leadId": lead_id, "at": marked["lead"]["last_outreach_at"], "previous": marked["previous"]})
+
+    def test_a_mistaken_mark_can_be_undone(self):
+        before = self._lead("due")
+        marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+        response = self._undo(marked)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        lead = self._lead("due")
+        self.assertEqual({key: value for key, value in lead.items() if key != "updated_at"},
+                         {key: value for key, value in before.items() if key != "updated_at"})
+        self.assertNotIn("last_outreach_at", lead)
+        self.assertEqual(self._lead("other")["last_contacted"], self.old)
+
+    def test_undo_changes_nothing_once_something_newer_is_recorded(self):
+        marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+        self.assertEqual(self._send("due")[0].status_code, 200)
+        sent = self._lead("due")
+        self.assertEqual(self._undo(marked).status_code, 409)
+        self.assertEqual(self._lead("due"), sent)
+
+    def test_undo_rejects_anything_but_the_recorded_fields(self):
+        marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()
+        after, previous = self._lead("due"), marked["previous"]
+        for wrong in ({**previous, "status": {"$ne": ""}}, {"status": "cold"}, {**previous, "last_contacted": "x" * 65}):
+            marked["previous"] = wrong
+            self.assertEqual(self._undo(marked).status_code, 400)
+        self.assertEqual(self._lead("due"), after)
+        marked["previous"] = {**previous, "email": "someone@else.example", "name": "Changed"}
+        self.assertEqual(self._undo(marked).status_code, 200)
+        self.assertEqual((self._lead("due")["email"], self._lead("due")["name"]), ("ava@example.com", "Ava Example"))
+
 
 if __name__ == "__main__":
     unittest.main()
