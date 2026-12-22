@@ -6,7 +6,7 @@
 
 .lp-page {
   --lp-m: max(40px, calc((100vw - 1360px) / 2));
-  --lp-head: 65px;
+  --lp-head: 4.0625rem;           /* the header's height; it grows with the text */
   --lp-h2: clamp(1.875rem, 1.25rem + 2.1vw, 3rem);
   --ui-gutter: var(--lp-m);
   --lp-late: 206px;               /* kept to the right of Today for the words */
@@ -18,9 +18,11 @@
   line-height: 1.5;
 }
 .lp-page :is(h2, h3) { margin: 0; }
+.lp-page :is(h1, h2, h3) { overflow-wrap: break-word; }
 .lp-page h2 { font-size: var(--lp-h2); font-weight: 700; letter-spacing: -0.028em; line-height: 1.06; }
 .lp-page h3 { font-size: 1.3125rem; letter-spacing: -0.016em; line-height: 1.2; }
 .lp-page p { margin: 0; text-wrap: pretty; }
+.lp-whole { display: inline-block; } /* breaks before the word, and inside it only if it has to */
 .lp-page p a:not(.product-button, .ui-link) { color: var(--ui-action); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
 .lp-page a.ui-link { display: inline-flex; align-items: center; }
 .lp-page .lp-big-button { min-height: 50px; padding-inline: 20px; font-size: 1.0625rem; }
@@ -97,22 +99,25 @@
 
 /* ---------- hero ---------- */
 .lp-hero-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;                /* the buttons go under the words when both no longer fit */
   gap: 24px 64px;
-  align-items: start;
+  align-items: flex-start;
+  justify-content: space-between;
   padding: 36px var(--lp-m) 40px;
 }
 .lp-page h1 {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
   max-width: 9em;
-  margin: 0 0 0 -0.045em;
+  margin: 0 0 0 -0.028em; /* the letters, not their boxes, stand on the gutter */
   font-size: clamp(2.5rem, 7vw, 6.5rem);
   font-weight: 700;
   letter-spacing: -0.036em;
   line-height: 0.97;
 }
+.lp-hero-top > .lp-lead { flex: 1 1 24rem; }
 .lp-lead { max-width: 58ch; font-size: 1.25rem; line-height: 1.45; }
+.lp-hero-actions { flex: 0 1 auto; }
 .lp-hero-actions > div { display: flex; flex-wrap: wrap; gap: 12px; }
 .lp-hero-actions > p { margin-top: 12px; color: var(--ui-ink-2); font-size: 0.9375rem; }
 
@@ -122,11 +127,12 @@
 .va.lp-lines,
 .va.lp-rhythm {
   --late: var(--lp-late);
-  --who: 270px;
+  --who: 16.875rem;
   --tx: calc(100cqw - var(--pad) - var(--late));
   --d: calc((var(--tx) - var(--pad)) / 260);
 }
-.lp-lines .va-ruler { clip-path: none; }
+.lp-lines .va-ruler { height: 2.5rem; clip-path: none; }
+.lp-lines .va-now { bottom: 1.3125rem; }
 .lp-lines .va-row:hover { background: var(--ui-page); }
 .lp-lines .va-row.lp-large { display: block; }
 .lp-large .va-who { padding: 18px 0 0; }
@@ -138,11 +144,11 @@
   --bar: 84px;
   --edge: 2px;
   position: relative;
-  height: 136px;
+  height: calc(var(--bar) + 3.25rem);
   margin-inline: calc(var(--pad) * -1);
 }
 .lp-large-line .vl { position: absolute; inset: 0; }
-.lp-large-line :is(.vl-line, .vl-next) { height: 2px; margin-top: -1px; }
+:is(.lp-large-line, .lp-rhythm-line) :is(.vl-line, .vl-next) { height: 2px; margin-top: -1px; }
 .lp-large-line .vl-next { background: repeating-linear-gradient(90deg, var(--ui-ink) 0 5px, transparent 5px 11px); }
 .lp-large-line .vl-ring { border-width: 3.5px; }
 :is(.lp-large-line, .lp-rhythm-line) .vl-bar { border-left-width: var(--edge); }
@@ -169,7 +175,7 @@
   left: calc(var(--tx) + 16px);
   transform: translateY(-50%);
   font-family: var(--ui-font-head);
-  font-size: 3.5rem;
+  font-size: min(3.5rem, 58px); /* already large: more would leave the page */
   font-weight: 700;
   letter-spacing: -0.04em;
   line-height: 0.9;
@@ -184,9 +190,10 @@
 @keyframes lp-grow { from { transform: scaleX(0); } }
 
 @container visits (min-width: 901px) {
-  .lp-lines .va-row { grid-template-columns: var(--who) minmax(0, 1fr); min-height: 46px; }
+  .lp-lines .va-row { grid-template-columns: var(--who) minmax(0, 1fr); min-height: 2.875rem; }
   /* Room for the first date that a hover shows; one that would be cut is left out. */
   .lp-lines .va-row > .vl { clip-path: inset(0 -400px 0 calc(var(--from) - 16px)); }
+  .lp-lines .va-row > .vl .vl-visit { clip-path: inset(-40px -60px -40px max(-60px, (var(--from) - 11px - var(--tx) - var(--n) * var(--d)) * 99)); } /* a whole mark or none */
   .lp-lines .va-row > .vl :is(.vl-ring:not(.is-late), .vl-booked) .vl-date { display: none; } /* the words beside it say it */
   .lp-lines .va-row > .vl .vl-date { clip-path: inset(0 0 0 max(0px, (var(--from) + 4px - var(--tx) - var(--n) * var(--d)) * 99)); }
   .lp-lines .va-row:not(.lp-large) .va-who { display: flex; align-items: baseline; gap: 10px; padding: 0; }
@@ -220,14 +227,14 @@
 .lp-gaps > span {
   position: absolute;
   top: calc(50% - 46px);
-  left: calc(var(--tx) + var(--n) * var(--d) + 0.75px);
+  left: calc(var(--tx) + var(--n) * var(--d) + 0.5px);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
   width: calc(var(--w) * var(--d));
   height: 20px;
-  border-right: 1.5px solid var(--ui-ink); /* one tick over each visit */
+  border-right: 1px solid var(--ui-ink); /* one tick over each visit */
   font-size: 0.9375rem;
   font-stretch: 80%;
   font-variant-numeric: tabular-nums;
@@ -235,7 +242,9 @@
   white-space: nowrap;
 }
 .lp-gaps > span::before,
-.lp-gaps > span::after { content: ""; flex: 1; height: 1.5px; background: var(--ui-ink); }
+.lp-gaps > span::after { content: ""; flex: 1; height: 1px; background: var(--ui-ink); }
+/* A gap that starts off the page keeps its tick; its words would be cut, so they go. */
+.lp-gaps b { font-weight: inherit; clip-path: inset(0 0 0 max(0px, (1.75em - var(--tx) - (var(--n) + var(--w) / 2) * var(--d)) * 99)); }
 .lp-how-steps { display: grid; gap: 28px 40px; margin: 0; padding: 0; list-style: none; }
 .lp-how-steps p { max-width: 40ch; margin-top: 8px; }
 .lp-how .lp-how-note { max-width: 62ch; margin-top: 48px; color: var(--ui-ink-2); }
@@ -248,7 +257,7 @@
     margin: -28px 0 0 calc(var(--tx) - 247 * var(--d) - var(--pad));
   }
   .lp-how-steps li { position: relative; padding: 0 28px 0 16px; }
-  .lp-how-steps li::before { content: ""; position: absolute; top: -48px; bottom: 0; left: -0.75px; width: 1.5px; background: var(--ui-ink); }
+  .lp-how-steps li::before { content: ""; position: absolute; top: -48px; bottom: 0; left: -1px; width: 2px; background: var(--ui-ink); }
   .lp-how-steps li:last-child { padding-right: 0; }
 }
 
@@ -270,14 +279,17 @@
   text-wrap: pretty;
 }
 
-/* A working row. Its line runs to the edge of its own column. */
+/* A working row. Its line runs to the edge of its own column, and its Today
+   is straight below the Today of the list at the top of the page. */
 .lp-try { --ui-gutter: 0px; min-width: 0; clip-path: inset(-6px -6px -6px 0); }
+.lp-try .va { --room: calc(var(--lp-late) + var(--pad)); }
 .lp-try ul { margin: 0; padding: 0; list-style: none; }
 .lp-try .va-row { border: 0; }
 .lp-try .va-row:hover { background: var(--ui-page); }
 .lp-try .va-detail b { font-weight: 650; }
-.lp-done { display: inline-flex; align-items: center; gap: 6px; min-height: var(--ui-target); background: var(--ui-page); color: var(--ui-action); font-stretch: 88%; font-weight: 600; white-space: nowrap; }
-.lp-done svg { width: 20px; height: 20px; }
+.lp-done { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; min-height: var(--ui-target); background: var(--ui-page); color: var(--ui-action); font-stretch: 88%; font-weight: 600; white-space: nowrap; }
+.lp-done svg { flex: none; width: 20px; height: 20px; }
+.lp-try .va-actions { flex-wrap: wrap; } /* large text: Undo goes under the words */
 
 /* The product, photographed. Two pictures share one height; a phone sees the
    one taken on a phone. */
@@ -318,11 +330,18 @@
 /* ---------- price ---------- */
 .lp-pricing { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px 96px; align-items: start; }
 .lp-pricing h2 { max-width: 13em; }
-.lp-price { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px 16px; margin: 40px 0 28px -0.02em; }
+.lp-price { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px 16px; margin: 56px 0 44px -0.02em; }
 .lp-price strong { font-family: var(--ui-font-head); font-size: clamp(5.5rem, 12vw, 10rem); font-weight: 700; letter-spacing: -0.055em; line-height: 0.74; }
 .lp-price span { font-size: 1.375rem; font-weight: 600; line-height: 1.15; }
 .lp-pricing-main p { max-width: 54ch; color: var(--ui-ink-2); }
 .lp-pricing-main .lp-price-anchor { margin-bottom: 8px; color: var(--ui-ink); font-weight: 600; }
+/* The trial as a line: it starts, and the next thing is expected in two weeks. */
+.lp-trial { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 34rem; margin: 48px 0 0; padding: 0; list-style: none; }
+.lp-trial li { position: relative; padding: 32px 24px 0 0; color: var(--ui-ink-2); }
+.lp-trial strong { display: block; color: var(--ui-ink); font-weight: 650; }
+.lp-trial li::before { content: ""; position: absolute; top: 2px; left: 0; width: 16px; height: 16px; border-radius: 50%; background: var(--ui-ink); }
+.lp-trial li + li::before { top: 0; width: 20px; height: 20px; border: 3px solid var(--ui-ink); background: none; }
+.lp-trial li:first-child::after { content: ""; position: absolute; top: 9px; right: 6px; left: 22px; height: 2px; background: repeating-linear-gradient(90deg, var(--ui-ink) 0 5px, transparent 5px 11px); }
 .lp-pricing-plan h3 + p { margin-top: 8px; }
 .lp-pricing-plan ul { margin: 20px 0 28px; padding: 0; border-bottom: 1px solid var(--ui-line); list-style: none; }
 .lp-pricing-plan li { padding: 10px 0; border-top: 1px solid var(--ui-line); }
@@ -345,7 +364,8 @@
 
 /* ---------- the pages under the home page ---------- */
 .lp-route-top { padding-bottom: 72px; }
-.lp-page .lp-route-top h1 { max-width: 15em; font-size: clamp(2.25rem, 1.2rem + 3.6vw, 4.25rem); letter-spacing: -0.032em; line-height: 1.02; }
+.lp-page .lp-route-top h1 { max-width: 15em; font-size: min(clamp(2.25rem, 1.2rem + 3.6vw, 4.25rem), 16vw); letter-spacing: -0.032em; line-height: 1.02; }
+.lp-route-top h1 > span { display: inline-block; }
 .lp-articles { padding-block: 0 72px; }
 .lp-articles > h2 { margin-bottom: 40px; }
 .lp-articles .lp-row h2 { font-size: 1.5rem; font-weight: 650; letter-spacing: -0.018em; line-height: 1.2; }
@@ -358,12 +378,17 @@
 .lp-rhythm-figure figcaption { max-width: 62ch; color: var(--ui-ink-2); font-size: 0.9375rem; }
 .lp-callout { padding-block: 64px; }
 .lp-callout p { max-width: 58ch; margin: 14px 0 24px; font-size: 1.125rem; }
-.lp-related { display: flex; flex-wrap: wrap; gap: 4px 32px; padding-block: 56px; }
+.lp-section.lp-related { padding-block: 0 64px; }
+.lp-related h2 { font-size: 1.5rem; font-weight: 650; letter-spacing: -0.018em; line-height: 1.2; }
+.lp-related .lp-row { padding-bottom: 0; }
+.lp-related ul { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; gap: 0 48px; margin: -9px 0 0; padding: 0; list-style: none; }
+.lp-band + .lp-section.lp-related { padding-top: 32px; }
+.lp-band + .lp-related .lp-row { border-top: 0; }
 
 /* ---------- footer ---------- */
 .lp-foot {
   display: grid;
-  grid-template-columns: 1.6fr repeat(3, minmax(0, 1fr));
+  grid-template-columns: calc((100% - 64px) / 3 + 24px) repeat(3, minmax(0, 1fr)); /* the split above, with its second part in three */
   gap: 16px 40px;
   padding: 44px var(--lp-m) 36px;
   border-top: 1px solid var(--ui-line);
@@ -400,12 +425,15 @@
   }
   .lp-menu-panel a { display: flex; align-items: center; min-height: 48px; border-bottom: 1px solid var(--ui-line); font-weight: 500; }
 
-  .lp-hero-top { grid-template-columns: minmax(0, 1fr); padding-block: 32px 36px; }
+  .lp-hero-top { flex-direction: column; padding-block: 32px 36px; }
+  .lp-page h1,
+  .lp-hero-top > .lp-lead { flex: none; }
   .lp-page h1 { font-size: clamp(2.5rem, 10.6vw, 6rem); }
   .lp-section { padding-block: 72px; }
   .lp-split,
   .lp-index { column-gap: 40px; }
-  .lp-pricing { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .lp-pricing { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 48px; }
+  .lp-related ul { grid-template-columns: minmax(0, 1fr); }
   .lp-owner { padding-top: 0; }
   .lp-articles { padding-top: 0; }
   .lp-index dl { grid-template-columns: minmax(0, 1fr); gap: 20px; }
@@ -413,15 +441,19 @@
   .lp-foot-brand { grid-column: 1 / -1; }
 }
 
+@media (max-width: 900px) {
+  .lp-page { --lp-late: 164px; }
+}
 @container visits (max-width: 900px) {
-  .va.lp-lines { --late: 164px; --d: calc((var(--tx) - var(--pad)) / 176); }
+  .va.lp-lines { --d: calc((var(--tx) - var(--pad)) / 176); }
   .lp-lines .va-row { padding-block: 9px 4px; row-gap: 0; }
   /* The words stop before the Today rule, on two rows if they have to. */
   :is(.lp-lines, .lp-try) .va-who { max-width: calc(var(--tx) - var(--pad) - 6px); }
   .lp-lines .va-row:not(.lp-large) .va-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
   :is(.lp-lines, .lp-try) :is(.va-name, .va-detail) { overflow: visible; white-space: normal; }
   .lp-lines .va-month { font-size: min(var(--ui-text-s), 4cqw); }
-  .lp-lines .va-now { font-size: min(0.9375rem, 4.2cqw); }
+  .lp-lines .va-ruler { height: 32px; }
+  .lp-lines .va-now { bottom: 6px; font-size: min(0.9375rem, 4.2cqw); }
   .lp-large-line .vl-date { font-size: min(0.9375rem, 4.6cqw); }
   .lp-lines .va-row > .vl { height: 30px; }
   .lp-large-line { --dot: 22px; --ring: 30px; --bar: 76px; height: 128px; }
@@ -441,11 +473,15 @@
 @media (max-width: 700px) {
   .lp-split,
   .lp-index { grid-template-columns: minmax(0, 1fr); }
-  .lp-articles .lp-row { row-gap: 12px; }
-  .lp-foot { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); column-gap: 24px; }
+  .lp-articles .lp-row,
+  .lp-related .lp-row { row-gap: 12px; }
+  .lp-try { --ui-gutter: var(--lp-m); clip-path: none; } /* edge to edge, like the list */
+  .lp-pricing { grid-template-columns: minmax(0, 1fr); }
+  .lp-foot { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), auto)); column-gap: 16px; }
+  .lp-foot nav:last-of-type { grid-column: 1 / -1; grid-template-columns: subgrid; }
 }
 @media (max-width: 620px) {
-  .lp-page { --lp-m: 20px; --lp-head: 57px; font-size: 1rem; }
+  .lp-page { --lp-m: 20px; --lp-head: 3.5625rem; --lp-late: calc(132px - var(--lp-m)); font-size: 1rem; }
   .lp-head { gap: 0 8px; min-height: 56px; }
   .lp-page .lp-head .wordmark { gap: 7px; font-size: 1.1875rem; }
   .lp-head .brand-mark { width: 30px; height: 20px; }
@@ -471,11 +507,15 @@
   .lp-route-top { padding-bottom: 44px; }
   .lp-articles { padding-top: 0; }
   .lp-faq-list details p { padding-right: 16px; }
+  .lp-foot { font-size: 0.9375rem; }
+  .lp-foot nav { font-stretch: 92%; }
+  .lp-trial { margin-top: 36px; }
 }
 @container visits (max-width: 620px) {
-  .va.lp-lines { --late: calc(132px - var(--pad)); --d: calc(var(--tx) / 72); }
+  .va.lp-lines { --d: calc(var(--tx) / 72); }
   .lp-large .va-who { padding-top: 12px; }
-  .lp-lines .va-row:not(.lp-large) .lp-usually { display: none; }
+  .lp-lines .va-row:not(.lp-large) .lp-usually,
+  .lp-lines .lp-time { display: none; } /* so each row's words stay on one line */
   .lp-large-line { --dot: 20px; --ring: 28px; --bar: 64px; height: 112px; }
   .lp-large-line > p { left: calc(var(--tx) + 11px); font-size: min(2.125rem, 8.6cqw); }
   .va.lp-rhythm { --d: calc((var(--tx) - var(--pad)) / 172); }

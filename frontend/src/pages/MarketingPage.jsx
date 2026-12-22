@@ -16,6 +16,10 @@ const RELATED = [
   ["/lost-revenue-scan", "Free lost revenue scan"],
 ];
 
+// A heading of two sentences breaks between them before it breaks inside one.
+// The page served before the app starts does the same (seo/routeHtml.js).
+const sentences = (heading) => heading.match(/[^.?!]+[.?!]*/g).map((part) => part.trim());
+
 export default function MarketingPage({ path }) {
   const page = publicContent.pages[path];
   return (
@@ -24,7 +28,7 @@ export default function MarketingPage({ path }) {
       <MarketingNav current={path} />
       <main id="main-content">
         <header className="lp-hero-top lp-route-top">
-          <h1>{page.heading}</h1>
+          <h1>{sentences(page.heading).map((part, index) => <React.Fragment key={part}>{index ? " " : ""}<span>{part}</span></React.Fragment>)}</h1>
           <p className="lp-lead">{page.intro}</p>
           <div className="lp-hero-actions">
             <div>
@@ -70,7 +74,10 @@ export default function MarketingPage({ path }) {
         {path === "/pricing" && <FAQSection />}
 
         <nav className="lp-section lp-related" aria-label="Explore RetainAI">
-          {RELATED.filter(([href]) => href !== path).map(([href, label]) => <a key={href} className="ui-link" href={href}>{label}</a>)}
+          <div className="lp-row lp-split">
+            <h2>Read next</h2>
+            <ul>{RELATED.filter(([href]) => href !== path).map(([href, label]) => <li key={href}><a className="ui-link" href={href}>{label}</a></li>)}</ul>
+          </div>
         </nav>
       </main>
       <MarketingFooter />

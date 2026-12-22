@@ -45,6 +45,9 @@ function setAttribute(html, tagPattern, attribute, value, label) {
 const link = (href, label) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
 const button = (href, label, primary = false) => `<a class="product-button${primary ? " primary" : ""} lp-big-button" href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
 const row = (heading, copy) => `<section class="lp-row lp-split"><h2>${escapeHtml(heading)}</h2><p>${escapeHtml(copy)}</p></section>`;
+// As in MarketingPage.jsx: a heading of two sentences breaks between them.
+const headline = (text) => text.match(/[^.?!]+[.?!]*/g).map((part) => `<span>${escapeHtml(part.trim())}</span>`).join(" ");
+const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M5 12h14M12 5v14" /></svg>';
 const EXPLORE = [
   ["/features", "Features"],
   ["/pricing", "Pricing"],
@@ -55,8 +58,8 @@ const EXPLORE = [
 ];
 
 function exploreFallback(path) {
-  return `<nav class="lp-section lp-related" aria-label="Explore RetainAI">${EXPLORE.filter(([href]) => href !== path)
-    .map(([href, label]) => `<a class="ui-link" href="${href}">${escapeHtml(label)}</a>`).join("")}</nav>`;
+  return `<nav class="lp-section lp-related" aria-label="Explore RetainAI"><div class="lp-row lp-split"><h2>Read next</h2><ul>${EXPLORE.filter(([href]) => href !== path)
+    .map(([href, label]) => `<li><a class="ui-link" href="${href}">${escapeHtml(label)}</a></li>`).join("")}</ul></div></nav>`;
 }
 
 function fallbackContent(meta, path) {
@@ -66,7 +69,7 @@ function fallbackContent(meta, path) {
     ? button("/signup", "Start your 14-day trial", true) + button(publicContent.bookingUrl, "Book a 10-minute walkthrough")
     : path === "/signup" ? button("/signup", "Start a 14-day trial", true) : button("/", "RetainAI home");
   return (
-    `<main><header class="lp-hero-top lp-route-top"><h1>${escapeHtml(page?.heading || meta.title)}</h1>` +
+    `<main><header class="lp-hero-top lp-route-top"><h1>${page ? headline(page.heading) : escapeHtml(meta.title)}</h1>` +
     `<p class="lp-lead">${escapeHtml(page?.intro || meta.description)}</p>` +
     `<div class="lp-hero-actions"><div>${actions}</div></div></header>` +
     (rows ? `<div class="lp-section lp-articles">${rows}</div>` : "") +
@@ -89,8 +92,8 @@ function partnerFallback() {
 }
 
 function faqFallback() {
-  return '<section class="lp-section lp-split lp-faq" aria-label="Questions, answered"><h2>Know exactly what you’re signing up for.</h2><div class="lp-faq-list">' +
-    publicContent.faqs.map(([question, answer], index) => `<details${index === 0 ? " open" : ""}><summary>${escapeHtml(question)}</summary><p>${escapeHtml(answer)}</p></details>`).join("") + "</div></section>";
+  return '<section class="lp-section lp-split lp-faq" id="faq" aria-label="Questions, answered"><h2>Know exactly what you’re signing up for.</h2><div class="lp-faq-list">' +
+    publicContent.faqs.map(([question, answer], index) => `<details${index === 0 ? " open" : ""}><summary><span>${escapeHtml(question)}</span>${PLUS}</summary><p>${escapeHtml(answer)}</p></details>`).join("") + "</div></section>";
 }
 
 function faqSchema() {

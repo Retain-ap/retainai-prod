@@ -139,10 +139,14 @@ export function PricingCard() {
   return (
     <div className="lp-pricing">
       <div className="lp-pricing-main">
-        <h2 id="pricing-title">One complete customer-retention workspace.</h2>
+        <h2 id="pricing-title">One complete <span className="lp-whole">customer-retention</span> workspace.</h2>
         <div className="lp-price"><strong>$20</strong><span>CAD<br />per month</span></div>
         <p className="lp-price-anchor">Less than C$1 a day for RetainAI, billed C$20 monthly.</p>
         <p>One monthly plan, no annual commitment or separate feature tiers. Taxes and any connected-service charges are separate. Confirm your total at checkout.</p>
+        <ol className="lp-trial">
+          <li><strong>Today</strong> Your trial starts</li>
+          <li><strong>After 14 days</strong> Your subscription begins unless you cancel</li>
+        </ol>
       </div>
       <div className="lp-pricing-plan">
         <h3>RetainAI Standard</h3>

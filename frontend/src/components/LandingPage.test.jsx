@@ -81,7 +81,7 @@ test("the example lines are labelled as an example and say what the product woul
   expect(within(example).getByText("Example data for a hair salon on December 22.")).toBeInTheDocument();
   const rows = within(example).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent(/Lily Pham.*23 days late/);
-  expect(rows[5]).toHaveTextContent(/Ava Tremblay.*Booked today, 9:30 am/);
+  expect(rows[5]).toHaveTextContent(/Ava Tremblay.*Booked today, 9:30 AM/);
 });
 
 test("the example rows answer a press, say what happened and can be undone", () => {
@@ -101,4 +101,10 @@ test("a phone picture of the workspace is shown beside the wide one only when th
   expect(screen.getAllByRole("img")).toHaveLength(1);
   rerender(<ProductCapture proof={{ productCapture: { ...productCapture, phone: { src: "/phone.png", alt: "Phone", width: 390, height: 844 } } }} />);
   expect(screen.getByRole("link", { name: "Open the RetainAI phone screenshot at full size" })).toHaveAttribute("href", "/phone.png");
+});
+
+test("the price says when the trial starts and when the subscription begins", () => {
+  render(<LandingPage />);
+  expect(screen.getByText("Your trial starts")).toHaveTextContent("Today Your trial starts");
+  expect(screen.getByText("Your subscription begins unless you cancel")).toHaveTextContent("After 14 days Your subscription begins unless you cancel");
 });
