@@ -173,6 +173,15 @@ test("a payment recorded for a day keeps that day after the workspace moves west
   expect(paidStep()).toMatch(/on\sDec\s18,\s2026/);
 });
 
+test("a payment recorded for a day shows the day the server kept, in any time zone", async () => {
+  // Midnight in Auckland: its noon in Vancouver is still December 17.
+  const cash = { ...receipt.items[1], paid_precision: "day", paid_on: "2026-12-18", paid_at: "2026-12-17T11:00:00Z", confirmation: null, followup: null };
+  mockApi({ body: { ...receipt, items: [cash] } });
+  render(<ValueReceipt leads={[]} timeZone="America/Vancouver" />);
+  await screen.findByText(/^Stripe last read/);
+  expect(paidStep()).toMatch(/on\sDec\s18,\s2026/);
+});
+
 test("a period chosen while Stripe is being read is the one that stays", async () => {
   mockApi();
   const working = global.fetch;

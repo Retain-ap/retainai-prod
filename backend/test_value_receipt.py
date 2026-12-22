@@ -381,7 +381,7 @@ class ValueReceiptApiTests(unittest.TestCase):
             future_time = client.post("/api/value-receipt/payments", json={**payment, "paid_time": "23:00",
                                       "idempotency_key": "future-local-time-0001"}, headers=ORIGIN)
         self.assertEqual(accepted.status_code, 201)
-        self.assertEqual(accepted.get_json()["record"]["paid_at"], "2026-11-14T02:00:00Z")
+        self.assertEqual((accepted.get_json()["record"]["paid_at"], accepted.get_json()["record"]["paid_on"]), ("2026-11-14T02:00:00Z", ""))
         self.assertEqual(day_only.status_code, 201)
         record = day_only.get_json()["record"]
         self.assertEqual((record["paid_at"], record["paid_day_end"]), ("2026-11-13T05:00:00Z", "2026-11-14T05:00:00Z"))
@@ -389,6 +389,35 @@ class ValueReceiptApiTests(unittest.TestCase):
         self.assertIn("date can't be in the future", tomorrow.get_json()["error"])
         self.assertEqual(future_time.status_code, 400)
         self.assertIn("time can't be in the future", future_time.get_json()["error"])
+
+    def test_a_payment_without_a_time_stays_on_its_day_when_the_workspace_changes_timezone(self):
+        client, stored = self.client(self.owner), app_value.revenue_store
+        payment = {"lead_id": "a", "amount": "25", "currency": "cad", "paid_at": "2026-12-01"}
+        day = lambda since, until: client.get(f"/api/value-receipt?since={since}&until={until}").get_json()
+        moves = (("America/Toronto", "America/Vancouver"), ("America/Vancouver", "America/Toronto"),
+                 ("America/Toronto", "Pacific/Auckland"), ("Pacific/Auckland", "Pacific/Honolulu"), ("Pacific/Honolulu", "Pacific/Auckland"))
+        for index, (before, after) in enumerate(moves):
+            for typed_day_kept in (True, False):  # payments stored earlier have only that day's midnight
+                with self.subTest(before=before, after=after, typed_day_kept=typed_day_kept), \
+                        patch.object(app_value, "_now", return_value=dt.datetime(2026, 12, 30, 20, 0, tzinfo=UTC)):
+                    retainai.save_user_profile(self.owner, {"timezone": before})
+                    record = client.post("/api/value-receipt/payments", headers=ORIGIN,
+                                         json={**payment, "idempotency_key": f"moved-day-{index}-{typed_day_kept}"}).get_json()["record"]
+                    self.assertEqual(record["paid_on"], "2026-12-01")
+                    if not typed_day_kept:
+                        with stored._bucket(self.owner) as bucket:
+                            del bucket["records"][record["id"]]["paid_on"]
+                    for zone in (before, after):
+                        retainai.save_user_profile(self.owner, {"timezone": zone})
+                        body = day("2026-12-01", "2026-12-30")
+                        self.assertEqual([item["paid_on"] for item in body["items"]], ["2026-12-01"])
+                        self.assertEqual(body["totals"]["cad"]["paid_owner_recorded_minor"], 2500)
+                        self.assertEqual(day("2026-12-01", "2026-12-01")["items"], body["items"])
+                        self.assertEqual(day("2026-11-01", "2026-11-30")["items"], [])
+                        self.assertEqual(day("2026-12-02", "2026-12-30")["items"], [])
+                        export = client.get("/api/value-receipt/export.csv?since=2026-12-01&until=2026-12-30").get_data(as_text=True)
+                        self.assertIn("\n2026-12-01,no,Ana,", export)
+                    client.delete(f"/api/value-receipt/payments/{record['id']}", headers=ORIGIN)
 
     def test_only_the_workspace_owner_can_read_or_change_revenue(self):
         anonymous = retainai.app.test_client().get("/api/value-receipt")
