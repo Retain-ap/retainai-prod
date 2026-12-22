@@ -3504,7 +3504,7 @@ def _appointment_record_for_response(appt, workspace_timezone):
             local_dt = _parse_appointment_datetime(normalized, zone_name)
             row["date"] = local_dt.date().isoformat()
             row["time"] = local_dt.strftime("%H:%M")
-        except ValueError:
+        except (ValueError, OverflowError):
             # Preserve malformed legacy rows for diagnostics instead of making
             # the entire calendar endpoint fail.
             row["invalid_appointment_time"] = True

@@ -30,7 +30,10 @@ def _key(value):
 
 
 def instant(value, zone=UTC):
-    """An ISO time as UTC. One without an offset is a local time in `zone`."""
+    """An ISO time as UTC. One without an offset is a local time in `zone`.
+
+    Year one stands for no date at all, and cannot be shown in every zone.
+    """
     try:
         parsed = dt.datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
         if parsed.tzinfo is None:
@@ -39,7 +42,8 @@ def instant(value, zone=UTC):
             if local.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != parsed:
                 return None
             parsed = local
-        return parsed.astimezone(UTC)
+        parsed = parsed.astimezone(UTC)
+        return parsed if parsed.year > 1 else None
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -47,8 +51,9 @@ def instant(value, zone=UTC):
 def _contacted(value, zone):
     """When a contact was recorded, as UTC. A day without a time is that day in `zone`."""
     try:
+        day = dt.date.fromisoformat(str(value or "").strip())
         # From its first moment, also where the clocks skipped midnight.
-        return dt.datetime.combine(dt.date.fromisoformat(str(value or "").strip()), dt.time(), zone).astimezone(UTC)
+        return dt.datetime.combine(day, dt.time(), zone).astimezone(UTC) if day.year > 1 else None
     except (ValueError, OverflowError):
         return instant(value)
 
@@ -146,17 +151,13 @@ def _rows_by_client(leads, appointments):
 
 
 def _last_seen(lead, rows, zone, now):
-    """The latest contact or completed visit up to now, or None.
-
-    Year one stands for no date at all, and cannot be shown in every zone.
-    """
-    latest = max((at for field in CONTACT_FIELDS
-                  if (at := _contacted(lead.get(field), zone)) and at.year > 1 and at <= now), default=None)
+    """The latest contact or completed visit up to now, or None."""
+    latest = max((at for field in CONTACT_FIELDS if (at := _contacted(lead.get(field), zone)) and at <= now), default=None)
     for row in rows:
         if not _came_in(row):
             continue
         at = instant(row.get("appointment_time") or f"{row.get('date')}T{row.get('time') or '00:00'}", zone)
-        if at and at.year > 1 and at <= now and (latest is None or at > latest):
+        if at and at <= now and (latest is None or at > latest):
             latest = at
     return latest
 

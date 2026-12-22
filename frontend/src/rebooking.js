@@ -83,6 +83,8 @@ export function visitsByLead(appointments = [], todayMs = null, leads = []) {
   appointments.forEach((appt) => {
     const named = appt?.lead?.id || appt?.lead_id;
     const client = named ? null : byEmail.get(emailKey(appt?.lead?.email || appt?.lead_email));
+    // An address two clients share: no one's visit, and no one's usual gap.
+    if (!named && client === null && appt?.lead_email) return;
     const key = leadKeyOf(client || appt?.lead) || String(appt?.lead_id || appt?.lead_email || "").toLowerCase();
     const day = dayStart(appt?.date || appt?.appointment_time);
     if (!key || day === null) return;
@@ -150,6 +152,8 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     let interval;
     let basis;
     let reason;
+    const once = entry.completed.length === 1;
+    const unknown = once ? "Only 1 completed visit recorded" : "Their completed visits show no usual gap yet";
     if (Number.isFinite(override) && override >= MIN_INTERVAL_DAYS && override <= MAX_INTERVAL_DAYS) {
       interval = Math.round(override);
       basis = "override";
@@ -165,11 +169,11 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     } else if (workspaceInterval) {
       interval = workspaceInterval;
       basis = "workspace";
-      reason = `Only 1 completed visit recorded, so this uses your clients' typical ${interval}-day interval.`;
+      reason = `${unknown}, so this uses your clients' typical ${interval}-day interval.`;
     } else {
       interval = DEFAULT_INTERVALS[kind].days;
       basis = "default";
-      reason = `Only 1 completed visit recorded and not enough history yet, so this uses the ${DEFAULT_INTERVALS[kind].label}.`;
+      reason = `${unknown}${once ? " and not enough history yet" : ""}, so this uses the ${DEFAULT_INTERVALS[kind].label}.`;
     }
     const due = lastVisit + interval * DAY;
     const nextBooked = entry.upcoming.find((day) => day >= todayMs);

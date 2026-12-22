@@ -94,7 +94,8 @@ class WhoNeedsAttentionTests(unittest.TestCase):
                             {"lead_id": "lead-1", "appointment_time": edge, "status": "completed"}]
                     contacted = {**LEADS[0], "last_contacted": edge, "last_inbound_at": edge}
                     named = reminders.overdue_leads([contacted, {"id": "added", "createdAt": edge}], 14, NOW, rows, {}, ZoneInfo(zone))
-                    self.assertEqual((named[0]["id"], named[0]["last_seen_on"]), ("lead-1", ""))
+                    # Nor was anyone added two thousand years ago.
+                    self.assertEqual([(lead["id"], lead["last_seen_on"]) for lead in named], [("lead-1", "")])
 
     def test_a_day_whose_midnight_the_clocks_skipped_is_still_that_day(self):
         lead = {**LEADS[0], "last_contacted": "2026-04-24"}  # Cairo went from 00:00 to 01:00
@@ -361,6 +362,8 @@ class LeadReminderSchedulerTests(unittest.TestCase):
             {"id": "3", "lead_id": "due-today", "appointment_time": "2026-10-21T10:00:00", "done": True},
             {"id": "4", "lead_id": "late", "appointment_time": "2026-10-21T03:00:00Z", "status": "completed"},  # the 20th there
             {"id": "5", "lead_id": "late", "appointment_time": "not a time", "status": "scheduled"},
+            {"id": "6", "lead_id": "late", "appointment_time": "0001-01-01T00:00:00Z", "status": "completed"},
+            {"id": "7", "lead_id": "late", "appointment_time": "9999-12-31T23:59:59", "status": "completed"},
         ]
         with tempfile.TemporaryDirectory() as directory, patch.object(core, "DATA_ROOT", directory), \
              patch.object(core.datetime, "datetime", VancouverMorning), \

@@ -17,7 +17,7 @@ in the email who is not on that list. `backend/client_attention.py` repeats
 are tested on `frontend/src/components/clientAttention.examples.json`. A client
 with no dates at all is on the app's list only, because there is nothing to count
 from. Days follow the calendar's time zone. A recorded time without an offset is UTC;
-a day without a time is that day in the calendar's time zone.
+a contact dated without a time is that day in the calendar's time zone.
 
 One briefing is allowed per local day when the overdue contact set or a contact's
 last-contact timestamp changes. The same set is reminded at most once every

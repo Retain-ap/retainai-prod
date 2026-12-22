@@ -127,6 +127,19 @@
     "attentionAfter14": ["late", "shares-an-address", "shares-it-too"]
   },
   {
+    "what": "visits under an address two clients share, which say nothing about how often clients come here",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "regular-1", "visits": ["2026-10-17 10:00 completed", "2026-10-31 10:00 completed", "2026-11-14 10:00 completed"] },
+      { "id": "regular-2", "visits": ["2026-10-18 10:00 completed", "2026-11-01 10:00 completed", "2026-11-15 10:00 completed"] },
+      { "id": "shares-an-address", "email": "family@example.invalid", "last_contacted": "2026-11-16T12:00:00Z", "visitsByEmail": ["2026-06-01 10:00 completed", "2026-06-15 10:00 completed", "2026-06-29 10:00 completed"] },
+      { "id": "shares-it-too", "email": "family@example.invalid", "last_contacted": "2026-11-16T12:00:00Z" },
+      { "id": "came-once", "visits": ["2026-10-29 10:00 completed"] }
+    ],
+    "attention": [],
+    "attentionAfter14": []
+  },
+  {
     "what": "days without a time, and dates that stand for none, late in the evening in Toronto",
     "now": "2026-11-19T03:00:00Z", "timeZone": "America/Toronto", "user": {},
     "clients": [

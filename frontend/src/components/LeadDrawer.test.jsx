@@ -252,6 +252,23 @@ describe("what can be done for one client", () => {
     expect(screen.getByRole("link", { name: "Call" })).toBeInTheDocument();
   });
 
+  test("a gap that is not their own is not blamed on a single visit they did not have", () => {
+    const { rerender } = render(<LeadDrawer lead={lily} visits={{ ...late, basis: "default", completedVisits: 1 }} today={today} />);
+    expect(screen.getByText("Only 1 completed visit so far, so this gap is assumed until there are more.")).toBeInTheDocument();
+    rerender(<LeadDrawer lead={lily} visits={{ ...late, basis: "default", completedVisits: 2 }} today={today} />);
+    expect(screen.getByText("Their completed visits show no usual gap yet, so this gap is assumed until there are more.")).toBeInTheDocument();
+  });
+
+  test("a contact recorded as a day is shown as that day, without a time", () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    try {
+      render(<LeadDrawer lead={{ ...lily, last_contacted: "2026-10-01" }} />);
+      expect(screen.getAllByRole("definition").map((fact) => fact.textContent)).toContain("Oct 1, 2026");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("a client with no completed visits is told apart from one who is late", () => {
     render(<LeadDrawer lead={lily} visits={null} today={today} />);
     // One plain sentence, and not a row of facts nobody knows.
