@@ -137,7 +137,7 @@ def _member_payload(email: str, rec: dict, *, owner_email: str = "") -> dict:
 
     return {
         "email": email,
-        "name": (rec.get("name") or rec.get("business") or "").strip(),
+        "name": str(rec.get("name") or rec.get("business") or "").strip(),
         "role": role,
         "status": rec.get("team_status") or rec.get("status") or "active",
         "last_login": rec.get("last_login") or rec.get("lastLoginAt"),
