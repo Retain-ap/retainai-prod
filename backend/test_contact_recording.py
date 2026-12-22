@@ -9,6 +9,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 
@@ -109,6 +110,33 @@ class ContactRecordingTests(unittest.TestCase):
         sent = self._lead("due")
         self.assertEqual(self._undo(marked).status_code, 409)
         self.assertEqual(self._lead("due"), sent)
+
+    def test_undo_changes_nothing_once_a_message_went_either_way(self):
+        def sent(lead_id, when):
+            retainai.append_chat_message(self.owner, lead_id, {"id": uuid.uuid4().hex, "direction": "outbound", "text": "Hi", "time": when})
+
+        def received(lead_id, when):
+            stamp = int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp())
+            retainai._wa_append_inbound(self.owner, lead_id, [], "14165550100", {"id": uuid.uuid4().hex, "timestamp": str(stamp)}, "Hello")
+
+        def recorded(lead_id, when):
+            leads = retainai.load_user_leads(self.owner)
+            next(lead for lead in leads if lead["id"] == lead_id)["last_outbound_at"] = when
+            retainai.save_user_leads(self.owner, leads)
+
+        for exchange, lead_id in ((sent, "due"), (received, "opted-out"), (recorded, "other")):
+            with self.subTest(exchange.__name__):
+                def mark():
+                    return self.client.post("/api/leads/contacted", json={"leadId": lead_id}, headers=ORIGIN).get_json()
+
+                exchange(lead_id, "2026-09-02T10:00:00Z")
+                self.assertEqual(self._undo(mark(), lead_id).status_code, 200)
+                marked = mark()
+                exchange(lead_id, (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z"))
+                after = self._lead(lead_id)
+                response = self._undo(marked, lead_id)
+                self.assertEqual((response.status_code, response.get_json().get("error")), (409, "contact_changed"))
+                self.assertEqual(self._lead(lead_id), after)
 
     def test_undo_rejects_anything_but_the_recorded_fields(self):
         marked = self.client.post("/api/leads/contacted", json={"leadId": "due"}, headers=ORIGIN).get_json()

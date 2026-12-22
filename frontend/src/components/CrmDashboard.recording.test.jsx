@@ -111,6 +111,43 @@ test("contacted from a client's details shows at once and is put back, in plain 
   expect(screen.queryByText(/failed to fetch/i)).toBeNull();
 });
 
+test("undoing a mark says what is recorded then: no contact, or the one before it", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  let before;
+  server.on = (path, method, body) => {
+    if (path === "leads/contacted") return json({ ok: true, lead: { ...lily, last_outreach_at: "2026-12-22T20:00:00Z" }, previous: { last_outreach_at: before } });
+    if (path === "leads/contacted/undo") return json({ ok: true, lead: { ...lily, last_outreach_at: body.previous.last_outreach_at } });
+    return null;
+  };
+  const undone = async (earlier) => {
+    before = earlier;
+    await act(async () => { await drawer.props.onContactedLead(lily); });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  };
+  await undone(undefined);
+  expect(await screen.findByText("Lily Pham is no longer marked as contacted.")).toBeInTheDocument();
+  // Someone else on the team had marked her a few minutes earlier.
+  await undone("2026-12-22T19:50:00Z");
+  expect(await screen.findByText("Undone. Lily Pham is still recorded as contacted today.")).toBeInTheDocument();
+  // Late in the evening in Toronto, already the next day in UTC.
+  await undone("2026-12-20T03:00:00Z");
+  expect(await screen.findByText("Undone. Lily Pham is still recorded as contacted on Dec 19.")).toBeInTheDocument();
+});
+
+test("a change someone else made first is kept, and handed back to whoever tried to save another", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  const theirs = [{ ...lily, rebook_interval_days: 28 }, theo];
+  server.on = (path, method, body) => (path === "leads" && method === "POST" && body.base_revision !== "r9"
+    ? json({ error: "leads_changed", revision: "r9", leads: theirs }, 409) : null);
+  let stored;
+  await act(async () => { stored = await drawer.props.onUpdateLead({ ...lily, rebook_interval_days: 21 }, { rebook_interval_days: 21 }); });
+  expect(stored).toMatchObject({ id: "lily", rebook_interval_days: 28 });
+  expect(server.leads).toEqual(theirs);
+  expect(screen.getAllByText("Someone else changed Lily Pham\u2019s rebooking interval. We kept their change. Review the client and edit again if needed.")[0]).toBeInTheDocument();
+});
+
 test("a booking that carries only an email address is given to the one client who has it", async () => {
   const slot = { appointment_time: "2026-12-15T16:00:00Z", timezone: "America/Toronto", title: "Cut" };
   server.leads = [

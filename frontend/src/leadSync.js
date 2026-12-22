@@ -126,7 +126,8 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
           }
         }
         const labels = { phone: "phone number", name: "name", email: "email", birthday: "birthday",
-          notes: "notes", updates: "notes", reminders: "reminders", appointments: "appointments", tags: "tags" };
+          notes: "notes", updates: "notes", reminders: "reminders", appointments: "appointments", tags: "tags",
+          rebook_interval_days: "rebooking interval" };
         conflicts.push({ key, name: label(current), field: labels[field] || "details", reason: "field_changed" });
         return;
       }

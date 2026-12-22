@@ -105,6 +105,34 @@ test("a saved interval can be undone, whatever the workspace answers", async () 
   expect(screen.getByRole("heading", { name: "Past due" })).toBeInTheDocument();
 });
 
+describe("an interval someone else changed", () => {
+  const save = async (days, props) => {
+    render(<NoticeProvider><RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} {...props} /></NoticeProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details for Ana Rivera" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set interval" }));
+    fireEvent.change(screen.getByLabelText("Days between visits"), { target: { value: days } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByLabelText("Days between visits")).not.toBeInTheDocument());
+  };
+
+  test("first is kept, and the one that was not stored is neither announced nor undone", async () => {
+    await save("21", { onUpdateLead: vi.fn(async (lead) => ({ ...lead, rebook_interval_days: 28 })) });
+    expect(screen.queryByText(/is now expected every/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  test("since is not written over by Undo", async () => {
+    const onUpdateLead = vi.fn(async (lead) => lead);
+    const clientNow = vi.fn(() => ({ ...ana, rebook_interval_days: 28 }));
+    await save("21", { onUpdateLead, clientNow });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Ana Rivera's interval has changed since, so it was left as it is.")).toBeInTheDocument();
+    expect(clientNow).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
+    expect(onUpdateLead).toHaveBeenCalledTimes(1);
+  });
+});
+
 test("only the people who are past due get the filled button", () => {
   const soon = { ...ana, id: "s", name: "Sam Soon", email: "sam@example.com" };
   const quiet = { ...ben, phone: "416-555-0100" };
