@@ -127,7 +127,7 @@ export function BookingDialog({ open, booking, start, focus, leads, user, timeZo
 /** The fields and their buttons. `onSave(form)` may throw: its message is shown here. */
 export function BookingForm({ start, leads, user, saving, setSaving, onSave, saveWords, onClose, closeWord, fields = {}, takenOn, sendsConfirmation = false, children }) {
   const [form, setForm] = useState(start);
-  const [first] = useState(form);
+  const [first, setFirst] = useState(form);
   const [errors, setErrors] = useState({});
   const { busy, problem, setProblem, save } = useSave(saving, setSaving, onSave, "The booking could not be saved. Please try again.");
   const element = useRef(null);
@@ -139,10 +139,15 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
     setForm((current) => ({ ...current, ...patch }));
     setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))));
   };
+  // It opened before the workspace's time zone was known: suggested once it is.
+  if (!first.date && start.date) {
+    setFirst(start);
+    if (!form.date && !form.time) change({ date: start.date, time: start.time });
+  }
   const submit = (event) => {
     event.preventDefault();
     if (busy) return;
-    const missing = missingFields(form);
+    const missing = missingFields(form, fields.client);
     setErrors(missing);
     setProblem("");
     if (Object.keys(missing).length) {

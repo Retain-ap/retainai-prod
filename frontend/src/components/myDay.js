@@ -37,7 +37,7 @@ export function upcomingWeek(appointments, zone, now = new Date()) {
     const raw = row.appointment_time || row.start;
     const date = raw ? appointmentDateKey(raw, zone) : row.date;
     const time = raw ? appointmentTimeKey(raw, zone) : row.time || "00:00";
-    if (!date || date > end || !(compareAppointmentToNow(date, time, zone, now) >= 0)) return [];
+    if (!date || date > end || !(compareAppointmentToNow(date, time, zone, now, raw) >= 0)) return [];
     return [{...row, date, time}];
   }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 }
@@ -60,7 +60,7 @@ export function bookingSummary(appointments, timeZone, now = new Date()) {
     .sort((a, b) => `${a.date}T${a.time || ""}`.localeCompare(`${b.date}T${b.time || ""}`))[0] || null;
   return {
     today: todays,
-    remainingToday: todays.filter((a) => !a.done && compareAppointmentToNow(a.date, a.time, timeZone, now) >= 0).length,
+    remainingToday: todays.filter((a) => !a.done && compareAppointmentToNow(a.date, a.time, timeZone, now, a.appointment_time) >= 0).length,
     weekCount: week.length,
     next,
   };

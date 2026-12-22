@@ -38,11 +38,14 @@ const KEPT_ELSEWHERE = ["square", "calendly"];
 const OPEN = "scheduled";
 
 /* ---------- this browser's memory ---------- */
-const countsKey = (email) => `retainai_backend_appt_counts_${String(email || "").trim().toLowerCase() || "anon"}`;
 const slotsKey = (email) => `appt_slots_${email || "anon"}`;
 // Changes that were still on their way used to be kept here, and could outlive
-// the change itself. They are only held while the page is open now.
-const leftoverKeys = (email) => ["hidden", "done", "time"].map((name) => `appt_${name}_${email || "anon"}`);
+// the change itself. They are only held while the page is open now. So were
+// counts of each client's bookings, which nothing reads any more.
+const leftoverKeys = (email) => [
+  ...["hidden", "done", "time"].map((name) => `appt_${name}_${email || "anon"}`),
+  `retainai_backend_appt_counts_${email || "anon"}`,
+];
 
 const loadJSON = (key, fallback) => {
   try {
@@ -254,7 +257,6 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
         if (superseded()) return newestRead.current.done;
         setFeed({ workspace, rows: data.appointments, timezone: data.timezone || "" });
         setLoadError("");
-        shareCounts(data.appointments);
         return data.appointments;
       } catch (error) {
         if (elsewhere()) return null;
@@ -267,24 +269,6 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     })();
     return newestRead.current.done;
   };
-
-  // Overview and Clients show how many bookings each client has.
-  function shareCounts(rows) {
-    const byId = {};
-    const byEmail = {};
-    rows.forEach((row) => {
-      const id = safe(row?.lead_id).trim();
-      const email = safe(row?.lead_email).trim().toLowerCase();
-      if (id) byId[id] = (byId[id] || 0) + 1;
-      if (email) byEmail[email] = (byEmail[email] || 0) + 1;
-    });
-    saveJSON(countsKey(workspace), { byId, byEmail, updatedAt: new Date().toISOString() });
-    setLeads?.((current) => (Array.isArray(current) ? current : []).map((lead) => {
-      const count = Math.max(byId[safe(lead?.id).trim()] || 0, byEmail[safe(lead?.email).trim().toLowerCase()] || 0);
-      return { ...lead, _backendAppointmentCount: count, _hasAnyAppointment: count > 0 || (lead.appointments || []).length > 0 };
-    }));
-    window.dispatchEvent(new Event("appointments:analytics-sync"));
-  }
 
   const announce = () => window.dispatchEvent(new CustomEvent("appointments:changed", { detail: { from: "appointments" } }));
 
@@ -325,7 +309,8 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
   const [message, setMessage] = useState("");
   const [fresh, setFresh] = useState("");
 
-  const zone = (feed.workspace === workspace && feed.timezone) || user?.timezone || getBrowserTimeZone();
+  const knownZone = (feed.workspace === workspace && feed.timezone) || pageZone || user?.timezone || "";
+  const zone = knownZone || getBrowserTimeZone();
   const assigned = useMemo(
     () => assignRowIds(feed.workspace === workspace ? feed.rows : [], slots.current),
     [feed, workspace]
@@ -359,7 +344,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
   };
 
   const today = dayKeyNow(zone, now);
-  const started = (booking) => compareAppointmentToNow(booking.date, booking.time || "00:00", booking.timeZone, now) <= 0;
+  const started = (booking) => compareAppointmentToNow(booking.date, booking.time || "00:00", booking.timeZone, now, booking.server?.appointment_time) <= 0;
   const isUpcoming = (booking) => {
     const day = dayKeyNow(booking.timeZone, now);
     return booking.status === OPEN || (booking.date === day && booking.status !== "cancelled");
@@ -500,7 +485,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     const changes = diffLeads(current, next);
     if (!hasChanges(changes)) return;
     if (typeof saveLeads === "function") {
-      const result = await saveLeads(next, current);
+      const result = await saveLeads(next, current, change);
       if (result?.conflicts?.length) tell(conflictMessage(result.conflicts));
       return;
     }
@@ -900,8 +885,11 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
   const editing = dialog.booking;
   const start = editing
     ? { leadId: editing.leadId, title: editing.title, date: editing.date, time: editing.time, duration: editing.duration || DEFAULT_LENGTH, notes: editing.notes }
-    : { leadId: dialog.leadId || "", title: "", ...soonest(zone), duration: DEFAULT_LENGTH, notes: "" };
-  const takenOn = (date) => (dialog.kind === "booking" ? bookings : [])
+    : { leadId: dialog.leadId || "", title: "", ...(knownZone ? soonest(zone) : { date: "", time: "" }), duration: DEFAULT_LENGTH, notes: "" };
+  // Asked from the editor, the question lies over it: keeping the booking goes back to what was typed.
+  const asking = dialog.kind === "cancel" || dialog.kind === "delete";
+  const editorOpen = dialog.kind === "booking" || (asking && Boolean(dialog.over));
+  const takenOn = (date) => (editorOpen ? bookings : [])
     .filter((booking) => booking.date === date && booking.status === OPEN && booking.time && booking.id !== editing?.id)
     .map((booking) => clockTime(booking.time));
 
@@ -911,7 +899,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
   const dialogs = (
     <>
       <BookingDialog
-        open={dialog.kind === "booking"}
+        open={editorOpen}
         booking={editing}
         start={start}
         focus={dialog.focus}
@@ -934,15 +922,18 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
           missed(booking);
         })}
         onReopen={whileOpen(reopen)}
-        onCancelBooking={whileOpen((booking) => setDialog({ kind: "cancel", booking }))}
-        onDelete={whileOpen((booking) => setDialog({ kind: "delete", booking }))}
+        onCancelBooking={whileOpen((booking) => setDialog({ kind: "cancel", booking, over: true }))}
+        onDelete={whileOpen((booking) => setDialog({ kind: "delete", booking, over: true }))}
       />
       <ConfirmDialog
-        open={dialog.kind === "cancel" || dialog.kind === "delete"}
+        open={asking}
         booking={editing}
-        action={dialog.kind || dialog.left}
-        onConfirm={whileOpen(() => (dialog.kind === "cancel" ? cancel(editing) : remove(editing)))}
-        onClose={closeDialog}
+        action={asking ? dialog.kind : dialog.left}
+        onConfirm={whileOpen(() => asking && (dialog.kind === "cancel" ? cancel(editing) : remove(editing)))}
+        onClose={() => {
+          if (asking && dialog.over) setDialog({ kind: "booking", booking: editing, left: dialog.kind });
+          else if (asking) closeDialog();
+        }}
       />
       <VisitNoteDialog
         open={dialog.kind === "note"}

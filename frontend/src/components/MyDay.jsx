@@ -334,7 +334,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
     const client = leads.find((lead) => lead.id && String(lead.id) === String(visit.lead?.id || visit.lead_id || ""));
     const item = rhythmByLead.get(String(client?.id || "")) || null;
     const done = visit.done || String(visit.status || "").toLowerCase() === "completed";
-    const started = !visit.time || compareAppointmentToNow(visit.date, visit.time, zone, now) <= 0;
+    const started = !visit.time || compareAppointmentToNow(visit.date, visit.time, zone, now, visit.appointment_time) <= 0;
     return (
       <VisitRow
         key={id}

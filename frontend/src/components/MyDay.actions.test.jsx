@@ -196,3 +196,15 @@ test("a finished website request says so and moves to the next one", async () =>
   expect(await screen.findByText(`${name} is done. They stay in Clients.`)).toBeInTheDocument();
   expect(region().getByRole("link", { name: /^Call/ })).toHaveFocus();
 });
+
+test("in the hour that comes twice in the fall, an outcome is asked for once the booking has started", () => {
+  const stored = { id: "now", appointment_time: "2026-11-01T01:30:00-05:00" };
+  const late = today({ date: "2026-11-01", time: "01:30", ...stored, _backend: stored });
+  vi.setSystemTime(new Date("2026-11-01T05:45:00Z")); // The first 1:45
+  const { unmount } = render(<Today appointments={[late]} onBookingOutcome={vi.fn()} />);
+  expect(within(rowOf("Theo Park")).queryByRole("button", { name: /^Complete/ })).toBeNull();
+  unmount();
+  vi.setSystemTime(new Date("2026-11-01T06:30:00Z"));
+  render(<Today appointments={[late]} onBookingOutcome={vi.fn()} />);
+  expect(within(rowOf("Theo Park")).getByRole("button", { name: /^Complete/ })).toBeInTheDocument();
+});

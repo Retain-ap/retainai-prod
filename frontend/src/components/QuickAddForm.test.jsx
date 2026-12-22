@@ -46,6 +46,12 @@ test("with day and length stored by the caller, both can be changed and are pass
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ leadId: "ana", title: "Colour", time: "09:00", date: "2099-01-16", duration: 90 }));
 });
 
+test("a client whose name or phone was saved as a number can be chosen", () => {
+  open({ leads: [...leads, { id: "p", phone: 4165550117 }, { id: "n", name: 1001 }] });
+  pick("5550117", "4165550117");
+  expect(screen.getByRole("combobox", { name: "Client" })).toHaveValue("4165550117");
+});
+
 test("the client list works from the keyboard and Escape closes it before the dialog", () => {
   const { onCancel } = open();
   const client = screen.getByRole("combobox", { name: "Client" });

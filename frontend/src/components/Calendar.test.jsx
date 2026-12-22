@@ -324,6 +324,33 @@ test("a day note is written in a dialog, kept in this browser, and can be delete
   expect(await screen.findByText("Note restored.")).toHaveAttribute("role", "status");
 });
 
+test("a note written or changed across midnight stays on the day it was opened for", async () => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-09-04T03:59:00Z")); // Thursday, 11:59 PM in Toronto
+    render(<Calendar user={{ email: "owner@example.com" }} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} leads={[{ id: "l1", name: "Nia" }]} setSelectedDate={vi.fn()} />);
+    const write = async (press, text, then = () => {}) => {
+      fireEvent.click(screen.getByRole("button", { name: press }));
+      const dialog = within(await screen.findByRole("dialog"));
+      then();
+      expect(dialog.getByText("Thursday, September 3")).toBeInTheDocument();
+      fireEvent.change(dialog.getByLabelText("Note for the day"), { target: { value: text } });
+      fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      return Object.values(localStorage).map((value) => { try { return JSON.parse(value)["2026-09-03"]; } catch { return null; } }).find(Boolean)?.map((note) => note.text);
+    };
+    const midnight = () => {
+      vi.setSystemTime(new Date("2026-09-04T04:01:00Z"));
+      fireEvent(document, new Event("visibilitychange"));
+    };
+    expect(await write("Add note", "Order towels")).toEqual(["Order towels"]);
+    expect(await write("Edit note: Order towels", "Order ten towels", midnight)).toEqual(["Order ten towels"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 /** The calendar with its own chosen day, as the app keeps it. */
 function ChosenDay({ start, ...props }) {
   const [day, setDay] = React.useState(start);

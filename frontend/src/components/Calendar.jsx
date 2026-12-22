@@ -238,6 +238,8 @@ function CalendarView({
   const [notes, setNotes] = useState(() => loadNotes(email));
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteEdited, setNoteEdited] = useState(null);
+  // The day it was opened for: without a chosen day, the open one moves on at midnight.
+  const [noteDay, setNoteDay] = useState("");
   useEffect(() => {
     const read = () => setNotes(loadNotes(email));
     read();
@@ -252,11 +254,12 @@ function CalendarView({
 
   const openNote = (note) => {
     setNoteEdited(note);
+    setNoteDay(selected);
     setNoteOpen(true);
   };
   const saveNote = (text) => {
     const stamp = new Date().toISOString();
-    changeDayNotes(selected, (list) => (noteEdited
+    changeDayNotes(noteDay, (list) => (noteEdited
       ? list.map((note) => (note.id === noteEdited.id ? { ...note, text, updatedAt: stamp } : note))
       : [...list, { id: `note_${Date.now()}_${Math.random().toString(16).slice(2)}`, title: "Day note", text, leadName: "", leadEmail: "", createdAt: stamp }]));
     setNoteOpen(false);
@@ -534,7 +537,7 @@ function CalendarView({
           onGone={() => dayTitle.current?.focus()}
         />
       ) : null}
-      <NoteDialog open={noteOpen} note={noteEdited} day={selected} onSave={saveNote} onClose={() => setNoteOpen(false)} />
+      <NoteDialog open={noteOpen} note={noteEdited} day={noteDay} onSave={saveNote} onClose={() => setNoteOpen(false)} />
     </div>
   );
 }

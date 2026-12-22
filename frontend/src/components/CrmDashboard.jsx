@@ -916,9 +916,13 @@ function CrmDashboard({ authenticatedUser }) {
   );
 
   // For other screens (appointments): show `next` at once, save only its
-  // changes through the shared path, and roll back if the save fails.
+  // changes through the shared path, and roll back if the save fails. With
+  // `change`, it is made again on the list as it is now: a screen that has been
+  // left holds an older one, and that must not take back what was saved since.
   const saveLeadList = useCallback(
-    async (next, previous = leadsRef.current) => {
+    async (asked, askedFrom = leadsRef.current, change) => {
+      const previous = change ? leadsRef.current : askedFrom;
+      const next = change ? change(previous) : asked;
       leadsRef.current = next;
       setLeads(next);
       try {
@@ -1302,7 +1306,7 @@ function CrmDashboard({ authenticatedUser }) {
 
   // Records how one booking ended, from Today. The calendar's list keeps its own
   // controls for everything else about a booking.
-  const { reload: reloadAppointments, replace: showBooking } = appointmentFeed;
+  const { replace: showBooking } = appointmentFeed;
   const handleBookingOutcome = useCallback(async (appointment, status) => {
     const id = appointment?._backend?.id;
     if (!appointmentWorkspace || !id) throw new Error("Open this booking in Calendar to change it.");
@@ -1313,7 +1317,8 @@ function CrmDashboard({ authenticatedUser }) {
       if (code === 409) throw new Error(`Something newer is recorded for ${name}'s booking, so it was left as it is.`);
       if (!ok) throw new Error(data?.error || `The booking could not be updated (HTTP ${code}).`);
       showBooking(data?.appointment);
-      reloadAppointments();
+      // Also read again by the bookings page, which may be open by the time of an undo.
+      window.dispatchEvent(new Event("appointments:changed"));
       return data?.appointment;
     };
     const saved = await put({ status });
@@ -1324,7 +1329,7 @@ function CrmDashboard({ authenticatedUser }) {
         return `${name}'s booking is open again.`;
       },
     });
-  }, [appointmentWorkspace, notify, reloadAppointments, showBooking]);
+  }, [appointmentWorkspace, notify, showBooking]);
 
   // Google connection
   const checkGoogleConnection = useCallback(async () => {
@@ -1482,6 +1487,8 @@ function CrmDashboard({ authenticatedUser }) {
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
             lead_id: leadId,
+            // As the form said it, also when it is empty: a changed address may still be on its way.
+            lead_email: leads.find((lead) => String(lead.id) === String(leadId))?.email || "",
             title: title.trim(),
             appointment_time: appointmentTime,
             timezone: appointmentsTimezone || getBrowserTimeZone(),
