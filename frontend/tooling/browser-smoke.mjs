@@ -224,7 +224,7 @@ try {
         await page.getByRole('heading', { name: 'Import contacts', exact: true }).waitFor();
         row.checks.push('Back/Forward/reload with verified synthetic session');
         await navigate('notification settings route', () => page.goto(origin + '/app?tab=notifications'));
-        const toggle = page.getByRole('checkbox', { name: 'Email me when leads need attention', exact: true });
+        const toggle = page.getByRole('checkbox', { name: 'Email me when clients need attention', exact: true });
         await toggle.waitFor();
         // This server-confirmed control deliberately retains its checked state
         // until the save returns. Playwright's uncheck() asserts synchronously.
@@ -237,7 +237,7 @@ try {
         await page.getByText('Customer birthday emails turned on.', { exact: true }).waitFor();
         await navigate('notification preference reload', () => page.reload());
         await toggle.waitFor();
-        await page.waitForFunction(() => Array.from(document.querySelectorAll('label')).some(label => label.textContent.includes('Email me when leads need attention') && label.querySelector('input')?.disabled === false));
+        await page.waitForFunction(() => Array.from(document.querySelectorAll('label')).some(label => label.textContent.includes('Email me when clients need attention') && label.control?.disabled === false));
         assert.equal(await toggle.isChecked(), false);
         await withinViewport(page);
         assert.equal(await birthdays.isChecked(), true);
@@ -246,8 +246,8 @@ try {
         assert.equal(await birthdays.isChecked(), false);
         row.checks.push('owner reminder and customer birthday preferences save independently and survive reload');
         await navigate('automations route', () => page.goto(origin + '/app?section=automations'));
-        await page.getByRole('button', { name: 'New Automation', exact: true }).waitFor();
-        await page.getByRole('button', { name: 'New Automation', exact: true }).click();
+        await page.getByRole('button', { name: 'New automation', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'New automation', exact: true }).click();
         await page.getByRole('heading', { name: 'When it starts', exact: true }).waitFor();
         await page.getByRole('button', { name: 'Add step', exact: true }).click();
         await page.getByRole('heading', { name: 'Add a step', exact: true }).waitFor();

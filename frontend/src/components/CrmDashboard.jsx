@@ -57,7 +57,7 @@ const SECTION_LABELS = {
   calendar: "Calendar",
   messages: "Messages",
   notifications: "Notifications",
-  "notification-send": "Send notification",
+  "notification-send": "Notifications",
   automations: "Automations",
   "ai-prompts": "AI Studio",
   invoices: "Invoices",
@@ -72,7 +72,7 @@ const SECTION_META = {
   calendar: ["Calendar", "Your bookings by month, and the list you can edit."],
   messages: ["Messages", "Your WhatsApp conversations. AI can suggest a reply; you decide what is sent."],
   notifications: ["Notifications", "Client activity, reminders and automation results."],
-  "notification-send": ["Send a notification", "Write one message to one client and check it before it goes."],
+  "notification-send": ["Notifications", "Client replies, reminders and what your automations did."],
   "ai-prompts": ["AI Studio", "Draft a message to one client from what you know about them, then edit it before it goes."],
   invoices: ["Invoices", "Create invoices, see what has been paid and follow up on the rest."],
   automations: ["Automations", "Messages and tasks that run when something happens, with every step in view."],
@@ -249,12 +249,14 @@ function CrmDashboard({ authenticatedUser }) {
   const openSection = useCallback(
     (nextSection) => {
       if (!Object.prototype.hasOwnProperty.call(SECTION_LABELS, nextSection) || !canOpenSection(nextSection)) return;
+      // A phone starts on the list of settings; there is no room for it beside a page.
+      const firstTab = window.matchMedia?.("(max-width: 900px)").matches ? "menu" : "profile";
       const href = nextSection === "settings"
-        ? "/app?tab=profile"
+        ? `/app?tab=${firstTab}`
         : nextSection === home
           ? "/app"
           : `/app?section=${encodeURIComponent(nextSection)}`;
-      setSettingsTab(nextSection === "settings" ? "profile" : null);
+      setSettingsTab(nextSection === "settings" ? firstTab : null);
       setSection(nextSection);
       if (nextSection === "calendar") setCalendarView("calendar");
       if (`${location.pathname}${location.search}` !== href) navigate(href);

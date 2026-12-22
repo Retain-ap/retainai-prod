@@ -1992,7 +1992,7 @@ export default function Automations({ user }) {
             </div>
             {canManage ? (
               <button type="button" className="product-button primary" data-edit="new" onClick={() => openBuilder(buildEmptyFlow(userEmail))}>
-                New Automation
+                New automation
               </button>
             ) : null}
           </div>

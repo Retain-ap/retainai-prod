@@ -1,37 +1,18 @@
 // File: frontend/src/components/Settings.jsx
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { LuChevronLeft, LuChevronRight, LuImport } from "react-icons/lu";
 import { readLocal, writeLocal } from "../browserStorage";
 import GoogleCalendarEvents from "./GoogleCalendarEvents";
-import StripeConnectCard from "./StripeConnectCard";
+import StripeConnectCard, { stripeState } from "./StripeConnectCard";
 import WhatsAppHealthCard from "./WhatsAppHealthCard";
 import TwoFactorSettings from "./TwoFactorSettings";
 import WorkspaceEmailSettings from "./WorkspaceEmailSettings";
 import ImportContacts from "./ImportContacts";
-import {
-  FaUser,
-  FaPlug,
-  FaQuestionCircle,
-  FaUsers,
-  FaSearch,
-  FaTrash,
-  FaUserPlus,
-  FaSyncAlt,
-  FaCopy,
-  FaTimes,
-  FaClock,
-  FaCrown,
-  FaCheckCircle,
-  FaEnvelope,
-  FaLifeRing,
-  FaCreditCard,
-  FaRobot,
-  FaShieldAlt,
-  FaArrowRight,
-  FaExternalLinkAlt,
-  FaFileImport,
-} from "react-icons/fa";
-import "./settings-shell.css";
+import TeamSettings from "./TeamSettings";
+import TabMarker from "./TabMarker";
+import { AppRow, ConfirmDialog, Fact, Facts, focusRow, Said, SectionHead, StateButton, Task, useAnswer } from "./SettingsParts";
+import { fetchJson, postJson, serverError } from "./settingsRequest";
 import "./settings.css";
 
 import { apiUrl } from "../apiBase";
@@ -53,18 +34,25 @@ import {
 ------------------------------------------------------------ */
 
 const TABS = [
-  { key: "profile", label: "Profile", icon: <FaUser /> },
-  { key: "team", label: "Team", icon: <FaUsers /> },
-  { key: "integrations", label: "Integrations", icon: <FaPlug /> },
-  { key: "imports", label: "Import Contacts", icon: <FaFileImport /> },
-  { key: "billing", label: "Billing", icon: <FaCreditCard /> },
-  { key: "notifications", label: "Notifications", icon: <FaEnvelope /> },
-  { key: "security", label: "Security", icon: <FaShieldAlt /> },
-  { key: "account", label: "Data & Account", icon: <FaTrash /> },
-  { key: "help", label: "Help & Support", icon: <FaQuestionCircle /> },
+  { key: "profile", label: "Profile", line: "Your name, your business and what clients see in emails" },
+  { key: "team", label: "Team", line: "Who can open this workspace" },
+  { key: "integrations", label: "Integrations", line: "Google Calendar, Stripe and WhatsApp" },
+  { key: "imports", label: "Import contacts", line: "Bring clients in from a file or another app" },
+  { key: "billing", label: "Billing", line: "Your plan, payments and usage" },
+  { key: "notifications", label: "Notifications", line: "Which emails RetainAI sends" },
+  { key: "security", label: "Security", line: "Two-step sign-in and your password" },
+  { key: "account", label: "Data & account", line: "Download your data or close the workspace" },
+  { key: "help", label: "Help & support", line: "Email us or find the right page" },
 ];
 
+// Phones and iPad portrait show the list of sections at this address, and one
+// section at a time at every other ?tab=.
+const MENU = "menu";
+const NARROW = "(max-width: 900px)";
+
 const PROFILE_REFRESH_MS = 60 * 60 * 1000; // 1 hour
+const SUPPORT_EMAIL = "owner@retainai.ca";
+const PRESETS = { general: "General service business", salon_barber: "Salon and barber" };
 
 function safeParse(json) {
   try {
@@ -114,54 +102,43 @@ function normalizeUser(u) {
   };
 }
 
-async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, {
-    credentials: "include",
-    ...opts,
-    headers: {
-      Accept: "application/json",
-      ...(opts.headers || {}),
-    },
-  });
+/** The saved profile as the form shows it. */
+const savedForm = (profile) => ({
+  name: profile?.name || "",
+  business: profile?.business || profile?.businessName || "",
+  type: profile?.businessType || profile?.lineOfBusiness || "",
+  location: profile?.location || "",
+  mailingAddress: profile?.mailingAddress || "",
+  businessContact: profile?.businessContact || "",
+  teamSize: String(profile?.people ?? profile?.teamSize ?? ""),
+  preset: profile?.setup_preset || "general",
+});
 
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  const raw = await res.text();
-
-  if (!res.ok) {
-    const err = new Error(
-      `HTTP ${res.status} ${res.statusText} @ ${url}\n${raw.slice(0, 300)}`
-    );
-    err.status = res.status;
-    err.raw = raw;
-    throw err;
-  }
-
-  if (ct.includes("application/json")) {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-
-  return raw;
+/** "past_due" as people say it: "Past due". */
+function stateWord(value) {
+  const words = String(value || "active").replace(/_/g, " ");
+  return words[0].toUpperCase() + words.slice(1);
 }
 
-async function postJson(path, payload) {
-  const url = apiUrl(path);
-  return fetchJson(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+const longDate = (value) => new Date(value).toLocaleDateString([], { dateStyle: "long" });
+const dateAndTime = (value) => new Date(value).toLocaleString([], { dateStyle: "long", timeStyle: "short" });
+
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => Boolean(window.matchMedia?.(NARROW)?.matches));
+  useEffect(() => {
+    const media = window.matchMedia?.(NARROW);
+    if (!media) return undefined;
+    const update = () => setNarrow(Boolean(media.matches));
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return narrow;
 }
 
 export default function Settings({
   user,
-  sidebarCollapsed,
-  googleEvents,
   setGoogleEvents,
-  gcalStatus,
   setGcalStatus,
   initialTab,
   refreshUser,
@@ -169,6 +146,7 @@ export default function Settings({
   const location = useLocation();
   const navigate = useNavigate();
   const { search } = location;
+  const narrow = useNarrow();
 
   const [tab, setTab] = useState(initialTab || "profile");
 
@@ -191,38 +169,31 @@ export default function Settings({
     [visibleTabKeys]
   );
 
-  const [form, setForm] = useState(() => ({
-    name: profile?.name || "",
-    email: profile?.email || "",
-    business: profile?.business || profile?.businessName || "",
-    type: profile?.businessType || profile?.lineOfBusiness || "",
-    location: profile?.location || "",
-    mailingAddress: profile?.mailingAddress || "",
-    businessContact: profile?.businessContact || "",
-    teamSize: String(profile?.people ?? profile?.teamSize ?? ""),
-    preset: profile?.setup_preset || "general",
-  }));
+  // Only what has been typed and not saved. A refresh in the background fills
+  // in everything else and never touches this.
+  const [draft, setDraft] = useState({});
+  const saved = useMemo(() => savedForm(profile), [profile]);
+  const form = { ...saved, ...draft };
+  const dirty = Object.keys(draft).some((key) => draft[key] !== saved[key]);
 
-  const [editMode, setEditMode] = useState(false);
-  const editModeRef = useRef(false);
-  const formDirtyRef = useRef(false);
   const refreshUserRef = useRef(refreshUser);
   const appliedInitialTabRef = useRef(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, answerSave] = useAnswer();
+  // What happened, by the control it happened to: { stripe: { text, error } }.
   const [messages, setMessages] = useState({});
-  const setInfo = useCallback((text, error = false) => {
-    setMessages(current => ({ ...current, [tab]: { text, error } }));
-  }, [tab]);
-  const feedback = messages[tab];
+  const say = useCallback((place, text, error = false) => {
+    setMessages((current) => ({ ...current, [place]: { text, error } }));
+  }, []);
   const [deletionDate, setDeletionDate] = useState(null);
   const scheduled = deletionDate ?? profile?.deletion_scheduled_for;
   const [profileBackendOk, setProfileBackendOk] = useState(null);
-  const [supportCopied, setSupportCopied] = useState(false);
   const [billingUsage, setBillingUsage] = useState(null);
-
-  useEffect(() => {
-    editModeRef.current = editMode;
-  }, [editMode]);
+  const [usageAttempt, setUsageAttempt] = useState(0);
+  const [openingBilling, setOpeningBilling] = useState(false);
+  const [exporting, answerExport] = useAnswer();
+  const [cancelling, answerCancel] = useAnswer();
+  const [copied, answerCopy] = useAnswer();
+  const [ask, setAsk] = useState(null);
 
   useEffect(() => {
     refreshUserRef.current = refreshUser;
@@ -232,52 +203,64 @@ export default function Settings({
     if (
       initialTab &&
       initialTab !== appliedInitialTabRef.current &&
-      visibleTabKeys.includes(initialTab)
+      (initialTab === MENU || visibleTabKeys.includes(initialTab))
     ) {
       appliedInitialTabRef.current = initialTab;
       setTab(initialTab);
       return;
     }
 
-    if (!visibleTabKeys.includes(tab)) {
-      setEditMode(false);
-      formDirtyRef.current = false;
-      setTab("profile");
-    }
+    if (tab !== MENU && !visibleTabKeys.includes(tab)) setTab("profile");
   }, [initialTab, tab, visibleTabKeys]);
 
-  // On phones the tabs scroll sideways, so bring the chosen one into view.
-  useEffect(() => {
-    document.querySelector(".settings-nav .active")?.scrollIntoView?.({ inline: "center", block: "nearest" });
-  }, [tab]);
+  // Beside a list that is always there, the list's own address shows Profile.
+  const view = tab === MENU && !narrow ? "profile" : tab;
 
   // In-page tab changes go through the URL (the dashboard turns ?tab= back into
   // initialTab) so reload and browser history match the visible tab. A tab this
   // role cannot see falls back to Profile, as the effect above would.
   const openTab = useCallback(
     (nextTab) => {
-      const target = visibleTabKeys.includes(nextTab) ? nextTab : "profile";
+      const target = nextTab === MENU || visibleTabKeys.includes(nextTab) ? nextTab : "profile";
       setTab(target);
-      setEditMode(false);
-      formDirtyRef.current = false;
+      setMessages((current) => (current.profile ? { profile: current.profile } : {}));
       if (new URLSearchParams(search).get("tab") !== target) {
-        navigate(`/app?tab=${encodeURIComponent(target)}`);
+        navigate(`/app?tab=${encodeURIComponent(target)}`, { state: { fromMenu: tab === MENU } });
       }
     },
-    [navigate, search, visibleTabKeys]
+    [navigate, search, tab, visibleTabKeys]
   );
 
+  // Back to the list goes back in history when that is where it came from, so
+  // the browser's own Back button does not have to pass through it twice.
+  const openMenu = () => (location.state?.fromMenu ? navigate(-1) : openTab(MENU));
+
+  // The keyboard's place follows the section: to its heading, or back to the
+  // row it was opened from.
+  const panel = useRef(null);
+  const lastView = useRef(view);
   useEffect(() => {
-    if (!capabilities.canEditBusiness && editMode) {
-      setEditMode(false);
-      formDirtyRef.current = false;
-    }
-  }, [capabilities.canEditBusiness, editMode]);
+    const from = lastView.current;
+    lastView.current = view;
+    if (from === view || (document.activeElement && document.activeElement !== document.body)) return;
+    const next = view === MENU ? panel.current?.querySelector(`[data-tab="${from}"]`) : panel.current?.querySelector("h1");
+    if (!next) return;
+    if (next.tagName === "H1") next.tabIndex = -1;
+    next.focus({ preventScroll: true });
+  }, [view]);
 
   useEffect(() => {
-    if (tab !== "billing" || !capabilities.canManageBilling) return;
+    if (view !== "billing" || !capabilities.canManageBilling) return;
     fetchJson(apiUrl("billing/usage")).then(setBillingUsage).catch(() => setBillingUsage(false));
-  }, [capabilities.canManageBilling, tab]);
+  }, [capabilities.canManageBilling, usageAttempt, view]);
+
+  // Back from Stripe with the browser's Back button, the page can be the very
+  // one that was left, still saying Opening.
+  useEffect(() => {
+    const settle = (event) => { if (event.persisted) setOpeningBilling(false); };
+    window.addEventListener("pageshow", settle);
+    return () => window.removeEventListener("pageshow", settle);
+  }, []);
 
   useEffect(() => {
     const next = normalizeUser(user);
@@ -307,21 +290,6 @@ export default function Settings({
 
       return changed ? next : prev;
     });
-
-    if (!editModeRef.current && !formDirtyRef.current) {
-      setForm({
-        name: next.name || "",
-        email: next.email || "",
-        business: next.business || next.businessName || "",
-        type: next.businessType || next.lineOfBusiness || "",
-        location: next.location || "",
-        mailingAddress: next.mailingAddress || "",
-        businessContact: next.businessContact || "",
-        teamSize: String(next.people ?? next.teamSize ?? ""),
-        preset: next.setup_preset || "general",
-      });
-    }
-
   }, [user]);
 
   const stripeCheck = useRef({ version: 0, pending: false });
@@ -342,13 +310,8 @@ export default function Settings({
 
       const normalized = normalizeUser(maybeProfile);
 
-      if (normalized?.email) {
-        setProfileBackendOk(true);
-        return normalized;
-      }
-
       setProfileBackendOk(true);
-      return null;
+      return normalized?.email ? normalized : null;
     } catch {
       if (version === stripeCheck.current.version) setProfileBackendOk(false);
       return null;
@@ -363,20 +326,6 @@ export default function Settings({
       if (!fromBackend?.email) return null;
 
       setProfile(fromBackend);
-      if (!editModeRef.current && !formDirtyRef.current) {
-        setForm({
-          name: fromBackend.name || "",
-          email: fromBackend.email || "",
-          business: fromBackend.business || fromBackend.businessName || "",
-          type: fromBackend.businessType || fromBackend.lineOfBusiness || "",
-          location: fromBackend.location || "",
-          mailingAddress: fromBackend.mailingAddress || "",
-          businessContact: fromBackend.businessContact || "",
-          teamSize: String(fromBackend.people ?? fromBackend.teamSize ?? ""),
-          preset: fromBackend.setup_preset || "general",
-        });
-      }
-
       return fromBackend;
     },
     [tryFetchProfileFromBackend]
@@ -392,22 +341,7 @@ export default function Settings({
       const fromBackend = await tryFetchProfileFromBackend(email);
       if (cancelled) return;
 
-      if (fromBackend?.email) {
-        setProfile(fromBackend);
-        if (!editModeRef.current && !formDirtyRef.current) {
-          setForm({
-            name: fromBackend.name || "",
-            email: fromBackend.email || "",
-            business: fromBackend.business || fromBackend.businessName || "",
-            type: fromBackend.businessType || fromBackend.lineOfBusiness || "",
-            location: fromBackend.location || "",
-            mailingAddress: fromBackend.mailingAddress || "",
-            businessContact: fromBackend.businessContact || "",
-            teamSize: String(fromBackend.people ?? fromBackend.teamSize ?? ""),
-            preset: fromBackend.setup_preset || "general",
-          });
-        }
-      }
+      if (fromBackend?.email) setProfile(fromBackend);
     })();
 
     return () => {
@@ -417,7 +351,6 @@ export default function Settings({
 
   useEffect(() => {
     if (!profile?.email) return;
-
     let cancelled = false;
 
     const runRefresh = async () => {
@@ -449,45 +382,43 @@ export default function Settings({
   const refreshStripe = useCallback(async () => {
     const next = await syncProfileFromBackend(profile?.email, true);
     if (!next) {
-      setInfo("Could not check Stripe. Please try again.", true);
+      say("stripe", "Could not check Stripe. Please try again.", true);
       return;
     }
-    setInfo(next.stripe_connected ? "Stripe is ready for payments."
+    say("stripe", next.stripe_connected ? "Stripe is ready for payments."
       : next.stripe_status === "unknown" ? "Could not check Stripe. Please try again."
       : next.stripe_account_id ? "Finish setup in Stripe to accept payments." : "Stripe disconnected.", next.stripe_status === "unknown");
     await refreshUserRef.current?.();
-  }, [profile?.email, setInfo, syncProfileFromBackend]);
+  }, [profile?.email, say, syncProfileFromBackend]);
 
   useEffect(() => {
     const params = new URLSearchParams(search);
     const error = params.get("stripe_error");
     if (params.has("stripe_refresh") || error === "expired") {
-      setInfo("Your Stripe link expired. Start again for a fresh link.", true);
+      say("stripe", "Your Stripe link expired. Start again for a fresh link.", true);
     } else if (error) {
-      setInfo(error === "refused" ? "You declined the Stripe connection. You can try again."
+      say("stripe", error === "refused" ? "You declined the Stripe connection. You can try again."
         : "Stripe could not connect. Please try again.", true);
     } else if (params.has("stripe_connected")) {
-      refreshStripe().catch(() => setInfo("Could not check Stripe. Please try again.", true));
+      refreshStripe().catch(() => say("stripe", "Could not check Stripe. Please try again.", true));
     } else return;
     navigate("/app?tab=integrations", { replace: true });
-  }, [search, refreshStripe, navigate, setInfo]);
+  }, [search, refreshStripe, navigate, say]);
 
-  const stripeLabel = profile?.stripe_connected ? "Connected"
-    : profile?.stripe_status === "unknown" ? "Status unknown"
-    : profile?.stripe_account_id ? "Finish setup" : "Optional";
-
-  const handleSave = useCallback(async () => {
-    if (!capabilities.canEditBusiness) {
-      setInfo("Only the workspace owner can edit the business profile.");
+  const saveProfile = async (event) => {
+    event.preventDefault();
+    if (saving === "busy") return;
+    say("profile", "");
+    // Nothing has changed: what is on the page is already what is saved.
+    if (!dirty) {
+      answerSave(async () => {});
       return;
     }
-    setSaving(true);
-    setInfo("");
 
     const payload = {
-      email: form.email,
+      email: profile.email,
       name: form.name,
-      logo: profile?.logo || "",
+      logo: profile.logo || "",
       business: form.business,
       businessName: form.business,
       businessType: form.type,
@@ -498,1482 +429,592 @@ export default function Settings({
       people: form.teamSize,
       teamSize: form.teamSize,
       setup_preset: form.preset || "general",
-      stripe_connected: profile?.stripe_connected || false,
-      stripe_account_id: profile?.stripe_account_id || "",
+      stripe_connected: profile.stripe_connected || false,
+      stripe_account_id: profile.stripe_account_id || "",
     };
 
-    const merged = normalizeUser({ ...(profile || {}), ...payload });
-
     try {
-      await postJson("profile", payload);
-      setProfile(merged);
-      setProfileBackendOk(true);
-      setInfo("Saved ✅");
-      formDirtyRef.current = false;
-      setEditMode(false);
-
-      if (typeof refreshUser === "function") {
-        try {
-          await refreshUser();
-        } catch {}
-      }
-
-      await syncProfileFromBackend(form.email);
+      await answerSave(() => postJson("profile", payload));
     } catch (e) {
-      setProfileBackendOk(false);
       console.warn("Profile save failed.", e);
-      const message =
+      const said = serverError(e);
+      say("profile",
         e?.status === 401 || e?.status === 403
           ? "Your session no longer has permission to save this profile. Sign in again, then retry."
           : e?.status >= 500
-          ? "RetainAI could not save your changes because the service is temporarily unavailable. Your draft is still here—please try again."
+          ? "RetainAI could not save your changes because the service is temporarily unavailable. They are still here. Please try again."
           : e?.status
-          ? "RetainAI could not save these changes. Review the fields and try again."
-          : "RetainAI could not reach the server. Your draft is still here—check your connection and try again.";
-      setInfo(message, true);
-      formDirtyRef.current = true;
-      setEditMode(true);
-    } finally {
-      setSaving(false);
+          ? (/\s/.test(said) ? said : "RetainAI could not save these changes. Review the fields and try again.")
+          : "RetainAI could not reach the server. Your changes are still here. Check your connection and try again.",
+        true);
+      return;
     }
-  }, [capabilities.canEditBusiness, form, profile, refreshUser, setInfo, syncProfileFromBackend]);
 
-  const supportEmail = "owner@retainai.ca";
-  const supportMailto = useMemo(() => {
-    const business = profile?.business || profile?.businessName || "";
-    const subject = business
-      ? `RetainAI support request — ${business}`
-      : "RetainAI support request";
-    const body = [
-      "Hi RetainAI Support,",
-      "",
-      "I need help with:",
-      "",
-      "What I expected to happen:",
-      "",
-      "What actually happened:",
-      "",
-      `Account email: ${profile?.email || ""}`,
-      `Business: ${business || "Not provided"}`,
-      `Account role: ${profile?.role || "Not available"}`,
-      "Browser / device:",
-      "",
-      "I have attached a screenshot if relevant.",
-    ].join("\n");
-
-    return `mailto:${supportEmail}?subject=${encodeURIComponent(
-      subject
-    )}&body=${encodeURIComponent(body)}`;
-  }, [profile?.business, profile?.businessName, profile?.email, profile?.role]);
-
-  const supportTopicMailto = useCallback(
-    (topic) => {
-      const business = profile?.business || profile?.businessName || "";
-      const subject = `RetainAI support — ${topic}`;
-      const body = [
-        "Hi RetainAI Support,",
-        "",
-        `I need help with ${topic.toLowerCase()}:`,
-        "",
-        "Details:",
-        "",
-        `Account email: ${profile?.email || ""}`,
-        `Business: ${business || "Not provided"}`,
-      ].join("\n");
-
-      return `mailto:${supportEmail}?subject=${encodeURIComponent(
-        subject
-      )}&body=${encodeURIComponent(body)}`;
-    },
-    [profile?.business, profile?.businessName, profile?.email]
-  );
-
-  const copySupportEmail = useCallback(async () => {
+    setProfile((current) => normalizeUser({ ...(current || {}), ...payload }));
+    // Anything typed while it was saving is still a draft.
+    setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== form[key])));
     try {
-      await navigator.clipboard.writeText(supportEmail);
-      setSupportCopied(true);
-      window.setTimeout(() => setSupportCopied(false), 1800);
-    } catch {
-      window.prompt("Copy this support email:", supportEmail);
-    }
-  }, []);
+      await refreshUserRef.current?.();
+    } catch {}
+    await syncProfileFromBackend(profile.email);
+  };
+
+  const business = profile?.business || profile?.businessName || "";
+  const mailto = (subject, lines) =>
+    `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
+  const supportMailto = mailto(business ? `RetainAI support request: ${business}` : "RetainAI support request", [
+    "Hi RetainAI Support,",
+    "",
+    "I need help with:",
+    "",
+    "What I expected to happen:",
+    "",
+    "What actually happened:",
+    "",
+    `Account email: ${profile?.email || ""}`,
+    `Business: ${business || "Not provided"}`,
+    `Account role: ${profile?.role || "Not available"}`,
+    "Browser / device:",
+    "",
+    "I have attached a screenshot if relevant.",
+  ]);
+  const supportTopicMailto = (topic) => mailto(`RetainAI support: ${topic}`, [
+    "Hi RetainAI Support,",
+    "",
+    `I need help with ${topic.toLowerCase()}:`,
+    "",
+    "Details:",
+    "",
+    `Account email: ${profile?.email || ""}`,
+    `Business: ${business || "Not provided"}`,
+  ]);
+
+  const goToBilling = async () => {
+    const endpoint = profile?.hasBillingProfile ? "billing/portal" : "billing/checkout";
+    const data = await postJson(endpoint, {});
+    if (!data?.url) throw new Error("No address to open");
+    window.location.assign(data.url);
+  };
 
   const openSubscriptionBilling = async () => {
-    if (!capabilities.canManageBilling) {
-      setInfo("Only the workspace owner can manage billing.");
-      return;
-    }
-    setInfo("Opening secure billing…");
+    if (openingBilling) return;
+    setOpeningBilling(true);
+    say("billing", "");
     try {
-      const endpoint = profile?.hasBillingProfile
-        ? "billing/portal"
-        : "billing/checkout";
-      const response = await fetch(apiUrl(endpoint), {
-        method: "POST",
-        credentials: "include",
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.url) {
-        throw new Error(data.error || "Billing is unavailable.");
-      }
-      window.location.assign(data.url);
+      await goToBilling();
     } catch {
-      setInfo("Billing is unavailable.", true);
+      setOpeningBilling(false);
+      say("billing", "Billing is unavailable.", true);
     }
   };
+
+  const askCancelPlan = () => setAsk({
+    title: "Cancel your plan?",
+    text: "You cancel in Stripe, which opens next. You keep your workspace until the end of the period you have paid for, and nothing is charged after that.",
+    act: "Go to Stripe", acting: "Opening", keep: "Keep my plan",
+    run: () => goToBilling().catch(() => { throw new Error("Billing is unavailable."); }),
+  });
 
   const downloadWorkspaceData = async () => {
-    if (!capabilities.isWorkspaceOwner) {
-      setInfo("Only the workspace owner can export workspace data.");
-      return;
-    }
-    setInfo("Preparing your workspace export…");
+    say("export", "");
     try {
-      const response = await fetch(apiUrl("account/export"), { credentials: "include" });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || "Workspace export is unavailable.");
-      }
-      const blob = await response.blob();
-      const href = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = href;
-      anchor.download = "retainai-workspace-export.json";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(href);
-      setInfo("Workspace export downloaded. Credentials and access tokens were excluded.");
+      await answerExport(async () => {
+        const response = await fetch(apiUrl("account/export"), { credentials: "include" });
+        if (!response.ok) throw new Error("Workspace export is unavailable.");
+        const blob = await response.blob();
+        const href = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = href;
+        anchor.download = "retainai-workspace-export.json";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(href);
+      });
+      say("export", "Workspace export downloaded. Credentials and access tokens were excluded.");
     } catch {
-      setInfo("Workspace export is unavailable.", true);
+      say("export", "Workspace export is unavailable.", true);
     }
   };
 
-  const scheduleAccountDeletion = async () => {
-    if (!capabilities.isWorkspaceOwner) {
-      setInfo("Only the workspace owner can schedule account deletion.");
-      return;
-    }
-    const confirmation = window.prompt(
-      `Schedule this workspace for deletion in 14 days? Type ${profile.email} to confirm.`
-    );
-    if (confirmation === null) return;
-    if (confirmation !== profile.email) {
-      setInfo("Enter your account email to confirm deletion.", true);
-      return;
-    }
-    try {
-      const data = await postJson("account/deletion", {
-        action: "schedule",
-        confirmation,
-      });
-      setDeletionDate(data.deletion_scheduled_for);
-      setProfile(current => ({ ...current, deletion_scheduled_for: data.deletion_scheduled_for }));
-      setInfo(`Deletion scheduled for ${new Date(data.deletion_scheduled_for).toLocaleString()}.`);
-    } catch {
-      setInfo("Could not schedule account deletion.", true);
-    }
+  // Scheduling and cancelling swap the button in this row, so the keyboard's
+  // place moves to whichever one is there now.
+  const deletionRow = useRef(null);
+  const lastDeletion = useRef(deletionDate);
+  useEffect(() => {
+    const changed = lastDeletion.current !== deletionDate;
+    lastDeletion.current = deletionDate;
+    if (changed && document.activeElement === document.body) focusRow(deletionRow.current);
+  }, [deletionDate]);
+
+  const setDeletion = (date) => {
+    setDeletionDate(date);
+    setProfile((current) => ({ ...current, deletion_scheduled_for: date }));
+  };
+
+  const askScheduleDeletion = () => {
+    say("deletion", "");
+    setAsk({
+      title: "Schedule deletion in 14 days?",
+      text: "Everything keeps working until then, and you can change your mind at any time before that day.",
+      phrase: profile.email,
+      mismatch: "Enter your account email to confirm deletion.",
+      act: "Schedule deletion", acting: "Scheduling", keep: "Keep my workspace",
+      run: async () => {
+        let data;
+        try {
+          data = await postJson("account/deletion", { action: "schedule", confirmation: profile.email });
+        } catch {
+          throw new Error("Could not schedule account deletion.");
+        }
+        setDeletion(data.deletion_scheduled_for);
+        say("deletion", `Deletion scheduled for ${dateAndTime(data.deletion_scheduled_for)}.`);
+      },
+    });
   };
 
   const cancelAccountDeletion = async () => {
-    if (!capabilities.isWorkspaceOwner) {
-      setInfo("Only the workspace owner can cancel account deletion.");
-      return;
-    }
+    say("deletion", "");
     try {
-      await postJson("account/deletion", { action: "cancel" });
-      setDeletionDate("");
-      setProfile(current => ({ ...current, deletion_scheduled_for: "" }));
-      setInfo("Scheduled deletion cancelled. Your workspace will remain active.");
+      await answerCancel(() => postJson("account/deletion", { action: "cancel" }));
+      setDeletion("");
+      say("deletion", "Scheduled deletion cancelled. Your workspace will remain active.");
     } catch {
-      setInfo("Could not cancel scheduled deletion.", true);
+      say("deletion", "Could not cancel scheduled deletion.", true);
     }
   };
 
-  const deleteAccountNow = async () => {
-    if (!capabilities.isWorkspaceOwner) {
-      setInfo("Only the workspace owner can permanently delete the workspace.");
-      return;
-    }
+  const askDeleteNow = () => {
     const phrase = `DELETE ${profile.email}`;
-    const confirmation = window.prompt(
-      `This permanently deletes the workspace, team access, contacts, messages, appointments, automations, and account data. This cannot be undone.\n\nType ${phrase} to continue.`
-    );
-    if (confirmation === null) return;
-    if (confirmation !== phrase) {
-      setInfo("The confirmation did not match. Your workspace is unchanged.", true);
-      return;
-    }
-    if (!window.confirm("Final confirmation: permanently delete this RetainAI workspace now?")) {
-      return;
-    }
-    setInfo("Cancelling billing and securely deleting the workspace…");
-    try {
-      const response = await fetch(apiUrl("account/deletion"), {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ action: "delete_now", confirmation }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setInfo(data.error === "billing_cancellation_failed"
-          ? "Billing could not be cancelled safely. Open billing or contact support before deleting."
-          : "The workspace could not be deleted.", true);
-        return;
-      }
-      localStorage.clear();
-      window.location.assign("/login?account=deleted");
-    } catch {
-      setInfo("The workspace could not be deleted.", true);
-    }
+    setAsk({
+      title: "Delete this workspace now?",
+      text: "This permanently deletes the workspace, team access, contacts, messages, appointments, automations and account data. This cannot be undone.",
+      phrase,
+      mismatch: "The confirmation did not match. Your workspace is unchanged.",
+      last: "Final confirmation: permanently delete this RetainAI workspace now?",
+      act: "Delete now", acting: "Deleting", keep: "Keep my workspace",
+      run: async () => {
+        try {
+          await postJson("account/deletion", { action: "delete_now", confirmation: phrase });
+        } catch (e) {
+          throw new Error(serverError(e) === "billing_cancellation_failed"
+            ? "Billing could not be cancelled safely. Open billing or contact support before deleting."
+            : "The workspace could not be deleted.");
+        }
+        localStorage.clear();
+        window.location.assign("/login?account=deleted");
+      },
+    });
   };
-
-  const MAX_W = 1120;
 
   if (!profile?.email) {
     return (
-      <div
-        className="settings-layout"
-      >
-        <div style={{ padding: 16, maxWidth: 900 }}>
-          <div style={{ fontWeight: 900, marginBottom: 8, color: "#fff" }}>
-            Settings couldn’t identify your account
-          </div>
-          <div style={{ color: "#bbb", lineHeight: 1.5 }}>
-            Your session user is missing an email. Log out and log back in.
-          </div>
+      <div className="set-layout">
+        <div className="set-panel">
+          <SectionHead title="Settings">We could not tell which account this is. Log out and log back in to open your settings.</SectionHead>
         </div>
       </div>
     );
   }
 
-  return (
-    <div
-      className="settings-layout"
-    >
-      <nav className="settings-nav">
-        {visibleTabs.map((t) => (
-          <button
-            key={t.key}
-            className={tab === t.key ? "active" : ""}
-            aria-label={t.label}
-            aria-current={tab === t.key ? "page" : undefined}
-            title={t.label}
-            onClick={() => openTab(t.key)}
-          >
-            <span className="settings-icon">{t.icon}</span>
-            <span className="settings-label">{t.label}</span>
-          </button>
-        ))}
-      </nav>
+  const stripe = stripeState(profile);
 
-      <main className="settings-content fade-in">
-        {feedback?.text ? (
-          <p role={feedback.error ? "alert" : "status"} className={`team-message ${feedback.error ? "error" : "success"}`}>
-            {feedback.text}
-          </p>
-        ) : profileBackendOk === false && (
-          <p role="alert">We could not refresh your profile. Some details may be out of date.</p>
-        )}
-        {tab === "profile" && (
-          <div
-            className="profile-tab"
-            style={{ maxWidth: MAX_W, margin: "0 auto" }}
-          >
-            <h2>Profile</h2>
+  const field = (name, label, hint, props = {}) => (
+    <div className="set-row">
+      <label htmlFor={`profile-${name}`}>{label}</label>
+      <div>
+        <input
+          id={`profile-${name}`}
+          className="product-input"
+          type="text"
+          value={form[name]}
+          onChange={(e) => setDraft((current) => ({ ...current, [name]: e.target.value }))}
+          aria-describedby={hint ? `profile-${name}-hint` : undefined}
+          {...props}
+        />
+        {hint ? <p id={`profile-${name}-hint`} className="ui-hint">{hint}</p> : null}
+      </div>
+    </div>
+  );
+  const written = (label, value) => <Fact label={label}>{value || "Not set"}</Fact>;
 
-            <div className="profile-card">
-              <div className="avatar">
+  const sections = {
+    [MENU]: () => (
+      <>
+        <h1>Settings</h1>
+        <ul className="set-menu">
+          {visibleTabs.map(({ key, label, line }) => (
+            <li key={key}>
+              <button type="button" data-tab={key} aria-label={label} aria-describedby={`menu-${key}`} onClick={() => openTab(key)}>
+                <strong>{label}</strong>
+                <small id={`menu-${key}`}>{line}</small>
+                <LuChevronRight aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>
+    ),
+
+    profile: () => (
+      <>
+        <SectionHead title="Profile">
+          {capabilities.canEditBusiness
+            ? "Your details, and what clients see when RetainAI emails them for you."
+            : "Only the workspace owner can edit shared business details."}
+        </SectionHead>
+        {capabilities.canEditBusiness ? (
+          <form onSubmit={saveProfile} noValidate>
+            <section className="set-group">
+              <h2>You</h2>
+              <div className="set-fields">
+                {field("name", "Name", "", { autoComplete: "name" })}
+                <div className="set-row">
+                  <span className="set-label">Email</span>
+                  <div className="set-value">{profile.email}</div>
+                </div>
+              </div>
+            </section>
+            <section className="set-group">
+              <h2>Your business</h2>
+              <div className="set-fields">
                 {profile.logo ? (
-                  <img src={profile.logo} alt="logo" />
-                ) : (
-                  profile.name?.[0]?.toUpperCase() || "?"
-                )}
-              </div>
-
-              <div className="profile-fields">
-                {[
-                  { label: "Name", name: "name" },
-                  { label: "Email", name: "email" },
-                  { label: "Business", name: "business" },
-                  { label: "Type", name: "type" },
-                  { label: "Location", name: "location" },
-                  { label: "Mailing address (shown in customer emails)", name: "mailingAddress" },
-                  { label: "Customer contact: phone, email or website", name: "businessContact" },
-                  { label: "Team Size", name: "teamSize" },
-                ].map(({ label, name }) => (
-                  <div key={name} className="field-row">
-                    <div className="field-label">{label}</div>
-                    {editMode ? (
-                      <input
-                        className="field-input"
-                        type="text"
-                        aria-label={label}
-                        value={form[name]}
-                        onChange={(e) => {
-                          formDirtyRef.current = true;
-                          setForm((f) => ({ ...f, [name]: e.target.value }));
-                        }}
-                        disabled={name === "email"}
-                      />
-                    ) : (
-                      <div className="field-value">{form[name] || "—"}</div>
-                    )}
+                  <div className="set-row">
+                    <span className="set-label">Logo</span>
+                    <div><img src={profile.logo} alt="Your logo" /></div>
                   </div>
-                ))}
-
-                <div className="field-row">
-                  <label className="field-label" htmlFor="setup-preset">Setup preset</label>
-                  {editMode ? (
-                    <select
-                      id="setup-preset"
-                      className="field-input"
-                      value={form.preset || "general"}
-                      onChange={(e) => {
-                        formDirtyRef.current = true;
-                        setForm((f) => ({ ...f, preset: e.target.value }));
-                      }}
-                    >
-                      <option value="general">General service business</option>
-                      <option value="salon_barber">Salon and barber (optional preset)</option>
-                    </select>
-                  ) : (
-                    <div className="field-value">{form.preset === "salon_barber" ? "Salon and barber" : "General service business"}</div>
-                  )}
-                </div>
-
-                <div className="profile-actions">
-                  {capabilities.canEditBusiness && editMode ? (
-                    <>
-                      <button
-                        className="btn btn-cancel"
-                        onClick={() => {
-                          setEditMode(false);
-                          formDirtyRef.current = false;
-                          setForm({
-                            name: profile.name || "",
-                            email: profile.email || "",
-                            business:
-                              profile.business || profile.businessName || "",
-                            type:
-                              profile.businessType ||
-                              profile.lineOfBusiness ||
-                              "",
-                            location: profile.location || "",
-                            mailingAddress: profile.mailingAddress || "",
-                            businessContact: profile.businessContact || "",
-                            teamSize: String(
-                              profile.people ?? profile.teamSize ?? ""
-                            ),
-                            preset: profile.setup_preset || "general",
-                          });
-                          setInfo("");
-                        }}
-                        disabled={saving}
-                      >
-                        Cancel
-                      </button>
-
-                      <button
-                        className="btn btn-save"
-                        onClick={handleSave}
-                        disabled={saving}
-                      >
-                        {saving ? "Saving…" : "Save"}
-                      </button>
-                    </>
-                  ) : capabilities.canEditBusiness ? (
-                    <button
-                      className="btn btn-edit"
-                      onClick={() => {
-                        formDirtyRef.current = false;
-                        setEditMode(true);
-                      }}
-                    >
-                      Edit Profile
-                    </button>
-                  ) : (
-                    <div className="account-detail-box">
-                      Only the workspace owner can edit shared business details.
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  style={{
-                    marginTop: 10,
-                    color: "#8d8d93",
-                    fontSize: 12,
-                    lineHeight: 1.5,
-                  }}
-                >
-                  Profile sync:{" "}
-                  <b style={{ color: "#fff" }}>
-                    {profileBackendOk === true
-                      ? "Server"
-                      : profileBackendOk === false
-                      ? "Server unavailable"
-                      : "Checking…"}
-                  </b>
+                ) : null}
+                {field("business", "Business", "", { autoComplete: "organization" })}
+                {field("type", "Type", "Such as salon, clinic or studio.")}
+                {field("location", "Location")}
+                {field("teamSize", "Team size", "", { inputMode: "numeric", className: "product-input set-short" })}
+                <div className="set-row">
+                  <label htmlFor="setup-preset">Setup preset</label>
+                  <select
+                    id="setup-preset"
+                    className="product-input"
+                    value={form.preset}
+                    onChange={(e) => setDraft((current) => ({ ...current, preset: e.target.value }))}
+                  >
+                    <option value="general">{PRESETS.general}</option>
+                    <option value="salon_barber">{PRESETS.salon_barber}</option>
+                  </select>
                 </div>
               </div>
+            </section>
+            <section className="set-group">
+              <h2>Shown in emails to clients</h2>
+              <div className="set-fields">
+                {field("mailingAddress", "Mailing address", "Canadian law asks for one, so emails to clients can't be sent without it.", { autoComplete: "street-address" })}
+                {field("businessContact", "How clients reach you", `A phone number, email or website. Left blank, emails show ${profile.orgOwnerEmail || profile.email}.`)}
+              </div>
+            </section>
+            <div className={`set-save${dirty ? " is-dirty" : ""}`}>
+              <Said {...messages.profile} />
+              <StateButton type="submit" className="primary" state={saving} words={["Save", "Saving", "Saved"]} />
+              {dirty && saving !== "busy" ? (
+                <button type="button" className="product-button quiet" onClick={() => { setDraft({}); say("profile", ""); }}>Discard changes</button>
+              ) : null}
             </div>
+          </form>
+        ) : (
+          <Facts>
+            {written("Name", profile.name)}
+            {written("Email", profile.email)}
+            {written("Business", saved.business)}
+            {written("Type", saved.type)}
+            {written("Location", saved.location)}
+            {written("Mailing address", saved.mailingAddress)}
+            {written("How clients reach you", saved.businessContact)}
+            {written("Team size", saved.teamSize)}
+          </Facts>
+        )}
+      </>
+    ),
+
+    team: () => <TeamSettings user={profile} />,
+
+    integrations: () => (
+      <>
+        <SectionHead title="Integrations">The services RetainAI uses for bookings, payments and client messages.</SectionHead>
+        <GoogleCalendarEvents
+          user={profile}
+          onStatus={setGcalStatus}
+          onEvents={setGoogleEvents}
+          onCalendarChange={() =>
+            window.dispatchEvent(new Event("google-calendar:changed"))
+          }
+        />
+        <StripeConnectCard user={profile} refreshUser={refreshStripe} message={messages.stripe} />
+        <WhatsAppHealthCard user={profile} />
+        <AppRow
+          mark={<LuImport />}
+          name="Square, Calendly and Google Contacts"
+          action={<button type="button" className="product-button" onClick={() => openTab("imports")}>Import</button>}
+        >
+          <p>These bring clients and bookings in, so they live with Import contacts.</p>
+        </AppRow>
+        <p className="set-note">RetainAI never shows the passwords or tokens of a connected account on this page.</p>
+      </>
+    ),
+
+    imports: () => (
+      <ImportContacts user={user} initialSource={new URLSearchParams(search).get("source")} focusGoogle={new URLSearchParams(search).get("source") === "google"} />
+    ),
+
+    billing: () => {
+      const usage = billingUsage || {};
+      const ending = usage.cancel_at_period_end || profile.cancelAtPeriodEnd;
+      const next = usage.next_payment_at ? longDate(Number(usage.next_payment_at) * 1000) : "";
+      const reading = billingUsage === null ? "Checking" : "";
+      return (
+        <>
+          <SectionHead title="Billing">Your RetainAI plan. Cards, receipts and cancelling are handled by Stripe.</SectionHead>
+          <Facts>
+            <Fact label="Account status" tone={profile.paymentProblem ? "bad" : ""}>
+              {profile.paymentProblem ? "Payment didn't go through" : stateWord(profile.status)}
+            </Fact>
+            <Fact label="Current plan">{reading || usage.plan || "Standard"}</Fact>
+            {profile.trialActive ? <Fact label="Trial">{profile.trialDaysRemaining || 0} days remain in your trial.</Fact> : null}
+            {usage.trial_ends_at ? <Fact label="Trial ends">{longDate(usage.trial_ends_at)}</Fact> : null}
+            <Fact label={ending ? "Plan ends" : "Next payment"}>
+              {reading || (ending ? `${next || "At the end of this period"}. It won't renew.` : next || (profile.hasBillingProfile ? "Shown in Stripe" : "None"))}
+            </Fact>
+          </Facts>
+          <div className="set-save">
+            <StateButton className="primary" state={openingBilling ? "busy" : "idle"} words={[profile.hasBillingProfile ? "Manage subscription" : "Choose a plan", "Opening"]} onClick={openSubscriptionBilling} />
+            <Said {...messages.billing} />
           </div>
-        )}
+          <p className="set-after">A question about your plan? <a className="ui-link" href={supportTopicMailto("billing and subscription")}>Contact billing support</a></p>
 
-        {tab === "team" && capabilities.canInviteTeam && (
-          <TeamTab
-            ownerEmail={profile.orgOwnerEmail || profile.email}
-            userEmail={profile.email}
-            maxWidth={MAX_W}
-            canManageTeam={profile.canInviteTeam}
-            currentRole={profile.role}
-          />
-        )}
-
-        {tab === "integrations" && capabilities.canEditBusiness && (
-          <div className="integrations-page" style={{ maxWidth: MAX_W, margin: "0 auto" }}>
-            <div className="settings-page-heading">
-              <div>
-                <span className="settings-page-eyebrow">Workspace connections</span>
-                <h2>Connected accounts</h2>
-                <p>Connect the services RetainAI uses for scheduling, payments, and customer conversations.</p>
+          <section className="set-group">
+            <h2>Used so far</h2>
+            {billingUsage === false ? (
+              <div role="alert" className="ui-notice bad">
+                <span>We could not load billing usage. Please try again.</span>
+                <button type="button" className="product-button" onClick={() => { setBillingUsage(null); setUsageAttempt((count) => count + 1); }}>Try again</button>
               </div>
-              <div className="settings-page-security">
-                <FaShieldAlt aria-hidden="true" />
-                Secure account connections
-              </div>
-            </div>
+            ) : (
+              <Facts>
+                <Fact label="WhatsApp messages">{reading || usage.whatsapp_messages || 0}</Fact>
+                <Fact label="AI generations">{reading || usage.ai_generations || 0}</Fact>
+                <Fact label="Active automations">{reading || usage.active_automations || 0}</Fact>
+                <Fact label="Team seats">{reading || usage.team_seats || 1}</Fact>
+                <Fact label="Contacts">{reading || usage.contacts || 0}</Fact>
+                <Fact label="Invoices created">{reading || (usage.invoices_created ?? "Unavailable")}</Fact>
+              </Facts>
+            )}
+          </section>
 
-            <div className="integration-overview">
-              <div>
-                <span>Google Calendar</span>
-                <strong className={profile?.gcal_connected ? "ready" : "muted"}>
-                  {profile?.gcal_connected ? "Connected" : "Optional"}
-                </strong>
-              </div>
-              <div>
-                <span>Stripe Payments</span>
-                <strong className={profile?.stripe_connected ? "ready" : "muted"}>
-                  {stripeLabel}
-                </strong>
-              </div>
-              <div>
-                <span>Account access</span>
-                <strong className="ready">Encrypted OAuth</strong>
-              </div>
-            </div>
+          <section className="set-group">
+            <Task
+              title="Getting paid by clients"
+              action={<button type="button" className="product-button" onClick={() => openTab("integrations")}>Open Integrations</button>}
+            >
+              <p className={`set-state ${stripe.tone}`}>Stripe: {stripe.word.toLowerCase()}</p>
+              <p>This is the Stripe account your clients pay. It is separate from your RetainAI plan.</p>
+            </Task>
+          </section>
 
-            <div className="connected-accounts-grid">
-              <GoogleCalendarEvents
-                user={profile}
-                onStatus={setGcalStatus}
-                onEvents={setGoogleEvents}
-                onCalendarChange={() =>
-                  window.dispatchEvent(new Event("google-calendar:changed"))
-                }
-              />
+          {profile.hasBillingProfile && !ending ? (
+            <section className="set-group set-danger">
+              <Task
+                title="Cancel your plan"
+                action={<button type="button" className="product-button danger" onClick={askCancelPlan}>Cancel plan</button>}
+              >
+                <p>You keep your workspace until the end of the period you have paid for.</p>
+              </Task>
+            </section>
+          ) : null}
+        </>
+      );
+    },
 
-              <StripeConnectCard user={profile} refreshUser={refreshStripe} />
+    notifications: () => (
+      <>
+        <SectionHead title="Notifications">
+          {capabilities.isWorkspaceOwner ? "Choose which emails RetainAI sends. Changes save right away." : "Only the workspace owner can change email settings."}
+        </SectionHead>
+        {capabilities.isWorkspaceOwner && <WorkspaceEmailSettings key={profile.email} ownerEmail={profile.email} />}
+      </>
+    ),
 
-              <WhatsAppHealthCard user={profile} />
-            </div>
+    security: () => (
+      <>
+        <SectionHead title="Security">How you sign in, and how to keep it yours.</SectionHead>
+        <Facts>
+          <Fact label="Signed in as">{profile.email}</Fact>
+          <Fact label="Workspace role">{stateWord(profile.role || "owner")}</Fact>
+        </Facts>
+        <section className="set-group">
+          <TwoFactorSettings />
+          <Task title="Password" action={<a className="product-button" href={supportTopicMailto("password reset")}>Request reset</a>}>
+            <p>To change it yourself, log out and choose Forgot password on the sign-in page. If that email doesn't reach you, ask us for a reset.</p>
+          </Task>
+        </section>
+        <p className="set-note">Use a password you don't use anywhere else, and remove teammates as soon as they no longer need the workspace.</p>
+      </>
+    ),
 
-            <div className="integration-privacy-note">
-              <FaShieldAlt aria-hidden="true" />
-              <div>
-                <strong>Your credentials stay private.</strong>
-                <span>RetainAI uses secure provider authorization and never displays connected-account secrets on this page.</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === "imports" && (
-          <ImportContacts user={user} initialSource={new URLSearchParams(location.search).get("source")} focusGoogle={new URLSearchParams(location.search).get("source") === "google"} />
-        )}
-
-        {tab === "billing" && capabilities.canManageBilling && (
-          <div className="integrations-page" style={{ maxWidth: MAX_W, margin: "0 auto" }}>
-            <div className="settings-page-heading">
-              <div>
-                <span className="settings-page-eyebrow">Plans and payments</span>
-                <h2>Billing</h2>
-                <p>Manage your RetainAI subscription and the Stripe account used for customer invoices.</p>
-              </div>
-              <div className="settings-page-security"><FaShieldAlt /> Secure billing</div>
-            </div>
-            <div className="integration-overview">
-              <div><span>Account status</span><strong className={profile?.paymentProblem ? "muted" : "ready"}>{profile?.paymentProblem ? "Payment didn't go through" : profile?.status || "Active"}</strong></div>
-              <div><span>Current plan</span><strong>{billingUsage?.plan || "Standard"}</strong></div>
-              <div><span>Stripe invoicing</span><strong className={profile?.stripe_connected ? "ready" : "muted"}>{stripeLabel}</strong></div>
-            </div>
-            {billingUsage === false && <p role="alert">We could not load billing usage. Please try again.</p>}
-            {billingUsage && <div className="owner-detail-grid" style={{ marginBottom: 18 }}>
-              <div><span>Trial ends</span><strong>{billingUsage?.trial_ends_at ? new Date(billingUsage.trial_ends_at).toLocaleDateString() : "—"}</strong></div>
-              <div><span>Next payment</span><strong>{billingUsage?.next_payment_at ? new Date(Number(billingUsage.next_payment_at) * 1000).toLocaleDateString() : "Shown in Stripe"}</strong></div>
-              <div><span>WhatsApp messages</span><strong>{billingUsage?.whatsapp_messages || 0}</strong></div>
-              <div><span>AI generations</span><strong>{billingUsage?.ai_generations || 0}</strong></div>
-              <div><span>Active automations</span><strong>{billingUsage?.active_automations || 0}</strong></div>
-              <div><span>Team seats</span><strong>{billingUsage?.team_seats || 1}</strong></div>
-              <div><span>Contacts</span><strong>{billingUsage?.contacts || 0}</strong></div>
-              <div><span>Invoices created</span><strong>{billingUsage?.invoices_created ?? "Unavailable"}</strong></div>
-            </div>}
-            <div className="connected-accounts-grid">
-              <StripeConnectCard user={profile} refreshUser={refreshStripe} />
-              <article className="account-card">
-                <div className="account-card-copy">
-                  <h3>RetainAI subscription</h3>
-                  <p>Your workspace remains protected by server-verified account and billing status.</p>
-                </div>
-                <div className="account-card-content">
-                  <div className="account-detail-box">
-                    {profile?.trialActive
-                      ? `${profile.trialDaysRemaining || 0} days remain in your trial.`
-                      : "Manage your plan, invoices, and payment method securely through Stripe."}
-                  </div>
-                </div>
-                <div className="account-card-actions">
-                  <button className="account-primary-btn" onClick={openSubscriptionBilling}>
-                    {profile?.hasBillingProfile ? "Manage subscription" : "Choose a plan"}
-                  </button>
-                  <a className="account-secondary-btn" href={supportTopicMailto("billing and subscription")}>Contact billing support</a>
-                </div>
-              </article>
-            </div>
-          </div>
-        )}
-
-        {tab === "notifications" && (
-          <div className="integrations-page" style={{ maxWidth: MAX_W, margin: "0 auto" }}>
-            <div className="settings-page-heading">
-              <div>
-                <span className="settings-page-eyebrow">Stay informed</span>
-                <h2>Notifications</h2>
-                <p>{capabilities.isWorkspaceOwner ? "Manage workspace email settings." : "Only the workspace owner can change email settings."}</p>
-              </div>
-            </div>
-            <div className="connected-accounts-grid">
-              {capabilities.isWorkspaceOwner && <WorkspaceEmailSettings key={profile.email} ownerEmail={profile.email} />}
-            </div>
-          </div>
-        )}
-
-        {tab === "security" && (
-          <div className="integrations-page" style={{ maxWidth: MAX_W, margin: "0 auto" }}>
-            <div className="settings-page-heading">
-              <div>
-                <span className="settings-page-eyebrow">Account protection</span>
-                <h2>Security</h2>
-                <p>Your login is protected by a server-verified, encrypted HttpOnly session.</p>
-              </div>
-              <div className="settings-page-security"><FaShieldAlt /> Protected session</div>
-            </div>
-            <div className="integration-overview">
-              <div><span>Signed in as</span><strong>{profile.email}</strong></div>
-              <div><span>Workspace role</span><strong>{profile.role || "Owner"}</strong></div>
-              <div><span>Session storage</span><strong className="ready">HttpOnly cookie</strong></div>
-            </div>
-            <div className="connected-accounts-grid">
-              <TwoFactorSettings />
-              <article className="account-card">
-                <div className="account-card-copy"><h3>Password assistance</h3><p>Request a secure password reset through RetainAI support.</p></div>
-                <div className="account-card-actions"><a className="account-secondary-btn" href={supportTopicMailto("password reset")}>Request reset</a></div>
-              </article>
-              <article className="account-card">
-                <div className="account-card-copy"><h3>Security recommendation</h3><p>Use a unique password and remove team members as soon as they no longer need workspace access.</p></div>
-                <div className="account-card-content"><div className="account-detail-box">Sensitive integrations and platform-owner controls are verified by the backend, not by browser storage.</div></div>
-              </article>
-            </div>
-          </div>
-        )}
-
-        {tab === "account" && capabilities.isWorkspaceOwner && (
-          <div className="integrations-page" style={{ maxWidth: MAX_W, margin: "0 auto" }}>
-            <div className="settings-page-heading">
-              <div>
-                <span className="settings-page-eyebrow">Ownership and privacy</span>
-                <h2>Data & Account</h2>
-                <p>Download your information, manage your subscription, or close your workspace without getting stuck.</p>
-              </div>
-              <div className="settings-page-security"><FaShieldAlt /> Owner protected</div>
-            </div>
-            <div className="integration-overview">
-              <div><span>Workspace</span><strong>{profile.business || profile.email}</strong></div>
-              <div><span>Account owner</span><strong>{profile.orgOwnerEmail || profile.email}</strong></div>
-              <div>
-                <span>Deletion status</span>
-                <strong className={scheduled ? "muted" : "ready"}>
-                  {scheduled ? "Scheduled" : "Not scheduled"}
-                </strong>
-              </div>
-            </div>
-            <div className="connected-accounts-grid">
-              <article className="account-card">
-                <div className="account-card-copy">
-                  <h3>Download workspace data</h3>
-                  <p>Export your profile, team, and contacts. Credentials and integration tokens are always excluded.</p>
-                </div>
-                <div className="account-card-actions">
-                  <button className="account-primary-btn" onClick={downloadWorkspaceData}>Download export</button>
-                </div>
-              </article>
-              <article className="account-card">
-                <div className="account-card-copy">
-                  <h3>Subscription and invoices</h3>
-                  <p>Update your payment method, review invoices, or cancel billing through Stripe.</p>
-                </div>
-                <div className="account-card-actions">
-                  <button className="account-primary-btn" onClick={openSubscriptionBilling}>
-                    Open billing portal
-                  </button>
-                </div>
-              </article>
-              <article className="account-card">
-                <div className="account-card-copy">
-                  <h3>{scheduled ? "Workspace deletion scheduled" : "Close workspace"}</h3>
-                  <p>
-                    {scheduled
-                      ? `Your recovery window ends ${new Date(scheduled).toLocaleString()}.`
-                      : "Schedule deletion with a 14-day recovery window. Your workspace stays accessible during that period."}
-                  </p>
-                </div>
-                <div className="account-card-content">
-                  <div className="account-detail-box">
-                    Download your data and cancel billing first. Only the workspace owner can make this change.
-                  </div>
-                </div>
-                <div className="account-card-actions">
-                  {scheduled ? (
-                    <button className="account-primary-btn" onClick={cancelAccountDeletion}>Cancel deletion</button>
-                  ) : (
-                    <button className="account-secondary-btn" onClick={scheduleAccountDeletion}>Schedule deletion</button>
-                  )}
-                  <a className="account-secondary-btn" href={supportTopicMailto("account closure")}>Get help</a>
-                </div>
-              </article>
-              <article className="account-card account-danger-card">
-                <div className="account-card-copy">
-                  <h3>Delete workspace now</h3>
-                  <p>
-                    Permanently remove the account and workspace immediately. RetainAI first attempts to cancel
-                    any active subscription so the customer cannot be billed after deletion.
-                  </p>
-                </div>
-                <div className="account-card-content">
-                  <div className="account-detail-box">
-                    This cannot be undone. Download the workspace export before continuing.
-                  </div>
-                </div>
-                <div className="account-card-actions">
-                  {profile.platformOwner ? (
-                    <button className="account-secondary-btn" disabled>Platform owner account protected</button>
-                  ) : (
-                    <button className="account-danger-btn" onClick={deleteAccountNow}>Delete now</button>
-                  )}
-                </div>
-              </article>
-            </div>
-          </div>
-        )}
-
-        {tab === "help" && (
-          <div
-            className="help-support-page fade-in"
-            style={{ maxWidth: MAX_W, margin: "0 auto" }}
+    account: () => (
+      <>
+        <SectionHead title="Data & account">Take a copy of your data, or close the workspace.</SectionHead>
+        <Facts>
+          <Fact label="Workspace">{business || profile.email}</Fact>
+          <Fact label="Account owner">{profile.orgOwnerEmail || profile.email}</Fact>
+          <Fact label="Deletion status" tone={scheduled ? "bad" : ""}>{scheduled ? "Scheduled" : "Not scheduled"}</Fact>
+        </Facts>
+        <section className="set-group">
+          <Task
+            title="Download workspace data"
+            action={<StateButton state={exporting} words={["Download export", "Preparing", "Downloaded"]} onClick={downloadWorkspaceData} />}
+            below={<Said {...messages.export} />}
           >
-            <section className="help-support-hero">
-              <div className="help-support-hero-copy">
-                <div className="help-eyebrow">
-                  <FaLifeRing aria-hidden="true" />
-                  RetainAI Support
-                </div>
-                <h2>How can we help?</h2>
-                <p>
-                  Get help with your account, team, billing, integrations,
-                  messages, and automations. Your account details are included
-                  automatically when you email support.
-                </p>
-              </div>
+            <p>Your profile, team and contacts in one file. Credentials and integration tokens are always left out.</p>
+          </Task>
+          <Task
+            title="Subscription and invoices"
+            action={<StateButton state={openingBilling ? "busy" : "idle"} words={["Open billing portal", "Opening"]} onClick={openSubscriptionBilling} />}
+            below={<Said {...messages.billing} />}
+          >
+            <p>Update your card, read past invoices or cancel your plan in Stripe.</p>
+          </Task>
+        </section>
+        <section className="set-group set-danger">
+          <h2>Close the workspace</h2>
+          <Task
+            as="h3"
+            ref={deletionRow}
+            title={scheduled ? "Workspace deletion scheduled" : "Delete in 14 days"}
+            action={scheduled
+              ? <StateButton state={cancelling} words={["Cancel deletion", "Cancelling"]} onClick={cancelAccountDeletion} />
+              : <button type="button" className="product-button danger" onClick={askScheduleDeletion}>Schedule deletion</button>}
+            below={<Said {...messages.deletion} />}
+          >
+            <p>
+              {scheduled
+                ? `Your workspace is deleted on ${dateAndTime(scheduled)}. Until then you can change your mind.`
+                : "Everything keeps working for 14 days, and you can change your mind. Download your data first."}
+            </p>
+          </Task>
+          <Task
+            as="h3"
+            title="Delete workspace now"
+            action={profile.platformOwner ? null : <button type="button" className="product-button danger" onClick={askDeleteNow}>Delete now</button>}
+          >
+            <p>
+              {profile.platformOwner
+                ? "Platform owner account protected. It cannot be deleted here."
+                : "Removes the account and everything in it straight away. Any active subscription is cancelled first. This cannot be undone."}
+            </p>
+          </Task>
+          <p className="set-note">Not sure? <a className="ui-link" href={supportTopicMailto("account closure")}>Get help before you decide</a></p>
+        </section>
+      </>
+    ),
 
-              <a className="help-primary-btn" href={supportMailto}>
-                <FaEnvelope aria-hidden="true" />
-                Email support
-                <FaExternalLinkAlt
-                  className="help-btn-trailing-icon"
-                  aria-hidden="true"
-                />
+    help: () => (
+      <>
+        <SectionHead title="Help & support" action={<a className="product-button primary" href={supportMailto}>Email support</a>}>
+          The email button starts a message with your account details already in it.
+        </SectionHead>
+        <Facts>
+          <Fact label="Support email">
+            <span className="set-actions">
+              <a className="ui-link set-address" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
+              <StateButton state={copied} words={["Copy", "Copying", "Copied"]} about="support email" onClick={() => {
+                say("copy", "");
+                answerCopy(() => navigator.clipboard.writeText(SUPPORT_EMAIL))
+                  .catch(() => say("copy", "The address could not be copied. Select it and copy it by hand.", true));
+              }} />
+            </span>
+          </Fact>
+          <Fact label="Your account email">{profile.email}</Fact>
+        </Facts>
+        <Said {...messages.copy} />
+        <section className="set-group">
+          <h2>Choose what you need help with</h2>
+          <ul className="set-topics">
+            <li>
+              <button type="button" onClick={() => openTab("team")}>
+                <strong>Account & team</strong> <small>Invites, roles, access, and profile questions.</small>
+                <LuChevronRight aria-hidden="true" />
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => openTab("integrations")}>
+                <strong>Integrations</strong> <small>Calendar, Stripe, WhatsApp, and connection status.</small>
+                <LuChevronRight aria-hidden="true" />
+              </button>
+            </li>
+            <li>
+              <a href={supportTopicMailto("Billing and invoices")}>
+                <strong>Billing & invoices</strong> <small>Subscriptions, payments, invoices, or payouts. Starts an email.</small>
+                <LuChevronRight aria-hidden="true" />
               </a>
-            </section>
-
-            <div className="help-overview-grid">
-              <section className="help-panel help-contact-panel">
-                <div className="help-panel-icon">
-                  <FaEnvelope aria-hidden="true" />
-                </div>
-                <div className="help-panel-copy">
-                  <div className="help-panel-kicker">Direct support</div>
-                  <h3>Talk to the RetainAI team</h3>
-                  <p>
-                    Send us the issue, what you expected, and a screenshot when
-                    possible. The email button prepares a useful support request
-                    for you.
-                  </p>
-
-                  <div className="help-email-row">
-                    <a href={`mailto:${supportEmail}`}>{supportEmail}</a>
-                    <button
-                      type="button"
-                      className="help-copy-btn"
-                      onClick={copySupportEmail}
-                      aria-label="Copy support email"
-                    >
-                      {supportCopied ? (
-                        <FaCheckCircle aria-hidden="true" />
-                      ) : (
-                        <FaCopy aria-hidden="true" />
-                      )}
-                      {supportCopied ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <aside className="help-panel help-account-panel">
-                <div className="help-account-heading">
-                  <div>
-                    <div className="help-panel-kicker">Support profile</div>
-                    <h3>Your account details</h3>
-                  </div>
-                  <span className="help-account-status">Active session</span>
-                </div>
-
-                <dl className="help-account-list">
-                  <div>
-                    <dt>Account email</dt>
-                    <dd>{profile?.email || "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Business</dt>
-                    <dd>
-                      {profile?.business || profile?.businessName || "Not set"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Role</dt>
-                    <dd className="help-role-value">
-                      {profile?.role || "Owner"}
-                    </dd>
-                  </div>
-                </dl>
-              </aside>
-            </div>
-
-            <section className="help-section">
-              <div className="help-section-heading">
-                <div>
-                  <div className="help-panel-kicker">Quick help</div>
-                  <h3>Choose what you need help with</h3>
-                </div>
-                <p>Open the right settings page or start a prepared email.</p>
-              </div>
-
-              <div className="help-topic-grid">
-                <button
-                  type="button"
-                  className="help-topic-card"
-                  onClick={() => openTab("team")}
-                >
-                  <span className="help-topic-icon">
-                    <FaUsers aria-hidden="true" />
-                  </span>
-                  <span className="help-topic-copy">
-                    <strong>Account & team</strong>
-                    <small>Invites, roles, access, and profile questions.</small>
-                  </span>
-                  <FaArrowRight className="help-topic-arrow" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  className="help-topic-card"
-                  onClick={() => openTab("integrations")}
-                >
-                  <span className="help-topic-icon">
-                    <FaPlug aria-hidden="true" />
-                  </span>
-                  <span className="help-topic-copy">
-                    <strong>Integrations</strong>
-                    <small>Calendar, Stripe, WhatsApp, and connection status.</small>
-                  </span>
-                  <FaArrowRight className="help-topic-arrow" aria-hidden="true" />
-                </button>
-
-                <a
-                  className="help-topic-card"
-                  href={supportTopicMailto("Billing and invoices")}
-                >
-                  <span className="help-topic-icon">
-                    <FaCreditCard aria-hidden="true" />
-                  </span>
-                  <span className="help-topic-copy">
-                    <strong>Billing & invoices</strong>
-                    <small>Subscriptions, payments, invoices, or payouts.</small>
-                  </span>
-                  <FaArrowRight className="help-topic-arrow" aria-hidden="true" />
-                </a>
-
-                <a
-                  className="help-topic-card"
-                  href={supportTopicMailto("Automations and messaging")}
-                >
-                  <span className="help-topic-icon">
-                    <FaRobot aria-hidden="true" />
-                  </span>
-                  <span className="help-topic-copy">
-                    <strong>Automations & messages</strong>
-                    <small>Flow errors, templates, WhatsApp, and email sends.</small>
-                  </span>
-                  <FaArrowRight className="help-topic-arrow" aria-hidden="true" />
-                </a>
-              </div>
-            </section>
-
-            <div className="help-lower-grid">
-              <section className="help-panel help-faq-panel">
-                <div className="help-panel-kicker">Before you email</div>
-                <h3>Information that helps us solve it faster</h3>
-
-                <div className="help-checklist">
-                  <div>
-                    <FaCheckCircle aria-hidden="true" />
-                    <span>What page you were on and what you clicked.</span>
-                  </div>
-                  <div>
-                    <FaCheckCircle aria-hidden="true" />
-                    <span>What you expected and what happened instead.</span>
-                  </div>
-                  <div>
-                    <FaCheckCircle aria-hidden="true" />
-                    <span>A screenshot and the approximate time of the issue.</span>
-                  </div>
-                  <div>
-                    <FaCheckCircle aria-hidden="true" />
-                    <span>The affected client or teammate email, when relevant.</span>
-                  </div>
-                </div>
-              </section>
-
-              <aside className="help-panel help-security-panel">
-                <div className="help-security-icon">
-                  <FaShieldAlt aria-hidden="true" />
-                </div>
-                <div>
-                  <div className="help-panel-kicker">Stay secure</div>
-                  <h3>Never send sensitive credentials</h3>
-                  <p>
-                    RetainAI support will never need your password, one-time
-                    verification code, Stripe secret key, or WhatsApp access
-                    token. Redact private customer information from screenshots.
-                  </p>
-                </div>
-              </aside>
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------
-   Team tab
------------------------------------------------------------- */
-
-function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }) {
-  const [members, setMembers] = useState([]);
-  const [invites, setInvites] = useState([]);
-  const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [busyKey, setBusyKey] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [serverCanManage, setServerCanManage] = useState(Boolean(canManageTeam));
-
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("member");
-  const [inviteResult, setInviteResult] = useState(null);
-
-  const canManage = Boolean(serverCanManage || canManageTeam || currentRole === "owner");
-
-  const teamRequest = useCallback(
-    async (path, opts = {}) =>
-      fetchJson(apiUrl(path), {
-        ...opts,
-        headers: {
-          ...(opts.body ? { "Content-Type": "application/json" } : {}),
-          Accept: "application/json",
-          "X-User-Email": userEmail || "",
-          ...(opts.headers || {}),
-        },
-      }),
-    [userEmail]
-  );
-
-  const friendlyError = useCallback((err) => {
-    let code = "";
-    try {
-      code = JSON.parse(err?.raw || "{}")?.error || "";
-    } catch {}
-
-    const messages = {
-      auth_required: "Your session could not be verified. Log out and back in.",
-      forbidden: "Only the workspace owner can manage team members.",
-      already_member: "That person is already on this team.",
-      email_in_use: "That email already belongs to another RetainAI workspace.",
-      valid_email_required: "Enter a valid email address.",
-      invalid_role: "Choose Manager or Member.",
-      member_not_found: "That team member could not be found.",
-      owner_role_locked: "The owner role cannot be changed.",
-      cannot_remove_owner: "The workspace owner cannot be removed.",
-      invite_not_found: "That invitation is no longer available.",
-      invite_inactive: "That invitation is no longer active.",
-    };
-
-    return messages[code] || "Something went wrong. Please try again.";
-  }, []);
-
-  const loadTeam = useCallback(async () => {
-    if (!userEmail) return;
-    setLoading(true);
-    setError("");
-
-    try {
-      const memberData = await teamRequest("team/members");
-      const nextMembers = Array.isArray(memberData?.members)
-        ? memberData.members
-        : [];
-      const allowed = Boolean(memberData?.can_manage);
-
-      setMembers(nextMembers);
-      setServerCanManage(allowed);
-
-      if (allowed) {
-        const inviteData = await teamRequest("team/invites");
-        setInvites(Array.isArray(inviteData?.invites) ? inviteData.invites : []);
-      } else {
-        setInvites([]);
-      }
-    } catch (err) {
-      setMembers([]);
-      setInvites([]);
-      setError(friendlyError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [friendlyError, teamRequest, userEmail]);
-
-  useEffect(() => {
-    loadTeam();
-  }, [loadTeam]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return members;
-    return members.filter((member) =>
-      [member.name, member.email, member.role, member.status]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(q))
-    );
-  }, [members, search]);
-
-  const activeCount = members.filter(
-    (member) => String(member.status || "active").toLowerCase() === "active"
-  ).length;
-
-  const formatDate = (value) => {
-    if (!value) return "Never";
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "Never";
-
-    const today = new Date();
-    if (date.toDateString() === today.toDateString()) {
-      return `Today, ${date.toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      })}`;
-    }
-
-    return date.toLocaleDateString([], {
-      month: "short",
-      day: "numeric",
-      year: date.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
-    });
+            </li>
+            <li>
+              <a href={supportTopicMailto("Automations and messaging")}>
+                <strong>Automations & messages</strong> <small>Flow errors, templates, WhatsApp, and email sends. Starts an email.</small>
+                <LuChevronRight aria-hidden="true" />
+              </a>
+            </li>
+          </ul>
+        </section>
+        <section className="set-group">
+          <h2>What helps us solve it faster</h2>
+          <ul className="set-list">
+            <li>What page you were on and what you clicked.</li>
+            <li>What you expected and what happened instead.</li>
+            <li>A screenshot and the approximate time of the issue.</li>
+            <li>The affected client or teammate email, when relevant.</li>
+          </ul>
+        </section>
+        <section className="set-group">
+          <h2>Never send sensitive credentials</h2>
+          <p className="set-text">
+            RetainAI support will never need your password, one-time verification code, Stripe secret key,
+            or WhatsApp access token. Cover private client information in screenshots.
+          </p>
+        </section>
+      </>
+    ),
   };
 
-  const copyText = async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice("Invitation link copied.");
-    } catch {
-      window.prompt("Copy this invitation link:", text);
-    }
-  };
-
-  const openInvite = () => {
-    setInviteEmail("");
-    setInviteRole("member");
-    setInviteResult(null);
-    setError("");
-    setNotice("");
-    setInviteOpen(true);
-  };
-
-  const submitInvite = async (event) => {
-    event.preventDefault();
-    setBusyKey("invite");
-    setError("");
-    setNotice("");
-
-    try {
-      const data = await teamRequest("team/invite", {
-        method: "POST",
-        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-      });
-      setInviteResult(data?.invite || null);
-      setNotice(
-        data?.invite?.email_sent
-          ? "Invitation email sent."
-          : "Invitation created. Copy the link below to send it manually."
-      );
-      await loadTeam();
-    } catch (err) {
-      setError(friendlyError(err));
-    } finally {
-      setBusyKey("");
-    }
-  };
-
-  const changeRole = async (email, role) => {
-    setBusyKey(`role:${email}`);
-    setError("");
-    setNotice("");
-
-    try {
-      const data = await teamRequest("team/role", {
-        method: "POST",
-        body: JSON.stringify({ email, role }),
-      });
-      setMembers((current) =>
-        current.map((member) =>
-          member.email === email ? data?.member || { ...member, role } : member
-        )
-      );
-      setNotice("Member role updated.");
-    } catch (err) {
-      setError(friendlyError(err));
-      await loadTeam();
-    } finally {
-      setBusyKey("");
-    }
-  };
-
-  const removeMember = async (member) => {
-    const label = member.name || member.email;
-    if (!window.confirm(`Remove ${label} from this workspace?`)) return;
-
-    setBusyKey(`remove:${member.email}`);
-    setError("");
-    setNotice("");
-
-    try {
-      await teamRequest("team/remove", {
-        method: "POST",
-        body: JSON.stringify({ email: member.email }),
-      });
-      setMembers((current) =>
-        current.filter((item) => item.email !== member.email)
-      );
-      setNotice(`${label} was removed from the workspace.`);
-    } catch (err) {
-      setError(friendlyError(err));
-    } finally {
-      setBusyKey("");
-    }
-  };
-
-  const resendInvite = async (invite) => {
-    setBusyKey(`resend:${invite.token}`);
-    setError("");
-    setNotice("");
-
-    try {
-      const data = await teamRequest("team/invite/resend", {
-        method: "POST",
-        body: JSON.stringify({ token: invite.token }),
-      });
-      setNotice(
-        data?.invite?.email_sent
-          ? `Invitation resent to ${invite.email}.`
-          : "Invitation renewed. Copy its link to send it manually."
-      );
-      await loadTeam();
-    } catch (err) {
-      setError(friendlyError(err));
-    } finally {
-      setBusyKey("");
-    }
-  };
-
-  const cancelInvite = async (invite) => {
-    if (!window.confirm(`Cancel the invitation for ${invite.email}?`)) return;
-    setBusyKey(`cancel:${invite.token}`);
-    setError("");
-    setNotice("");
-
-    try {
-      await teamRequest("team/invite/cancel", {
-        method: "POST",
-        body: JSON.stringify({ token: invite.token }),
-      });
-      setInvites((current) =>
-        current.filter((item) => item.token !== invite.token)
-      );
-      setNotice("Invitation cancelled.");
-    } catch (err) {
-      setError(friendlyError(err));
-    } finally {
-      setBusyKey("");
-    }
-  };
+  // The role check above has not caught up yet: show nothing it would hide.
+  const section = view === MENU || visibleTabKeys.includes(view) ? sections[view] : sections.profile;
 
   return (
-    <div className="team-tab" style={{ maxWidth, margin: "0 auto" }}>
-      <div className="team-heading-row">
-        <div>
-          <h2>Team</h2>
-          <p>Manage who can access your RetainAI workspace.</p>
-        </div>
+    <div className="set-layout">
+      {narrow ? null : (
+        <nav className="set-nav" aria-label="Settings">
+          <p>Settings</p>
+          <div className="set-nav-list">
+            <TabMarker active={view} axis="y" />
+            {visibleTabs.map(({ key, label }) => (
+              <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => openTab(key)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
 
-        {canManage && (
-          <button className="team-primary-btn" onClick={openInvite}>
-            <FaUserPlus />
-            Invite member
+      <div className="set-panel" key={view} ref={panel}>
+        {narrow && view !== MENU ? (
+          <button type="button" className="product-button quiet set-back" onClick={openMenu}>
+            <LuChevronLeft aria-hidden="true" />All settings
           </button>
-        )}
+        ) : null}
+        {profileBackendOk === false && view !== MENU ? (
+          <div role="alert" className="ui-notice bad">
+            <span>We could not refresh your profile. Some details may be out of date.</span>
+            <button type="button" className="product-button" onClick={() => syncProfileFromBackend(profile.email)}>Try again</button>
+          </div>
+        ) : null}
+        {section()}
       </div>
-
-      <div className="team-stats">
-        <div className="team-stat-card">
-          <span>Active members</span>
-          <strong>{activeCount}</strong>
-        </div>
-        <div className="team-stat-card">
-          <span>Pending invitations</span>
-          <strong>{invites.length}</strong>
-        </div>
-        <div className="team-stat-card">
-          <span>Your access</span>
-          <strong className="team-role-text">
-            {String(currentRole || (canManage ? "owner" : "member"))}
-          </strong>
-        </div>
-      </div>
-
-      {!inviteOpen && (notice || error) && (
-        <div role={error ? "alert" : "status"} className={`team-message ${error ? "error" : "success"}`}>
-          {error || notice}
-        </div>
-      )}
-
-      <div className="team-toolbar">
-        <label className="team-search">
-          <FaSearch />
-          <input
-            aria-label="Search team members"
-            placeholder="Search by name, email, role, or status"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-
-        <button
-          className="team-secondary-btn"
-          onClick={loadTeam}
-          disabled={loading}
-        >
-          <FaSyncAlt className={loading ? "team-spin" : ""} />
-          Refresh
-        </button>
-      </div>
-
-      <section className="team-panel">
-        <div className="team-panel-title">
-          <div>
-            <h3>Workspace members</h3>
-            <span>{members.length} total</span>
-          </div>
-        </div>
-
-        <div className="team-table team-table-header">
-          <div>Member</div>
-          <div>Role</div>
-          <div>Status</div>
-          <div>Last active</div>
-          <div aria-label="Actions" />
-        </div>
-
-        {loading ? (
-          <div className="team-empty">Loading your team…</div>
-        ) : filtered.length === 0 ? (
-          <div className="team-empty">
-            {search ? "No members match that search." : "No team members found."}
-          </div>
-        ) : (
-          filtered.map((member) => {
-            const isOwner =
-              member.role === "owner" || member.email === ownerEmail;
-            const rowBusy = busyKey.includes(member.email);
-            const initial = (member.name || member.email || "?")
-              .trim()
-              .charAt(0)
-              .toUpperCase();
-
-            return (
-              <div className="team-table team-member-row" key={member.email}>
-                <div className="team-member-cell" data-label="Member">
-                  <div className="team-avatar">
-                    {member.avatar ? (
-                      <img src={member.avatar} alt="" />
-                    ) : (
-                      initial
-                    )}
-                  </div>
-                  <div className="team-member-copy">
-                    <strong>{member.name || "Unnamed member"}</strong>
-                    <span>{member.email}</span>
-                  </div>
-                </div>
-
-                <div data-label="Role">
-                  {isOwner ? (
-                    <span className="team-badge owner">
-                      <FaCrown /> Owner
-                    </span>
-                  ) : canManage ? (
-                    <select
-                      className="team-role-select"
-                      aria-label={`Role for ${member.name || member.email}`}
-                      value={member.role || "member"}
-                      disabled={rowBusy}
-                      onChange={(event) =>
-                        changeRole(member.email, event.target.value)
-                      }
-                    >
-                      <option value="manager">Manager</option>
-                      <option value="member">Member</option>
-                    </select>
-                  ) : (
-                    <span className="team-badge neutral">
-                      {member.role || "member"}
-                    </span>
-                  )}
-                </div>
-
-                <div data-label="Status">
-                  <span className="team-badge active">
-                    <span className="team-status-dot" />
-                    {member.status || "active"}
-                  </span>
-                </div>
-
-                <div className="team-last-active" data-label="Last active">
-                  {formatDate(member.last_login)}
-                </div>
-
-                <div className="team-actions" data-label="Actions">
-                  {!isOwner && canManage ? (
-                    <button
-                      className="team-icon-btn danger"
-                      title={`Remove ${member.name || member.email}`}
-                      disabled={rowBusy}
-                      onClick={() => removeMember(member)}
-                    >
-                      <FaTrash />
-                      <span>Remove</span>
-                    </button>
-                  ) : (
-                    <span className="team-locked-copy">
-                      {isOwner ? "Protected" : ""}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        )}
-      </section>
-
-      {canManage && (
-        <section className="team-panel team-invites-panel">
-          <div className="team-panel-title">
-            <div>
-              <h3>Pending invitations</h3>
-              <span>Invitation links expire after 7 days.</span>
-            </div>
-          </div>
-
-          {invites.length === 0 ? (
-            <div className="team-empty compact">No pending invitations.</div>
-          ) : (
-            invites.map((invite) => (
-              <div className="team-invite-row" key={invite.token}>
-                <div className="team-invite-main">
-                  <div className="team-invite-icon">
-                    <FaClock />
-                  </div>
-                  <div>
-                    <strong>{invite.email}</strong>
-                    <span>
-                      {invite.role === "manager" ? "Manager" : "Member"} · Expires {" "}
-                      {new Date(invite.expires_at * 1000).toLocaleDateString()}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="team-invite-actions">
-                  <button
-                    className="team-text-btn"
-                    onClick={() => copyText(invite.accept_url)}
-                  >
-                    <FaCopy /> Copy link
-                  </button>
-                  <button
-                    className="team-text-btn"
-                    disabled={busyKey === `resend:${invite.token}`}
-                    onClick={() => resendInvite(invite)}
-                  >
-                    <FaSyncAlt /> Resend
-                  </button>
-                  <button
-                    className="team-text-btn danger"
-                    disabled={busyKey === `cancel:${invite.token}`}
-                    onClick={() => cancelInvite(invite)}
-                  >
-                    <FaTimes /> Cancel
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </section>
-      )}
-
-      {inviteOpen && (
-        <div
-          className="team-modal-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setInviteOpen(false);
-          }}
-        >
-          <div className="team-modal" role="dialog" aria-modal="true" aria-labelledby="invite-title"
-            onKeyDown={event => { if (event.key === "Escape") setInviteOpen(false); }}>
-            <button
-              className="team-modal-close"
-              onClick={() => setInviteOpen(false)}
-              aria-label="Close invitation dialog"
-            >
-              <FaTimes />
-            </button>
-
-            <div className="team-modal-icon">
-              <FaUserPlus />
-            </div>
-            <h3 id="invite-title">Invite a team member</h3>
-            {(error || notice) && (
-              <div role={error ? "alert" : "status"} className={`team-message ${error ? "error" : "success"}`}>
-                {error || notice}
-              </div>
-            )}
-            <p>
-              They will receive access to this workspace based on the role you
-              choose.
-            </p>
-
-            {!inviteResult ? (
-              <form onSubmit={submitInvite}>
-                <label className="team-field">
-                  <span>Email address</span>
-                  <input
-                    type="email"
-                    required
-                    autoFocus
-                    value={inviteEmail}
-                    onChange={(event) => setInviteEmail(event.target.value)}
-                    placeholder="teammate@example.com"
-                  />
-                </label>
-
-                <label className="team-field">
-                  <span>Role</span>
-                  <select
-                    value={inviteRole}
-                    onChange={(event) => setInviteRole(event.target.value)}
-                  >
-                    <option value="member">Member — everyday CRM access</option>
-                    <option value="manager">Manager — broader workspace access</option>
-                  </select>
-                </label>
-
-                <div className="team-role-help">
-                  <strong>
-                    {inviteRole === "manager" ? "Manager" : "Member"}
-                  </strong>
-                  <span>
-                    {inviteRole === "manager"
-                      ? "Can work with clients, messages, calendar, analytics, and automations."
-                      : "Can work with clients, messages, calendar, and notifications."}
-                  </span>
-                </div>
-
-                <button
-                  className="team-primary-btn team-modal-submit"
-                  type="submit"
-                  disabled={busyKey === "invite"}
-                >
-                  {busyKey === "invite" ? "Creating invitation…" : "Send invitation"}
-                </button>
-              </form>
-            ) : (
-              <div className="team-invite-success">
-                <FaCheckCircle />
-                <h4>Invitation ready</h4>
-                <p>
-                  {inviteResult.email_sent
-                    ? `An email was sent to ${inviteResult.email}.`
-                    : "Email delivery is not configured, so send this secure link manually."}
-                </p>
-                <button
-                  className="team-secondary-btn"
-                  onClick={() => copyText(inviteResult.accept_url)}
-                >
-                  <FaCopy /> Copy invitation link
-                </button>
-                <button
-                  className="team-text-btn"
-                  onClick={() => setInviteOpen(false)}
-                >
-                  Done
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
     </div>
   );
 }
-

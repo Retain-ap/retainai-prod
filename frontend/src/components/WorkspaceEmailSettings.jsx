@@ -35,6 +35,10 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
   const requestId = useRef(0);
   const controller = useRef(null);
   const pending = useRef(false);
+  const boxes = useRef({});
+  const [change, setChange] = useState(null); // { key, value }: the one being saved, or last saved
+  // A link can point at one setting: /app?tab=notifications#description-<key>.
+  const [target] = useState(() => window.location.hash.replace("#description-", ""));
 
   const cancelPendingRequest = useCallback(() => {
     ++requestId.current;
@@ -77,9 +81,19 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
     return cancelPendingRequest;
   }, [load, cancelPendingRequest]);
 
+  const ready = phase === "ready";
+  useEffect(() => {
+    const box = ready ? boxes.current[target] : null;
+    if (!box) return;
+    box.closest("li").scrollIntoView?.({ block: "center" });
+    box.focus({ preventScroll: true });
+  }, [ready, target]);
+
   async function save(setting, value) {
-    if (!normalizedOwnerEmail || pending.current || phase !== "ready") return;
+    if (!normalizedOwnerEmail || pending.current || !ready) return;
     pending.current = true;
+    const box = boxes.current[setting.key];
+    setChange({ key: setting.key, value });
     const id = ++requestId.current;
     controller.current = new AbortController();
     setPhase("saving");
@@ -94,6 +108,8 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
       setPreferences(confirmed);
       setPhase("ready");
       setMessage(`${setting.title} turned ${confirmed[setting.key] ? "on" : "off"}.`);
+      // A box loses the keyboard's place while it is disabled.
+      requestAnimationFrame(() => { if (document.activeElement === document.body) box?.focus({ preventScroll: true }); });
     } catch {
       if (id !== requestId.current) return;
       setPreferences(null);
@@ -104,28 +120,39 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
     }
   }
 
+  const saving = phase === "saving";
   return (
     <>
-      {emailSettings.map((setting) => (
-        <article className="account-card" key={setting.key}>
-          <div className="account-card-copy">
-            <h3>{setting.title}</h3>
-            <p id={`description-${setting.key}`}>{setting.description}</p>
-            {setting.detail && <p>{setting.detail}</p>}
-          </div>
-          <div className="account-card-actions">
-            <label className="email-preference-switch">
-              <input type="checkbox" checked={preferences?.[setting.key] === true} disabled={phase !== "ready"}
-                aria-describedby={`description-${setting.key}`} onChange={(event) => save(setting, event.target.checked)} />{" "}
-              {setting.label}
-            </label>
-          </div>
-        </article>
-      ))}
-      {phase === "loading" && <p role="status">Loading email preference…</p>}
-      {phase === "saving" && <p role="status">Saving email preference…</p>}
-      {message && <p role={phase === "error" ? "alert" : "status"}>{message}</p>}
-      {phase === "error" && normalizedOwnerEmail && <button type="button" className="account-secondary-btn" onClick={load}>Reload email preference</button>}
+      <ul className="set-toggles">
+        {emailSettings.map((setting) => {
+          const { key } = setting;
+          const mine = change?.key === key;
+          return (
+            <li className={`set-toggle${target === key ? " is-target" : ""}`} key={key}>
+              <input
+                id={`email-${key}`}
+                ref={(box) => { boxes.current[key] = box; }}
+                type="checkbox"
+                checked={(saving && mine ? change.value : preferences?.[key]) === true}
+                disabled={!ready}
+                aria-describedby={`description-${key}`}
+                onChange={(event) => save(setting, event.target.checked)}
+              />
+              <label htmlFor={`email-${key}`}>{setting.label}</label>
+              <p id={`description-${key}`}>{setting.description}</p>
+              {setting.detail && <p>{setting.detail}</p>}
+              <p role="status" className="set-said">{mine && saving ? "Saving" : mine && ready ? message : ""}</p>
+            </li>
+          );
+        })}
+      </ul>
+      {phase === "loading" && <p role="status" className="ui-loading">Loading email preference…</p>}
+      {phase === "error" && (
+        <div role="alert" className="ui-notice bad">
+          <span>{message}</span>
+          {normalizedOwnerEmail && <button type="button" className="product-button" onClick={load}>Reload email preference</button>}
+        </div>
+      )}
     </>
   );
 }

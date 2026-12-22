@@ -40,8 +40,7 @@ test("keeps an unsaved profile draft editable when the backend rejects it", asyn
   );
 
   await waitFor(() => expect(global.fetch).toHaveBeenCalled());
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
-  fireEvent.change(screen.getByDisplayValue("Acme"), { target: { value: "Acme Updated" } });
+  fireEvent.change(await screen.findByDisplayValue("Acme"), { target: { value: "Acme Updated" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect(await screen.findByText(/temporarily unavailable/i)).toBeInTheDocument();
@@ -59,7 +58,6 @@ test("opens the signed-in profile when site storage is blocked", async () => {
   });
   try {
     render(<MemoryRouter><Settings user={user} /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
     expect(await screen.findByDisplayValue(user.business)).toBeInTheDocument();
   } finally {
     denied.mockRestore();
@@ -94,8 +92,7 @@ test.each([
     return response(saved);
   });
   const view = render(<MemoryRouter><Settings user={user} /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
-  fireEvent.change(screen.getByDisplayValue("Acme"), { target: { value: "New Studio" } });
+  fireEvent.change(await screen.findByDisplayValue("Acme"), { target: { value: "New Studio" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(global.fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true);
   if (closeSettings) {
@@ -147,10 +144,10 @@ test("allows leaving the route-selected Import Contacts tab", async () => {
     </MemoryRouter>
   );
 
-  expect(await screen.findByText("Import contacts")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Import contacts" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Profile" }));
 
-  expect(await screen.findByRole("button", { name: "Edit Profile" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Profile" })).toBeInTheDocument();
 });
 
 // Mirrors CrmDashboard: the ?tab= query is what selects Settings' initialTab.
@@ -180,23 +177,23 @@ function renderRouted(path, profile) {
 
 test("settings tabs and help shortcuts update the URL so reload and Back match the visible tab", async () => {
   renderRouted("/app?tab=profile");
-  expect(await screen.findByRole("button", { name: "Edit Profile" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Profile" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Integrations" }));
-  expect(await screen.findByText("Connected accounts")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Integrations" })).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=integrations");
 
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
-  expect(await screen.findByRole("button", { name: "Edit Profile" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Profile" })).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=profile");
 
   fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
-  expect(await screen.findByText("Connected accounts")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Integrations" })).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Help & Support" }));
+  fireEvent.click(screen.getByRole("button", { name: "Help & support" }));
   expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=help");
   fireEvent.click(await screen.findByRole("button", { name: /^Integrations\s*Calendar, Stripe, WhatsApp, and connection status\.$/ }));
-  expect(await screen.findByText("Connected accounts")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Integrations" })).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=integrations");
 });
 
@@ -208,7 +205,7 @@ test("tab links respect role restrictions and never put a hidden tab in the URL"
   expect(screen.queryByRole("button", { name: "Billing" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Team" })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Help & Support" }));
+  fireEvent.click(screen.getByRole("button", { name: "Help & support" }));
   expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=help");
   fireEvent.click(await screen.findByRole("button", { name: /^Account & team/ }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Profile" })).toHaveAttribute("aria-current", "page"));
@@ -228,8 +225,7 @@ test("the owner can choose the optional salon and barber preset; general is the 
     </MemoryRouter>
   );
 
-  expect(await screen.findByText("General service business")).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
+  expect(await screen.findByLabelText("Setup preset")).toHaveDisplayValue("General service business");
   fireEvent.change(screen.getByLabelText("Setup preset"), { target: { value: "salon_barber" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -254,14 +250,14 @@ function renderImports(path) {
 
 test("opening the importer from Contacts starts at the file importer, not the Google card", async () => {
   renderImports("/app/import");
-  expect(await screen.findByText("Import contacts")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Import contacts" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Contact sources" })).toBeInTheDocument();
   expect(googleCard()).not.toHaveClass("google-import-focus");
 });
 
 test("only a Google prompt (?source=google) highlights the Google Contacts card", async () => {
   renderImports("/app/import?source=google");
-  expect(await screen.findByText("Import contacts")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Import contacts" })).toBeInTheDocument();
   expect(googleCard()).toHaveClass("google-import-focus");
 });
 
@@ -289,15 +285,24 @@ test("the owner saves the mailing address and contact that customer emails must 
     </MemoryRouter>
   );
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Profile" }));
+  await screen.findByRole("heading", { name: "Shown in emails to clients" });
   const field = (label) => screen.getByRole("textbox", { name: label });
-  fireEvent.change(field("Mailing address (shown in customer emails)"), { target: { value: "12 Main St, Toronto ON M5V 1A1" } });
-  fireEvent.change(field("Customer contact: phone, email or website"), { target: { value: "416-555-0100" } });
+  expect(field("Mailing address")).toHaveAccessibleDescription(/can't be sent without it/);
+  fireEvent.change(field("Mailing address"), { target: { value: "12 Main St, Toronto ON M5V 1A1" } });
+  fireEvent.change(field("How clients reach you"), { target: { value: "416-555-0100" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toMatchObject({ mailingAddress: "12 Main St, Toronto ON M5V 1A1", businessContact: "416-555-0100" });
 });
+
+// Hard to undo: the exact words are typed in a dialog before anything is sent.
+async function confirmInDialog(phrase, action) {
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: phrase } });
+  fireEvent.click(dialog.getByRole("button", { name: action }));
+  return dialog;
+}
 
 test("expired Stripe setup returns to Integrations and can get a fresh link", async () => {
   renderRouted("/app?tab=integrations&stripe_refresh=1", { ...user, stripe_account_id: "acct_1", stripe_status: "pending" });
@@ -311,25 +316,27 @@ test.each([
   ["account", "Download export", "Workspace export is unavailable."],
   ["account", "Schedule deletion", "Could not schedule account deletion."],
 ])("announces %s errors for %s", async (tab, button, message) => {
-  const prompt = vi.spyOn(window, "prompt").mockReturnValue(user.email);
   renderRouted("/app?tab=" + tab);
   const action = await screen.findByRole("button", { name: button });
   global.fetch.mockResolvedValue(response({ error: "internal" }, 500));
   fireEvent.click(action);
+  if (button === "Schedule deletion") await confirmInDialog(user.email, "Schedule deletion");
   expect(await screen.findByText(message)).toHaveAttribute("role", "alert");
-  prompt.mockRestore();
 });
 
 test("shows cancel immediately after scheduling and confirms cancellation", async () => {
-  const prompt = vi.spyOn(window, "prompt").mockReturnValue(user.email);
   renderRouted("/app?tab=account");
   const schedule = await screen.findByRole("button", { name: "Schedule deletion" });
   global.fetch.mockResolvedValueOnce(response({ deletion_scheduled_for: "2027-01-12" }));
+  schedule.focus();
   fireEvent.click(schedule);
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel deletion" }));
+  await confirmInDialog(user.email, "Schedule deletion");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const cancel = await screen.findByRole("button", { name: "Cancel deletion" });
+  await waitFor(() => expect(cancel).toHaveFocus());
+  fireEvent.click(cancel);
   expect(await screen.findByText(/Scheduled deletion cancelled/)).toHaveAttribute("role", "status");
-  expect(screen.getByRole("button", { name: "Schedule deletion" })).toBeInTheDocument();
-  prompt.mockRestore();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Schedule deletion" })).toHaveFocus());
 });
 
 test("announces invitation errors inside the dialog", async () => {
@@ -347,7 +354,7 @@ test("offers only delivered integrations and leaves stored device preferences al
   const saved = JSON.stringify({ appointmentAlerts: false, weeklyReport: true });
   localStorage.setItem(key, saved);
   renderRouted("/app?tab=integrations");
-  await screen.findByText("Connected accounts");
+  await screen.findByRole("heading", { name: "Integrations" });
   expect(screen.queryByText("Instagram")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
   expect(screen.queryByText(/Browser alerts|Daily action briefing|Automation failures|Appointment alerts|Weekly business report/)).toBeNull();
@@ -372,4 +379,91 @@ test("a stale profile request cannot undo the Stripe return check", async () => 
   expect(screen.getByRole("button", { name: "Open Stripe" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Billing" }));
   expect(screen.queryByText("Stripe is ready for payments.")).toBeNull();
+});
+
+const posts = () => global.fetch.mock.calls.filter(([, options]) => options?.method === "POST");
+
+test("deleting now takes the exact phrase and a last answer before anything is sent", async () => {
+  renderRouted("/app?tab=account");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete now" }));
+  const dialog = await confirmInDialog("DELETE someone@else.test", "Delete now");
+  expect(dialog.getByRole("alert")).toHaveTextContent("Your workspace is unchanged");
+  await confirmInDialog("DELETE " + user.email, "Delete now");
+  expect(await dialog.findByText(/Final confirmation/)).toBeInTheDocument();
+  expect(posts()).toHaveLength(0);
+
+  global.fetch.mockResolvedValue(response({ error: "billing_cancellation_failed" }, 502));
+  fireEvent.click(dialog.getByRole("button", { name: "Delete now" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Billing could not be cancelled safely");
+  expect(JSON.parse(posts()[0][1].body)).toEqual({ action: "delete_now", confirmation: "DELETE " + user.email });
+  expect(localStorage.getItem("user")).not.toBeNull();
+});
+
+test("a saved plan is cancelled in Stripe, and only after a question", async () => {
+  renderRouted("/app?tab=billing", { ...user, hasBillingProfile: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel plan" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/until the end of the period/)).toBeInTheDocument();
+  expect(posts()).toHaveLength(0);
+  global.fetch.mockResolvedValue(response({ error: "internal" }, 500));
+  fireEvent.click(dialog.getByRole("button", { name: "Go to Stripe" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Billing is unavailable.");
+  expect(posts()[0][0]).toContain("billing/portal");
+});
+
+test("a member reads the business details and cannot change them", async () => {
+  renderRouted("/app?tab=profile", { ...user, role: "member", canInviteTeam: false, canEditBusiness: false, canManageBilling: false });
+  expect(await screen.findByText(/Only the workspace owner can edit/)).toBeInTheDocument();
+  expect(screen.getByText("Acme")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+test("Save says so when nothing changed, and sends nothing", async () => {
+  renderRouted("/app?tab=profile");
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("button", { name: "Saved" })).toBeInTheDocument();
+  expect(posts()).toHaveLength(0);
+});
+
+test("a draft survives a look at another section, and can be discarded", async () => {
+  renderRouted("/app?tab=profile");
+  fireEvent.change(await screen.findByDisplayValue("Acme"), { target: { value: "Acme Draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Security" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
+  expect(await screen.findByDisplayValue("Acme Draft")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(screen.getByDisplayValue("Acme")).toBeInTheDocument();
+});
+
+describe("on phones and iPad portrait", () => {
+  beforeEach(() => { window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })); });
+  afterEach(() => { delete window.matchMedia; });
+
+  test("a list of sections in words opens one section with a way back", async () => {
+    renderRouted("/app?tab=menu");
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    const billing = screen.getByRole("button", { name: "Billing" });
+    expect(billing).toHaveAccessibleDescription("Your plan, payments and usage");
+    fireEvent.click(billing);
+    expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=billing");
+    expect(await screen.findByRole("heading", { level: 1, name: "Billing" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Security" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All settings" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Billing" })).toHaveFocus());
+    expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=menu");
+  });
+
+  test("a direct link opens its section, and the way back still leads to the list", async () => {
+    renderRouted("/app?tab=security");
+    expect(await screen.findByRole("heading", { level: 1, name: "Security" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All settings" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+  });
+});
+
+test("beside the list of sections, the list's own address shows Profile", async () => {
+  renderRouted("/app?tab=menu");
+  expect(await screen.findByRole("heading", { level: 1, name: "Profile" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Profile" })).toHaveAttribute("aria-current", "page");
 });

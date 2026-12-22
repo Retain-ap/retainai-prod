@@ -87,7 +87,7 @@ test("recognizes the scheduler owned by another worker", async () => {
 
 async function openNew() {
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "New Automation" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New automation" }));
 }
 
 async function openSaved(flow = savedFlow()) {
@@ -373,7 +373,7 @@ test("members can read automations and history without changing them", async () 
   api.getHistory.mockResolvedValue({ history: [{ id: "r", status: "failed" }] });
   show({ ...user, role: "member" });
   expect(await screen.findByText("Follow up")).toBeInTheDocument();
-  for (const name of ["New Automation", "Edit Follow up", "Settings"]) {
+  for (const name of ["New automation", "Edit Follow up", "Settings"]) {
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();

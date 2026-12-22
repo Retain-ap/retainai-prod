@@ -8,13 +8,13 @@ const originalFetch = global.fetch;
 afterEach(() => { global.fetch = originalFetch; });
 
 test("the keyboard lands on the new link once the form has gone", async () => {
-  global.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, accept_url: "https://example.test/join" }) }));
+  global.fetch = vi.fn(async () => Response.json({ ok: true, accept_url: "https://example.test/join" }));
   render(<InviteTeamModal open user={{ email: "o@example.test" }} onClose={() => {}} />);
-  fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "new@example.test" } });
-  fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+  fireEvent.change(await screen.findByLabelText("Email address"), { target: { value: "new@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
   const copy = await screen.findByRole("button", { name: "Copy link" });
   await waitFor(() => expect(copy).toHaveFocus());
-  expect(copy).toHaveAccessibleDescription("Invite created. Share this link with your teammate:");
+  expect(copy).toHaveAccessibleDescription(/^Invitation ready\. Send this link to new@example\.test yourself\./);
 });
 
 test("Control K opens the page search, but not over a dialog that is already open", async () => {

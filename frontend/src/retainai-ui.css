@@ -1,6 +1,6 @@
 /* The workspace shell, and the safety nets that keep pages built with inline
    styles usable on a phone. Colours come from tokens.css. Rules for one page
-   live beside that page: Settings in settings-shell.css, login and signup in
+   live beside that page: Settings in settings.css, login and signup in
    auth.css. */
 html {
   min-width: 320px;
@@ -97,10 +97,6 @@ video {
 .crm-bottom-bar,
 .crm-sidebar-overlay {
   display: none;
-}
-
-.integrations-page {
-  width: 100%;
 }
 
 .crm-main-content table {

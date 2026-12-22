@@ -1,67 +1,260 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl } from "../apiBase";
+import FlipScope from "./FlipScope";
+import InviteTeamModal, { TEAM_CHANGED } from "./InviteTeamModal";
+import { useNotify } from "./Notices";
+import { ConfirmDialog, SectionHead, StateButton, useAnswer } from "./SettingsParts";
+import { fetchJson, serverError, teamProblem } from "./settingsRequest";
 
-export default function TeamSettings({ user }) {
-  const [members, setMembers] = useState([]);
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("member");
-  const [inviteLink, setInviteLink] = useState(null);
-  const loadMembers = useCallback(async () => {
-    const res = await fetch(apiUrl("team/members"), {
-      credentials: "include",
-      headers: { "X-User-Email": user?.email || "" },
-    });
-    if (!res.ok) throw new Error("Could not load team members.");
-    const data = await res.json();
-    setMembers(data.members || []);
-  }, [user?.email]);
-  useEffect(() => { loadMembers().catch(() => setMembers([])); }, [loadMembers]);
+// A list this short is quicker to read than to search.
+const SEARCH_FROM = 9;
 
-  async function invite() {
-    const res = await fetch(apiUrl("team/invite"), {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type":"application/json", "X-User-Email": user?.email || "" },
-      body: JSON.stringify({ email, role })
-    });
-    const data = await res.json();
-    if (data?.invite?.accept_url) setInviteLink(data.invite.accept_url);
-    setEmail("");
+const nameOf = (member) => member.name || member.email;
+
+function lastActive(value) {
+  const date = new Date(value || NaN);
+  if (Number.isNaN(date.getTime())) return "Has not signed in yet";
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) {
+    return `Last active today at ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   }
+  return `Last active ${date.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
+  })}`;
+}
+
+/** Who can open the workspace, and who has been asked to join it. */
+export default function TeamSettings({ user }) {
+  const userEmail = user.email;
+  const ownerEmail = user.orgOwnerEmail || user.email;
+  const [members, setMembers] = useState([]);
+  const [invites, setInvites] = useState([]);
+  const [search, setSearch] = useState("");
+  const [phase, setPhase] = useState("loading"); // loading | ready | failed
+  const [error, setError] = useState("");
+  const [serverCanManage, setServerCanManage] = useState(Boolean(user.canInviteTeam));
+  const [inviting, setInviting] = useState(false);
+  const [ask, setAsk] = useState(null);
+  const notify = useNotify();
+  const canManage = Boolean(serverCanManage || user.canInviteTeam || user.role === "owner");
+
+  const teamRequest = useCallback(
+    (path, body) => fetchJson(apiUrl(path), {
+      headers: { "X-User-Email": userEmail || "", ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    }),
+    [userEmail]
+  );
+
+  /** The same request, with what went wrong already in words. */
+  const teamAction = useCallback(async (path, body) => {
+    try {
+      return await teamRequest(path, body);
+    } catch (failure) {
+      throw new Error(teamProblem(serverError(failure)));
+    }
+  }, [teamRequest]);
+
+  // What is on screen stays there while the list is read again.
+  const loadTeam = useCallback(async () => {
+    if (!userEmail) return;
+    try {
+      const memberData = await teamAction("team/members");
+      const allowed = Boolean(memberData?.can_manage);
+      const inviteData = allowed ? await teamAction("team/invites") : null;
+      setMembers(Array.isArray(memberData?.members) ? memberData.members : []);
+      setInvites(Array.isArray(inviteData?.invites) ? inviteData.invites : []);
+      setServerCanManage(allowed);
+      setError("");
+      setPhase("ready");
+    } catch (failure) {
+      setError(failure.message);
+      setPhase((current) => (current === "loading" ? "failed" : current));
+    }
+  }, [teamAction, userEmail]);
+
+  useEffect(() => {
+    loadTeam();
+    // Someone may have accepted while this tab was in the background.
+    const back = () => { if (document.visibilityState === "visible") loadTeam(); };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener(TEAM_CHANGED, loadTeam);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener(TEAM_CHANGED, loadTeam);
+    };
+  }, [loadTeam]);
+
+  const shown = useMemo(() => {
+    const words = search.trim().toLowerCase();
+    if (!words) return members;
+    return members.filter((member) => [member.name, member.email, member.role, member.status]
+      .some((value) => String(value || "").toLowerCase().includes(words)));
+  }, [members, search]);
+
+  const setRole = async (member, role) => {
+    const swap = (next) => setMembers((current) => current.map((item) => (item.email === member.email ? { ...item, ...next } : item)));
+    swap({ role });
+    try {
+      const data = await teamAction("team/role", { email: member.email, role });
+      if (data?.member) swap(data.member);
+    } catch (failure) {
+      swap({ role: member.role });
+      throw failure;
+    }
+  };
+
+  const changeRole = async (member, role) => {
+    try {
+      await setRole(member, role);
+      notify(`${nameOf(member)} is now a ${role}.`, { undo: () => setRole({ ...member, role }, member.role) });
+    } catch (failure) {
+      notify(failure.message, { tone: "bad" });
+    }
+  };
+
+  const askRemove = (member) => setAsk({
+    title: `Remove ${nameOf(member)}?`,
+    text: "They lose access to this workspace right away. Clients, messages and bookings stay. To bring them back, invite them again.",
+    act: "Remove", acting: "Removing",
+    run: async () => {
+      await teamAction("team/remove", { email: member.email });
+      setMembers((current) => current.filter((item) => item.email !== member.email));
+      notify(`${nameOf(member)} was removed from the workspace.`);
+    },
+  });
+
+  const askCancel = (invite) => setAsk({
+    title: "Cancel this invitation?",
+    text: `The link sent to ${invite.email} stops working.`,
+    act: "Cancel invitation", acting: "Cancelling", keep: "Keep it",
+    run: async () => {
+      await teamAction("team/invite/cancel", { token: invite.token });
+      setInvites((current) => current.filter((item) => item.token !== invite.token));
+      notify(`The invitation for ${invite.email} was cancelled.`);
+    },
+  });
+
+  const resend = async (invite) => {
+    const data = await teamAction("team/invite/resend", { token: invite.token });
+    await loadTeam();
+    return Boolean(data?.invite?.email_sent);
+  };
 
   return (
-    <div style={{ padding: 16, color: "#e9edef" }}>
-      <h2>Team</h2>
+    <>
+      <SectionHead
+        title="Team"
+        action={canManage ? <button type="button" className="product-button primary" onClick={() => setInviting(true)}>Invite member</button> : null}
+      >
+        The people who can open this workspace.
+      </SectionHead>
 
-      <div style={{ background:"#232323", padding:16, borderRadius:12, marginBottom:16 }}>
-        <h3>Invite Member</h3>
-        <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="teammate@example.com" />
-        <select value={role} onChange={e=>setRole(e.target.value)} style={{ marginLeft:8 }}>
-          <option value="member">Member</option>
-          <option value="manager">Manager</option>
-        </select>
-        <button onClick={invite} style={{ marginLeft:8 }}>Invite</button>
-        {inviteLink && (
-          <div style={{ marginTop: 8 }}>
-            <small>Invite link (copy & send): </small>
-            <div style={{ background:"#1f1f1f", padding:8, borderRadius:8, wordBreak:"break-all" }}>{inviteLink}</div>
-          </div>
-        )}
-      </div>
+      {error ? (
+        <div role="alert" className="ui-notice bad">
+          <span>{error}</span>
+          <button type="button" className="product-button" onClick={loadTeam}>Try again</button>
+        </div>
+      ) : null}
+      {phase === "loading" ? <p role="status" className="ui-loading">Loading your team…</p> : null}
 
-      <div style={{ background:"#232323", padding:16, borderRadius:12 }}>
-        <h3>Members</h3>
-        <table style={{ width:"100%", borderCollapse:"collapse" }}>
-          <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Last Login</th></tr></thead>
-          <tbody>
-            {members.map((m,i)=>(
-              <tr key={i} style={{ borderTop:"1px solid #2a3942" }}>
-                <td>{m.email}</td><td>{m.name}</td><td>{m.role}</td><td>{m.last_login || "-"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {phase === "ready" ? (
+        <>
+          {members.length >= SEARCH_FROM ? (
+            <div className="ui-field set-search">
+              <label htmlFor="team-search">Find someone</label>
+              <input id="team-search" type="search" className="product-input" value={search} onChange={(event) => setSearch(event.target.value)} />
+            </div>
+          ) : null}
+          <FlipScope dep={shown.map((member) => member.email).join()}>
+            <ul className="set-people" aria-label="Team members">
+              {shown.map((member) => {
+                const isOwner = member.role === "owner" || member.email === ownerEmail;
+                const isYou = member.email === userEmail;
+                // An owner's status is the plan's ("trial"), which Billing shows.
+                const status = isOwner ? "active" : String(member.status || "active").toLowerCase();
+                const seen = status !== "active" ? `Status: ${status}` : isYou && !member.last_login ? "" : lastActive(member.last_login);
+                return (
+                  <li key={member.email} data-flip={member.email}>
+                    <div>
+                      <strong>{nameOf(member)}{isYou ? " (you)" : ""}</strong>
+                      {member.name ? <small>{member.email}</small> : null}
+                      {seen ? <small>{seen}</small> : null}
+                    </div>
+                    {isOwner ? <span className="set-only">Owner</span>
+                      : !canManage ? <span className="set-only">{member.role === "manager" ? "Manager" : "Member"}</span>
+                      : (
+                        <>
+                          <select className="product-input" aria-label={`Role for ${nameOf(member)}`} value={member.role || "member"} onChange={(event) => changeRole(member, event.target.value)}>
+                            <option value="manager">Manager</option>
+                            <option value="member">Member</option>
+                          </select>
+                          <button type="button" className="product-button danger" onClick={() => askRemove(member)}>Remove <span className="ui-sr">{nameOf(member)}</span></button>
+                        </>
+                      )}
+                  </li>
+                );
+              })}
+            </ul>
+          </FlipScope>
+          {shown.length === 0 ? <p className="set-note">Nobody on the team matches that search.</p> : null}
+          {canManage && members.length === 1 && invites.length === 0 ? (
+            <p className="set-note">It's only you so far. Invite someone and they get their own sign-in, with the access you choose.</p>
+          ) : null}
+          {canManage && members.length > 1 ? (
+            <p className="set-note">Members use clients, messages, the calendar and notifications. Managers also use analytics and automations.</p>
+          ) : null}
+
+          {canManage && invites.length > 0 ? (
+            <section className="set-group">
+              <h2>Pending invitations</h2>
+              <p>Each link works for 7 days.</p>
+              <ul className="set-people">
+                {invites.map((invite) => <InviteRow key={invite.token} invite={invite} onResend={resend} onCancel={askCancel} />)}
+              </ul>
+            </section>
+          ) : null}
+        </>
+      ) : null}
+
+      <InviteTeamModal open={inviting} user={user} onClose={() => setInviting(false)} />
+      <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
+    </>
+  );
+}
+
+function InviteRow({ invite, onResend, onCancel }) {
+  const [copied, answerCopy] = useAnswer();
+  const [sent, answerSend] = useAnswer();
+  const [showLink, setShowLink] = useState("");
+  const notify = useNotify();
+
+  const copy = () => answerCopy(() => navigator.clipboard.writeText(invite.accept_url))
+    .catch(() => setShowLink("Select this link and copy it by hand:"));
+
+  const resend = async () => {
+    try {
+      const emailed = await answerSend(() => onResend(invite));
+      if (!emailed) setShowLink("The invitation was renewed. Send them this link yourself:");
+    } catch (failure) {
+      notify(failure.message, { tone: "bad" });
+    }
+  };
+
+  return (
+    <li>
+      <div>
+        <strong>{invite.email}</strong>
+        <small>{invite.role === "manager" ? "Manager" : "Member"}, link works until {new Date(invite.expires_at * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}</small>
       </div>
-    </div>
+      <div className="set-actions">
+        <StateButton className="quiet" state={copied} words={["Copy link", "Copying", "Copied"]} about={`for ${invite.email}`} onClick={copy} />
+        <StateButton className="quiet" state={sent} words={["Resend", "Sending", "Done"]} about={`to ${invite.email}`} onClick={resend} />
+        <button type="button" className="product-button quiet set-red" onClick={() => onCancel(invite)}>Cancel <span className="ui-sr">the invitation for {invite.email}</span></button>
+      </div>
+      {showLink ? <p role="status" className="invite-link">{showLink} {invite.accept_url}</p> : null}
+    </li>
   );
 }
