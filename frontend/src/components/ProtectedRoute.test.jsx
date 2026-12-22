@@ -73,6 +73,15 @@ describe("ProtectedRoute", () => {
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(4));
   });
 
+  test("says when trying again did not help", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError("offline"));
+    renderRoute();
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("button", { name: "Trying again…" })).toBeDisabled();
+    expect(await screen.findByText("We tried again just now and still can't reach it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
   test("redirects an expired session even when browser storage access is denied", async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401 });
     const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {

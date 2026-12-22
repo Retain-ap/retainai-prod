@@ -101,11 +101,22 @@ test("a locked-out Google customer can download their data and delete the right 
   fireEvent.click(await screen.findByRole("button", { name: "Download my data" }));
   await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining("/api/account/export"), expect.objectContaining({ credentials: "include" })));
 
-  const prompt = vi.spyOn(window, "prompt").mockReturnValue(null);
   await waitFor(() => expect(screen.getByRole("button", { name: "Permanently delete my account" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account" }));
-  expect(prompt).toHaveBeenCalledWith(expect.stringContaining("DELETE owner@salon.test"));
-  prompt.mockRestore();
+  const phrase = screen.getByLabelText("Type DELETE owner@salon.test to confirm");
+  const calls = global.fetch.mock.calls.length;
+
+  // The wrong phrase deletes nothing.
+  fireEvent.change(phrase, { target: { value: "DELETE someone@else.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account now" }));
+  expect(screen.getByText("Account not deleted. The confirmation must be exactly: DELETE owner@salon.test")).toBeInTheDocument();
+  expect(global.fetch).toHaveBeenCalledTimes(calls);
+
+  global.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  fireEvent.change(phrase, { target: { value: "DELETE owner@salon.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account now" }));
+  expect(await screen.findByText(/Your account and workspace were permanently deleted/)).toBeInTheDocument();
+  expect(JSON.parse(global.fetch.mock.calls[calls][1].body)).toEqual({ action: "delete_now", confirmation: "DELETE owner@salon.test" });
 });
 
 test.each([

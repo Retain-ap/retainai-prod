@@ -1,12 +1,12 @@
 import { workspaceRequest } from "../workspaceRequest";
-import React, { cloneElement, useEffect, useState } from "react";
+import React, { Suspense, cloneElement, useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { apiUrl } from "../apiBase";
 import { clearClientCache } from "../clientCache";
 import { writeLocal } from "../browserStorage";
 import { useSettings } from "./SettingsContext";
-
 import SignOutGate from "./SignOutGate";
+import WorkspaceFrame, { LateText } from "./WorkspaceFrame";
 
 export default function ProtectedRoute({ children }) {
   return <SignOutGate workspace><SessionCheck>{children}</SessionCheck></SignOutGate>;
@@ -18,6 +18,8 @@ function SessionCheck({ children }) {
   const [status, setStatus] = useState("checking");
   const [authenticatedUser, setAuthenticatedUser] = useState(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [since] = useState(() => Date.now());
 
   useEffect(() => {
     let active = true;
@@ -96,42 +98,39 @@ function SessionCheck({ children }) {
           return;
         }
         setStatus("unavailable");
+        setRetrying(false);
       });
     return () => {
       active = false;
     };
   }, [retryKey, setUser]);
 
-  if (status === "checking") {
+  const waiting = <WorkspaceFrame><LateText since={since}>Securing your workspace…</LateText></WorkspaceFrame>;
+
+  if (status === "checking") return waiting;
+  if (status === "unavailable") {
     return (
-      <div className="auth-gate">
-        <div className="auth-gate-mark">RetainAI</div>
-        <div className="auth-gate-spinner" aria-label="Checking your secure session" />
-        <p>Securing your workspace…</p>
-      </div>
-    );
-  }
-  if (status !== "authenticated") {
-    if (status === "unavailable") {
-      return (
-        <div className="auth-gate" role="alert">
-          <div className="auth-gate-mark">RetainAI</div>
+      <WorkspaceFrame>
+        <div role="alert">
           <h1>We could not reach your workspace</h1>
           <p>Your session has not been cleared. Check your connection, then try again.</p>
-          <button
-            className="auth-gate-retry" style={{minHeight:44}}
-            type="button"
-            onClick={() => {
-              setStatus("checking");
-              setRetryKey((value) => value + 1);
-            }}
-          >
-            Try again
-          </button>
         </div>
-      );
-    }
-    return <Navigate to="/login" state={{ from: location }} replace />;
+        <button
+          className="product-button primary"
+          type="button"
+          disabled={retrying}
+          onClick={() => {
+            setRetrying(true);
+            setRetryKey((value) => value + 1);
+          }}
+        >
+          {retrying ? "Trying again…" : "Try again"}
+        </button>
+        {retryKey > 0 && !retrying ? <p key={retryKey} role="status">We tried again just now and still can't reach it.</p> : null}
+      </WorkspaceFrame>
+    );
   }
-  return cloneElement(children, { authenticatedUser });
+  if (status !== "authenticated") return <Navigate to="/login" state={{ from: location }} replace />;
+  // The workspace's own code loads here, behind the same frame.
+  return <Suspense fallback={waiting}>{cloneElement(children, { authenticatedUser })}</Suspense>;
 }
