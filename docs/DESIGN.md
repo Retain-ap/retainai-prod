@@ -22,8 +22,9 @@ Colour never carries a meaning alone: a late client also has a bar and the words
 - `tokens.css`: the only place with colour, type, radius and timing values. Use the
   roles (`--ui-…`), never a hex value, in any other file.
 - `motion.js`: the same timings for scripted motion, and `prefersCalm()`.
-- `index.css`: buttons, fields, tabs, notices, dialogs and empty states shared by
-  the site and the app. `components/retainai-ui.css` is the app shell.
+- `index.css`: the page, text and headings. `components/product-system.css`: buttons,
+  fields, tabs, notices, dialogs and empty states shared by the site and the app.
+  `retainai-ui.css` is the app shell.
 - `visitState.js` works out each client's state; `components/VisitLine.jsx` draws it.
 - `components/FlipScope.jsx` slides rows to their new place; `TabMarker.jsx` moves
   the line under a tab; `Notices.jsx` is the message at the bottom with Undo.
@@ -36,7 +37,8 @@ Colour never carries a meaning alone: a late client also has a bar and the words
   floats over the page, no small capitals labels, no icons as decoration.
 - One main (green, filled) button per screen or dialog. On Today it belongs to the
   client who is furthest past due: that row is drawn larger, with its dates
-  (`<VisitRow lead>`), and the rows under it have outlined buttons.
+  (`<VisitRow lead>`), and the rows under it have outlined buttons. A late client's own
+  panel and their draft in AI Studio are drawn the same way.
 - Words: client (not customer or lead), booking, visit, past due, "9 days late".
   A button and the message that follows it use the same verb.
 - Motion answers a press and shows what changed: a row leaves one list and joins

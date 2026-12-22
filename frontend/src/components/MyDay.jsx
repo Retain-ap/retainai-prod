@@ -488,7 +488,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
       ) : null}
 
       <div ref={list}>
-        <FlipScope dep={order} onClickCapture={once}>
+        {/* The first rows are simply there; only what changes later moves. */}
+        <FlipScope key={hasRows ? "rows" : "none"} dep={order} onClickCapture={once}>
           <VisitAxis today={today} ruler={hasRows} className={`is-list is-day${hasRows ? "" : " is-empty"}${drawing ? " is-drawing" : ""}`}>
             <section className="va-section" aria-labelledby="myday-today">
               <div className="va-head" data-flip="head-today">
