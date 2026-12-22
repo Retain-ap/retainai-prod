@@ -40,6 +40,14 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
     }
   }, [workspace]);
 
+  // Shows one booking as the server just saved it, without waiting for a reload.
+  const replace = useCallback((saved) => {
+    if (!saved?.id) return;
+    setState(previous => (previous.workspace === workspace
+      ? { ...previous, appointments: previous.appointments.map(item => (String(item.id) === String(saved.id) ? { ...item, ...saved } : item)) }
+      : previous));
+  }, [workspace]);
+
   useEffect(() => {
     if (!workspace) {
       setState(empty);
@@ -69,5 +77,5 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
     return () => document.removeEventListener("visibilitychange", refreshIfIdle);
   }, [calendarVisible, workspace, reload]);
 
-  return { ...(state.workspace === workspace ? state : { ...empty, loading: Boolean(workspace) }), reload };
+  return { ...(state.workspace === workspace ? state : { ...empty, loading: Boolean(workspace) }), reload, replace };
 }

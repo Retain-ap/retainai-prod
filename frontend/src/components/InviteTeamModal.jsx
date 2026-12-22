@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
@@ -30,6 +30,9 @@ function Invite({ user, onClose }) {
   const [result, setResult] = useState(null); // { accept_url, token }
   const [error, setError] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  // The form, and the keyboard's place in it, give way to the link.
+  const copyButton = useRef(null);
+  useEffect(() => { if (result) copyButton.current?.focus(); }, [result]);
 
   async function createInvite(e) {
     e.preventDefault();
@@ -113,10 +116,10 @@ function Invite({ user, onClose }) {
 
   return (
     <div>
-      <p role="status">Invite created. Share this link with your teammate:</p>
+      <p id="invite-created">Invite created. Share this link with your teammate:</p>
       <p className="invite-link">{result.accept_url}</p>
       <div className="ui-actions">
-        <button type="button" className="product-button primary" onClick={copyLink}>Copy link</button>
+        <button ref={copyButton} type="button" className="product-button primary" aria-describedby="invite-created" onClick={copyLink}>Copy link</button>
         <a className="product-button" href={`mailto:?subject=${subject}&body=${body}`}>Send by email</a>
         <a
           className="product-button"

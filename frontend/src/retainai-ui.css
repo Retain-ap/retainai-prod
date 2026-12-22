@@ -111,6 +111,9 @@ video {
     --ui-gutter: 20px;
   }
 
+  /* What the keyboard reaches is scrolled clear of the fixed bars. */
+  #root { scroll-padding-block: calc(var(--ui-top) + 8px) calc(var(--ui-bottom) + 8px); }
+
   .crm-mobile-header {
     position: fixed;
     inset: 0 0 auto 0;
@@ -159,7 +162,7 @@ video {
     border: 0;
     background: transparent;
     color: var(--ui-ink-2);
-    font-size: 0.8125rem;
+    font-size: min(0.8125rem, 3.7vw); /* five names always fit side by side */
     font-weight: 500;
     line-height: 1.1;
   }

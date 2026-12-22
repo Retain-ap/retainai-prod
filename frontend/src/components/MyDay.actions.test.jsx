@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import MyDay from "./MyDay";
 import { NoticeProvider } from "./Notices";
 
@@ -104,4 +104,49 @@ test("clients away much longer get their own link instead of filling the list", 
   expect(screen.queryByText("Ana Ruiz")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "1 client has been away much longer" }));
   expect(open).toHaveBeenCalledWith("quiet");
+});
+
+test("the last past due client hands the keyboard to the list's own heading", async () => {
+  render(<Today leads={[maya]} appointments={visits(maya, ["2026-08-09", "2026-09-20", "2026-11-01"])} onMarkContacted={vi.fn().mockResolvedValue({})} />);
+  const button = within(rowOf("Maya Okafor")).getByRole("button", { name: "Mark as contacted" });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Past due" })).toHaveFocus());
+});
+
+test("a no-show hands the keyboard to the booking beside it", () => {
+  const second = today({ id: "later", lead: lily, lead_id: "lily", time: "13:00", _backend: { id: "later" } });
+  const outcome = vi.fn(() => new Promise(() => {}));
+  render(<Today appointments={[...past, today(), second]} onBookingOutcome={outcome} onOpenClient={vi.fn()} />);
+  const button = within(rowOf("Theo Park")).getByRole("button", { name: "No-show" });
+  button.focus();
+  fireEvent.click(button);
+  expect(within(section("Today's bookings")).getByRole("button", { name: "Lily Pham" })).toHaveFocus();
+});
+
+test("a weekly client who was in today is not also listed as due again", () => {
+  const weekly = { id: "wes", name: "Wes Hall", phone: "416 555 0101" };
+  const history = visits(weekly, ["2026-12-01", "2026-12-08", "2026-12-15"]);
+  render(<Today leads={[weekly]} appointments={[...history, today({ lead: weekly, lead_id: "wes", status: "completed", done: true, completed: true })]} />);
+  expect(within(section("Today's bookings")).getByText("Wes Hall")).toBeInTheDocument();
+  expect(screen.getAllByText("Wes Hall")).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "Due this week" })).toBeNull();
+});
+
+test("a finished website request says so and moves to the next one", async () => {
+  const ask = (id, name) => ({ id, name, phone: "416 555 0100", tags: ["new request"], website_requests: [{ at: "2026-12-22T10:00:00Z", name, phone: "416 555 0100", note: "A trim" }] });
+  const first = ask("r1", "Priya Nair");
+  const second = ask("r2", "Sam Cole");
+  function Live() {
+    const [list, setList] = React.useState([first, second]);
+    return <Today leads={list} appointments={[]} onUpdateLead={async (lead) => setList((now) => now.map((item) => (item.id === lead.id ? lead : item)))} />;
+  }
+  render(<Live />);
+  const region = () => within(section("New requests from your website"));
+  const done = region().getAllByRole("button", { name: "Done" })[0];
+  const name = region().getAllByText(/Priya Nair|Sam Cole/)[0].textContent;
+  done.focus();
+  fireEvent.click(done);
+  expect(await screen.findByText(`${name} is done. They stay in Clients.`)).toBeInTheDocument();
+  expect(region().getByRole("link", { name: "Call" })).toHaveFocus();
 });

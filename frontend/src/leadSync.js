@@ -214,6 +214,9 @@ export function createLeadsApi(email, fetchImpl = (...args) => fetch(...args)) {
         credentials: "include",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+      }).catch(() => {
+        // The browser's own words for this are "Failed to fetch".
+        throw new Error("RetainAI could not be reached. Check your connection.");
       });
       const data = await res.json().catch(() => ({}));
       return { status: res.status, data };

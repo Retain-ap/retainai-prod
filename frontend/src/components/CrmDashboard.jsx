@@ -191,6 +191,22 @@ function extractTags(leads, userTags) {
   return Array.from(tagSet);
 }
 
+// One small write to the server. Being offline is said in words a person can use.
+async function sendJson(path, method, body) {
+  let response;
+  try {
+    response = await fetch(apiUrl(path), {
+      method,
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("RetainAI could not be reached, so this was not saved. Check your connection and try again.");
+  }
+  return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
+}
+
 function makeId() {
   // Backend expects string IDs. Use UUID when possible.
   try {
@@ -278,24 +294,55 @@ function CrmDashboard({ authenticatedUser }) {
   }, [canOpenSection, home, location.pathname, location.search]);
 
   // #root is the page's scroller. A new section starts at its top; Back returns
-  // to where that page was left.
+  // to where that page was left. The address changes one render before the
+  // section does, so the wanted place is kept until the right page is up.
   const navigationType = useNavigationType();
   const scrollPlaces = useRef(new Map());
   const pageKey = useRef(location.key);
+  const wantedPlace = useRef(null);
   useEffect(() => {
     const scroller = document.getElementById("root");
     if (!scroller) return undefined;
-    const remember = () => scrollPlaces.current.set(pageKey.current, scroller.scrollTop);
+    const remember = () => {
+      if (wantedPlace.current === null) scrollPlaces.current.set(pageKey.current, scroller.scrollTop);
+    };
     scroller.addEventListener("scroll", remember, { passive: true });
     return () => scroller.removeEventListener("scroll", remember);
   }, []);
   useLayoutEffect(() => {
-    if (pageKey.current === location.key) return;
-    pageKey.current = location.key;
     const scroller = document.getElementById("root");
-    if (!scroller || navigationType === "REPLACE") return;
-    scroller.scrollTop = navigationType === "POP" ? scrollPlaces.current.get(location.key) || 0 : 0;
-  }, [location.key, navigationType]);
+    if (!scroller) return undefined;
+    if (pageKey.current !== location.key) {
+      pageKey.current = location.key;
+      if (navigationType === "REPLACE") scrollPlaces.current.set(location.key, scroller.scrollTop);
+      else wantedPlace.current = navigationType === "POP" ? scrollPlaces.current.get(location.key) || 0 : 0;
+    }
+    if (wantedPlace.current === null) return undefined;
+    scroller.scrollTop = wantedPlace.current;
+    const settled = requestAnimationFrame(() => {
+      scroller.scrollTop = wantedPlace.current;
+      wantedPlace.current = null;
+    });
+    return () => cancelAnimationFrame(settled);
+  }, [location.key, navigationType, section]);
+
+  // The tab says which page this is. When the control that opened it has gone
+  // with the old page, the keyboard starts at the new page's title.
+  const openedSection = useRef(section);
+  useEffect(() => {
+    document.title = `${SECTION_LABELS[section] || "Today"} | RetainAI`;
+  }, [section, location.pathname]);
+  useEffect(() => {
+    if (openedSection.current === section) return undefined;
+    openedSection.current = section;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const heading = document.querySelector(".crm-main-content h1");
+      heading?.setAttribute("tabindex", "-1");
+      heading?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section]);
 
   useEffect(() => {
     const handleNavigate = (event) => {
@@ -434,6 +481,8 @@ function CrmDashboard({ authenticatedUser }) {
   useEffect(() => {
     setMobileNavOpen(false);
     setDrawerLead(null);
+    // With nothing left to retry, the message has done its job on the page it was about.
+    if (!unsavedChangesRef.current.length) setLeadPersistenceError("");
   }, [section]);
 
   // Google Calendar bits
@@ -760,10 +809,11 @@ function CrmDashboard({ authenticatedUser }) {
 
       const previous = leadsRef.current;
       const match = (a, b) => String(a?.id ?? a?.email) === String(b?.id ?? b?.email);
-      const exists = previous.some((lead) => match(lead, updated));
-      const next = exists
-        ? previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead))
-        : [updated, ...previous];
+      // Deleted on another device while it was open here: saving would bring it back.
+      if (!previous.some((lead) => match(lead, updated))) {
+        throw new Error("This client is no longer in your client list, so this was not saved.");
+      }
+      const next = previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead));
 
       leadsRef.current = next;
       setLeads(next);
@@ -786,7 +836,7 @@ function CrmDashboard({ authenticatedUser }) {
             localStorage.setItem(leadsKey(effectiveEmail), JSON.stringify(previous));
           } catch {}
         }
-        setLeadPersistenceError(error?.message || "Could not save client changes.");
+        // Said where the change was made; nothing is left to retry from here.
         throw error;
       }
     },
@@ -972,16 +1022,17 @@ function CrmDashboard({ authenticatedUser }) {
     [openSection]
   );
 
-  // Show what the server recorded on one contact at once. Waiting for a reload
-  // put the client back in the list they had just left, for a moment.
-  const showRecordedContact = useCallback((id, recorded) => {
+  // Show what was recorded on one contact at once. Waiting for a reload put the
+  // client back in the list they had just left, for a moment. `recorded` is the
+  // server's contact, or a few fields of it.
+  const showContact = useCallback((id, recorded, whole = false) => {
     const fields = ["last_outreach_at", "last_contacted", "last_activity_at", "updated_at", "status"];
     const update = (item) => {
       if (!item || !recorded || String(item.id) !== String(id)) return item;
       const next = { ...item };
       fields.forEach((field) => {
-        if (field in recorded) next[field] = recorded[field];
-        else if (field !== "updated_at" && recorded.id) delete next[field];
+        if (recorded[field] !== undefined) next[field] = recorded[field];
+        else if (field in recorded || (whole && field !== "updated_at")) delete next[field];
       });
       return next;
     };
@@ -990,54 +1041,55 @@ function CrmDashboard({ authenticatedUser }) {
     leadsRef.current = apply(leadsRef.current);
     setLeads(leadsRef.current);
     setDrawerLead(update);
-    window.dispatchEvent(new Event("leads:changed"));
   }, []);
+  const showRecordedContact = useCallback((id, recorded) => {
+    showContact(id, recorded, Boolean(recorded?.id));
+    window.dispatchEvent(new Event("leads:changed"));
+  }, [showContact]);
 
   // Records that the owner reached this client (on the server, one contact
   // only), and offers to take it back while it is still the latest thing recorded.
   const handleMarkContacted = useCallback(async (lead) => {
-    const send = async (path, body) => {
-      const response = await fetch(apiUrl(path), {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(body),
-      });
-      return { response, data: await response.json().catch(() => ({})) };
-    };
-    const { response, data } = await send("leads/contacted", { leadId: lead?.id });
-    if (!response.ok || data?.ok !== true) {
+    const name = lead?.name || lead?.email || "This client";
+    const { ok, status, data } = await sendJson("leads/contacted", "POST", { leadId: lead?.id });
+    if (!ok || data?.ok !== true) {
       throw new Error(
         data?.error === "lead_not_found"
           ? "This client is no longer in your client list. Reload and try again."
-          : `The contact could not be recorded (HTTP ${response.status}).`
+          : `The contact could not be recorded (HTTP ${status}).`
       );
     }
     showRecordedContact(lead?.id, data.lead);
     const undo = data.previous && data.lead?.last_outreach_at
       ? async () => {
-        const back = await send("leads/contacted/undo", {
+        const back = await sendJson("leads/contacted/undo", "POST", {
           leadId: lead?.id, at: data.lead.last_outreach_at, previous: data.previous,
         });
-        if (!back.response.ok || back.data?.ok !== true) {
+        if (!back.ok || back.data?.ok !== true) {
           throw new Error(back.data?.error === "contact_changed"
-            ? "Something newer is recorded for this client, so this was left as it is."
-            : "That could not be undone. Try again from the client's details.");
+            ? `Something newer is recorded for ${name}, so this was left as it is.`
+            : `${name} is still marked as contacted. Undo did not go through.`);
         }
         showRecordedContact(lead?.id, back.data.lead);
+        return `${name} is no longer marked as contacted.`;
       }
       : undefined;
-    notify(`${lead?.name || lead?.email || "Client"} marked as contacted.`, { undo });
+    notify(`${lead?.name || lead?.email || "Client"} marked as contacted.`, { undo, row: `c-${lead?.id}` });
     return data.lead;
   }, [notify, showRecordedContact]);
 
+  // From a client's details or the client list: shown at once, and put back if
+  // the server says no.
   const markContactedHere = useCallback(async (lead) => {
+    const before = leadsRef.current.find((item) => String(item.id) === String(lead?.id));
+    showContact(lead?.id, { last_outreach_at: new Date().toISOString() });
     try {
       await handleMarkContacted(lead);
     } catch (error) {
+      if (before) showContact(lead?.id, { last_outreach_at: before.last_outreach_at });
       notify(error?.message || "The contact could not be recorded.", { tone: "bad" });
     }
-  }, [handleMarkContacted, notify]);
+  }, [handleMarkContacted, notify, showContact]);
 
   // Refresh user (best-effort; backend may not support this)
   const handleRefreshUser = useCallback(async () => {
@@ -1100,30 +1152,29 @@ function CrmDashboard({ authenticatedUser }) {
 
   // Records how one booking ended, from Today. The calendar's list keeps its own
   // controls for everything else about a booking.
-  const reloadAppointments = appointmentFeed.reload;
+  const { reload: reloadAppointments, replace: showBooking } = appointmentFeed;
   const handleBookingOutcome = useCallback(async (appointment, status) => {
     const id = appointment?._backend?.id;
     if (!appointmentWorkspace || !id) throw new Error("Open this booking in Calendar to change it.");
-    const put = async (value) => {
-      const response = await fetch(
-        apiUrl(`appointments/${encodeURIComponent(appointmentWorkspace)}/${encodeURIComponent(String(id))}`),
-        {
-          method: "PUT",
-          credentials: "include",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ status: value }),
-        }
-      );
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload?.error || `The booking could not be updated (HTTP ${response.status}).`);
-      await reloadAppointments();
+    const name = appointment.lead?.name || appointment.lead?.email || "This client";
+    const path = `appointments/${encodeURIComponent(appointmentWorkspace)}/${encodeURIComponent(String(id))}`;
+    const put = async (body) => {
+      const { ok, status: code, data } = await sendJson(path, "PUT", body);
+      if (code === 409) throw new Error(`Something newer is recorded for ${name}'s booking, so it was left as it is.`);
+      if (!ok) throw new Error(data?.error || `The booking could not be updated (HTTP ${code}).`);
+      showBooking(data?.appointment);
+      reloadAppointments();
+      return data?.appointment;
     };
-    await put(status);
-    const name = appointment.lead?.name || appointment.lead?.email || "Booking";
+    const saved = await put({ status });
     notify(status === "completed" ? `${name}'s visit is complete.` : `${name} marked as a no-show.`, {
-      undo: () => put("scheduled"),
+      row: `b-${id}`,
+      undo: async () => {
+        await put({ status: appointment._backend.status || "scheduled", if_updated_at: saved?.updated_at });
+        return `${name}'s booking is open again.`;
+      },
     });
-  }, [appointmentWorkspace, notify, reloadAppointments]);
+  }, [appointmentWorkspace, notify, reloadAppointments, showBooking]);
 
   // Google connection
   const checkGoogleConnection = useCallback(async () => {
@@ -1357,6 +1408,17 @@ function CrmDashboard({ authenticatedUser }) {
       <div className={`crm-main-content crm-section-${section}${sidebarCollapsed ? " is-wide" : ""}`}>
         {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
         <TrialCommandBar key={"trial-" + effectiveEmail} user={user} />
+        {/* A client can be changed from any page, so a failed save is said on all of them. */}
+        {leadPersistenceError && (
+          <div role="alert" className="ui-notice bad app-save-error">
+            <span>{leadPersistenceError}</span>
+            {hasUnsavedLeads && (
+              <button type="button" className="product-button" onClick={retryUnsavedLeads}>
+                Retry saving
+              </button>
+            )}
+          </div>
+        )}
         {SECTION_META[section] && (
           <header className="app-section-hero">
             <div>
@@ -1413,16 +1475,6 @@ function CrmDashboard({ authenticatedUser }) {
 
         {section === "dashboard" && (
           <>
-            {leadPersistenceError && (
-              <div role="alert" className="ui-notice bad">
-                <span>{leadPersistenceError}</span>
-                {hasUnsavedLeads && (
-                  <button type="button" className="product-button" onClick={retryUnsavedLeads}>
-                    Retry saving
-                  </button>
-                )}
-              </div>
-            )}
             <LeadsDashboard
               appointments={crmAppointments}
               onAttention={openAttention}

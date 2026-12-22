@@ -2,6 +2,18 @@ import React, { createRef } from "react";
 import { EASE_OUT, MOTION, prefersCalm } from "../motion";
 
 /**
+ * Gives a control the keyboard. If it sits in a row that is still travelling,
+ * the page waits for the row to land before scrolling to it.
+ */
+export function focusInPlace(target) {
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  setTimeout(() => {
+    if (document.activeElement === target) target.scrollIntoView?.({ block: "nearest" });
+  }, prefersCalm() ? 0 : MOTION.travel + 30);
+}
+
+/**
  * Rows glide from where they were to where they are now.
  *
  * Give each row data-flip="<stable id>" and change `dep` when their order or

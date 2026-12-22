@@ -20,6 +20,8 @@ export default function CommandPalette({ setSection, isOwner, canManageBilling =
     const onKey = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        // A dialog that is already open keeps the page behind it, and this, out of reach.
+        if (document.querySelector('[role="dialog"][aria-modal="true"]:not(.command-panel)')) return;
         setQuery("");
         setSelected(0);
         setOpen((value) => !value);

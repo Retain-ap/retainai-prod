@@ -56,12 +56,12 @@
 .myday-link code { flex: 1 1 240px; min-width: 0; padding: 11px 12px; background: var(--ui-field); font-size: var(--ui-text-s); overflow-wrap: anywhere; user-select: all; }
 
 /* On a phone a booking is one compact row; its line appears once there is
-   something new to say, the next expected visit. */
-@container visits (max-width: 620px) {
-  .va-row.is-booking { grid-template-columns: minmax(0, 1fr) auto; }
-  .va-row.is-booking .va-who,
-  .va-row.is-booking .va-who > * { background: inherit; }
-  .va-row.is-booking .va-who > * { width: fit-content; max-width: 100%; }
-  .va-row.is-booking .va-actions { grid-column: 2; grid-row: 1; margin: 0 -8px 0 0; }
+   something new to say, the next expected visit. The buttons drop under the
+   name when both no longer fit side by side. */
+@container visits (max-width: 38.75rem) {
+  .va-row.is-booking { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+  .va-row.is-booking .va-who { flex: 1 1 7.5rem; }
+  .va-row.is-booking .va-actions { margin: 0 -8px 0 0; }
+  .va-row.is-booking > .vl { flex: 1 0 calc(100% + 2 * var(--pad)); order: 1; }
   .va-row.is-booking > .vl:not(:has(.vl-label)) { display: none; }
 }

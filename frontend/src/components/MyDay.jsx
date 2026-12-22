@@ -19,7 +19,7 @@ import { rebookingSuggestions } from "../rebooking";
 import { followUpContext } from "./followUpContext";
 import { longGone, rhythmWords, visitState } from "../visitState";
 import { VisitAxis, VisitRow, firstVisit } from "./VisitLine";
-import FlipScope from "./FlipScope";
+import FlipScope, { focusInPlace } from "./FlipScope";
 import { useNotify } from "./Notices";
 import ServiceSetupPanel from "./ServiceSetupPanel";
 import "./product-system.css";
@@ -44,6 +44,9 @@ async function getJson(url, options = {}) {
   }
   return data;
 }
+
+const requestRow = (lead) => [...document.querySelectorAll("[data-request]")]
+  .find((row) => row.dataset.request === String(lead.id || lead.email))?.querySelector(".product-button");
 
 function Figure({ label, value, hint, tone }) {
   return (
@@ -136,7 +139,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
   // Said at the bottom of the screen: the row it is about may be far down the list.
   const notify = useNotify();
   const list = useRef(null);
-  const nextFocus = useRef("");
+  // Finds what the keyboard moves to once the row it was on has gone.
+  const nextFocus = useRef(null);
   const shownLeads = useMemo(
     () => leads.map((lead) => (contacted[lead.id] ? { ...lead, last_outreach_at: contacted[lead.id] } : lead)),
     [leads, contacted]
@@ -155,11 +159,15 @@ export default function MyDay({ clientFeed, appointmentFeed,
   );
   const clients = useMemo(() => clientSummary(leads, now, zone), [leads, now, zone]);
   const money = useMemo(() => moneySummary(invoices || [], now, zone), [invoices, now, zone]);
-  const lateAll = rhythm.filter((item) => visitState(item) === "late");
+  // Someone who is in today is in the bookings above, not also in the lists of
+  // people to bring back: a weekly client is due again the moment they leave.
+  const here = new Set(bookings.today.map((visit) => String(visit.lead?.id || visit.lead_id || "")));
+  const away = rhythm.filter((item) => !here.has(String(item.lead.id || "-")));
+  const lateAll = away.filter((item) => visitState(item) === "late");
   const late = lateAll.filter((item) => !longGone(item));
   const gone = lateAll.length - late.length;
-  const soon = rhythm.filter((item) => visitState(item) === "soon");
-  const waiting = rhythm
+  const soon = away.filter((item) => visitState(item) === "soon");
+  const waiting = away
     .filter((item) => visitState(item) === "waiting")
     .sort((a, b) => b.contactedOn.localeCompare(a.contactedOn) || a.daysUntilDue - b.daysUntilDue);
   const rhythmByLead = new Map(rhythm.map((item) => [String(item.lead.id || ""), item]));
@@ -236,16 +244,18 @@ export default function MyDay({ clientFeed, appointmentFeed,
   }, [form]);
 
   const markHandled = useCallback(
-    async (lead) => {
+    async (lead, after) => {
       setRequestError("");
       const patch = withoutNewRequestTag(lead);
+      nextFocus.current = () => (after && requestRow(after)) || document.getElementById("myday-requests") || document.getElementById("myday-title");
       try {
         await onUpdateLead({ ...lead, ...patch }, patch);
+        notify(`${lead.name || lead.email || lead.phone || "The request"} is done. They stay in Clients.`);
       } catch {
         setRequestError("Couldn't mark the request as done. Please try again.");
       }
     },
-    [onUpdateLead]
+    [notify, onUpdateLead]
   );
 
   const showVisits = !unavailable(clientFeed) && !unavailable(appointmentFeed);
@@ -262,13 +272,14 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
   // A row that leaves takes the keyboard's place with it: hand it to the next.
   useEffect(() => {
-    if (!nextFocus.current) return;
-    const row = [...(list.current?.querySelectorAll("[data-flip]") || [])].find((item) => item.dataset.flip === nextFocus.current);
-    const target = row?.querySelector("button, a") || list.current?.querySelector("h2");
-    nextFocus.current = "";
+    const find = nextFocus.current;
+    if (!find) return;
+    nextFocus.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
-    target?.focus({ preventScroll: true });
+    focusInPlace(find());
   });
+  const rowControl = (id) => [...(list.current?.querySelectorAll("[data-flip]") || [])]
+    .find((item) => item.dataset.flip === id)?.querySelector("button, a");
 
   const settle = (setter, id) => setter((current) => {
     const next = { ...current };
@@ -279,7 +290,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
   const markContacted = async (item) => {
     const id = item.lead.id;
     const after = late[late.indexOf(item) + 1] || late[late.indexOf(item) - 1];
-    nextFocus.current = after ? `c-${after.lead.id}` : "heading";
+    nextFocus.current = () => (after && rowControl(`c-${after.lead.id}`)) || document.getElementById("myday-late");
+    setNow(new Date()); // the minute may have turned the day since the last tick
     setContacted((current) => ({ ...current, [id]: new Date().toISOString() }));
     try {
       await onMarkContacted(item.lead);
@@ -291,7 +303,11 @@ export default function MyDay({ clientFeed, appointmentFeed,
   };
 
   const recordOutcome = async (visit, status) => {
-    nextFocus.current = `b-${visit.id}`;
+    const at = bookings.today.findIndex((item) => item.id === visit.id);
+    const beside = bookings.today[at + 1] || bookings.today[at - 1];
+    nextFocus.current = () => rowControl(`b-${visit.id}`)
+      || (beside && rowControl(`b-${beside.id}`)) || document.getElementById("myday-today");
+    setNow(new Date());
     if (status === "completed") setFresh(visit.id);
     setOutcomes((current) => ({ ...current, [visit.id]: status }));
     try {
@@ -377,7 +393,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
     <div className="myday">
       <header className="myday-hero">
         <div>
-          <h1>
+          <h1 id="myday-title" tabIndex={-1}>
             {greeting(now, zone)}
             {firstName ? `, ${firstName}` : ""}
           </h1>
@@ -422,16 +438,16 @@ export default function MyDay({ clientFeed, appointmentFeed,
       {!unavailable(clientFeed) && clients.requests.length > 0 ? (
         <section className="myday-requests" aria-labelledby="myday-requests">
           <div className="myday-head">
-            <h2 id="myday-requests">New requests from your website</h2>
+            <h2 id="myday-requests" tabIndex={-1}>New requests from your website</h2>
             <span className="va-count">{clients.requests.length}</span>
           </div>
           <ul>
-            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead) => {
+            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead, index) => {
               const request = lead.website_requests?.[0];
               const phone = request?.phone || lead.phone;
               const email = request?.email || lead.email;
               return (
-                <li key={lead.id || lead.email}>
+                <li key={lead.id || lead.email} data-request={lead.id || lead.email}>
                   <span className="myday-who">
                     <strong>{request?.name || lead.name || email || phone}</strong>
                     <span>{String(request?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
@@ -439,7 +455,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
                   <span className="myday-reach">
                     {phone ? <a className="product-button" href={`tel:${phone}`}>Call</a> : null}
                     {email && !(email === lead.email && lead.email_delivery) ? <a className="product-button" href={`mailto:${email}`}>Email</a> : null}
-                    <button type="button" className="product-button quiet" onClick={() => markHandled(lead)}>
+                    <button type="button" className="product-button quiet" onClick={() => markHandled(lead, clients.requests[index + 1] || clients.requests[index - 1])}>
                       Done
                     </button>
                   </span>
@@ -478,7 +494,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
             {showVisits ? (
               <section className="va-section" aria-labelledby="myday-late">
                 <div className="va-head">
-                  <h2 id="myday-late">Past due</h2>
+                  <h2 id="myday-late" tabIndex={-1}>Past due</h2>
                   {late.length ? <span className="va-count">{late.length}</span> : null}
                 </div>
                 {late.length ? <ul>{late.slice(0, PAST_DUE_SHOWN).map((item) => clientRow(item, lateActions(item)))}</ul> : (

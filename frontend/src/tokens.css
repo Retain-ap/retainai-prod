@@ -91,7 +91,7 @@
   --ui-shadow-over: 0 12px 40px rgb(18 33 27 / 0.2); /* only for what floats over the page */
 
   /* App shell */
-  --ui-sidebar: 232px;
+  --ui-sidebar: clamp(232px, 14.5rem, 320px); /* wider with larger text */
   --ui-sidebar-rail: 64px;
   --ui-header: 56px;          /* phone and iPad portrait header */
   --ui-bar: 60px;             /* phone and iPad portrait bottom bar, without the safe area */

@@ -42,6 +42,7 @@
   align-items: center;
   gap: 9px;
   font-family: var(--ui-font-head);
+  min-width: 0;
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.025em;
@@ -71,6 +72,7 @@
   color: var(--ui-ink-2);
 }
 .sidebar-quick-search-btn kbd {
+  flex: none;
   margin-left: auto;
   color: var(--ui-ink-2);
   font-family: inherit;
@@ -166,6 +168,8 @@
   object-fit: contain;
 }
 .sidebar-avatar-initials {
+  width: max(34px, 2.125rem);
+  height: max(34px, 2.125rem);
   background: var(--ui-action);
   color: var(--ui-on-action);
   font-size: var(--ui-text-s);
@@ -216,7 +220,7 @@
 /* Collapsed to icons, laptops only */
 @media (min-width: 901px) {
   .sidebar.collapsed .sidebar-top { flex-direction: column; padding: 14px 0 4px; }
-  .sidebar.collapsed .sidebar-brand { min-height: 32px; padding: 0; }
+  .sidebar.collapsed .sidebar-brand { display: grid; place-items: center; min-width: 44px; padding: 0; }
   .sidebar.collapsed .wordmark > span { display: none; }
   .sidebar.collapsed .sidebar-nav,
   .sidebar.collapsed .sidebar-foot { padding-inline: 9px; }
@@ -254,4 +258,9 @@
   .sidebar-foot { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .sidebar-profile-name,
   .sidebar-profile-email { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+}
+
+/* A phone on its side has no header, so its search moves in here. */
+@media (max-width: 900px) and (max-height: 480px) {
+  .sidebar .sidebar-quick-search-btn { display: flex; }
 }

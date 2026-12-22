@@ -3822,6 +3822,10 @@ def update_appointment(user_email, appt_id):
 
         for i, appt in enumerate(user_appts):
             if str(appt.get("id") or "") == str(appt_id):
+                # Undo says which save it is taking back. Anything saved since,
+                # here or on another device, stays as it is.
+                if "if_updated_at" in data and str(data["if_updated_at"] or "") != str(appt.get("updated_at") or ""):
+                    return jsonify({"error": "This booking has changed since."}), 409
                 candidate = dict(appt)
                 try:
                     candidate_timezone = _appointment_timezone_name(

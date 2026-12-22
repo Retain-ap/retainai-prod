@@ -2,7 +2,9 @@
      --tx  where the Today rule stands, measured from the left of the list
      --d   the width of one day
      --n   days from today, negative in the past
-   A list sets --tx and --d once, so every line in it shares one scale. */
+   A list sets --tx and --d once, so every line in it shares one scale. Widths
+   that hold words, and the points where the layout changes, are in rem, so a
+   larger text size gets the layout with room for it. */
 
 .va-scale {
   container: visits / inline-size;
@@ -13,9 +15,9 @@
 
 .va {
   --pad: var(--ui-gutter, 0px);
-  --who: 208px;
-  --act: 288px;
-  --room: 128px;                 /* from Today to the actions */
+  --who: 13rem;
+  --act: 18.5rem;
+  --room: 8rem;                  /* from Today to the actions */
   --from: calc(var(--pad) + var(--who) + 8px);
   --span: 200;                   /* days of history that fit */
   --tx: calc(100cqw - var(--pad) - var(--act) - 18px - var(--room));
@@ -141,15 +143,26 @@
 /* ---------- the scale above a list ---------- */
 .va-ruler {
   position: relative;
-  height: 40px;
+  height: 2.5rem;
   overflow: clip;
   color: var(--ui-ink-2);
 }
 .va-ruler > * { position: absolute; left: calc(var(--tx) + var(--n, 0) * var(--d)); }
-.va-month { bottom: 6px; margin-left: 5px; font-size: var(--ui-text-s); font-stretch: 80%; line-height: 1; }
+.va-month {
+  /* How far along the scale the month starts, and whether its name fits there. */
+  --at: calc(var(--n) * var(--d));
+  bottom: 6px;
+  max-width: calc(999 * min(var(--tx) + var(--at), 100% - var(--tx) - var(--at) - 2.2rem, var(--clear, 1px)));
+  margin-left: 5px;
+  overflow: hidden;
+  font-size: var(--ui-text-s);
+  font-stretch: 80%;
+  line-height: 1;
+  white-space: nowrap;
+}
 .va-month-mark { bottom: 0; width: 1px; height: 9px; background: var(--ui-line-strong); }
 .va-now {
-  bottom: 21px;
+  bottom: 1.3125rem;
   padding: 0 6px;
   transform: translateX(-50%);
   background: var(--ui-page);
@@ -167,10 +180,10 @@
 .va-section { position: relative; }
 /* The Today rule runs through headings and rows without a break. */
 .va-section::before { content: ""; position: absolute; top: 0; bottom: 0; left: var(--tx); width: 1.5px; margin-left: -0.75px; background: var(--ui-ink); }
-.va-head { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 22px var(--pad) 10px; }
+.va-head { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 22px var(--pad) 10px; }
 .va-head > * { background: var(--ui-page); }
 .va-head h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
-.va-count { padding-right: 8px; color: var(--ui-ink-2); font-family: var(--ui-font); font-variant-numeric: tabular-nums; font-weight: 500; letter-spacing: 0; }
+.va-count { padding-right: 8px; white-space: nowrap; color: var(--ui-ink-2); font-family: var(--ui-font); font-variant-numeric: tabular-nums; font-weight: 500; letter-spacing: 0; }
 .va-section > ul { position: relative; margin: 0; padding: 0; border-top: 1px solid var(--ui-line); list-style: none; }
 .va-note { position: relative; margin: 0; padding: 14px var(--pad); border-top: 1px solid var(--ui-line); color: var(--ui-ink-2); }
 .va-note > span { background: var(--ui-page); padding-right: 8px; }
@@ -180,7 +193,7 @@
   display: grid;
   grid-template-columns: var(--who) minmax(0, 1fr) var(--act);
   align-items: center;
-  min-height: 64px;
+  min-height: 4rem;
   padding: 0 var(--pad);
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-page);
@@ -223,7 +236,7 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 .va-detail::first-letter { text-transform: uppercase; }
 .va-row > .vl { position: absolute; inset: 0; clip-path: inset(0 -400px 0 calc(var(--from) - 6px)); }
 .va-actions { position: relative; z-index: 2; grid-column: 3; display: flex; background: inherit; align-items: center; gap: 4px; justify-self: start; }
-.va-actions .product-button { padding-inline: 14px; white-space: nowrap; }
+.va-actions .product-button { flex: none; max-width: 100%; padding-inline: 14px; }
 .va-actions .product-button.quiet { padding-inline: 10px; font-stretch: 88%; }
 /* Words that reach the Today rule break it instead of being crossed out. */
 .va-actions .product-button.quiet { background: inherit; }
@@ -235,28 +248,35 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 
 /* Where the three columns no longer fit, the line takes its own row at the
    full width of the page and the buttons follow it. */
-@container visits (max-width: 900px) {
+@container visits (max-width: 56.25rem) {
   .va {
     --act: 0px;
-    --room: 168px;
+    --room: 10.5rem;
     --from: 0px;
     --tx: calc(100cqw - var(--room));
   }
   .va-row { grid-template-columns: minmax(0, 1fr) auto; padding-block: 10px 8px; row-gap: 2px; }
   .va-who { padding: 0; }
   .va-row > .vl:not(.has-dates) .vl-date { display: none; }
-  .va-row > .vl { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 2; height: 38px; margin-inline: calc(var(--pad) * -1); clip-path: none; }
+  .va-row > .vl { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 2; height: 2.375rem; margin-inline: calc(var(--pad) * -1); clip-path: none; }
   .va-actions { grid-column: 2; grid-row: 1; margin-right: calc(var(--room) - var(--pad) + 6px); }
-  .va-ruler { height: 32px; clip-path: none; }
+  .va-ruler { height: 2rem; clip-path: none; }
   .va-now { bottom: 6px; }
+  /* "Today" shares the line with the months here, so the ones it would touch go. */
+  .va-month { --clear: max(-1 * var(--at) - 3.8rem, var(--at) - 1.5rem); }
   .va-ruler::after { display: none; }
 }
-@container visits (max-width: 620px) {
-  .va { --room: 122px; --span: 72; }
+@container visits (max-width: 38.75rem) {
+  .va { --room: 7.625rem; --span: 72; }
   .va-head { padding-block: 16px 8px; }
   .va-row { grid-template-columns: minmax(0, 1fr); padding-block: 11px; }
-  .va-actions { grid-column: 1; grid-row: 3; margin: 2px 0 0; }
-  .va-row > .vl { height: 36px; }
+  .va-actions { flex-wrap: wrap; grid-column: 1; grid-row: 3; margin: 2px 0 0; }
+  .va-row > .vl { height: 2.25rem; }
+  .va-name, .va-detail { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+  /* Here the words can reach the Today rule, so they break it. */
+  .va-who, .va-who > * { background: inherit; }
+  .va-who > * { width: fit-content; max-width: 100%; }
+  .va-actions .product-button.quiet { padding-inline: 6px; }
   .vl.is-ahead :is(.vl-ring, .vl-booked) { display: none; }
   .vl.is-ahead .vl-next { width: calc(var(--n) * -1 * var(--d) + 12px); }
   .vl:is(.is-ahead, .is-far) .vl-label { left: var(--tx); margin-left: 17px; max-width: calc(var(--room) - 20px); }
