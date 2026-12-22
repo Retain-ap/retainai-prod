@@ -68,10 +68,13 @@ function loadNotes(email) {
   }
 }
 
+const NOTES_CHANGED = "retainai:day-notes";
+
 function storeNotes(email, notes) {
   try {
     localStorage.setItem(noteStorageKey(email), JSON.stringify(notes));
   } catch {}
+  window.dispatchEvent(new Event(NOTES_CHANGED));
 }
 
 /** Enough of a note to tell it from the others. */
@@ -234,12 +237,17 @@ function CalendarView({
   const [notes, setNotes] = useState(() => loadNotes(email));
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteEdited, setNoteEdited] = useState(null);
-  useEffect(() => { setNotes(loadNotes(email)); }, [email]);
-  const changeDayNotes = useCallback((dayKey, change) => setNotes((current) => {
-    const next = { ...current, [dayKey]: change(Array.isArray(current[dayKey]) ? current[dayKey] : []) };
-    storeNotes(email, next);
-    return next;
-  }), [email]);
+  useEffect(() => {
+    const read = () => setNotes(loadNotes(email));
+    read();
+    window.addEventListener(NOTES_CHANGED, read);
+    return () => window.removeEventListener(NOTES_CHANGED, read);
+  }, [email]);
+  // By way of the browser's store: Undo can be pressed after this page was left.
+  const changeDayNotes = useCallback((dayKey, change) => {
+    const current = loadNotes(email);
+    storeNotes(email, { ...current, [dayKey]: change(Array.isArray(current[dayKey]) ? current[dayKey] : []) });
+  }, [email]);
 
   const openNote = (note) => {
     setNoteEdited(note);

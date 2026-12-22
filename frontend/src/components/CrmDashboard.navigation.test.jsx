@@ -470,13 +470,17 @@ test("Back returns a page to where it was left, whatever the shorter page after 
 
 describe("the keyboard after Back", () => {
   let root;
+  let height;
   beforeEach(() => {
     window.history.replaceState(null, "", "/app?section=dashboard");
     root = document.createElement("div");
     root.id = "root";
     document.body.append(root);
-    Object.defineProperty(root, "scrollHeight", { value: 4000 });
+    height = 4000;
+    let top = 0;
+    Object.defineProperty(root, "scrollHeight", { get: () => height });
     Object.defineProperty(root, "clientHeight", { value: 800 });
+    Object.defineProperty(root, "scrollTop", { get: () => top, set: (wanted) => { top = Math.max(0, Math.min(wanted, height - 800)); } });
   });
   afterEach(() => {
     root.remove();
@@ -485,10 +489,12 @@ describe("the keyboard after Back", () => {
   });
   const button = (name) => screen.getByRole("button", { name });
   const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
-  const leaveFrom = async (from) => {
+  const outOfView = (item) => { item.getBoundingClientRect = () => ({ top: -900 }); };
+  const leaveFrom = async (from, { scrolledPast = false } = {}) => {
     render(<BrowserRouter><HistoryControls /><CrmDashboard authenticatedUser={member} /></BrowserRouter>, { container: root });
     await settled();
     act(() => button(from).focus());
+    if (scrolledPast) outOfView(button(from));
     root.scrollTop = 1500;
     fireEvent.scroll(root);
     fireEvent.click(button("calendar"));
@@ -519,6 +525,47 @@ describe("the keyboard after Back", () => {
     screen.getByRole("main").append(late);
     await waitFor(() => expect(button("Late Ben")).toHaveFocus());
     late.remove();
+  });
+
+  test("does not pull the page to a row that had been scrolled out of view", async () => {
+    await leaveFrom("Open Ben", { scrolledPast: true });
+    await goBack();
+    expect(root.scrollTop).toBe(1500);
+    expect(screen.getByRole("heading", { name: "Clients" })).toHaveFocus();
+  });
+
+  test("does not hold the page up when that row has gone", async () => {
+    await leaveFrom("Open Ben");
+    clientRows.names = ["Ava"];
+    height = 800;
+    await goBack();
+    height = 4000;
+    await settled();
+    expect(root.scrollTop).toBe(1500);
+  });
+
+  test("goes on from what is in view when a key is pressed before that row is there", async () => {
+    await leaveFrom("Open Ben");
+    clientRows.names = [];
+    await goBack();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(screen.getByRole("heading", { name: "Clients" })).toHaveFocus();
+  });
+
+  test("leaves a control that stays on every page only when that is out of view", async () => {
+    await leaveFrom("Open Ben");
+    const bar = document.createElement("button");
+    screen.getByRole("main").append(bar);
+    act(() => bar.focus());
+    await goBack();
+    expect(bar).toHaveFocus();
+    fireEvent.click(button("Browser forward"));
+    expect(await screen.findByText("Calendar grid")).toBeInTheDocument();
+    await settled();
+    outOfView(bar);
+    await goBack();
+    expect(button("Open Ben")).toHaveFocus();
+    bar.remove();
   });
 
   test("stays with someone who has taken it somewhere else", async () => {

@@ -67,7 +67,12 @@ test("removing someone asks first and says what happens", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Remove Sam" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Remove Sam?" }));
   expect(sent("team/remove")).toHaveLength(0);
-  fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+  const remove = dialog.getByRole("button", { name: "Remove" });
+  remove.focus();
+  fireEvent.click(remove);
+  // It stays until the server has answered, and so does the keyboard.
+  fireEvent.keyDown(remove, { key: "Escape" });
+  expect(remove).toHaveFocus();
   expect(await screen.findByText("Sam was removed from the workspace.")).toBeInTheDocument();
   expect(sent("team/remove")).toEqual([{ email: "sam@example.test" }]);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

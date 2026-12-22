@@ -257,6 +257,12 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
     setKept(new Set());
   };
 
+  // Its button goes, so the keyboard goes to the first control above the list: "All".
+  const showAll = () => {
+    showOnly("all");
+    newsRef.current.querySelector("button").focus();
+  };
+
   // The last press takes the button away: the keyboard goes on to the first row it showed.
   const showMore = () => {
     const next = news[visibleCount]._id;
@@ -309,12 +315,12 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
         query.trim() ? (
           <div className="news-empty">
             <p>No matching notifications.</p>
-            <button type="button" className="product-button" onClick={() => { setQuery(""); showOnly("all"); }}>Clear search</button>
+            <button type="button" className="product-button" onClick={() => { setQuery(""); showAll(); }}>Clear search</button>
           </div>
         ) : notifications.length ? (
           <div className="news-empty">
             <p>{filter === "unread" ? "You have read everything." : "Nothing here has been read yet."}</p>
-            <button type="button" className="product-button" onClick={() => showOnly("all")}>Show all</button>
+            <button type="button" className="product-button" onClick={showAll}>Show all</button>
           </div>
         ) : (
           <div className="news-empty">

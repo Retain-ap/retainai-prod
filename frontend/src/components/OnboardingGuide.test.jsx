@@ -94,6 +94,20 @@ test.each([true,false])("trial uses the correct billing action with profile %s",
   expect(screen.queryByRole("complementary")).toBeNull();
 });
 
+test("the trial bar never drops the keyboard", async () => {
+  render(<main className="crm-main-content"><TrialCommandBar user={{...user,trialActive:true,trialEndsAt:"2027-01-15T16:00:00Z",trialDaysRemaining:8}} /><h1>Today</h1></main>);
+  const plan = screen.getByRole("button",{name:"Choose plan"});
+  plan.focus();
+  fireEvent.click(plan);
+  fireEvent.click(plan);
+  expect(plan).toBeEnabled();
+  await screen.findByRole("alert");
+  expect(plan).toHaveFocus();
+  expect(fetch.mock.calls.filter(([url]) => url.includes("billing/checkout"))).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button",{name:"Dismiss for today"}));
+  expect(screen.getByRole("heading",{name:"Today"})).toHaveFocus();
+});
+
 test("a failed payment asks the owner for a new card and can't be dismissed", async () => {
   render(<TrialCommandBar user={{...user,paymentProblem:true,hasBillingProfile:true}} />);
   expect(screen.getByText(/last payment didn't go through/)).toBeInTheDocument();

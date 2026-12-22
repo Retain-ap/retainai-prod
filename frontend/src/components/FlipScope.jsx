@@ -24,24 +24,34 @@ export function focusRow(name) {
   focusInPlace(row?.querySelector("button, a") || heading);
 }
 
+export function onScreen(item) {
+  const top = document.querySelector(".crm-mobile-header")?.offsetHeight || 0;
+  const at = item.getBoundingClientRect();
+  return at.top >= top && at.top < window.innerHeight;
+}
+
 /**
  * After Back: gives the keyboard to the row it was in or, when that has gone, to
- * the first title or row on screen. The page's own title can be far above.
+ * the first title or row on screen, or else the first button or link there. The
+ * page's own title can be far above.
  */
 export function focusPlaceLeft(name) {
   if (rowNamed(name)) {
     focusRow(name);
     return;
   }
-  const top = document.querySelector(".crm-mobile-header")?.offsetHeight || 0;
-  const place = [...document.querySelectorAll(".crm-main-content :is(h1, h2, h3, [data-flip] button, [data-flip] a)")].find((item) => {
-    const at = item.getBoundingClientRect().top;
-    return at >= top && at < window.innerHeight && !item.closest(".ui-sr");
-  });
+  const first = (kinds) => [...document.querySelectorAll(`.crm-main-content :is(${kinds})`)]
+    .find((item) => !item.closest(".ui-sr") && onScreen(item));
+  const place = first("h1, h2, h3, [data-flip] button, [data-flip] a") || first("button:enabled, a[href]");
   if (!place) return;
   if (/^H/.test(place.tagName)) place.setAttribute("tabindex", "-1");
   place.focus({ preventScroll: true });
 }
+
+/** onKeyDown for a dialog that stays open while it saves: on Escape, Headless UI blurs the control in use before it asks to close. */
+export const keepOnEscape = (saving) => (event) => {
+  if (saving && event.key === "Escape") event.preventDefault();
+};
 
 /**
  * Rows glide from where they were to where they are now.

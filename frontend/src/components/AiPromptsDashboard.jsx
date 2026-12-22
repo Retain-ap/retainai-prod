@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
 import { daysFromToday, plural, visitState, visitWords } from "../visitState";
@@ -109,6 +110,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const notify = useNotify();
   const titleRef = useRef(null);
   const searchRef = useRef(null);
+  const clientList = useRef(null);
   const letterRef = useRef(null);
   const errorRef = useRef(null);
   const letterNow = useRef(0); // changes when another letter takes this one's place
@@ -318,6 +320,12 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     requestAnimationFrame(() => searchRef.current?.focus());
   };
 
+  // The last press takes the button away: the keyboard goes on to the first client it showed.
+  const showMore = () => {
+    flushSync(() => setClientsShown(clientsShown + CLIENTS_SHOWN));
+    clientList.current?.children[clientsShown]?.querySelector("button").focus();
+  };
+
   const selectPlaybook = (playbookKey) => {
     if (playbookKey === activePlaybook) return;
     offerUndo("Draft cleared for the new kind of message.");
@@ -474,7 +482,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
         </div>
         {Array.isArray(appointments) ? <FeedNotice appointmentFeed={appointmentFeed} /> : null}
         {waiting ? null : filteredLeads.length ? (
-          <ul className="studio-clients">
+          <ul className="studio-clients" ref={clientList}>
             {filteredLeads.slice(0, clientsShown).map((lead) => {
               const item = visits.get(lead);
               const chosen = Boolean(currentRecipient) && currentRecipient === lead;
@@ -492,14 +500,14 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
         ) : (
           <div className="studio-none">
             <p>No matching clients.</p>
-            <button type="button" className="product-button" onClick={() => setSearch("")}>Clear search</button>
+            <button type="button" className="product-button" onClick={() => { setSearch(""); searchRef.current?.focus(); }}>Clear search</button>
           </div>
         )}
         <p className="ui-sr" role="status">
           {waiting || !search.trim() ? "" : filteredLeads.length ? `${plural(filteredLeads.length, "client")} found.` : "No matching clients."}
         </p>
         {!waiting && filteredLeads.length > clientsShown ? (
-          <button type="button" className="product-button studio-more" onClick={() => setClientsShown((count) => count + CLIENTS_SHOWN)}>Show more</button>
+          <button type="button" className="product-button studio-more" onClick={showMore}>Show more</button>
         ) : null}
       </section>
 

@@ -742,6 +742,7 @@ describe("a dialog that could not be saved", () => {
       return within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
     }, "Save to client"],
   ])("%s keeps the keyboard on its button, and a second press sends nothing", async (_what, open, words) => {
+    Element.prototype.scrollIntoView = vi.fn();
     stampedServer([earlier()]);
     const dialog = await open();
     const { sent, refuse } = refuseSaves();
@@ -752,9 +753,14 @@ describe("a dialog that could not be saved", () => {
     expect(save).toHaveAttribute("aria-disabled", "true");
     expect(save).toBeEnabled();
     fireEvent.click(save);
+    // It stays while it saves, whatever is pressed.
+    fireEvent.keyDown(save, { key: "Escape" });
     expect(save).toHaveFocus();
     await refuse();
-    expect(await dialog.findByRole("alert")).toHaveTextContent("Storage is busy.");
+    const problem = await dialog.findByRole("alert");
+    expect(problem).toHaveTextContent("Storage is busy.");
+    expect(Element.prototype.scrollIntoView.mock.contexts).toContain(problem);
+    delete Element.prototype.scrollIntoView;
     expect(save).toHaveFocus();
     expect(save).not.toHaveAttribute("aria-disabled");
     expect(sent).toHaveLength(1);
@@ -798,6 +804,18 @@ describe("finding a client", () => {
     expect(saidFor("colour")).toBe("1 booking found.");
     expect(saidFor("zz")).toBe("No matching bookings.");
     expect(saidFor("")).toBe("");
+  });
+
+  test("a search that only finds something in the other list leads there, with the keyboard", async () => {
+    stampedServer([later({ status: "cancelled" })]);
+    show();
+    await screen.findByText("Nothing booked ahead");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "jamie" } });
+    const other = screen.getByRole("button", { name: "See 1 in History" });
+    other.focus();
+    fireEvent.click(other);
+    expect(screen.getByRole("article", { name: "Cut" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "History" })).toHaveFocus());
   });
 
   test("a name nobody has is said aloud", async () => {

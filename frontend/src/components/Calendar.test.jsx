@@ -352,7 +352,31 @@ test("deleting a note moves the keyboard to the next one, and undo brings it bac
   press("Delete note: Call the plumber");
   expect(screen.getByRole("button", { name: "Edit note: Order towels" })).toHaveFocus();
   press("Delete note: Order towels");
-  expect(screen.getByRole("heading", { name: "Thursday, September 3" })).toHaveFocus();
+  const day = screen.getByRole("heading", { name: "Thursday, September 3" });
+  expect(day).toHaveFocus();
+  // Undone by its keys, the note comes back and the keyboard stays where it was.
+  fireEvent.keyDown(day, { key: "z", ctrlKey: true });
+  expect(await screen.findByRole("button", { name: "Edit note: Order towels" })).toBeInTheDocument();
+  expect(day).toHaveFocus();
+});
+
+test("a deleted note comes back from Undo on another page, and to a calendar opened since", async () => {
+  localStorage.clear();
+  const page = (open) => <NoticeProvider>{open ? <Calendar key={open} user={{ email: "owner@example.com" }} leads={[]} selectedDate={new Date(2026, 8, 3, 12)} setSelectedDate={() => {}} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} /> : null}</NoticeProvider>;
+  const { rerender } = render(page("first"));
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add note" }));
+  fireEvent.change(dialog.getByLabelText("Note for the day"), { target: { value: "Order towels" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  for (const next of ["", "second"]) {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete note: Order towels" }));
+    rerender(page(next));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Note restored.")).toBeInTheDocument();
+    if (!next) rerender(page("first again"));
+    expect(screen.getByRole("button", { name: "Delete note: Order towels" })).toBeInTheDocument();
+  }
 });
 
 test("Go to a day takes the keyboard to that day", () => {

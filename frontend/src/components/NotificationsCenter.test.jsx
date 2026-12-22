@@ -233,6 +233,24 @@ test("Show more takes the keyboard to the first notification it brought", async 
   expect(screen.getByRole("button", { name: "Open Overview (Client 12)" })).toHaveFocus();
 });
 
+test("the ways out of an empty list leave the keyboard on All", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [{ id: "one", subject: "Alert", lead_name: "Ana Roy", timestamp: new Date().toISOString() }] }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  const all = await screen.findByRole("button", { name: "All" });
+  const press = (name) => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  };
+  press("Read");
+  press("Show all");
+  expect(all).toHaveFocus();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zz" } });
+  press("Clear search");
+  expect(all).toHaveFocus();
+  expect(screen.getByRole("searchbox")).toHaveValue("");
+});
+
 test("what a search finds is said aloud", async () => {
   global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: ["Ana Roy", "Ana Lee"].map((name, index) => (
     { id: `r${index}`, type: "inbound", channel: "email", subject: "Email received", message: "Hello", lead_name: name, timestamp: new Date().toISOString() })) }));

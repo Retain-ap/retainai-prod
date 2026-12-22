@@ -1069,7 +1069,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
               <>
                 <h2>No {view === "upcoming" ? "upcoming" : "past"} booking matches “{search.trim()}”</h2>
                 {inOther ? (
-                  <button type="button" className="product-button" onClick={() => changeView(view === "upcoming" ? "history" : "upcoming")}>
+                  <button type="button" className="product-button" onClick={() => { changeView(view === "upcoming" ? "history" : "upcoming"); focusRow(); }}>
                     See {inOther} in {view === "upcoming" ? "History" : "Upcoming"}
                   </button>
                 ) : <p>Try a first name, a service or a month.</p>}

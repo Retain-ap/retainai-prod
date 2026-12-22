@@ -341,6 +341,17 @@ test("empty studio and empty search each offer a way forward", () => {
   fireEvent.change(screen.getByRole("textbox",{name:/Search/}),{target:{value:"xyz"}});
   fireEvent.click(screen.getByRole("button",{name:"Clear search"}));
   expect(screen.getByText("Jordan")).toBeInTheDocument();
+  expect(screen.getByRole("textbox",{name:/Search/})).toHaveFocus();
+});
+
+test("Show more takes the keyboard to the first client it brought", () => {
+  render(<AiPromptsDashboard leads={Array.from({ length: 45 }, (_, index) => ({ ...lead, id: `lead-${index}`, name: `Client ${index + 1}`, email: `client${index + 1}@example.com` }))} />);
+  const shown = screen.getAllByRole("button", { name: /^Client / });
+  const more = screen.getByRole("button", { name: "Show more" });
+  more.focus();
+  fireEvent.click(more);
+  expect(more).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: /^Client / })[shown.length]).toHaveFocus();
 });
 
 test("what a search of the clients finds is said aloud", () => {

@@ -3,6 +3,7 @@ import { readLocal, writeLocal } from "../browserStorage";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import React, { useState } from "react";
 import { apiUrl } from "../apiBase";
+import { focusRow } from "./FlipScope";
 
 export default function TrialCommandBar({ user }) {
   const [busy, setBusy] = useState(false);
@@ -33,6 +34,7 @@ export default function TrialCommandBar({ user }) {
     (user.cancelAtPeriodEnd ? "Ends " : "Free " + (date ? "until " : "for ")) + (date || days + " days") + (user.cancelAtPeriodEnd ? " · No renewal" : manage ? " · C$20/mo + tax" : "");
 
   const openBilling = async () => {
+    if (busy) return;
     setBusy(true);
     setMessage("");
     try {
@@ -55,12 +57,13 @@ export default function TrialCommandBar({ user }) {
     <aside className={`trial-command-bar ${paymentProblem || days <= 3 ? "urgent" : ""}`}>
       <strong className="trial-full">{text}</strong>
       <strong className="trial-short" aria-label={text}>{short}</strong>
-      <button type="button" onClick={openBilling} disabled={busy}>
+      <button type="button" onClick={openBilling} aria-disabled={busy || undefined}>
         {busy ? "Opening…" : paymentProblem ? "Update card" : manage ? "Manage plan" : "Choose plan"}
       </button>
       {dismissible && <button type="button" aria-label="Dismiss for today" onClick={() => {
         writeLocal(key, today);
         setHidden(today);
+        focusRow();
       }}>×</button>}
       {message && <small role="alert">{message}</small>}
     </aside>

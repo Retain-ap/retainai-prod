@@ -32,7 +32,7 @@ import MyDay from "./MyDay.jsx";
 import ClientDrawer from "./ClientDrawer";
 import { unavailable } from "./FeedNotice";
 import { NoticeProvider, useNotify } from "./Notices";
-import { focusPlaceLeft, focusRow, rowNamed } from "./FlipScope";
+import { focusPlaceLeft, focusRow, onScreen, rowNamed } from "./FlipScope";
 import { clockTime, noAddressWords, savedBookingWords } from "./BookingParts";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
@@ -311,12 +311,12 @@ function CrmDashboard({ authenticatedUser }) {
   // to where that page was left. The address and the section change in separate
   // renders, and a long list is drawn in parts, so the wanted place is kept
   // until the right page is up and long enough, or the person scrolls. The
-  // keyboard returns with it, to the row it was in.
+  // keyboard returns with it, to the row it was in if that was still in view.
   const navigationType = useNavigationType();
-  const scrollPlaces = useRef(new Map());
+  const places = useRef(new Map());
   const pageKey = useRef(location.key);
   const wantedPlace = useRef(null);
-  const rowsLeft = useRef(new Map());
+  const lastFocus = useRef(null);
   const goingBack = useRef(false);
   useEffect(() => {
     const scroller = document.getElementById("root");
@@ -325,13 +325,19 @@ function CrmDashboard({ authenticatedUser }) {
     // screen, and a shorter page moves the scroller by itself.
     const onThisPage = () => (window.history.state?.key ?? "default") === pageKey.current;
     const remember = () => {
-      if (onThisPage() && wantedPlace.current === null) scrollPlaces.current.set(pageKey.current, scroller.scrollTop);
+      if (!onThisPage() || wantedPlace.current !== null) return;
+      const at = lastFocus.current;
+      places.current.set(pageKey.current, { top: scroller.scrollTop, row: at && onScreen(at) ? at.closest("[data-flip]")?.dataset.flip : "" });
     };
     // A drawer or dialog lies over the page: its row is still the one that was left.
     const rememberRow = ({ target }) => {
-      if (onThisPage() && target.closest(".crm-main-content")) rowsLeft.current.set(pageKey.current, target.closest("[data-flip]")?.dataset.flip);
+      if (!target.closest(".crm-main-content")) return;
+      lastFocus.current = target;
+      remember();
     };
-    const takeOver = () => {
+    const takeOver = ({ type }) => {
+      // Tab goes on from what is in view, also while the row is still awaited.
+      if (type === "keydown" && goingBack.current && lostPlace()) focusPlaceLeft();
       wantedPlace.current = null;
       goingBack.current = false;
     };
@@ -350,25 +356,26 @@ function CrmDashboard({ authenticatedUser }) {
     if (!scroller) return undefined;
     if (pageKey.current !== location.key) {
       pageKey.current = location.key;
-      if (navigationType === "REPLACE") scrollPlaces.current.set(location.key, scroller.scrollTop);
-      else wantedPlace.current = navigationType === "POP" ? scrollPlaces.current.get(location.key) || 0 : 0;
+      if (navigationType === "REPLACE") places.current.set(location.key, { top: scroller.scrollTop });
+      else wantedPlace.current = navigationType === "POP" ? places.current.get(location.key)?.top || 0 : 0;
       goingBack.current = navigationType === "POP";
     }
     if (wantedPlace.current === null) return undefined;
     scroller.scrollTop = wantedPlace.current;
     const until = performance.now() + 1500;
-    const row = goingBack.current ? rowsLeft.current.get(location.key) : "";
+    const row = goingBack.current ? places.current.get(location.key)?.row : "";
     let frame;
     const settle = () => {
       if (wantedPlace.current === null) return;
+      scroller.scrollTop = wantedPlace.current;
       const long = scroller.scrollHeight - scroller.clientHeight >= wantedPlace.current;
       if (!(long && (!row || rowNamed(row))) && performance.now() < until) {
         frame = requestAnimationFrame(settle);
         return;
       }
-      scroller.scrollTop = wantedPlace.current;
       wantedPlace.current = null;
-      if (goingBack.current && lostPlace()) focusPlaceLeft(row);
+      const at = document.activeElement;
+      if (goingBack.current && (lostPlace() || (at.closest(".crm-main-content") && !onScreen(at)))) focusPlaceLeft(row);
       goingBack.current = false;
     };
     frame = requestAnimationFrame(settle);

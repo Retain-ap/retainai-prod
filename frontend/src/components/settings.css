@@ -278,6 +278,8 @@ form > .set-save:is(.is-held, :has(:focus-visible)) { position: sticky; bottom: 
   .set-layout { display: block; padding: 18px var(--ui-gutter) 28px; }
   /* Tabbing never leaves a control under the header or the bottom bar. */
   .set-panel :is(a, button, input, select) { scroll-margin-block: 72px 80px; }
+  /* A held bar cannot be scrolled clear of anything: trying to only moves the page behind it. */
+  .set-panel .set-save .product-button { scroll-margin-block: 0; }
 }
 
 @media (max-width: 620px) {

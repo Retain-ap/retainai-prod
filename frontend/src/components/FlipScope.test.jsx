@@ -87,11 +87,15 @@ describe("the place that was left", () => {
         <h2 className="ui-sr">Everyone</h2>
         <h2>Past due</h2>
         <ul>{["ava", "ben"].map((name) => <li key={name} data-flip={name}><button type="button">{name}</button></li>)}</ul>
+        <button type="button" disabled>Not now</button>
+        <button type="button">Show more</button>
       </main>
     );
     [...screen.getAllByRole("heading"), ...screen.getAllByRole("button")].forEach((item, index) => {
       item.getBoundingClientRect = () => ({ top: index * 100 - 150 });
     });
+    // Words for the ear only are never where someone's eye can find the keyboard.
+    screen.getByRole("heading", { name: "Everyone" }).getBoundingClientRect = () => ({ top: 20 });
   };
 
   test("is the row itself while it is there, even off screen", () => {
@@ -112,5 +116,13 @@ describe("the place that was left", () => {
     screen.getByRole("heading", { name: "Past due" }).getBoundingClientRect = () => ({ top: -10 });
     focusPlaceLeft();
     expect(screen.getByRole("button", { name: "ava" })).toHaveFocus();
+  });
+
+  test("is another control when no title or row is in view", () => {
+    page();
+    [...screen.getAllByRole("heading"), ...["ava", "ben"].map((name) => screen.getByRole("button", { name }))]
+      .forEach((item) => { item.getBoundingClientRect = () => ({ top: -10 }); });
+    focusPlaceLeft();
+    expect(screen.getByRole("button", { name: "Show more" })).toHaveFocus();
   });
 });

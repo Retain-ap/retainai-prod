@@ -451,6 +451,8 @@ test("the save bar stays in reach until it has said Saved", async () => {
 test("the save bar is held while it is needed and for as long as the keyboard is in it", () => {
   const styles = fs.readFileSync("src/components/settings.css", "utf8");
   expect(styles).toMatch(/form > \.set-save:is\(\.is-held, :has\(:focus-visible\)\) \{[^}]*position: sticky/);
+  // Focusing a button in a held bar must not scroll the page under it.
+  expect(styles).toMatch(/\.set-panel \.set-save \.product-button \{ scroll-margin-block: 0; \}/);
 });
 
 test("a draft survives a look at another section, and can be discarded", async () => {
