@@ -6,7 +6,7 @@ import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentit
 import { getBrowserTimeZone } from "./appointmentDateTime";
 import FlipScope from "./FlipScope";
 import InvoiceDialog from "./InvoiceDialog";
-import { groupInvoices, hasNoCents, invoiceAmount, invoiceDay, invoiceStatus, invoiceWords, isOverdue, owedTotals } from "./invoiceWords";
+import { groupInvoices, hasNoCents, invoiceAmount, invoiceDay, invoiceStatus, invoiceWords, isOverdue, owedTotals, priceProblem } from "./invoiceWords";
 import { useNotify } from "./Notices";
 import plainFailure from "./plainFailure";
 import StripeSetupLink from "./StripeSetupLink";
@@ -247,8 +247,8 @@ export default function Invoices({ user, leads, timeZone = user?.timezone || get
       setFormError("Fill in every field, with a price above zero.");
       return;
     }
-    if (hasNoCents(form.currency) && !Number.isInteger(price)) {
-      setFormError(`${form.currency.toUpperCase()} has no cents. Enter a whole number for the price.`);
+    if (priceProblem(price, form.currency)) {
+      setFormError(priceProblem(price, form.currency));
       return;
     }
 

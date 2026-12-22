@@ -236,12 +236,18 @@ test("a currency without cents takes whole prices only", async () => {
   expect(price).toHaveAttribute("step", "1");
   expect(price).toHaveAttribute("inputmode", "numeric");
   fireEvent.change(price, { target: { value: "1000.75" } });
-  expect(screen.getByText(/1,001$/)).toBeInTheDocument();
+  // No amount that nobody typed, and the reason is at the price.
+  expect(screen.getByText("Total in JPY")).toBeInTheDocument();
+  expect(screen.queryByText(/1,00\d/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Send invoice" }));
+  expect(price.validationMessage).toBe("JPY has no cents. Enter a whole number for the price.");
+  expect(posted).toHaveLength(0);
   fireEvent.submit(price.form);
   expect(await screen.findByRole("alert")).toHaveTextContent("JPY has no cents. Enter a whole number for the price.");
   expect(posted).toHaveLength(0);
 
   fireEvent.change(price, { target: { value: "1000" } });
+  expect(price).toBeValid();
   fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "2" } });
   expect(screen.getByText(/2,000$/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Send invoice" }));

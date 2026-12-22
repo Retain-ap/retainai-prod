@@ -90,6 +90,121 @@ test("a change still being saved holds the next one after leaving the page and c
   await act(async () => save());
 });
 
+describe("the box shows the role the server has", () => {
+  // The server's own list, which a save changes even if its answer is lost.
+  const serverSaves = (answer = (reply) => reply()) => {
+    const working = global.fetch;
+    global.fetch = vi.fn((url, options) => {
+      if (!url.includes("team/role")) return working(url, options);
+      const { role } = JSON.parse(options.body);
+      return answer(() => {
+        team = [team[0], { ...team[1], role }];
+        return working(url, options);
+      }, role);
+    });
+  };
+  const box = () => screen.findByRole("combobox", { name: "Role for Sam" });
+
+  test("after a save that ends when the list was opened again", async () => {
+    let save;
+    serverSaves((reply) => new Promise((resolve) => { save = () => resolve(reply()); }));
+    const { unmount } = show();
+    fireEvent.change(await box(), { target: { value: "manager" } });
+    unmount();
+    show();
+    expect(await box()).toHaveValue("member");
+    await act(async () => save());
+    await waitFor(async () => expect(await box()).toHaveValue("manager"));
+  });
+
+  test("after Undo from a list that was opened again", async () => {
+    serverSaves();
+    const page = (key) => <NoticeProvider><TeamSettings key={key} user={owner} /></NoticeProvider>;
+    const { rerender } = render(page("first"));
+    fireEvent.change(await box(), { target: { value: "manager" } });
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    rerender(page("second"));
+    expect(await box()).toHaveValue("manager");
+    fireEvent.click(undo);
+    await waitFor(async () => expect(await box()).toHaveValue("member"));
+    expect(team[1].role).toBe("member");
+  });
+
+  test("after a save whose answer was lost", async () => {
+    serverSaves(async (reply) => { await reply(); throw new TypeError("Failed to fetch"); });
+    show();
+    fireEvent.change(await box(), { target: { value: "manager" } });
+    expect(await screen.findByText("Something went wrong. Please try again.")).toBeInTheDocument();
+    await waitFor(async () => expect(await box()).toHaveValue("manager"));
+  });
+
+  test("and a list asked for earlier never replaces a newer one or a role being saved", async () => {
+    const saves = [];
+    serverSaves((reply) => new Promise((resolve) => { saves.push(() => resolve(reply())); }));
+    show();
+    const role = await box();
+    const old = team;
+    const reads = [];
+    const working = global.fetch;
+    global.fetch = vi.fn((url, options) => {
+      if (!url.includes("team/members")) return working(url, options);
+      return new Promise((resolve) => { reads.push((rows) => { const now = team; team = rows; resolve(working(url, options)); team = now; }); });
+    });
+    fireEvent.change(role, { target: { value: "manager" } });
+    await act(async () => { window.dispatchEvent(new Event(TEAM_CHANGED)); });
+    await act(async () => reads[0](old));
+    expect(role).toHaveValue("manager");
+    await act(async () => { window.dispatchEvent(new Event(TEAM_CHANGED)); });
+    await act(async () => saves[0]());
+    expect(reads).toHaveLength(3);
+    await act(async () => reads[2](team));
+    await act(async () => reads[1](old));
+    expect(role).toHaveValue("manager");
+  });
+});
+
+describe("reading the list again after a role change", () => {
+  const lost = () => new TypeError("Failed to fetch");
+  const wrong = "Something went wrong. Please try again.";
+
+  test("says nothing of its own when that fails as well", async () => {
+    show();
+    const role = await screen.findByRole("combobox", { name: "Role for Sam" });
+    let loseList;
+    global.fetch = vi.fn((url) => (url.includes("team/members") ? new Promise((resolve, reject) => { loseList = () => reject(lost()); }) : Promise.reject(lost())));
+    fireEvent.change(role, { target: { value: "manager" } });
+    expect(await screen.findByText(wrong)).toBeInTheDocument();
+    await act(async () => loseList());
+    expect(screen.getAllByText(wrong)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(role).toHaveValue("member");
+  });
+
+  test("still says what is wrong when there is no list to show yet", async () => {
+    const working = global.fetch;
+    let save;
+    global.fetch = vi.fn((url, options) => (url.includes("team/role") ? new Promise((resolve) => { save = () => resolve(working(url, options)); }) : working(url, options)));
+    const { unmount } = show();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+    unmount();
+    global.fetch = vi.fn(() => new Promise(() => {}));
+    show();
+    expect(screen.getByText("Loading your team…")).toBeInTheDocument();
+    global.fetch = vi.fn((url, options) => (url.includes("team/members") ? Promise.reject(lost()) : working(url, options)));
+    await act(async () => save());
+    expect(await screen.findByRole("alert")).toHaveTextContent(wrong);
+    expect(screen.queryByText("Loading your team…")).toBeNull();
+    global.fetch = working;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("combobox", { name: "Role for Sam" })).toBeInTheDocument();
+  });
+});
+
+test("the line under the team says what each role can do", async () => {
+  show();
+  expect(await screen.findByText("Members use clients, messages, the calendar, insights and notifications. Managers can also change automations. Only you see invoices and payments.")).toBeInTheDocument();
+});
+
 test("a role the server refuses goes back, with the reason", async () => {
   show();
   const role = await screen.findByRole("combobox", { name: "Role for Sam" });

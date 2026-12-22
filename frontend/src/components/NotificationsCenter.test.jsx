@@ -86,6 +86,16 @@ test("opens the full email reply inline even if the preview mentions an appointm
   expect(global.fetch.mock.calls[1][0]).toContain("/api/email/replies/r1");
 });
 
+test.each([NotificationsCenter, Notifications])("a client whose name or address is a number does not stop the page", async (Page) => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [
+    { id: "a", channel: "appointment", lead_email: 5551234, subject: "Appointment created", message: "5551234 has an appointment.", timestamp: new Date().toISOString() },
+    { id: "b", lead_id: "c2", subject: "Invoice paid", message: "Someone paid $20.", timestamp: new Date().toISOString() },
+  ] }));
+  render(<Page user={{ email: "owner@example.com" }} leads={[{ id: "c1", name: "Ana Roy", email: 5551234 }, { id: "c2", name: 1984, email: "old@example.com" }]} />);
+  expect(await screen.findByText("Ana Roy has a booking.")).toBeInTheDocument();
+  expect(screen.getByText("Someone paid $20.")).toBeInTheDocument();
+});
+
 test("empty notifications point to My day", async () => {
   global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [] }));
   const open = vi.fn();
@@ -249,6 +259,37 @@ test("the ways out of an empty list leave the keyboard on All", async () => {
   press("Clear search");
   expect(all).toHaveFocus();
   expect(screen.getByRole("searchbox")).toHaveValue("");
+});
+
+test("Try again leaves the keyboard on All, whether it was the list or the reading that failed", async () => {
+  const rows = { notifications: [{ id: "one", subject: "Alert", timestamp: new Date().toISOString() }] };
+  global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse({}, 500)).mockResolvedValueOnce(jsonResponse(rows))
+    .mockResolvedValueOnce(jsonResponse({}, 500)).mockResolvedValue(jsonResponse({ ok: true }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  const tryAgain = async () => {
+    const button = await screen.findByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+  };
+  await tryAgain();
+  expect(await screen.findByText("Alert")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "All" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Mark all as read" }));
+  await tryAgain();
+  await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(4));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
+  expect(screen.getByRole("button", { name: "All" })).toHaveFocus();
+});
+
+test("the unread dot belongs to its line, on both pages", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [{ id: "one", subject: "Alert", timestamp: new Date().toISOString() }] }));
+  for (const Page of [NotificationsCenter, Notifications]) {
+    const { unmount } = render(<Page user={{ email: "owner@example.com" }} />);
+    // eslint-disable-next-line no-await-in-loop
+    expect(await screen.findByText("Unread", { selector: ".news-body > .news-dot > *" })).toBeInTheDocument();
+    unmount();
+  }
 });
 
 test("what a search finds is said aloud", async () => {

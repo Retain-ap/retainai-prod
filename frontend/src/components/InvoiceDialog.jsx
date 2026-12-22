@@ -3,7 +3,7 @@ import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
 import AppDialog from "./AppDialog";
 import { fold } from "./clientText";
-import { hasNoCents } from "./invoiceWords";
+import { hasNoCents, priceProblem } from "./invoiceWords";
 import "./Invoices.css";
 
 const MATCHES_SHOWN = 6;
@@ -114,6 +114,7 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
   const total = parseFloat(form.price || 0) * quantity;
   const code = (form.currency || "usd").toUpperCase();
   const whole = hasNoCents(code);
+  const problem = priceProblem(form.price, code);
 
   return (
     <AppDialog open={open} onClose={onClose} className="inv-panel">
@@ -144,7 +145,8 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
           <div className="inv-numbers">
             <div className="ui-field">
               <label htmlFor="invoice-Price">Price</label>
-              <input id="invoice-Price" className="product-input ui-num" type="number" inputMode={whole ? "numeric" : "decimal"} required step={whole ? "1" : "0.01"} min="0" value={form.price} onChange={set("price")} />
+              {/* The browser says it at the field, in place of its own words about the nearest valid values. */}
+              <input id="invoice-Price" ref={(field) => field?.setCustomValidity(problem)} className="product-input ui-num" type="number" inputMode={whole ? "numeric" : "decimal"} required step={whole ? "1" : "0.01"} min="0" value={form.price} onChange={set("price")} />
             </div>
             <div className="ui-field">
               <label htmlFor="invoice-Quantity">Quantity</label>
@@ -164,7 +166,7 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
 
         <div className="inv-foot">
           {error ? <p role="alert" className="inv-error">{error}</p> : null}
-          <p className="inv-total"><span>Total in {code}</span> <strong>{money(Number.isFinite(total) && total > 0 ? total : 0, form.currency, false)}</strong></p>
+          <p className="inv-total"><span>Total in {code}</span> <strong>{problem ? "\u00a0" : money(Number.isFinite(total) && total > 0 ? total : 0, form.currency, false)}</strong></p>
           <p className="ui-hint">Stripe emails it to your client with a link to pay. It is due in 7 days.</p>
           <div className="ui-actions">
             <button type="submit" className="product-button primary inv-send" aria-disabled={sending}>{sending ? "Sending" : "Send invoice"}</button>

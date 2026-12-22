@@ -170,18 +170,22 @@ export function detectDateOrder(values) {
 }
 
 /**
- * How the file's numeric dates (03/05/2026) are read. `open` when the file does
- * not settle it, so the owner's choice counts: both orders fit every date and
- * give different days, or neither fits them all.
+ * How the file's numeric dates (03/05/2026) are read. `open` when the visits that
+ * count do not settle it, so the owner's choice counts: both orders fit every date
+ * and give different days, or neither fits them all. Until there is a choice, a
+ * cancelled row's date can still tell. A date that exists in neither order never does.
  */
 export function readDateOrder(rows, columns) {
-  const read = detectMode(columns) === "customers" ? [columns.lastVisit, columns.firstVisit] : [columns.date];
-  const values = read.filter(Boolean).flatMap((column) => rows.map((row) => row[column]));
-  const numeric = values.map((value) => NUMERIC_DATE.exec(String(value || ""))).filter(Boolean);
+  const bookings = detectMode(columns) !== "customers";
+  const read = (bookings ? [columns.date] : [columns.lastVisit, columns.firstVisit]).filter(Boolean);
+  const datesIn = (list) => read.flatMap((column) => list.map((row) => row[column]))
+    .filter((value) => NUMERIC_DATE.test(value) && (parseDay(value, "mdy") || parseDay(value, "dmy")));
+  const values = datesIn(bookings && columns.status ? rows.filter((row) => !isCancelled(columns.status, row[columns.status])) : rows);
+  const numeric = values.map((value) => NUMERIC_DATE.exec(value));
   const monthFirst = numeric.every((match) => Number(match[1]) <= 12);
   const dayFirst = numeric.every((match) => Number(match[2]) <= 12);
   const open = monthFirst === dayFirst && numeric.some((match) => Number(match[1]) !== Number(match[2]));
-  return { open, order: (open && columns.dateOrder) || detectDateOrder(values) };
+  return { open, order: open ? columns.dateOrder || detectDateOrder(datesIn(rows)) : detectDateOrder(values) };
 }
 
 /** A calendar day (YYYY-MM-DD) from the date formats booking tools export, or null. */

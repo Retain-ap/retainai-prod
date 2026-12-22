@@ -15,8 +15,8 @@ function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead })
   const about = client ? <>{" "}<span className="ui-sr">({client})</span></> : null;
   return (
     <li className={`news-row${notif.read ? "" : " is-unread"}`}>
-      {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
       <div className="news-body">
+        {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
         <p className="news-line">
           {line.who ? <><span>{line.who}</span>{line.said && line.what === notif.subject ? ": " : " "}</> : null}
           <span>{line.what}</span>

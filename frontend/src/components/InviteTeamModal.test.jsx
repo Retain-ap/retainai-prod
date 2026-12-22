@@ -48,6 +48,12 @@ test("what is wrong is written under the address, not down where the pinned butt
   expect(problem.compareDocumentPosition(screen.getByRole("group", { name: "What they can use" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
+test("each role is offered with what it can do", async () => {
+  render(<InviteTeamModal open onClose={vi.fn()} />);
+  expect(await screen.findByRole("radio", { name: /^Member\s*Works with clients, messages, the calendar and insights\. Can see automations, but not change them\.$/ })).toBeChecked();
+  expect(screen.getByRole("radio", { name: /^Manager\s*Does everything a member does, and can change automations\.$/ })).toBeInTheDocument();
+});
+
 test("Back closes the invitation form", async () => {
   const close = vi.fn();
   render(<InviteTeamModal open onClose={close} />);

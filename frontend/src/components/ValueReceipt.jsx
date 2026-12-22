@@ -23,18 +23,20 @@ export function formatMinor(minor, currency) {
   }
 }
 
-function shortDate(iso, timeZone) {
-  const date = iso ? new Date(iso) : null;
+/** A day (YYYY-MM-DD) is that day everywhere; a moment is on the workspace's day. */
+function shortDate(value, timeZone) {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return "an unknown date";
   // A date never breaks across two lines.
-  return formatDateKey(dayKeyNow(timeZone, date), { year: "numeric", month: "short", day: "numeric" }).replace(/ /g, "\u00a0");
+  return formatDateKey(day ? value : dayKeyNow(timeZone, date), { year: "numeric", month: "short", day: "numeric" }).replace(/ /g, "\u00a0");
 }
 
 /** "on Dec 12, 2026", in one piece. */
 const onDate = (iso, timeZone) => `on\u00a0${shortDate(iso, timeZone)}`;
 
-/** A payment with only a day is kept as that day's midnight. Its noon is on the same day in the zones nearby too. */
-const paidOn = (item) => (item.paid_precision === "day" ? new Date(Date.parse(item.paid_at) + 12 * 3600000) : item.paid_at);
+/** The day as it was typed. Without it, a payment with only a day is that day's midnight, and noon is on the same day in the zones nearby too. */
+const paidOn = (item) => item.paid_on || (item.paid_precision === "day" ? new Date(Date.parse(item.paid_at) + 12 * 3600000) : item.paid_at);
 
 function newKey() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
 import FlipScope from "./FlipScope";
 import { fold } from "./clientText";
@@ -63,19 +63,31 @@ export default function TeamSettings({ user }) {
     }
   }, [teamRequest]);
 
-  // What is on screen stays there while the list is read again.
-  const loadTeam = useCallback(async () => {
+  // What is on screen stays there while the list is read again. Only the newest
+  // answer counts, and a role still being saved stays as it was chosen here.
+  const newestRead = useRef(0);
+  const listed = useRef(false);
+  const loadTeam = useCallback(async (event) => {
     if (!userEmail) return;
+    const turn = ++newestRead.current;
     try {
       const memberData = await teamAction("team/members");
       const allowed = Boolean(memberData?.can_manage);
       const inviteData = allowed ? await teamAction("team/invites") : null;
-      setMembers(Array.isArray(memberData?.members) ? memberData.members : []);
+      if (turn !== newestRead.current) return;
+      const rows = Array.isArray(memberData?.members) ? memberData.members : [];
+      setMembers((current) => rows.map((row) => {
+        const chosen = savingRoles.has(row.email) && current.find((item) => item.email === row.email);
+        return chosen ? { ...row, role: chosen.role } : row;
+      }));
       setInvites(Array.isArray(inviteData?.invites) ? inviteData.invites : []);
       setServerCanManage(allowed);
       setError("");
+      listed.current = true;
       setPhase("ready");
     } catch (failure) {
+      if (turn !== newestRead.current) return;
+      if (listed.current && event?.detail?.quiet) return;
       setError(failure.message);
       setPhase((current) => (current === "loading" ? "failed" : current));
     }
@@ -116,6 +128,9 @@ export default function TeamSettings({ user }) {
     } finally {
       savingRoles.delete(member.email);
       setHeldRoles((held) => held.filter((email) => email !== member.email));
+      // The list may have been opened again since, and a lost answer may still have been saved.
+      // Quiet, because how the change went is already said.
+      window.dispatchEvent(new CustomEvent(TEAM_CHANGED, { detail: { quiet: true } }));
     }
   };
 
@@ -219,7 +234,7 @@ export default function TeamSettings({ user }) {
             <p className="set-note">It's only you so far. Invite someone and they get their own sign-in, with the access you choose.</p>
           ) : null}
           {canManage && members.length > 1 ? (
-            <p className="set-note">Members use clients, messages, the calendar and notifications. Managers also use analytics and automations.</p>
+            <p className="set-note">Members use clients, messages, the calendar, insights and notifications. Managers can also change automations. Only you see invoices and payments.</p>
           ) : null}
 
           {canManage && invites.length > 0 ? (

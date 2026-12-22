@@ -262,6 +262,14 @@ export default function NotificationsCenter({ user, leads = [], onMyDay, timeZon
     newsRef.current.querySelector("button").focus();
   };
 
+  // This button goes too, as soon as it is pressed.
+  const tryAgain = () => {
+    const again = error.retry || load;
+    flushSync(() => setError(null));
+    newsRef.current.querySelector("button").focus();
+    again();
+  };
+
   // The last press takes the button away: the keyboard goes on to the first row it showed.
   const showMore = () => {
     const next = news[visibleCount]._id;
@@ -305,7 +313,7 @@ export default function NotificationsCenter({ user, leads = [], onMyDay, timeZon
       {error ? (
         <div className="ui-notice bad">
           <span role="alert">{error.text}</span>
-          <button type="button" className="product-button" onClick={error.retry || load}>Try again</button>
+          <button type="button" className="product-button" onClick={tryAgain}>Try again</button>
         </div>
       ) : null}
       {!loaded && !error ? <p className="ui-loading" role="status">Loading notifications</p> : null}
