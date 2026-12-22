@@ -25,23 +25,25 @@ export default function ClientDrawer({
   if (lead && line !== visits) setLine(visits);
 
   if (!shown) return null;
+  // The list's copy, which another device may have changed since this was opened.
+  const client = current || shown;
   const close = () => setLead(null);
   return (
     <LeadDrawer
       open={Boolean(lead)}
-      lead={shown}
+      lead={client}
       visits={lead ? visits : line}
       visitsKnown={visitsKnown}
       today={today}
       onClose={close}
       onEdit={() => {
         close();
-        onEditLead?.(shown);
+        onEditLead?.(client);
       }}
       onDelete={async () => {
-        if (await onDeleteLead?.(shown.id)) close();
+        if (await onDeleteLead?.(client.id)) close();
       }}
-      onContacted={onContactedLead ? () => onContactedLead(shown) : undefined}
+      onContacted={onContactedLead ? () => onContactedLead(client) : undefined}
       onDraftFollowUp={onDraftFollowUp}
       onOpenAppointments={onOpenAppointments}
       onUpdateLead={onUpdateLead}

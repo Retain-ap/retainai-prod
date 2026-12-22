@@ -442,7 +442,6 @@ function CrmDashboard({ authenticatedUser }) {
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [editLead, setEditLead] = useState(null);
   const [draftNotification, setDraftNotification] = useState(null);
-  const [highlightLeadIds, setHighlightLeadIds] = useState([]);
   // A customer to open in AI Studio from the rebooking list (nothing is sent until reviewed).
   const [studioFocus, setStudioFocus] = useState(null);
   // Stable, so AI Studio's focus effect does not re-run on every dashboard render.
@@ -842,13 +841,6 @@ function CrmDashboard({ authenticatedUser }) {
     [effectiveEmail, persistLeadsImmediately]
   );
 
-  useEffect(() => {
-    if (highlightLeadIds.length > 0) {
-      const timer = setTimeout(() => setHighlightLeadIds([]), 3200);
-      return () => clearTimeout(timer);
-    }
-  }, [highlightLeadIds]);
-
   const persistUserTags = useCallback(
     (nextTags) => {
       const email = effectiveEmail;
@@ -970,7 +962,6 @@ function CrmDashboard({ authenticatedUser }) {
   }
 
   function handleAfterSendNotification(leadId) {
-    if (leadId) setHighlightLeadIds([leadId]);
     openSection("messages");
   }
 
@@ -1005,7 +996,6 @@ function CrmDashboard({ authenticatedUser }) {
       error.code = data?.code;
       throw error;
     }
-    setHighlightLeadIds([lead.id]);
     // The server recorded the contact time; reload so rebooking and health reflect it.
     window.dispatchEvent(new Event("leads:changed"));
     return true;
