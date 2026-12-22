@@ -1,3 +1,5 @@
+import { appointmentDateTimeParts, dateKeyFromParts, timeKeyFromParts } from "./appointmentDateTime";
+
 /** Provider imports use `done` for all terminal visits, including cancellations.
  * Only the explicit outcome tells us whether a customer actually attended.
  * Older locally saved appointments have just a completion flag.
@@ -31,4 +33,22 @@ export function appointmentTimezoneLabel(timeZone) {
   // from an ordinary displayed UTC offset.
   if (zone.startsWith("Etc/")) return zone;
   return `${zone.split("/").pop().replace(/_/g, " ")} time`;
+}
+
+/** A stored booking as the app shows it: the same time can be written with and without its zone. */
+function asShown(row) {
+  const parts = appointmentDateTimeParts(row.appointment_time, row.timezone);
+  return {
+    appointment_time: `${dateKeyFromParts(parts)} ${timeKeyFromParts(parts)}`,
+    title: String(row.title || ""),
+    notes: String(row.notes || ""),
+    duration: Number(row.duration) || 0,
+    status: appointmentStatus(row),
+  };
+}
+
+/** Whether what `change` is about became something else since `seen`. An outcome is about the visit at its time. */
+export function clashes(seen, now, change) {
+  const [before, after, wanted] = [seen, now, { ...seen, ...change }].map(asShown);
+  return ["status", ...(change.status ? ["appointment_time"] : []), ...Object.keys(change)].some((field) => after[field] !== before[field] && after[field] !== wanted[field]);
 }

@@ -4,7 +4,7 @@ import { LuX } from "react-icons/lu";
 import AppDialog from "./AppDialog";
 import { addDaysToDateKey, dayKeyNow, formatDateKey } from "./appointmentDateTime";
 import {
-  BookingFields, BookingState, ConfirmationHint, clockTime, firstNameOf, focusFirstMissing, isAhead, lengthWords, missingFields, noEmailTo,
+  BookingFields, BookingState, ConfirmationHint, clockTime, firstNameOf, focusFirstMissing, isAhead, lengthWords, missingFields, noEmailTo, sentence,
 } from "./BookingParts";
 
 // Every dialog here stays mounted and is told `open`, so it can leave the way it came.
@@ -140,9 +140,9 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
     setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))));
   };
   // It opened before the workspace's time zone was known: suggested once it is.
-  if (!first.date && start.date) {
+  if (!first.time && start.time) {
     setFirst(start);
-    if (!form.date && !form.time) change({ date: start.date, time: start.time });
+    if (form.date === first.date && !form.time) change({ date: start.date, time: start.time });
   }
   const submit = (event) => {
     event.preventDefault();
@@ -186,7 +186,7 @@ export function ConfirmDialog({ open, booking, action, onConfirm, onClose }) {
     <Shell open={open} onClose={onClose} title={cancelling ? "Cancel this booking?" : "Delete this booking?"}>
       <div className="bk-body">
         <p className="bk-ask">
-          <strong>{booking?.clientName}</strong>, {booking?.title}, {booking ? longDay(booking.date) : ""}{booking?.time ? ` at ${clockTime(booking.time)}` : ""}.
+          <strong>{booking?.clientName}</strong>, {booking ? sentence(`${booking.title}, ${longDay(booking.date)}${booking.time ? ` at ${clockTime(booking.time)}` : ""}`) : ""}
         </p>
         <p className="bk-ask">
           {cancelling
@@ -204,8 +204,8 @@ export function ConfirmDialog({ open, booking, action, onConfirm, onClose }) {
 
 const OUTCOMES = ["Completed", "Needs follow-up", "No-show"];
 
-/** Straight after a visit: what to remember, saved to the client and the booking. */
-export function VisitNoteDialog({ open, booking, timeZone, weeks, onSave, onClose }) {
+/** Straight after a visit: what to remember, saved to the booking and, with `toClient`, to the client. */
+export function VisitNoteDialog({ open, booking, toClient, timeZone, weeks, onSave, onClose }) {
   const [saving, setSaving] = useState(false);
   const opening = useOpening(open);
   const close = () => { if (!saving) onClose(); };
@@ -215,14 +215,14 @@ export function VisitNoteDialog({ open, booking, timeZone, weeks, onSave, onClos
       saving={saving}
       onClose={close}
       title={`How did it go with ${firstNameOf(booking?.clientName) || booking?.clientName || "your client"}?`}
-      line="What you write is saved to the client and to this booking. Nothing is sent."
+      line={`What you write is saved ${toClient ? "to the client and " : ""}to this booking. Nothing is sent.`}
     >
-      <VisitNoteForm key={opening} visited={booking?.date} saving={saving} setSaving={setSaving} timeZone={timeZone} weeks={weeks} onSave={onSave} onClose={close} />
+      <VisitNoteForm key={opening} saveWord={toClient ? "Save to client" : "Save note"} visited={booking?.date} saving={saving} setSaving={setSaving} timeZone={timeZone} weeks={weeks} onSave={onSave} onClose={close} />
     </Shell>
   );
 }
 
-function VisitNoteForm({ visited, saving, setSaving, timeZone, weeks, onSave, onClose }) {
+function VisitNoteForm({ saveWord, visited, saving, setSaving, timeZone, weeks, onSave, onClose }) {
   const [note, setNote] = useState({ outcome: "Completed", details: "", preferences: "", followUp: "", rebook: "" });
   const { busy, problem, save } = useSave(saving, setSaving, onSave, "The visit note could not be saved. Please try again.");
   const text = (key) => (event) => setNote((current) => ({ ...current, [key]: event.target.value }));
@@ -280,7 +280,7 @@ function VisitNoteForm({ visited, saving, setSaving, timeZone, weeks, onSave, on
         </div>
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" aria-disabled={busy || undefined}>{busy ? "Saving" : "Save to client"}</button>
+        <button type="submit" className="product-button primary bk-save" aria-disabled={busy || undefined}>{busy ? "Saving" : saveWord}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>Skip for now</button>
       </div>
     </form>

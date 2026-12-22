@@ -678,6 +678,15 @@ class AutomationRuns(unittest.TestCase):
         self.tick()
         self.assertEqual(self.mail.call_count, 2)
 
+    def test_a_booking_in_the_first_or_last_year_stops_nobodys_reminder(self):
+        self.flow["trigger"] = {"type": "appointment_reminder"}
+        self.visit("last", "scheduled", appointment_time="9999-12-31T23:59:59")
+        self.visit("last-elsewhere", "scheduled", appointment_time="9999-12-31T23:59:59-12:00")
+        self.visit("first", "scheduled", appointment_time="0001-01-01T00:00:00Z")
+        self.visit("slot", "scheduled", appointment_time="2026-11-19T09:00")
+        self.tick()
+        self.mail.assert_called_once()
+
     def test_a_reminder_with_two_messages_sends_both_once(self):
         self.flow["trigger"] = {"type": "appointment_reminder"}
         self.flow["steps"] = [{"type": "send_email", "body": "Tomorrow"}, {"type": "send_whatsapp", "text": "Tomorrow"}]

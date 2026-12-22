@@ -15,6 +15,9 @@ const MATCHES_SHOWN = 40;
 
 export const clockTime = (timeKey) => formatTimeKey(timeKey, { hour: "numeric", minute: "2-digit" });
 
+/** Ends a sentence once: in some languages a time already does, as in "2:15 p.m." */
+export const sentence = (text) => (text.endsWith(".") ? text : `${text}.`);
+
 /** 45 min, 1 hr, 1 hr 30 min */
 export function lengthWords(minutes) {
   const total = Number(minutes);
@@ -291,7 +294,7 @@ export function BookingFields({ form, onChange, leads, errors = {}, timeZone, cl
         ) : null}
         <p id={`${id}-day-hint`} className="ui-hint">
           {day && dayName ? `${dayName}. ` : ""}
-          {taken.length ? `Already booked that day: ${taken.join(", ")}. ` : ""}
+          {taken.length ? `${sentence(`Already booked that day: ${taken.join(", ")}`)} ` : ""}
           {zone ? `Times are in ${zone}.` : ""}
         </p>
         {moves ? (
@@ -321,8 +324,8 @@ const NO_ADDRESS_MEMBER = "No confirmation email goes out until the workspace ow
 export const noAddressWords = (user) => (user?.canEditBusiness === false ? NO_ADDRESS_MEMBER : NO_ADDRESS);
 
 /** Said once a new booking is stored. A visit entered afterwards is not one to come. */
-export const savedBookingWords = (name, when, result, unsent) => (result?.confirmation_reason === "visit_in_past" ? `Visit on ${when} added for ${name}.`
-  : `${name} is booked for ${when}.${result?.confirmation_sent === true ? " A confirmation email was sent." : unsent ? " No confirmation email was sent." : ""}`);
+export const savedBookingWords = (name, when, result, unsent) => (result?.confirmation_reason === "visit_in_past" ? sentence(`Visit on ${when} added for ${name}`)
+  : `${sentence(`${name} is booked for ${when}`)}${result?.confirmation_sent === true ? " A confirmation email was sent." : unsent ? " No confirmation email was sent." : ""}`);
 
 /**
  * What saving a new booking sends to the client, said before it happens. A

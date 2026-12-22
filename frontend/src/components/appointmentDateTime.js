@@ -6,22 +6,15 @@ const OFFSET_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const pad2 = (value) => String(value).padStart(2, "0");
 const wholeMinutes = (date) => Math.floor(date.getTime() / 60000);
 
-function validLocalDate(parts) {
-  const date = new Date(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour || 0,
-    parts.minute || 0,
-    parts.second || 0,
-    parts.millisecond || 0
-  );
+/** Whether the calendar has this day and time. Nobody's clock changes are part of that. */
+function realParts(parts) {
+  const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second));
   return (
-    date.getFullYear() === parts.year &&
-    date.getMonth() === parts.month - 1 &&
-    date.getDate() === parts.day &&
-    date.getHours() === (parts.hour || 0) &&
-    date.getMinutes() === (parts.minute || 0)
+    date.getUTCFullYear() === parts.year &&
+    date.getUTCMonth() === parts.month - 1 &&
+    date.getUTCDate() === parts.day &&
+    date.getUTCHours() === parts.hour &&
+    date.getUTCMinutes() === parts.minute
   );
 }
 
@@ -38,7 +31,7 @@ function sourceParts(value) {
       second: 0,
       millisecond: 0,
     };
-    return validLocalDate(parts) ? parts : null;
+    return realParts(parts) ? parts : null;
   }
 
   const localMatch = raw.match(LOCAL_DATE_TIME);
@@ -53,7 +46,7 @@ function sourceParts(value) {
     second: Number(localMatch[6] || 0),
     millisecond: Number(milliseconds || 0),
   };
-  return validLocalDate(parts) ? parts : null;
+  return realParts(parts) ? parts : null;
 }
 
 export function isValidTimeZone(timeZone) {

@@ -134,6 +134,45 @@ class AppointmentTimeTests(unittest.TestCase):
             self.assertEqual(len(alerts()), 2)
             self.assertEqual(client.post(url + "/appt_upcoming_unknown/mark_read").status_code, 404)
 
+    def test_a_booking_in_the_first_or_last_year_stops_nobody_elses(self):
+        owner = "owner@example.com"
+        now = datetime.datetime.now(datetime.timezone.utc)
+        edges = [{"id": f"edge-{number}", "appointment_time": when, "timezone": zone, "status": "scheduled"}
+                 for number, (when, zone) in enumerate((
+                     ("9999-12-31T23:59:59", "America/Toronto"), ("9999-12-31T23:59:59-12:00", "America/Toronto"),
+                     ("9999-12-31T23:59:59Z", "Asia/Tokyo"), ("0001-01-01T00:00:00", "Asia/Tokyo"),
+                     ("0001-01-01T00:00:00+12:00", "America/Toronto")))]
+        soon = {"id": "soon", "appointment_time": (now + datetime.timedelta(days=1)).isoformat(), "status": "scheduled"}
+        over = {"id": "over", "appointment_time": (now - datetime.timedelta(hours=2)).isoformat(), "status": "scheduled"}
+        with tempfile.TemporaryDirectory() as directory, patch.multiple(
+            retainai, NOTIFICATIONS_FILE=os.path.join(directory, "notifications.json"), ICS_DIR=directory,
+            load_users=_users, load_user_profile=lambda email: {"timezone": "America/Toronto"},
+            load_appointments=lambda: {owner: [*edges, soon, over]}, save_appointments=lambda rows: None,
+            _account_has_access=lambda user: True,
+        ), patch.object(retainai.dispatch_safety, "dispatch_once") as dispatch:
+            alerts = self._client().get(f"/api/notifications/{owner}").get_json()["notifications"]
+            self.assertEqual([alert["appointment_id"] for alert in alerts], ["soon"])
+            retainai.send_post_appointment_update_prompts()
+            self.assertEqual([call.args[1][2] for call in dispatch.call_args_list], ["over"])
+            # It can still be cancelled or given a real day, and no new one is accepted.
+            url = f"/api/appointments/{owner}/edge-0"
+            self.assertEqual(self._client().put(url, json={"status": "cancelled"}).status_code, 200)
+            self.assertEqual(self._client().put(url, json={"appointment_time": "2030-01-02T10:00:00"}).status_code, 200)
+            self.assertEqual(self._client().put(url, json={"appointment_time": "9999-12-31T23:59:59"}).status_code, 400)
+
+    def test_a_refused_change_comes_back_with_the_booking_as_it_is_now(self):
+        row = {"id": "a", "appointment_time": "2030-01-02T10:00:00", "status": "scheduled", "notes": "moved",
+               "updated_at": "2029-12-01T10:00:00Z"}
+        with patch.multiple(
+            retainai, load_users=_users, load_user_profile=lambda email: {"timezone": "America/Toronto"},
+            load_appointments=lambda: {"owner@example.com": [row]},
+        ), patch.object(retainai, "save_appointments") as save:
+            client = self._client()
+            refused = client.put("/api/appointments/owner@example.com/a", json={"notes": "mine", "if_updated_at": "2029-11-01T10:00:00Z"})
+            self.assertEqual(refused.status_code, 409)
+            self.assertEqual(refused.get_json()["appointment"], client.get("/api/appointments/owner@example.com").get_json()["appointments"][0])
+            save.assert_not_called()
+
     def test_create_interprets_datetime_local_in_workspace_timezone(self):
         saved = {}
         users = _users()
