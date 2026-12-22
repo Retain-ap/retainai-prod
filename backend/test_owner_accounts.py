@@ -90,10 +90,12 @@ class OwnerConsoleAccountTests(unittest.TestCase):
 
     def test_a_failed_payment_is_counted_and_followed_up_while_the_account_stays_active(self):
         self.change(whatsapp="+15550100", last_login="2026-12-01T10:00:00Z")
-        self.assertEqual(self.console.get("/api/owner/overview").get_json()["past_due"], 0)
+        before = self.console.get("/api/owner/overview").get_json()
+        self.assertEqual(before["past_due"], 0)
         self.assertIsNone(self.row("support-queue", "queue"))
         self.change(billing_status="past_due")
-        self.assertEqual(self.console.get("/api/owner/overview").get_json()["past_due"], 1)
+        after = self.console.get("/api/owner/overview").get_json()
+        self.assertEqual((after["past_due"], after["active_accounts"]), (1, before["active_accounts"] - 1))
         self.assertEqual(self.row("support-queue", "queue")["reasons"], ["Account needs billing or access attention"])
         row = self.row()
         self.assertEqual((row["status"], row["billing_status"]), ("active", "past_due"))

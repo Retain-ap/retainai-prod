@@ -76,6 +76,8 @@ const hasStatus = (account, wanted) => {
   // The trial count includes everyone with trial days left, whatever their status.
   if (wanted === "trial") return account.status === "trial" || account.trial_days_remaining > 0;
   if (wanted === "past_due") return account.status === wanted || account.billing_status === wanted;
+  // While Stripe retries a card the account is active, but it is labelled and counted as past due.
+  if (wanted === "active") return account.status === wanted && account.billing_status !== "past_due";
   return account.status === wanted;
 };
 
@@ -497,6 +499,16 @@ export default function OwnerConsole() {
   const lastSelected = useRef(null);
   if (selected) lastSelected.current = selected;
   const shown = lastSelected.current;
+  const openNow = useRef("");
+  openNow.current = selectedEmail;
+
+  // Said in the account's panel, and right away when that panel is not the one on screen.
+  const troubleWith = (email) => (text) => {
+    troubleIn(email)(text);
+    if (!text || openNow.current === email) return;
+    const account = accounts.find((item) => item.email === email);
+    notify(`${account ? accountName(account) : email}: ${text}`, { tone: "bad" });
+  };
 
   const run = async (name, fallback, work, report) => {
     setBusy(name);
@@ -524,7 +536,7 @@ export default function OwnerConsole() {
     }
     await load();
     doneTo(email, DONE[action]);
-  }, troubleIn(email));
+  }, troubleWith(email));
 
   const createAccount = (form) => run("account:create", "Could not create the account.", async () => {
     await ownerRequest("accounts", { method: "POST", body: JSON.stringify(form) });
@@ -534,7 +546,7 @@ export default function OwnerConsole() {
   }, troubleIn("adding"));
 
   const exportAccount = (email) => run(`${email}:export`, "Account export failed.",
-    () => saveFile(`accounts/${encodeURIComponent(email)}/export`, `retainai-${email}-export.json`, "Account export failed."), troubleIn(email));
+    () => saveFile(`accounts/${encodeURIComponent(email)}/export`, `retainai-${email}-export.json`, "Account export failed."), troubleWith(email));
 
   // Checks or upgrades the customer SendGrid templates with the server's own key (CASL sender identity).
   const emailTemplateRequest = (apply) => run(apply ? "templates:update" : "templates:check", "The templates could not be checked.",

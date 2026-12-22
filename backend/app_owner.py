@@ -392,7 +392,7 @@ def owner_overview():
     return jsonify(
         {
             "accounts_total": len(rows),
-            "active_accounts": status_counts.get("active", 0),
+            "active_accounts": sum(1 for row in rows if row["status"] == "active" and not _payment_past_due(row)),
             "trials": sum(1 for row in rows if row["trial_days_remaining"] > 0),
             "past_due": sum(1 for row in rows if _payment_past_due(row)),
             "suspended": status_counts.get("suspended", 0),

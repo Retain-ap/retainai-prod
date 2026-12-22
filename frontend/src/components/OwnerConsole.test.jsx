@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import OwnerConsole from "./OwnerConsole";
+import { NoticeProvider } from "./Notices";
 import pressBack from "./pressBack";
 
 function response(body, status = 200) {
@@ -379,9 +380,44 @@ test("a failure that came after its account was closed is said when that account
   expect(within(await open()).queryByRole("alert")).toBeNull();
 });
 
+test("a failure is said right away when its account is not the one on screen", async () => {
+  serve([shop(), shop({ email: "salon@example.com", business: "Salon" })]);
+  const read = global.fetch;
+  let finish;
+  global.fetch = vi.fn((url, options = {}) => (options.method === "POST" ? new Promise((resolve) => { finish = resolve; }) : read(url, options)));
+  render(<NoticeProvider><OwnerConsole /></NoticeProvider>);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  const open = async (name) => {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    return screen.findByRole("dialog", { name });
+  };
+  const close = async (panel) => {
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  const refuse = () => act(async () => finish(response({ error: "Suspending failed. Nothing was changed." }, 409)));
+  const notice = "Shop: Suspending failed. Nothing was changed.";
+  const panel = await open("Shop");
+  fireEvent.click(within(panel).getByRole("button", { name: "Suspend" }));
+  await refuse();
+  // Its own panel says it, so nothing else has to.
+  expect(within(panel).getByRole("alert")).toHaveTextContent("Suspending failed. Nothing was changed.");
+  expect(screen.queryByText(notice)).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: "Suspend" }));
+  await close(panel);
+  await open("Salon");
+  await refuse();
+  expect(screen.getByText(notice)).toBeInTheDocument();
+});
+
 test("a failed payment shows as past due, though the account is still active", async () => {
   serve([shop({ billing_status: "past_due" }), shop({ email: "salon@example.com", business: "Salon" })]);
   render(<OwnerConsole />);
+  // Neither the number nor the list of active accounts holds one that is labelled past due.
+  fireEvent.click(await screen.findByRole("button", { name: /^Active/ }));
+  expect(await screen.findByRole("button", { name: "Salon" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Shop" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
   fireEvent.click(await screen.findByRole("button", { name: /Payment past due/ }));
   const row = await screen.findByRole("row", { name: /Shop/ });
   expect(within(row).getByText("Payment past due")).toBeInTheDocument();
