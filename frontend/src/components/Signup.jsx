@@ -3,12 +3,13 @@ import { Link } from "react-router";
 import { jwtDecode } from "jwt-decode";
 import { API_BASE } from "../apiBase";
 import { cad, forgetScanRecap, scanRecapFromSearch, signupPathWithoutTotals } from "../scanHandoff";
-import AuthPage, { GoogleButton, PasswordInput } from "./AuthPage";
+import AuthPage, { AuthHelp, GoogleButton, PasswordInput, fieldNote, useKeepPlace } from "./AuthPage";
 import "./signup.css";
 
 const EMAIL_STEPS = ["email", "password", "name", "review"];
 const GOOGLE_STEPS = ["email", "name", "review"];
 const STEP_NAMES = { email: "your email", password: "your password", name: "your name", review: "review your trial" };
+const BILLING_PATH = "Settings\u00a0→\u00a0Billing"; // kept on one row
 const PASSWORD_HELP = "Use 12 or more characters with uppercase and lowercase letters, a number, and a symbol.";
 
 function validPassword(value) {
@@ -39,12 +40,15 @@ export default function Signup() {
   const [googleCredential, setGoogleCredential] = useState("");
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState("");
+  const [wrong, setWrong] = useState(""); // the step whose field the error is about
   const [submitting, setSubmitting] = useState(false);
   const pending = useRef(false);
   const previousStep = useRef(step);
   const steps = googleCredential ? GOOGLE_STEPS : EMAIL_STEPS;
   const position = steps.indexOf(step);
   const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) && email.trim().length <= 320;
+  const noteFor = (field, helpId) => fieldNote(wrong === field, "signup-error", helpId);
+  useKeepPlace(submitting);
 
   useEffect(() => {
     // Links made before Dec 2026 carried the scan's totals in the query string.
@@ -62,11 +66,13 @@ export default function Signup() {
   function fail(at, text) {
     setStep(at);
     setError(text);
+    setWrong(at);
     document.getElementById(at === "review" ? "signup-agree" : `signup-${at}`)?.focus();
   }
 
   function changeStep(next) {
     setError("");
+    setWrong("");
     setStep(next);
   }
 
@@ -97,6 +103,7 @@ export default function Signup() {
     event.preventDefault();
     if (pending.current) return;
     setError("");
+    setWrong("");
     if (!validEmail) return fail("email", "Enter a valid email address.");
     if (step === "email") return changeStep("password");
     if (!googleCredential && !validPassword(password)) return fail("password", PASSWORD_HELP);
@@ -167,27 +174,28 @@ export default function Signup() {
                 text="signup_with"
                 onSuccess={handleGoogleSuccess}
                 onError={() => setError("Google sign-up did not finish. Try again or use your email.")}
-                missing="Google sign-up didn't load. Use your email."
+                missing="Google sign-up didn't load."
               />
               <p className="auth-divider">or use your email</p>
               <div className="auth-field">
                 <label htmlFor="signup-email">Email address</label>
-                <input id="signup-email" className="product-input" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck="false" required maxLength={320} value={email} onChange={(event) => { setEmail(event.target.value); setGoogleCredential(""); }} placeholder="you@business.com" aria-describedby="signup-email-help" />
+                <input id="signup-email" className="product-input" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck="false" required maxLength={320} value={email} onChange={(event) => { setEmail(event.target.value); setGoogleCredential(""); }} placeholder="you@business.com" {...noteFor("email", "signup-email-help")} />
                 <p id="signup-email-help" className="auth-hint">Use the email you want to sign in with.</p>
               </div>
             </>}
             {step === "password" && (
               <div className="auth-field">
                 <label htmlFor="signup-password">Create a password</label>
-                <PasswordInput id="signup-password" shown={showPassword} onToggle={() => setShowPassword(!showPassword)} autoComplete="new-password" required minLength={12} maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} aria-describedby="signup-password-help" />
-                <p id="signup-password-help" className="auth-hint">{PASSWORD_HELP}</p>
+                <PasswordInput id="signup-password" shown={showPassword} onToggle={() => setShowPassword(!showPassword)} autoComplete="new-password" required minLength={12} maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} {...noteFor("password", wrong === "password" ? "" : "signup-password-help")} />
+                {/* The error is the same sentence, so it takes the help's place. */}
+                {wrong === "password" ? null : <p id="signup-password-help" className="auth-hint">{PASSWORD_HELP}</p>}
               </div>
             )}
             {step === "name" && <>
               {googleCredential && <p className="signup-identity">Using Google: <strong>{email}</strong></p>}
               <div className="auth-field">
                 <label htmlFor="signup-name">Your name</label>
-                <input id="signup-name" className="product-input" autoComplete="name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} aria-describedby="signup-name-help" />
+                <input id="signup-name" className="product-input" autoComplete="name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} {...noteFor("name", "signup-name-help")} />
                 <p id="signup-name-help" className="auth-hint">Business name, location, team size and your photo can wait until you’re inside.</p>
               </div>
             </>}
@@ -196,26 +204,26 @@ export default function Signup() {
               <div className="signup-terms">
                 <h2 id="signup-review" tabIndex={-1}>Full workspace for 14 days</h2>
                 <p><strong>C$20 per month after your trial, plus applicable taxes.</strong> Confirm your total at checkout.</p>
-                <p>A payment method is required and kept on file by Stripe. Your trial starts after checkout. Cancel in Settings → Billing before it ends to avoid the subscription charge.</p>
+                <p>A payment method is required and kept on file by Stripe. Your trial starts after checkout. Cancel in {BILLING_PATH} before it ends to avoid the subscription charge.</p>
                 <p>The trial is available once per customer. If you have already used it, checkout shows the subscription charge before you confirm.</p>
                 <p>After checkout, sign in and complete your business profile in Settings. You can import contacts and explore your workspace right away.</p>
                 {!googleCredential && <p>We’ll also send a link to verify your email.</p>}
               </div>
               <label className="signup-consent">
-                <input id="signup-agree" type="checkbox" checked={agree} onChange={(event) => setAgree(event.target.checked)} />
+                <input id="signup-agree" type="checkbox" checked={agree} onChange={(event) => setAgree(event.target.checked)} {...noteFor("review")} />
                 <span>I agree to the <Link to="/terms-of-service" target="_blank" rel="noopener noreferrer">Terms</Link> and <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.</span>
               </label>
             </>}
           </div>
-          {error && <p className="auth-message bad" role="alert">{error}</p>}
+          {error && <p id="signup-error" className="auth-message bad" role="alert">{error}</p>}
           <div className="signup-actions">
             {position > 0 && <button type="button" className="product-button" onClick={back}>Back</button>}
             <button type="submit" className="product-button primary">{submitting ? "Opening secure checkout…" : step === "review" ? "Continue to Stripe checkout" : "Continue"}</button>
           </div>
         </fieldset>
       </form>
-      {step !== "review" && <p className="signup-billing-note">C$20/month plus applicable taxes after 14 days. Payment method required at Stripe checkout. Cancel anytime in Settings → Billing.</p>}
-      <p className="signup-help">Need a hand? <a href="mailto:owner@retainai.ca">Email Mateo at RetainAI</a>.</p>
+      {step !== "review" && <p className="signup-billing-note">C$20/month plus applicable taxes after 14 days. Payment method required at Stripe checkout. Cancel anytime in {BILLING_PATH}.</p>}
+      <AuthHelp />
     </AuthPage>
   );
 }

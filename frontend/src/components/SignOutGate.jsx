@@ -3,7 +3,7 @@ import { Navigate } from "react-router";
 import { apiUrl } from "../apiBase";
 import { readLocal, removeLocal, writeLocal } from "../browserStorage";
 import { clearClientCache } from "../clientCache";
-import AuthPage from "./AuthPage";
+import AuthPage, { useKeepPlace } from "./AuthPage";
 import { LateText } from "./WorkspaceFrame";
 
 const key = "retainai:sign-out-pending";
@@ -56,6 +56,7 @@ export default function SignOutGate({ children, workspace = false }) {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [trying, setTrying] = useState(false);
+  useKeepPlace(trying);
 
   useEffect(() => {
     function changed(event) {

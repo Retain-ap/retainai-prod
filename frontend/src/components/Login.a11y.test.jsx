@@ -160,6 +160,38 @@ describe("returning from a finished checkout", () => {
   });
 });
 
+test("an error names the field it is about, and the keyboard keeps its place", async () => {
+  localStorage.clear(); // no remembered address
+  window.history.replaceState({}, "", "/login");
+  render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+  const email = screen.getByLabelText("Email");
+  const login = screen.getByRole("button", { name: "Login" });
+
+  fireEvent.click(login);
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute("aria-invalid", "true");
+  expect(email).toHaveAccessibleDescription("All fields required.");
+
+  fireEvent.change(email, { target: { value: "not an address" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture-password" } });
+  fireEvent.click(login);
+  expect(email).toHaveAccessibleDescription("Enter a valid email address.");
+  expect(global.fetch).not.toHaveBeenCalled();
+
+  // The browser drops focus from a button while it is disabled.
+  fireEvent.change(email, { target: { value: "member@example.test" } });
+  let answer;
+  global.fetch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  login.focus();
+  fireEvent.click(login);
+  expect(login).toBeDisabled();
+  login.blur();
+  answer({ ok: false, status: 401, json: async () => ({ error: "Wrong password." }) });
+  await waitFor(() => expect(login).toHaveFocus());
+  expect(screen.getByRole("status")).toHaveTextContent("Wrong password.");
+  expect(email).not.toHaveAttribute("aria-invalid");
+});
+
 test("Remember me stays together with a touch-sized label", () => {
   const style = document.createElement("style");
   style.textContent = fs.readFileSync("src/components/auth.css", "utf8");

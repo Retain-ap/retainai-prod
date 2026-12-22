@@ -2,7 +2,7 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useInRouterContext } from "react-router";
 import { GoogleLogin } from "@react-oauth/google";
 import { Wordmark } from "./BrandMark";
-import { VisitAxis, VisitRow } from "./VisitLine";
+import { VisitAxis, VisitRow, VisitRuler } from "./VisitLine";
 import { addDaysToDateKey, dayKeyNow, getBrowserTimeZone } from "./appointmentDateTime";
 import { rhythmWords } from "../visitState";
 import "./auth.css";
@@ -44,7 +44,9 @@ const VisitExample = memo(function VisitExample({ note }) {
   const clients = useMemo(() => exampleClients(today), [today]);
   return (
     <aside className="auth-aside" aria-label="How RetainAI shows clients">
-      <VisitAxis className="auth-visits" today={today}>
+      <VisitAxis className="auth-visits" today={today} ruler={false}>
+        {/* Only the months whose names fit whole. */}
+        <VisitRuler today={today} days={149} ahead={28} />
         <div className="va-section">
           <ul aria-hidden="true">
             {clients.map(({ name, item }) => (
@@ -84,6 +86,36 @@ export default function AuthPage({ aside = null, note = "Example clients. Each l
       </div>
     </div>
   );
+}
+
+/** Someone to write to, for when the page itself is not enough. */
+export function AuthHelp() {
+  return <p className="auth-help">Need a hand? <a href="mailto:owner@retainai.ca">Email Mateo at RetainAI</a>.</p>;
+}
+
+/** Ties a field to its help and, while it is the one at fault, to the message that says so. */
+export function fieldNote(wrong, messageId, helpId = "") {
+  return {
+    "aria-invalid": wrong || undefined,
+    "aria-describedby": [wrong ? messageId : "", helpId].filter(Boolean).join(" ") || undefined,
+  };
+}
+
+/**
+ * A button is disabled while its request runs, and the browser then forgets
+ * where the keyboard was. This puts it back, unless the page moved on.
+ */
+export function useKeepPlace(busy) {
+  const place = useRef(null);
+  useLayoutEffect(() => {
+    if (busy) {
+      place.current = document.activeElement;
+      return;
+    }
+    const was = place.current;
+    place.current = null;
+    if (was?.isConnected && document.activeElement === document.body) was.focus({ preventScroll: true });
+  }, [busy]);
 }
 
 /** A password with Show and Hide. `onToggle` is left out where another field has it. */

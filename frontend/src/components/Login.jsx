@@ -4,7 +4,9 @@ import { useNavigate, Link } from "react-router";
 import defaultAvatar from "../assets/default-avatar.svg";
 import { API_BASE, apiUrl } from "../apiBase";
 import { removeLocal, writeLocal } from "../browserStorage";
-import AuthPage, { GoogleButton, PasswordInput } from "./AuthPage";
+import AuthPage, { AuthHelp, GoogleButton, PasswordInput, fieldNote, useKeepPlace } from "./AuthPage";
+
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+$/;
 
 function normEmail(e) {
   return (e || "").trim().toLowerCase();
@@ -131,6 +133,14 @@ export default function Login() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const navigate = useNavigate();
+  useKeepPlace(busy);
+
+  /** Say what is wrong and put the person at the field that needs it. */
+  function fail(field, text) {
+    setNotice({ ...problem(text), field });
+    document.getElementById(field)?.focus();
+  }
+  const noteFor = (field, helpId) => fieldNote(notice.field === field, "login-message", helpId);
 
   // Authentication cookies are first-party when the public frontend and API
   // share retainai.ca. Render's temporary hostname makes the API cookie
@@ -248,11 +258,8 @@ export default function Login() {
 
   const handleForgot = async () => {
     const cleanedEmail = normEmail(email);
-    if (!cleanedEmail) {
-      setNotice(problem("Enter your account email first."));
-      document.getElementById("login-email")?.focus();
-      return;
-    }
+    if (!cleanedEmail) return fail("login-email", "Enter your account email first.");
+    if (!EMAIL_SHAPE.test(cleanedEmail)) return fail("login-email", "Enter a valid email address.");
     setBusy("forgot");
     setNotice(QUIET);
     try {
@@ -275,16 +282,8 @@ export default function Login() {
   const handlePasswordReset = async (event) => {
     event.preventDefault();
     setNotice(QUIET);
-    if (newPassword.length < 12) {
-      setNotice(problem("Use at least 12 characters for your new password."));
-      document.getElementById("login-new-password")?.focus();
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setNotice(problem("The passwords do not match."));
-      document.getElementById("login-confirm-password")?.focus();
-      return;
-    }
+    if (newPassword.length < 12) return fail("login-new-password", "Use at least 12 characters for your new password.");
+    if (newPassword !== confirmPassword) return fail("login-confirm-password", "The passwords do not match.");
     setBusy("reset");
     try {
       const response = await fetch(apiUrl("auth/password/reset"), {
@@ -361,11 +360,8 @@ export default function Login() {
     setBillingState(null);
     setVerificationRequired(false);
 
-    if (!email || !password) {
-      setNotice(problem("All fields required."));
-      document.getElementById(email ? "login-password" : "login-email")?.focus();
-      return;
-    }
+    if (!email || !password) return fail(email ? "login-password" : "login-email", "All fields required.");
+    if (!EMAIL_SHAPE.test(normEmail(email))) return fail("login-email", "Enter a valid email address.");
 
     setBusy("login");
 
@@ -474,8 +470,7 @@ export default function Login() {
     // Google sign-in leaves the email field empty, so use the signed-in account.
     const required = `DELETE ${normEmail(billingState?.email || email)}`;
     if (confirmation.trim() !== required) {
-      setNotice(problem(`Account not deleted. The confirmation must be exactly: ${required}`));
-      return;
+      return fail("login-delete", `Account not deleted. The confirmation must be exactly: ${required}`);
     }
 
     setBusy("delete");
@@ -562,7 +557,7 @@ export default function Login() {
   // News about how someone got here goes above the form; an answer to
   // something they pressed goes beside the button.
   const message = notice.text ? (
-    <p role="status" className={`auth-message ${notice.tone || ""}`}>{notice.text}</p>
+    <p id="login-message" role="status" className={`auth-message ${notice.tone || ""}`}>{notice.text}</p>
   ) : null;
 
   if (view === "ended") {
@@ -570,8 +565,8 @@ export default function Login() {
     return (
       <AuthPage>
         <h1 id="login-title" tabIndex={-1}>{title}</h1>
-        {billingState.why ? <p role="status" className="auth-lead">{billingState.why}</p> : null}
-        <p>{recovery.body}</p>
+        {billingState.why ? <p role="status" className="auth-why">{billingState.why}</p> : null}
+        <p className="auth-lead">{recovery.body}</p>
         <div className="auth-form">
           {billingState.checkoutUrl ? (
             <a href={billingState.checkoutUrl} className="product-button primary">{recovery.action}</a>
@@ -580,9 +575,12 @@ export default function Login() {
               <button type="button" className="product-button primary" onClick={continueToCheckout} disabled={submitting}>
                 {busy === "checkout" ? "Opening Stripe…" : recovery.action}
               </button>
-              <p className="auth-hint">
-                {billingState.billingError || "You can review the plan and price before paying."}
-              </p>
+              {/* Pressing the button gives a newer answer than the one that came with the account. */}
+              {notice.text && !notice.leaving && deleting !== "asking" ? null : (
+                <p className="auth-hint">
+                  {billingState.billingError || "You can review the plan and price before paying."}
+                </p>
+              )}
             </>
           )}
           {notice.leaving || deleting === "asking" ? null : message}
@@ -603,6 +601,7 @@ export default function Login() {
                 autoCapitalize="none"
                 spellCheck="false"
                 autoFocus
+                {...noteFor("login-delete")}
               />
             </div>
             {message}
@@ -644,19 +643,22 @@ export default function Login() {
             </button>
           </div>
         )}
-        <button
-          type="button"
-          className="ui-link"
-          disabled={submitting}
-          onClick={() => {
-            setBillingState(null);
-            setDeleting("");
-            setPassword("");
-            setNotice(QUIET);
-          }}
-        >
-          Back to log in
-        </button>
+        {deleting === "asking" ? null : (
+          <button
+            type="button"
+            className="ui-link"
+            disabled={submitting}
+            onClick={() => {
+              setBillingState(null);
+              setDeleting("");
+              setPassword("");
+              setNotice(QUIET);
+            }}
+          >
+            Back to log in
+          </button>
+        )}
+        <AuthHelp />
       </AuthPage>
     );
   }
@@ -684,7 +686,7 @@ export default function Login() {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 autoComplete="new-password"
-                aria-describedby="login-reset-help"
+                {...noteFor("login-new-password", "login-reset-help")}
               />
             </div>
             <div className="auth-field">
@@ -695,6 +697,7 @@ export default function Login() {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 autoComplete="new-password"
+                {...noteFor("login-confirm-password")}
               />
             </div>
             <label className="auth-check">
@@ -734,6 +737,7 @@ export default function Login() {
                 autoComplete="username"
                 autoCapitalize="none"
                 spellCheck="false"
+                {...noteFor("login-email")}
               />
             </div>
             <div className="auth-field">
@@ -745,6 +749,7 @@ export default function Login() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
+                {...noteFor("login-password")}
               />
             </div>
             <div className="auth-options">

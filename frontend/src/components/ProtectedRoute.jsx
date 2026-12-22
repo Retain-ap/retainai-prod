@@ -5,6 +5,7 @@ import { apiUrl } from "../apiBase";
 import { clearClientCache } from "../clientCache";
 import { writeLocal } from "../browserStorage";
 import { useSettings } from "./SettingsContext";
+import { useKeepPlace } from "./AuthPage";
 import SignOutGate from "./SignOutGate";
 import WorkspaceFrame, { LateText } from "./WorkspaceFrame";
 
@@ -20,6 +21,7 @@ function SessionCheck({ children }) {
   const [retryKey, setRetryKey] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [since] = useState(() => Date.now());
+  useKeepPlace(retrying);
 
   useEffect(() => {
     let active = true;
