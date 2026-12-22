@@ -663,6 +663,14 @@ test.each(["Cancel booking", "Delete"])("%s asks over the booking, and keeping i
   await waitFor(() => expect(writes).toMatchObject([press === "Delete" ? { method: "DELETE" } : { method: "PUT", status: "cancelled" }]));
 });
 
+test.each(["jamie@example.com", ""])("a new booking names the address its form showed (%s)", async (email) => {
+  const { writes } = stampedServer([], { confirmation_sent: Boolean(email) });
+  const dialog = await fillBooking({ leads: [{ ...lead, email, appointments: [] }] });
+  expect(dialog.getByText(email ? `This also sends a confirmation email to ${email}.` : "Jamie has no email address, so no confirmation is sent.")).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+  await waitFor(() => expect(writes).toMatchObject([{ method: "POST", lead_id: lead.id, lead_email: email }]));
+});
+
 test("a booking without a client in the list can be moved", async () => {
   const { rows } = stampedServer([later({ lead_id: "", lead_full_name: "Walk-in" })]);
   show();
