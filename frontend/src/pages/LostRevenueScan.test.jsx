@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { vi } from "vitest";
 import LostRevenueScan from "./LostRevenueScan";
 
@@ -125,7 +125,7 @@ test("the owner's own file takes them to the answer, and a later change on the p
       "Client,Date,Price", `Fictional regular,${daysAgo(148)},60`, `Fictional regular,${daysAgo(120)},60`, `Fictional regular,${daysAgo(92)},60`,
     ], "bookings.csv")] } });
     const heading = await screen.findByRole("heading", { name: "Your scan" });
-    expect(heading).toHaveFocus();
+    await waitFor(() => expect(heading).toHaveFocus());
     expect(scrolled).toHaveBeenCalledTimes(1);
     expect(scrolled.mock.contexts[0]).toBe(heading);
     // Usually every 28 days and last seen 92 days ago: expected 64 days ago.
@@ -171,7 +171,8 @@ test("dates that can be read only one way are not asked about", async () => {
 test("a file with a column missing takes the owner to the columns, already open", async () => {
   render(<LostRevenueScan />);
   fireEvent.change(fileInput(), { target: { files: [csvFile(["Who,When", `Ana,${daysAgo(90)}`], "export.csv")] } });
-  expect(await screen.findByRole("heading", { name: "Check the columns" })).toHaveFocus();
+  const heading = await screen.findByRole("heading", { name: "Check the columns" });
+  await waitFor(() => expect(heading).toHaveFocus());
   expect(screen.getByLabelText("Visit date")).toBeVisible();
   expect(screen.getByRole("button", { name: "Choose another file" })).toBeInTheDocument();
 });
@@ -180,7 +181,7 @@ test("a file that cannot be read says why and returns to the button", async () =
   render(<LostRevenueScan />);
   fireEvent.change(fileInput(), { target: { files: [new File(["x"], "photo.png")] } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose a CSV file");
-  expect(screen.getByRole("button", { name: "Choose a CSV file" })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Choose a CSV file" })).toHaveFocus());
 });
 
 test("a file dropped anywhere on the page is scanned, and other drags are left alone", async () => {
@@ -191,7 +192,8 @@ test("a file dropped anywhere on the page is scanned, and other drags are left a
   expect(fireEvent.dragOver(page, { dataTransfer })).toBe(false);
   expect(fireEvent.drop(page, { dataTransfer })).toBe(false);
   expect(screen.getByRole("status")).toHaveTextContent("Reading dropped.csv");
-  expect(await screen.findByRole("heading", { name: "Your scan" })).toHaveFocus();
+  const heading = await screen.findByRole("heading", { name: "Your scan" });
+  await waitFor(() => expect(heading).toHaveFocus());
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
   expect(winBackList()).toHaveTextContent("Ana");
 });
