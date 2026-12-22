@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import LandingPage from "./LandingPage";
 import publicContent from "../publicContent.json";
-import { CustomerProof, OwnerBlock, SourcedProof } from "./MarketingProof";
+import { CustomerProof, OwnerBlock, ProductCapture, SourcedProof } from "./MarketingProof";
 import MarketingPage from "../pages/MarketingPage";
 
 test("the actual product capture is labelled as example data, not customer proof", () => {
@@ -73,4 +73,32 @@ test.each(Object.keys(publicContent.pages))("%s has distinct content and one h1"
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(publicContent.pages[path].heading);
   expect(screen.getAllByRole("link", { name: /Start your 14-day trial/ })[0]).toHaveAttribute("href", "/signup");
+});
+
+test("the example lines are labelled as an example and say what the product would say", () => {
+  render(<LandingPage />);
+  const example = screen.getByRole("figure", { name: "Example clients on December 22" });
+  expect(within(example).getByText("Example data for a hair salon on December 22.")).toBeInTheDocument();
+  const rows = within(example).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent(/Lily Pham.*23 days late/);
+  expect(rows[5]).toHaveTextContent(/Ava Tremblay.*Booked today, 9:30 am/);
+});
+
+test("the example rows answer a press, say what happened and can be undone", () => {
+  render(<LandingPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+  expect(screen.getByText(/Example: Ava’s visit joined her line/)).toHaveAttribute("role", "status");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.getByRole("button", { name: "Complete" })).toBeInTheDocument();
+  expect(screen.queryByText(/Example: Ava’s visit joined her line/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
+  expect(screen.getByText("Contacted today")).toBeInTheDocument();
+});
+
+test("a phone picture of the workspace is shown beside the wide one only when there is one", () => {
+  const productCapture = { src: "/wide.png", alt: "Wide", width: 1280, height: 800, capturedOn: "2026-12-22" };
+  const { rerender } = render(<ProductCapture proof={{ productCapture }} />);
+  expect(screen.getAllByRole("img")).toHaveLength(1);
+  rerender(<ProductCapture proof={{ productCapture: { ...productCapture, phone: { src: "/phone.png", alt: "Phone", width: 390, height: 844 } } }} />);
+  expect(screen.getByRole("link", { name: "Open the RetainAI phone screenshot at full size" })).toHaveAttribute("href", "/phone.png");
 });

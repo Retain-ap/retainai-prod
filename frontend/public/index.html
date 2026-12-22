@@ -68,40 +68,80 @@
       }
     </script>
     <title>RetainAI — Customer Retention CRM</title>
+    <!-- The workspace is served this same file: don't flash the home page there. -->
+    <script>if (/^\/app(\/|$)/.test(location.pathname)) document.documentElement.classList.add("in-app");</script>
   </head>
   <body>
-    <noscript>
-      RetainAI is an AI customer retention CRM for small businesses. Enable
-      JavaScript to use customer health, WhatsApp follow-ups, appointments,
-      invoices, rebooking opportunities, and relationship management.
-    </noscript>
+    <!-- What shows before the app starts, and without JavaScript. The classes are
+         the public pages' own (src/components/LandingPage.css). Keep the words in
+         step with LandingPage.jsx; src/seo/routeHtml.js swaps the main part per page. -->
     <div id="root">
-      <main style="min-height:100vh;background:#fff;color:#12211b;padding:64px 7%;font-family:system-ui,sans-serif">
-        <header style="max-width:900px">
-          <p style="color:#17573f;font-weight:700">RetainAI customer retention CRM</p>
-          <h1 style="font-size:48px;line-height:1.08">The AI CRM that keeps customers coming back.</h1>
-          <p style="font-size:20px;line-height:1.6;color:#4c5c54">
-            RetainAI helps Canadian small businesses manage customer
-            relationships, prioritize retention risks, automate thoughtful
-            WhatsApp follow-ups, coordinate appointments and invoices, and
-            uncover repeat-revenue opportunities.
-          </p>
-          <p>
-            <a href="/signup" style="color:#17573f">Start a 14-day trial</a>
-            &nbsp;·&nbsp;
-            <a href="/login" style="color:#17573f">Log in</a>
-          </p>
+      <div class="lp-page" data-static>
+        <header class="lp-head">
+          <a class="lp-brand" href="/" aria-label="RetainAI home">
+            <span class="wordmark">
+              <svg class="brand-mark" width="36" height="24" viewBox="0 0 48 32" fill="none" aria-hidden="true" focusable="false">
+                <path d="M5 16h30" stroke="currentColor" stroke-width="2.5" />
+                <circle cx="6" cy="16" r="4.5" fill="currentColor" />
+                <circle cx="18" cy="16" r="4.5" fill="currentColor" />
+                <circle cx="30" cy="16" r="4.5" fill="currentColor" />
+                <circle cx="41" cy="16" r="5" stroke="currentColor" stroke-width="2.5" />
+              </svg>
+              <span>RetainAI</span>
+            </span>
+          </a>
+          <nav class="lp-nav" aria-label="Main navigation">
+            <a class="lp-login" href="/login">Log in</a>
+            <a class="product-button lp-head-trial" href="/signup">Start free trial</a>
+            <details class="lp-menu" aria-label="Site pages">
+              <summary aria-label="Explore">
+                <span>Explore</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 5h16M4 12h16M4 19h16" /></svg>
+              </summary>
+              <div class="lp-menu-panel">
+                <a href="/features">Features</a>
+                <a href="/pricing">Pricing</a>
+                <a href="/customers">Who it’s for</a>
+                <a href="/lost-revenue-scan">Free revenue scan</a>
+                <a href="/about">About</a>
+              </div>
+            </details>
+          </nav>
         </header>
-        <section aria-label="RetainAI features" style="margin-top:48px">
-          <h2>Customer retention intelligence in one workspace</h2>
-          <ul style="line-height:1.9;color:#4c5c54">
-            <li>Explainable customer health and relationship timelines</li>
-            <li>AI-assisted client follow-ups and WhatsApp workflows</li>
-            <li>Rebooking, win-back, reminder, review, and invoice playbooks</li>
-            <li>Appointments, contacts, invoices, analytics, and team tools</li>
-          </ul>
-        </section>
-      </main>
+        <noscript>
+          <p class="lp-noscript">You can read this page without JavaScript. Logging in, signing up and the RetainAI workspace need it.</p>
+        </noscript>
+        <main>
+          <div class="lp-hero-top">
+            <h1>See which regulars are due for a visit</h1>
+            <p class="lp-lead">
+              RetainAI works out how often each client comes in from their completed visits, then
+              shows you who has gone past it and has not rebooked. You decide who to write to.
+            </p>
+            <div class="lp-hero-actions">
+              <div>
+                <a class="product-button primary lp-big-button" href="/signup">Start your 14-day trial</a>
+                <a class="product-button lp-big-button" href="/lost-revenue-scan">Try the free revenue scan</a>
+              </div>
+              <p>Card required. $20 CAD per month after the trial. <a href="https://calendly.com/mateozufic1/retainai-setup-10-minutes">Book a 10-minute walkthrough</a></p>
+            </div>
+          </div>
+          <div class="lp-section lp-articles">
+            <section class="lp-row lp-split">
+              <h2>How the rhythm is worked out</h2>
+              <p>Each completed booking joins the client’s line. RetainAI takes the middle gap between those visits as their rhythm. When the expected day passes and nothing is booked, the client is on your list.</p>
+            </section>
+            <section class="lp-row lp-split">
+              <h2>What you do with the list</h2>
+              <p>Write to a client from a draft you can change, complete a visit, or mark a client as contacted. A draft goes out only when you press Send.</p>
+            </section>
+            <section class="lp-row lp-split">
+              <h2>Also in the workspace</h2>
+              <p>WhatsApp conversations, bookings and reminders, automations, invoices, contact import, and export of your data.</p>
+            </section>
+          </div>
+        </main>
+      </div>
     </div>
   </body>
 </html>
