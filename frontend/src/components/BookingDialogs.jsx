@@ -3,11 +3,10 @@ import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/re
 import { LuX } from "react-icons/lu";
 import { addDaysToDateKey, dayKeyNow, formatDateKey } from "./appointmentDateTime";
 import {
-  BookingFields, BookingState, ConfirmationHint, clockTime, firstNameOf, focusFirstMissing, lengthWords, missingFields,
+  BookingFields, BookingState, ConfirmationHint, clockTime, firstNameOf, focusFirstMissing, isAhead, lengthWords, missingFields, noEmailTo,
 } from "./BookingParts";
 
-// Every dialog here stays mounted and is told `open`, so it can leave the way it
-// came. Its contents are keyed by the caller, so each opening starts fresh.
+// Every dialog here stays mounted and is told `open`, so it can leave the way it came.
 
 function Shell({ open, onClose, title, line, children }) {
   return (
@@ -29,14 +28,44 @@ function Shell({ open, onClose, title, line, children }) {
   );
 }
 
+/** Numbers a dialog's openings: as the key of its form, each one starts fresh, even one that came while the last was leaving. */
+export function useOpening(open) {
+  const [last, setLast] = useState({ open, count: 0 });
+  if (last.open !== open) setLast({ open, count: last.count + (open ? 1 : 0) });
+  return last.count;
+}
+
+/**
+ * Runs a form's save and keeps what went wrong. `busy` stays on once it is
+ * saved: the dialog is leaving, and pressing its button again must not save twice.
+ */
+function useSave(saving, setSaving, onSave, fallback) {
+  const [saved, setSaved] = useState(false);
+  const [problem, setProblem] = useState("");
+  const save = async (values) => {
+    setSaving(true);
+    setProblem("");
+    try {
+      await onSave(values);
+      setSaved(true);
+    } catch (error) {
+      setProblem(error?.message || fallback);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return { busy: saving || saved, problem, setProblem, save };
+}
+
 const longDay = (dateKey) => formatDateKey(dateKey, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
 /**
  * Add a booking, or change one. `booking` is null for a new one. A booking that
  * was missed or cancelled is only shown.
  */
-export function BookingDialog({ open, booking, start, focus, leads, timeZone, services, takenOn, fixedClient, started, canCancel, onSave, onClose, onComplete, onMissed, onReopen, onCancelBooking, onDelete }) {
+export function BookingDialog({ open, booking, start, focus, leads, mailingAddress, timeZone, services, takenOn, fixedClient, started, canCancel, onSave, onClose, onComplete, onMissed, onReopen, onCancelBooking, onDelete }) {
   const [saving, setSaving] = useState(false);
+  const opening = useOpening(open);
   const close = () => { if (!saving) onClose(); };
   const closed = Boolean(booking && ["cancelled", "no_show"].includes(booking.status));
   const done = booking?.status === "completed";
@@ -65,15 +94,17 @@ export function BookingDialog({ open, booking, start, focus, leads, timeZone, se
         </>
       ) : (
         <BookingForm
+          key={opening}
           start={start}
           leads={leads}
+          mailingAddress={mailingAddress}
           saving={saving}
           setSaving={setSaving}
           onSave={onSave}
           saveWords={booking ? ["Save", "Saving"] : ["Add booking", "Adding"]}
           onClose={close}
           closeWord={booking ? "Close" : "Cancel"}
-          fields={{ timeZone, services, focus: focus || (booking ? "" : "client"), client: !fixedClient, moves: Boolean(booking) && !done }}
+          fields={{ timeZone, services, focus: focus || (booking ? "" : start.leadId ? "service" : "client"), client: !fixedClient, moves: Boolean(booking) && !done }}
           takenOn={takenOn}
           sendsConfirmation={!booking}
         >
@@ -93,19 +124,23 @@ export function BookingDialog({ open, booking, start, focus, leads, timeZone, se
 }
 
 /** The fields and their buttons. `onSave(form)` may throw: its message is shown here. */
-export function BookingForm({ start, leads, saving, setSaving, onSave, saveWords, onClose, closeWord, fields = {}, takenOn, sendsConfirmation = false, children }) {
+export function BookingForm({ start, leads, mailingAddress, saving, setSaving, onSave, saveWords, onClose, closeWord, fields = {}, takenOn, sendsConfirmation = false, children }) {
   const [form, setForm] = useState(start);
+  const [first] = useState(form);
   const [errors, setErrors] = useState({});
-  const [problem, setProblem] = useState("");
+  const { busy, problem, setProblem, save } = useSave(saving, setSaving, onSave, "The booking could not be saved. Please try again.");
   const element = useRef(null);
+  const lead = leads.find(({ id }) => form.leadId && String(id) === String(form.leadId));
+  const ahead = isAhead(form.date, form.time, fields.timeZone);
+  const moved = Boolean(fields.moves) && (form.date !== first.date || form.time !== first.time);
 
   const change = (patch) => {
     setForm((current) => ({ ...current, ...patch }));
     setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))));
   };
-  const submit = async (event) => {
+  const submit = (event) => {
     event.preventDefault();
-    if (saving) return;
+    if (busy) return;
     const missing = missingFields(form);
     setErrors(missing);
     setProblem("");
@@ -113,26 +148,25 @@ export function BookingForm({ start, leads, saving, setSaving, onSave, saveWords
       focusFirstMissing(element.current);
       return;
     }
-    setSaving(true);
-    try {
-      await onSave(form);
-    } catch (error) {
-      setProblem(error?.message || "The booking could not be saved. Please try again.");
-    } finally {
-      setSaving(false);
-    }
+    save(form);
   };
 
   return (
     <form ref={element} onSubmit={submit} noValidate>
       <div className="bk-body">
         {problem ? <p className="bk-error" role="alert">{problem}</p> : null}
-        <BookingFields form={form} onChange={change} leads={leads} errors={errors} taken={takenOn?.(form.date) || []} {...fields} />
-        {sendsConfirmation ? <ConfirmationHint lead={leads.find((lead) => form.leadId && String(lead.id) === String(form.leadId))} /> : null}
+        <BookingFields form={form} onChange={change} leads={leads} errors={errors} taken={takenOn?.(form.date) || []} {...fields} untold={moved && ahead ? noEmailTo(lead?.name) : ""} />
+        {sendsConfirmation ? (
+          <ConfirmationHint
+            lead={lead}
+            past={Boolean(form.date && form.time) && !ahead}
+            mailingAddress={mailingAddress}
+          />
+        ) : null}
         {children}
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" disabled={saving}>{saveWords[saving ? 1 : 0]}</button>
+        <button type="submit" className="product-button primary bk-save" disabled={busy}>{saveWords[busy ? 1 : 0]}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>{closeWord}</button>
       </div>
     </form>
@@ -142,7 +176,6 @@ export function BookingForm({ start, leads, saving, setSaving, onSave, saveWords
 /** One question before a booking is cancelled or deleted. */
 export function ConfirmDialog({ open, booking, action, onConfirm, onClose }) {
   const cancelling = action === "cancel";
-  const name = firstNameOf(booking?.clientName) || "The client";
   return (
     <Shell open={open} onClose={onClose} title={cancelling ? "Cancel this booking?" : "Delete this booking?"}>
       <div className="bk-body">
@@ -151,7 +184,7 @@ export function ConfirmDialog({ open, booking, action, onConfirm, onClose }) {
         </p>
         <p className="bk-ask">
           {cancelling
-            ? `It stays in History. ${name} won't get an email, so let them know yourself.`
+            ? `It stays in History. ${noEmailTo(booking?.clientName)}`
             : "It disappears from the calendar and from History, and this can't be undone."}
         </p>
       </div>
@@ -168,6 +201,7 @@ const OUTCOMES = ["Completed", "Needs follow-up", "No-show"];
 /** Straight after a visit: what to remember, saved to the client and the booking. */
 export function VisitNoteDialog({ open, booking, timeZone, weeks, onSave, onClose }) {
   const [saving, setSaving] = useState(false);
+  const opening = useOpening(open);
   const close = () => { if (!saving) onClose(); };
   return (
     <Shell
@@ -176,33 +210,27 @@ export function VisitNoteDialog({ open, booking, timeZone, weeks, onSave, onClos
       title={`How did it go with ${firstNameOf(booking?.clientName) || booking?.clientName || "your client"}?`}
       line="What you write is saved to the client and to this booking. Nothing is sent."
     >
-      <VisitNoteForm saving={saving} setSaving={setSaving} timeZone={timeZone} weeks={weeks} onSave={onSave} onClose={close} />
+      <VisitNoteForm key={opening} visited={booking?.date} saving={saving} setSaving={setSaving} timeZone={timeZone} weeks={weeks} onSave={onSave} onClose={close} />
     </Shell>
   );
 }
 
-function VisitNoteForm({ saving, setSaving, timeZone, weeks, onSave, onClose }) {
+function VisitNoteForm({ visited, saving, setSaving, timeZone, weeks, onSave, onClose }) {
   const [note, setNote] = useState({ outcome: "Completed", details: "", preferences: "", followUp: "", rebook: "" });
-  const [problem, setProblem] = useState("");
+  const { busy, problem, save } = useSave(saving, setSaving, onSave, "The visit note could not be saved. Please try again.");
   const text = (key) => (event) => setNote((current) => ({ ...current, [key]: event.target.value }));
-  const suggested = addDaysToDateKey(dayKeyNow(timeZone), weeks * 7);
+  const today = dayKeyNow(timeZone);
+  const usual = addDaysToDateKey(visited, weeks * 7);
+  // Counted from the visit, unless that day has already gone by.
+  const suggested = usual > today ? usual : addDaysToDateKey(today, weeks * 7);
   const came = note.outcome !== "No-show";
 
   return (
     <form
       noValidate
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        if (saving) return;
-        setSaving(true);
-        setProblem("");
-        try {
-          await onSave(note);
-        } catch (error) {
-          setProblem(error?.message || "The visit note could not be saved. Please try again.");
-        } finally {
-          setSaving(false);
-        }
+        if (!busy) save(note);
       }}
     >
       <div className="bk-body">
@@ -239,13 +267,13 @@ function VisitNoteForm({ saving, setSaving, timeZone, weeks, onSave, onClose }) 
           <div className="bk-rebook">
             <input id="visit-rebook" className="product-input" type="date" value={note.rebook} onChange={text("rebook")} />
             <button type="button" className="product-button quiet" onClick={() => setNote((current) => ({ ...current, rebook: suggested }))}>
-              In {weeks} weeks, {formatDateKey(suggested, { month: "short", day: "numeric" })}
+              {suggested === usual && visited !== today ? "After" : "In"} {weeks} weeks, {formatDateKey(suggested, { month: "short", day: "numeric" })}
             </button>
           </div>
         </div>
       </div>
       <div className="ui-actions">
-        <button type="submit" className="product-button primary bk-save" disabled={saving}>{saving ? "Saving" : "Save to client"}</button>
+        <button type="submit" className="product-button primary bk-save" disabled={busy}>{busy ? "Saving" : "Save to client"}</button>
         <button type="button" className="product-button" onClick={onClose} disabled={saving}>Skip for now</button>
       </div>
     </form>

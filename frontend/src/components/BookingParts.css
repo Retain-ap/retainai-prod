@@ -69,6 +69,7 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   line-height: 1.4;
   overflow: hidden;
   overflow-wrap: anywhere;
+  white-space: pre-line;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -181,6 +182,7 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 .bk-slot > p { grid-column: 1 / -1; margin: 0; }
 .bk-slot > .bk-moves { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 4px; }
 .bk-moves > span { margin-right: 4px; color: var(--ui-ink-2); }
+.bk-slot > .bk-untold { margin-top: 6px; font-weight: 500; line-height: 1.45; }
 .bk-moves .product-button { padding-inline: 8px; }
 /* The list of past services opens as you type; Chrome's black triangle adds nothing. */
 .bk-panel input[list]::-webkit-calendar-picker-indicator { display: none !important; }
