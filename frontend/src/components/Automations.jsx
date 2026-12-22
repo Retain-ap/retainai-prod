@@ -2,6 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuArrowLeft, LuChevronDown, LuPlus } from "react-icons/lu";
+import { AUTOMATION_DRAFT } from "../clientCache";
 import { prefersCalm } from "../motion";
 import api from "./AutomationsService";
 import FlipScope from "./FlipScope";
@@ -1750,8 +1751,6 @@ function Scheduler({ health }) {
 }
 
 /* -------------------- MAIN -------------------- */
-const DRAFT = "retainai:automation-draft";
-
 export default function Automations({ user }) {
   const userEmail = (user?.org_id || user?.email || "").toLowerCase();
   const role = String(user?.role || (userEmail === user?.email?.toLowerCase() ? "owner" : "member")).toLowerCase();
@@ -1881,13 +1880,13 @@ export default function Automations({ user }) {
   useEffect(() => {
     if (loading || loadError) return;
     try {
-      if (dirty) sessionStorage.setItem(DRAFT, JSON.stringify({ userEmail, flow: editing, opened: opened.current }));
-      else sessionStorage.removeItem(DRAFT);
+      if (dirty) sessionStorage.setItem(AUTOMATION_DRAFT, JSON.stringify({ userEmail, flow: editing, opened: opened.current }));
+      else sessionStorage.removeItem(AUTOMATION_DRAFT);
     } catch {}
   }, [editing, dirty, loading, loadError, userEmail]);
   const reopenDraft = () => {
     let left = null;
-    try { left = JSON.parse(sessionStorage.getItem(DRAFT)); } catch {}
+    try { left = JSON.parse(sessionStorage.getItem(AUTOMATION_DRAFT)); } catch {}
     if (!left?.flow || left.userEmail !== userEmail) return;
     const saved = flowsNow.current.find((flow) => flow.id === left.flow.id);
     opened.current = left.opened;

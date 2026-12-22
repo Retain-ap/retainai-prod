@@ -9,6 +9,8 @@ const CLIENT_DATA_PREFIXES = [
   "wa_template_render_cache_",  // rendered WhatsApp templates with client names
 ];
 const SESSION_KEYS = ["user", "userEmail"];
+/** Edits to an automation that were not saved yet, kept for this tab only. */
+export const AUTOMATION_DRAFT = "retainai:automation-draft";
 
 function clearSavedProfile(storage, removed) {
   try {
@@ -30,6 +32,7 @@ function clearSavedProfile(storage, removed) {
 /** Removes cached client data and the signed-in profile from this browser. Returns the keys removed. */
 export function clearClientCache(storage) {
   const removed = [];
+  try { window.sessionStorage.removeItem(AUTOMATION_DRAFT); } catch { /* No window, or storage is blocked. */ }
   try {
     if (storage === undefined && typeof window !== "undefined") storage = window.localStorage;
     if (!storage) return removed;

@@ -11,6 +11,10 @@
   box-sizing: border-box;
 }
 
+/* #root scrolls, so labels only a screen reader hears must be placed inside it.
+   Placed against the window, they would make that scroll as well. */
+#root { position: relative; }
+
 html,
 body,
 #root {

@@ -75,7 +75,7 @@ const SECTION_META = {
   "notification-send": ["Notifications", "Client replies, reminders and what your automations did."],
   "ai-prompts": ["AI Studio", "Draft a message to one client from what you know about them, then edit it before it goes."],
   invoices: ["Invoices", "Create invoices, see what has been paid and follow up on the rest."],
-  automations: ["Automations", "Messages and tasks that run when something happens, with every step in view."],
+  automations: ["Automations", "Messages and reminders that go out on their own, such as after a missed booking."],
 };
 
 const SIDEBAR_KEY = "retainai:sidebar-collapsed";
