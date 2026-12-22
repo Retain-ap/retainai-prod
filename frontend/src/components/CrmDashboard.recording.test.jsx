@@ -73,7 +73,7 @@ test("undoing an outcome puts back the earlier status, and only over the save it
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect(await screen.findByText("Theo Park's booking is open again.")).toBeInTheDocument();
   const [first, second] = puts();
-  expect(first).toEqual({ status: "completed" });
+  expect(first).toEqual({ status: "completed", if_updated_at: "first" });
   expect(second).toEqual({ status: "scheduled", if_updated_at: expect.stringMatching(/^save-/) });
   expect(await booking().findByRole("button", { name: /^Complete/ })).toBeInTheDocument();
 });
@@ -84,6 +84,47 @@ test("an outcome changed elsewhere since is left alone, and Undo says so", async
   server.on = (path, method) => (method === "PUT" ? json({ error: "This booking has changed since." }, 409) : null);
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect(await screen.findByText("Something newer is recorded for Theo Park's booking, so it was left as it is.")).toBeInTheDocument();
+});
+
+describe("an outcome for a booking another device changed since it was read here", () => {
+  const complete = async (change) => {
+    await mount();
+    const button = await booking().findByRole("button", { name: /^Complete/ });
+    server.visits = [{ ...server.visits[0], updated_at: "phone", ...change }];
+    server.on = (path, method, body) => (method === "PUT" && body.if_updated_at !== "phone"
+      ? json({ error: "This booking has changed since.", appointment: server.visits[0] }, 409) : null);
+    fireEvent.click(button);
+  };
+
+  test.each([
+    ["another outcome", { status: "no-show", done: true }],
+    ["another day", { appointment_time: "2026-12-23T16:00:00Z" }],
+  ])("is not written over %s, which Today then shows", async (_what, change) => {
+    await complete(change);
+    expect(await screen.findByText("Something newer is recorded for Theo Park's booking, so it was left as it is.")).toBeInTheDocument();
+    await waitFor(() => expect(booking().queryByRole("button", { name: /^Complete/ })).toBeNull());
+    expect(server.visits[0]).toMatchObject({ status: "scheduled", updated_at: "phone", ...change });
+  });
+
+  test("is added to a change of something else", async () => {
+    await complete({ notes: "Running late" });
+    expect(await screen.findByText("Theo Park's visit is complete.")).toBeInTheDocument();
+    expect(server.visits[0]).toMatchObject({ status: "completed", notes: "Running late" });
+  });
+});
+
+test("an outcome whose answer never came is not called unsaved, and Today shows what the server has", async () => {
+  await mount();
+  const complete = await booking().findByRole("button", { name: /^Complete/ });
+  server.on = (path, method) => {
+    if (method !== "PUT") return null;
+    server.visits = server.visits.map((visit) => ({ ...visit, status: "completed", done: true, updated_at: "stored" }));
+    throw new TypeError("Failed to fetch");
+  };
+  fireEvent.click(complete);
+  expect(await screen.findByText("RetainAI could not be reached. This may already be saved, so check before trying again.")).toBeInTheDocument();
+  expect(await booking().findByText("Complete")).toBeInTheDocument();
+  expect(booking().queryByRole("button", { name: /^Complete/ })).toBeNull();
 });
 
 test("a saved outcome stays when the list cannot be loaded again", async () => {
@@ -107,7 +148,7 @@ test("contacted from a client's details shows at once and is put back, in plain 
   expect(outreach()).toBe("2026-12-22T20:00:00.000Z");
   await act(async () => { await marking; });
   expect(outreach()).toBe(lily.last_outreach_at);
-  expect(screen.getByText(/could not be reached, so this was not saved/)).toBeInTheDocument();
+  expect(screen.getByText(/could not be reached\. This may already be saved/)).toBeInTheDocument();
   expect(screen.queryByText(/failed to fetch/i)).toBeNull();
 });
 
@@ -300,6 +341,27 @@ test("taking back a legacy booking's outcome from another page keeps what was sa
   expect(storedNames()).toEqual(["Lily Pham", "Theo P"]);
   expect(drawer.props.leads.map((lead) => lead.name)).toEqual(["Lily Pham", "Theo P"]);
   expect(server.leads[0].appointments).toEqual([{ ...visit, completed: false, is_done: false, status: "scheduled" }]);
+});
+
+test("a legacy booking a teammate gave another outcome is not taken back from another page", async () => {
+  const visit = { title: "Colour", date: "2026-12-21", time: "15:00", done: false };
+  server.leads = [{ ...lily, appointments: [visit] }, theo];
+  server.visits = [];
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  await openBookings();
+  fireEvent.click(await screen.findByRole("button", { name: /^Complete/ }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: /^How did it go/ })).getByRole("button", { name: "Skip for now" }));
+  await screen.findByRole("button", { name: "Undo" });
+  await open("dashboard");
+  const theirs = { ...visit, done: true, completed: false, is_done: true, status: "no_show" };
+  server.leads = [{ ...lily, appointments: [theirs] }, theo];
+  act(() => { window.dispatchEvent(new CustomEvent("leads:changed", { detail: { workspaceEmail: user.email } })); });
+  await waitFor(() => expect(drawer.props.leads[0].appointments).toEqual([theirs]));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText("Something newer is recorded for Lily Pham's booking, so it was left as it is.")).toBeInTheDocument();
+  expect(server.leads[0].appointments).toEqual([theirs]);
+  expect(drawer.props.leads[0].appointments).toEqual([theirs]);
 });
 
 test("an outcome taken back from Today is taken back on the bookings page too, once", async () => {

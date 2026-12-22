@@ -301,6 +301,19 @@ test("cancelled bookings are not counted, and an empty day points to the next bo
   expect(select.mock.calls[0][0].toDateString()).toBe(new Date(2098, 8, 9).toDateString());
 });
 
+test("a booking that carries only an address replaces the older copy on that client's record", () => {
+  const slot = { title: "Cut", appointment_time: "2098-09-02T10:00:00", timezone: "America/Toronto", lead_email: "Nia@Example.com" };
+  const nia = { id: "l1", name: "Nia", email: "nia@example.com", appointments: [{ title: "Cut", date: "2098-09-02", time: "10:00", done: false }] };
+  const page = (status, leads = [nia]) => <Calendar appointmentFeed={{ timezone: "America/Toronto", appointments: [{ ...slot, id: "a", status }] }} leads={leads} selectedDate={new Date(2098, 8, 2, 12)} />;
+  const { rerender } = render(page("cancelled"));
+  expect(screen.getAllByRole("article", { name: "Cut" })).toHaveLength(1);
+  expect(screen.getByText("Cancelled")).toBeInTheDocument();
+  expect(screen.getByText("Nia")).toBeInTheDocument();
+  // An address two clients share says nothing about who came.
+  rerender(page("scheduled", [nia, { id: "l2", name: "Omar", email: "nia@example.com" }]));
+  expect(screen.getAllByRole("article", { name: "Cut" })).toHaveLength(2);
+});
+
 test("a day note is written in a dialog, kept in this browser, and can be deleted and restored", async () => {
   localStorage.clear();
   const calendar = <NoticeProvider><Calendar user={{ email: "owner@example.com" }} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }}

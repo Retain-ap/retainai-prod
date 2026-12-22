@@ -10,9 +10,10 @@ import useNow from "./useNow";
 import FlipScope from "./FlipScope";
 import { useNotify } from "./Notices";
 import { getWorkspaceEmail } from "../workspaceIdentity";
+import { clientsByEmail } from "../rebooking";
 import { plural } from "../visitState";
 import { appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
-import { BookingRow, BookingState, NowRule, clockTime, lengthWords } from "./BookingParts";
+import { BookingRow, BookingState, NowRule, clockTime, lengthWords, sentence } from "./BookingParts";
 import {
   addDaysToDateKey,
   appointmentDateTimeParts,
@@ -82,23 +83,25 @@ function storeNotes(email, notes) {
 const firstWords = (text) => String(text).trim().split(/\s+/).slice(0, 8).join(" ");
 
 /* ---------- everything a day can hold, in one shape ---------- */
-function fromServer(raw, fallbackTimezone, clientNames) {
+function fromServer(raw, fallbackTimezone, leadsById, byEmail) {
   const at = parseAppointmentDateTime(raw?.appointment_time);
   const timeZone = raw?.timezone || fallbackTimezone;
   const parts = appointmentDateTimeParts(raw?.appointment_time, timeZone);
   if (!at || !parts) return null;
   const number = raw?.id || raw?._id || raw?.appointment_id || raw?.appointmentId;
+  // Older and imported bookings can carry only an address.
+  const lead = raw?.lead_id ? leadsById.get(String(raw.lead_id)) : byEmail.get(String(raw?.lead_email || "").trim().toLowerCase());
   return {
     kind: "booking",
     id: String(number || `server-${raw?.lead_email || raw?.lead_id || at.toISOString()}`),
     opens: Boolean(number),
     title: raw?.title || "Appointment",
-    client: clientNames.get(String(raw?.lead_id || ""))
+    client: lead?.name
       || raw?.lead_full_name
       || [raw?.lead_first_name, raw?.lead_last_name].filter(Boolean).join(" ")
       || raw?.lead_email
       || "",
-    who: raw?.lead_id || raw?.lead_email || "",
+    who: raw?.lead_id || lead?.id || raw?.lead_email || "",
     note: raw?.notes || "",
     at,
     dayKey: dateKeyFromParts(parts),
@@ -281,8 +284,9 @@ function CalendarView({
 
   /* ---------- what is on each day ---------- */
   const bookings = useMemo(() => {
-    const clientNames = new Map(leads.map((lead) => [String(lead.id || ""), lead.name || ""]));
-    const shared = (appointments || []).map((raw) => fromServer(raw, timezone, clientNames)).filter(Boolean);
+    const leadsById = new Map(leads.map((lead) => [String(lead.id || ""), lead]));
+    const byEmail = clientsByEmail(leads);
+    const shared = (appointments || []).map((raw) => fromServer(raw, timezone, leadsById, byEmail)).filter(Boolean);
     const known = new Set(shared.map(signature));
     return [...shared, ...fromClients(leads, timezone).filter((visit) => !known.has(signature(visit)))];
   }, [appointments, leads, timezone]);
@@ -502,7 +506,7 @@ function CalendarView({
               </p>
             </div>
             <div className="cal-day-actions">
-              <button type="button" className="product-button primary" onClick={() => onDayClick?.(localDateFromKey(selected))} disabled={!onDayClick}>
+              <button type="button" className="product-button primary" onClick={() => onDayClick?.(selectedDate || timezone ? localDateFromKey(selected) : null)} disabled={!onDayClick}>
                 <LuPlus aria-hidden="true" /> Add booking
               </button>
               <button type="button" className="product-button quiet" onClick={() => openNote(null)}>Add note</button>
@@ -517,7 +521,7 @@ function CalendarView({
             </p>
           ) : !bookedToday && next && !error ? (
             <p className="cal-hint">
-              <span>Next is {next.client || next.title}{next.timeKey ? ` at ${clockTime(next.timeKey)}` : ""}.</span>
+              <span>{sentence(`Next is ${next.client || next.title}${next.timeKey ? ` at ${clockTime(next.timeKey)}` : ""}`)}</span>
               <button type="button" className="ui-link" onClick={() => { landOn.current = {}; select(next.dayKey); }}>
                 Go to {formatDateKey(next.dayKey, { weekday: "long", month: "long", day: "numeric" })}
               </button>

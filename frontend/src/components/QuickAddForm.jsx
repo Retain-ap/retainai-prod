@@ -2,13 +2,14 @@ import React, { useState } from "react";
 import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
 import AppDialog from "./AppDialog";
-import { appointmentDateTimeParts, formatDateKey, localDateKey, timeKeyFromParts } from "./appointmentDateTime";
+import { appointmentDateTimeParts, dayKeyNow, formatDateKey, localDateKey, timeKeyFromParts } from "./appointmentDateTime";
 import { BookingForm, useOpening } from "./BookingDialogs";
 import { DEFAULT_LENGTH } from "./BookingParts";
 
 /**
  * Add a booking from a day on the calendar. Always mounted, so that it can
- * leave the way it came; `day` stays set until the next one opens.
+ * leave the way it came; `day` stays set until the next one opens. Without a
+ * day it is today's, once `timeZone` says which day that is.
  *
  * onSave gets { leadId, title, time }, and with `full` also { date, duration }
  * from the Day and Length fields. Only pass `full` when onSave stores both.
@@ -17,7 +18,7 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
   const [saving, setSaving] = useState(false);
   const opening = useOpening(open);
   const cancel = () => { if (!saving) onCancel(); };
-  const date = day ? localDateKey(day) : "";
+  const date = day ? localDateKey(day) : timeZone ? dayKeyNow(timeZone) : "";
 
   return (
     <AppDialog open={open} saving={saving} onClose={cancel} className="bk-panel">
@@ -30,7 +31,7 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
       </div>
       <BookingForm
         key={opening}
-        start={() => ({ leadId: "", title: "", date, time: soon(timeZone), duration: DEFAULT_LENGTH, notes: "" })}
+        start={{ leadId: "", title: "", date, time: timeZone ? soon(timeZone) : "", duration: DEFAULT_LENGTH, notes: "" }}
         leads={leads}
         saving={saving}
         setSaving={setSaving}

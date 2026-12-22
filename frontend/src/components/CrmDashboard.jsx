@@ -1,7 +1,7 @@
 import { workspaceRequest } from "../workspaceRequest";
 // File: src/components/CrmDashboard.jsx
 import { withoutPlaceholder } from "./contactEmail";
-import { appointmentStatus, bookingConfirmationWarning } from "./appointmentStatus";
+import { appointmentStatus, bookingConfirmationWarning, clashes } from "./appointmentStatus";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import Sidebar from "./Sidebar";
 import BottomBar from "./BottomBar";
@@ -201,7 +201,10 @@ function extractTags(leads, userTags) {
   return Array.from(tagSet);
 }
 
-// One small write to the server. Being offline is said in words a person can use.
+// Said when no answer came: the change can have been stored all the same.
+const MAYBE_SAVED = "RetainAI could not be reached. This may already be saved, so check before trying again.";
+
+// One small write to the server. What it changes is read again when no answer comes.
 async function sendJson(path, method, body) {
   let response;
   try {
@@ -212,7 +215,8 @@ async function sendJson(path, method, body) {
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("RetainAI could not be reached, so this was not saved. Check your connection and try again.");
+    window.dispatchEvent(new Event(path.startsWith("leads/") ? "leads:changed" : "appointments:changed"));
+    throw new Error(MAYBE_SAVED);
   }
   return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
 }
@@ -1311,16 +1315,23 @@ function CrmDashboard({ authenticatedUser }) {
     if (!appointmentWorkspace || !id) throw new Error("Open this booking in Calendar to change it.");
     const name = appointment.lead?.name || appointment.lead?.email || "This client";
     const path = `appointments/${encodeURIComponent(appointmentWorkspace)}/${encodeURIComponent(String(id))}`;
-    const put = async (body) => {
+    // `seen` is the booking this page shows. A newer one that differs elsewhere keeps that, and gets the outcome too.
+    const put = async (body, seen) => {
       const { ok, status: code, data } = await sendJson(path, "PUT", body);
-      if (code === 409) throw new Error(`Something newer is recorded for ${name}'s booking, so it was left as it is.`);
+      const newer = code === 409 ? data?.appointment : null;
+      if (seen && newer && !clashes(seen, newer, body)) return put({ ...body, if_updated_at: newer.updated_at || "" });
+      if (code === 409 || code === 404) {
+        window.dispatchEvent(new Event("appointments:changed"));
+        throw new Error(code === 404 ? `${name}'s booking has been deleted, so this was not saved.`
+          : `Something newer is recorded for ${name}'s booking, so it was left as it is.`);
+      }
       if (!ok) throw new Error(data?.error || `The booking could not be updated (HTTP ${code}).`);
       showBooking(data?.appointment);
       // Also read again by the bookings page, which may be open by the time of an undo.
       window.dispatchEvent(new Event("appointments:changed"));
       return data?.appointment;
     };
-    const saved = await put({ status });
+    const saved = await put({ status, if_updated_at: appointment._backend.updated_at || "" }, appointment._backend);
     notify(status === "completed" ? `${name}'s visit is complete.` : `${name} marked as a no-show.`, {
       row: `b-${id}`,
       undo: async () => {
@@ -1490,12 +1501,16 @@ function CrmDashboard({ authenticatedUser }) {
             lead_email: leads.find((lead) => String(lead.id) === String(leadId))?.email || "",
             title: title.trim(),
             appointment_time: appointmentTime,
-            timezone: appointmentsTimezone || getBrowserTimeZone(),
+            // Without one the server uses the workspace's own.
+            timezone: appointmentsTimezone || undefined,
             duration,
             status: "scheduled",
           }),
         }
-      );
+      ).catch(() => {
+        if (stillCurrent()) window.dispatchEvent(new Event("appointments:changed"));
+        throw new Error(MAYBE_SAVED);
+      });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload?.error || "The booking could not be saved. Please try again.");
       if (!stillCurrent()) return;
@@ -1797,7 +1812,7 @@ function CrmDashboard({ authenticatedUser }) {
               open={showQuickAdd}
               day={quickAddDate}
               leads={leads}
-              timeZone={appointmentsTimezone || getBrowserTimeZone()}
+              timeZone={appointmentsTimezone}
               user={user}
               onSave={handleQuickAddSave}
               onCancel={() => setShowQuickAdd(false)}
