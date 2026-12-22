@@ -1,6 +1,6 @@
 // What each notification says in one line, where its button goes, and which
 // day it belongs under. Kept apart from the screen so it can be tested.
-import { dayKeyNow, formatDateKey, timeKeyNow, formatTimeKey } from "./appointmentDateTime";
+import { addDaysToDateKey, dayKeyNow, formatDateKey, timeKeyNow, formatTimeKey } from "./appointmentDateTime";
 
 export function safeStr(value) {
   return value == null ? "" : String(value);
@@ -97,8 +97,9 @@ export function upcomingLine(notif, timeZone, now = new Date()) {
   const name = clientOf(notif) || "A client";
   if (!notif.at) return `${name} has a booking coming up.`;
   const key = dayKeyNow(timeZone, notif.at);
-  const day = key === dayKeyNow(timeZone, now) ? "today"
-    : key === dayKeyNow(timeZone, new Date(now.getTime() + 86400000)) ? "tomorrow"
+  const today = dayKeyNow(timeZone, now);
+  const day = key === today ? "today"
+    : key === addDaysToDateKey(today, 1) ? "tomorrow"
       : `on ${formatDateKey(key, { month: "short", day: "numeric" })}`;
   return `${name} is booked ${day} at ${clock(notif.at, timeZone)}.`;
 }
@@ -115,7 +116,7 @@ export function newsTime(notif, group, timeZone, now = new Date()) {
 /** Grouped by the day the news arrived. */
 export function groupNews(items, timeZone, now = new Date()) {
   const today = dayKeyNow(timeZone, now);
-  const yesterday = dayKeyNow(timeZone, new Date(now.getTime() - 86400000));
+  const yesterday = addDaysToDateKey(today, -1);
   const groups = [
     { key: "today", title: "Today", rows: [] },
     { key: "yesterday", title: "Yesterday", rows: [] },

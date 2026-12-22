@@ -34,6 +34,19 @@ test("a booking still to come is told apart from news and says when it is", () =
   expect(isUpcoming(news({ subject: "Upcoming appointment" }))).toBe(false);
 });
 
+test("tomorrow and yesterday are calendar days, also when the clocks change", () => {
+  // 11:30 pm on Saturday, March 7: the clocks go forward that night, so 24 hours later is Monday.
+  const saturday = new Date("2026-03-08T04:30:00Z");
+  const booked = (at) => upcomingLine(news({ id: "appt_upcoming_7", lead_name: "Ana", timestamp: at }), zone, saturday);
+  expect(booked("2026-03-09T14:00:00Z")).toMatch(/^Ana is booked on Mar 9 at 10:00\sAM\.$/);
+  expect(booked("2026-03-08T14:00:00Z")).toMatch(/^Ana is booked tomorrow at 10:00\sAM\.$/);
+  // 12:30 am on Monday: 24 hours earlier is still Saturday.
+  const monday = new Date("2026-03-09T04:30:00Z");
+  const titles = (at) => groupNews([news({ timestamp: at })], zone, monday).map((group) => group.title);
+  expect(titles("2026-03-08T16:00:00Z")).toEqual(["Yesterday"]);
+  expect(titles("2026-03-07T16:00:00Z")).toEqual(["Earlier"]);
+});
+
 test("each line says who and what once", () => {
   expect(newsLine(news({ subject: "Email received", type: "inbound", channel: "email", lead_name: "Lily Pham", message: "Hello" })))
     .toEqual({ who: "Lily Pham", what: "replied by email", said: "Hello" });
