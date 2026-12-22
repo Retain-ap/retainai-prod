@@ -3,6 +3,7 @@ import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
 import AppDialog from "./AppDialog";
 import { fold } from "./clientText";
+import { hasNoCents } from "./invoiceWords";
 import "./Invoices.css";
 
 const MATCHES_SHOWN = 6;
@@ -112,6 +113,7 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
   const quantity = parseInt(form.quantity || 1, 10);
   const total = parseFloat(form.price || 0) * quantity;
   const code = (form.currency || "usd").toUpperCase();
+  const whole = hasNoCents(code);
 
   return (
     <AppDialog open={open} onClose={onClose} className="inv-panel">
@@ -142,7 +144,7 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
           <div className="inv-numbers">
             <div className="ui-field">
               <label htmlFor="invoice-Price">Price</label>
-              <input id="invoice-Price" className="product-input ui-num" type="number" inputMode="decimal" required step="0.01" min="0" value={form.price} onChange={set("price")} />
+              <input id="invoice-Price" className="product-input ui-num" type="number" inputMode={whole ? "numeric" : "decimal"} required step={whole ? "1" : "0.01"} min="0" value={form.price} onChange={set("price")} />
             </div>
             <div className="ui-field">
               <label htmlFor="invoice-Quantity">Quantity</label>
