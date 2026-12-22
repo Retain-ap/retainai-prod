@@ -7,6 +7,7 @@ import { getBrowserTimeZone } from "./appointmentDateTime";
 import FlipScope from "./FlipScope";
 import { namedNotifications } from "./notificationClients";
 import { actionForNotification, groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, safeStr, upcomingLine } from "./notificationNews";
+import plainFailure from "./plainFailure";
 import TabMarker from "./TabMarker";
 import "./product-system.css";
 import "./NotificationsCenter.css";
@@ -34,7 +35,7 @@ function NotificationRow({ notif, line, when, error, onRead, api }) {
         { credentials: "include", cache: "no-store" });
       if (!res.ok) throw new Error();
       setReply(await res.json());
-      if (!notif.read) onRead(notif);
+      if (!notif.read) onRead(notif, { keep: true });
     } catch {
       setFailed(true);
     } finally {
@@ -49,8 +50,8 @@ function NotificationRow({ notif, line, when, error, onRead, api }) {
 
   return (
     <li className={`news-row${notif.read ? "" : " is-unread"}`} data-flip={notif._id}>
-      {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
       <div className="news-body">
+        {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
         <p className="news-line">
           {line.who ? <><span>{line.who}</span>{line.said && line.what === notif.subject ? ": " : " "}</> : null}
           <span>{line.what}</span>
@@ -67,7 +68,7 @@ function NotificationRow({ notif, line, when, error, onRead, api }) {
           <button type="button" className="product-button quiet" onClick={open}>{action.label}</button>
         )}
         {notif.read ? null : (
-          <button type="button" className="product-button quiet news-read" onClick={(event) => onRead(notif, event.currentTarget)}>
+          <button type="button" className="product-button quiet news-read" onClick={(event) => onRead(notif, { button: event.currentTarget })}>
             <LuCheck aria-hidden="true" /><span>Mark as read</span>
           </button>
         )}
@@ -99,7 +100,11 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [error, setError] = useState(null); // { text, retry }
   const [rowErrors, setRowErrors] = useState({});
-  const saving = useRef(new Set());
+  // Marked as read here. A list fetched before that was saved still calls them unread.
+  const readHere = useRef(new Set());
+  // Replies opened under "Unread" stay in that list while they are being read.
+  const [kept, setKept] = useState(() => new Set());
+  const newsRef = useRef(null);
   const requestRef = useRef(0);
   const workspaceEmail = getWorkspaceEmail(user);
   const timeZone = user?.timezone || getBrowserTimeZone();
@@ -119,16 +124,16 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
       if (requestId !== requestRef.current) return;
       const data = res.data;
       if (!res.ok) {
-        throw new Error(data?.error || `Notifications are unavailable (HTTP ${res.status}).`);
+        throw new Error(data?.error);
       }
       const rows = Array.isArray(data?.notifications) ? data.notifications : [];
       setNotifications(rows.map((n, idx) => {
         const next = normalizeNotification(n, idx);
-        return saving.current.has(next._id) ? { ...next, read: true } : next;
+        return readHere.current.has(next._id) ? { ...next, read: true } : next;
       }));
       setLoaded(true);
     } catch (loadError) {
-      if (requestId === requestRef.current) setError({ text: loadError?.message || "Notifications could not be loaded. Please try again." });
+      if (requestId === requestRef.current) setError({ text: plainFailure(loadError, "Notifications could not be loaded. Please try again.") });
     }
   }, [API, workspaceEmail]);
 
@@ -136,6 +141,8 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
     setNotifications([]);
     setLoaded(false);
     setRowErrors({});
+    setKept(new Set());
+    readHere.current = new Set();
   }, [workspaceEmail]);
 
   useEffect(() => {
@@ -160,25 +167,29 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
       );
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data?.error || `Could not update this notification (HTTP ${response.status}).`);
+        throw new Error(data?.error);
       }
       return "";
     } catch (updateError) {
-      return updateError?.message || "The notification was not updated. Please try again.";
-    } finally {
-      saving.current.delete(notif._id);
+      readHere.current.delete(notif._id);
+      return plainFailure(updateError, "This could not be marked as read. Please try again.");
     }
   };
 
-  const markAsRead = async (notif, button) => {
+  const markAsRead = async (notif, { button, keep = false } = {}) => {
     const row = button?.closest("li");
-    const next = filter === "unread" ? row?.nextElementSibling || row?.previousElementSibling : row;
-    saving.current.add(notif._id);
+    const rows = [...(newsRef.current?.querySelectorAll(".news-row") || [])];
+    const at = rows.indexOf(row);
+    const next = filter === "unread" ? rows[at + 1] || rows[at - 1] : row;
+    readHere.current.add(notif._id);
+    if (keep) setKept((ids) => new Set(ids).add(notif._id));
     setRead(new Set([notif._id]), true);
     setRowErrors(({ [notif._id]: _cleared, ...rest }) => rest);
     // The pressed button is gone; keep the keyboard where the reader was.
-    if (next) requestAnimationFrame(() => {
-      if (document.activeElement === document.body) next.querySelector("button")?.focus({ preventScroll: true });
+    if (row) requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const place = next || newsRef.current?.querySelector(".news-empty");
+      (place?.querySelector(".news-read") || place?.querySelector("button"))?.focus({ preventScroll: true });
     });
     const failure = await saveRead(notif);
     if (!failure) return;
@@ -191,7 +202,8 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   const markAllAsRead = async (items) => {
     const unread = items.filter((n) => !n.read);
     const ids = new Set(unread.map((n) => n._id));
-    ids.forEach((id) => saving.current.add(id));
+    if (!unread.length) return;
+    ids.forEach((id) => readHere.current.add(id));
     setRead(ids, true);
     setError(null);
     setRowErrors({});
@@ -212,7 +224,7 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   const named = useMemo(() => namedNotifications(notifications, leads), [notifications, leads]);
 
   const filtered = useMemo(() => {
-    let list = filter === "all" ? named : named.filter((n) => (filter === "unread" ? !n.read : n.read));
+    let list = filter === "all" ? named : named.filter((n) => (filter === "unread" ? !n.read || kept.has(n._id) : n.read));
     const q = safeStr(query).trim().toLowerCase();
     if (q) {
       list = list.filter((n) =>
@@ -220,7 +232,7 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
       );
     }
     return [...list].sort((a, b) => (b.at?.getTime() || 0) - (a.at?.getTime() || 0));
-  }, [named, filter, query]);
+  }, [named, filter, kept, query]);
 
   if (!workspaceEmail) {
     return <p className="news-note">Please log in to view notifications.</p>;
@@ -233,6 +245,11 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   const unreadCount = notifications.filter((n) => !n.read).length;
   const unreadShown = filtered.some((n) => !n.read);
   const order = filtered.map((n) => n._id).join("|");
+
+  const showOnly = (key) => {
+    setFilter(key);
+    setKept(new Set());
+  };
 
   const row = (notif, line, when) => (
     <NotificationRow
@@ -247,12 +264,12 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   );
 
   return (
-    <div className="news">
-      {loaded && !notifications.length ? null : <div className="news-tools">
+    <div className="news" ref={newsRef}>
+      {(loaded || error) && !notifications.length ? null : <div className="news-tools">
         <div className="product-tabs" role="group" aria-label="Show">
           <TabMarker active={filter} />
           {FILTERS.map(([key, label]) => (
-            <button key={key} type="button" className={`product-tab${filter === key ? " active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            <button key={key} type="button" className={`product-tab${filter === key ? " active" : ""}`} aria-pressed={filter === key} onClick={() => showOnly(key)}>
               {label}{key === "unread" && unreadCount ? <span className="ui-num"> {unreadCount}</span> : null}
             </button>
           ))}
@@ -262,7 +279,7 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
           <LuSearch aria-hidden="true" />
           <input className="product-input" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" />
         </label>
-        <button type="button" className="product-button" disabled={!unreadShown} onClick={() => markAllAsRead(filtered)}>
+        <button type="button" className="product-button" aria-disabled={!unreadShown} onClick={() => markAllAsRead(filtered)}>
           {query.trim() ? "Mark these as read" : "Mark all as read"}
         </button>
       </div>}
@@ -279,12 +296,12 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
         query.trim() ? (
           <div className="news-empty">
             <p>No matching notifications.</p>
-            <button type="button" className="product-button" onClick={() => { setQuery(""); setFilter("all"); }}>Clear search</button>
+            <button type="button" className="product-button" onClick={() => { setQuery(""); showOnly("all"); }}>Clear search</button>
           </div>
         ) : notifications.length ? (
           <div className="news-empty">
             <p>{filter === "unread" ? "You have read everything." : "Nothing here has been read yet."}</p>
-            <button type="button" className="product-button" onClick={() => setFilter("all")}>Show all</button>
+            <button type="button" className="product-button" onClick={() => showOnly("all")}>Show all</button>
           </div>
         ) : (
           <div className="news-empty">

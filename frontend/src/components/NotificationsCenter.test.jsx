@@ -1,7 +1,7 @@
 import Notifications from "./Notifications";
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import NotificationsCenter from "./NotificationsCenter";
 
 function jsonResponse(body, status = 200) {
@@ -52,7 +52,7 @@ test("uses workspace identity and rolls back a failed optimistic read", async ()
 
   fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
 
-  expect(await screen.findByText("write_failed")).toBeInTheDocument();
+  expect(await screen.findByText("This could not be marked as read. Please try again.")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Mark as read" })).toBeInTheDocument();
   expect(global.fetch.mock.calls[1][0]).toContain("owner%40example.com");
 });
@@ -154,4 +154,45 @@ test("news stands under the day it arrived, and bookings to come have their own 
   expect(list("Today")).not.toHaveTextContent("Jonah");
   expect(list("Earlier")).toHaveTextContent("Long ago");
   expect(list("Coming up")).toHaveTextContent("Jonah Friesen is booked");
+});
+
+test("a reply opened under Unread stays there while it is read", async () => {
+  global.fetch = vi.fn(async (url) => {
+    if (url.includes("/replies/")) return jsonResponse({ text: "See you on Friday then." });
+    if (url.includes("/mark_read")) return jsonResponse({ ok: true });
+    return jsonResponse({ notifications: [{ id: "n", timestamp: new Date().toISOString(), channel: "email", reply_id: "r1", subject: "Email received", message: "See you" }] });
+  });
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  await screen.findByRole("button", { name: "Read full reply" });
+  fireEvent.click(screen.getByRole("button", { name: /^Unread/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Read full reply" }));
+  expect(await screen.findByText("See you on Friday then.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Read$/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Unread/ }));
+  expect(screen.getByText("You have read everything.")).toBeInTheDocument();
+});
+
+test("a list fetched before a read was saved does not bring it back as unread", async () => {
+  const alert = { id: "a", timestamp: new Date().toISOString(), subject: "First alert", read: false };
+  let finish;
+  global.fetch = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ notifications: [alert] }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(jsonResponse({ ok: true }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  const read = await screen.findByRole("button", { name: "Mark as read" });
+  act(() => { window.dispatchEvent(new Event("notifications:changed")); });
+  fireEvent.click(read);
+  await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(3));
+  await act(async () => finish(jsonResponse({ notifications: [alert] })));
+  expect(screen.getByText("First alert")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Mark as read" })).toBeNull();
+});
+
+test("a first load that fails offers only another try", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({}, 502));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  expect(await screen.findByText("Notifications could not be loaded. Please try again.")).toBeInTheDocument();
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Try again"]);
 });

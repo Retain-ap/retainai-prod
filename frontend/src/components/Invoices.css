@@ -2,9 +2,12 @@
 .inv { min-width: 0; container: invoices / inline-size; }
 .inv-note { max-width: 65ch; margin: 0; line-height: 1.5; }
 
-.inv-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px; }
+.inv-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 20px; }
+.inv-lead { flex: 1 1 18rem; min-width: 0; }
+.inv-lead h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.25; }
+.inv-lead h2 + p { max-width: 65ch; margin: 4px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.inv-lead .ui-loading { margin: 0; }
 .inv-owed { margin: 0; font-size: var(--ui-text-l); line-height: 1.35; }
-.inv-owed:empty { display: none; }
 .inv-owed strong { margin-right: 4px; font-family: var(--ui-font-head); font-size: 1.75rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; }
 .inv-owed b { color: var(--ui-bad); font-weight: 600; white-space: nowrap; }
 .inv-tools { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -41,12 +44,11 @@
 .inv-row[data-status="uncollectible"] .inv-amount strong { color: var(--ui-ink-2); text-decoration: line-through; }
 .inv-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-right: -11px; }
 .inv-remind { min-width: 9.25rem; padding-inline: 12px; }
+/* The row that is sending, or has sent, says so in full ink. */
+.product-button.inv-remind.is-told { opacity: 1; background: transparent; border-color: transparent; cursor: default; }
 .inv-error { margin: 0; color: var(--ui-bad); font-weight: 600; line-height: 1.45; }
 .inv-row > .inv-error { grid-column: 1 / -1; }
 
-.inv-empty { margin-bottom: 32px; padding-top: 20px; border-top: 1px solid var(--ui-line); }
-.inv-empty h2 { margin: 0; font-size: var(--ui-h2); }
-.inv-empty p { max-width: 65ch; margin: 6px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 .inv-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 28px; }
 .inv-account span { overflow-wrap: anywhere; user-select: all; }
 
@@ -60,30 +62,46 @@
   .inv-connect .product-button:hover { border-color: var(--ui-action-hover); background: var(--ui-action-hover); }
 }
 
-/* Two lines: who and how much, then the state with the buttons beside it. */
+/* The date moves under the state, as the number stands under the name. */
 @container invoices (max-width: 54rem) {
-  .inv-row { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; padding: 12px 0 8px; }
-  .inv-who { grid-column: 1 / 3; }
+  .inv-owed strong { display: block; }
+  .inv-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(6.5rem, auto) 14.25rem; gap: 0 18px; }
+  .inv-who, .inv-amount, .inv-actions { grid-row: 1 / 3; }
+  .inv-state { grid-column: 2; grid-row: 1; align-self: end; }
+  .inv-due { grid-column: 2; grid-row: 2; align-self: start; }
+  .inv-due:empty { display: none; }
+  .inv-state:has(+ .inv-due:empty) { grid-row: 1 / 3; align-self: center; }
+  .inv-amount { grid-column: 3; }
+  .inv-actions { grid-column: 4; }
+}
+/* Two lines: who and how much, then the state with the buttons beside it. */
+@container invoices (max-width: 44rem) {
+  .inv-row { gap: 2px 20px; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; padding: 12px 0 8px; }
+  .inv-who { grid-column: 1 / 3; grid-row: 1; }
   .inv-amount { grid-column: 3; grid-row: 1; align-self: start; }
-  .inv-state { grid-column: 1; grid-row: 2; }
-  .inv-due { grid-column: 2; grid-row: 2; }
+  .inv-state,
+  .inv-state:has(+ .inv-due:empty) { grid-column: 1; grid-row: 2; align-self: center; }
+  .inv-due { grid-column: 2; grid-row: 2; align-self: center; }
   .inv-row:not([data-status="open"]) .inv-due { display: none; }
   .inv-actions { grid-column: 3; grid-row: 2; }
+  /* One quiet button: it may reach past the line it shares with the state. */
+  .inv-row:not([data-status="open"]) .inv-actions { margin: -8px -11px -6px 0; }
 }
 @container invoices (max-width: 38rem) {
+  .inv-lead:empty { display: none; }
   .inv-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; }
   .inv-who { grid-column: 1; }
   .inv-amount { grid-column: 2; }
-  .inv-state { grid-column: 1; grid-row: auto; }
-  .inv-due { grid-column: 2; grid-row: auto; text-align: right; }
+  .inv-due { grid-column: 2; text-align: right; }
   .inv-actions { grid-column: 1 / -1; grid-row: auto; justify-content: flex-start; margin: 4px 0 2px; }
-  .inv-row:not([data-status="open"]) .inv-actions { grid-column: 2; justify-content: flex-end; margin: 0 -11px 0 0; }
+  .inv-row:not([data-status="open"]) .inv-actions { grid-column: 2; grid-row: 2; justify-content: flex-end; }
   .inv-stripe svg { display: none; }
 }
 /* Large text: one thing per line. */
 @container invoices (max-width: 17rem) {
   .inv-row { grid-template-columns: minmax(0, 1fr); }
   .inv-row > *,
+  .inv-row > .inv-state:has(+ .inv-due:empty),
   .inv-row:not([data-status="open"]) .inv-actions { grid-column: 1; grid-row: auto; text-align: left; }
   .inv-row .inv-actions,
   .inv-row:not([data-status="open"]) .inv-actions { flex-wrap: wrap; justify-content: flex-start; margin: 6px 0 2px; }
@@ -95,7 +113,7 @@
 .inv-form { flex: 1; display: flex; flex-direction: column; min-width: 0; max-height: calc(100dvh - 32px); }
 .inv-form > .ui-dialog-head { flex: none; margin: 0; padding: 16px 22px 10px; }
 .inv-fields { flex: 1; min-height: 0; padding: 6px 22px 2px; overflow-y: auto; overscroll-behavior: contain; }
-.inv-numbers { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px; }
+.inv-numbers { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(5.5rem, 1fr); gap: 0 14px; }
 .inv-currency { margin: -6px 0 16px; }
 .inv-foot { flex: none; padding: 12px 22px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); }
 .inv-foot .inv-error { margin-bottom: 8px; }

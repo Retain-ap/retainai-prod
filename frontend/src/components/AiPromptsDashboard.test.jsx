@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AiPromptsDashboard from "./AiPromptsDashboard";
+import { NoticeProvider } from "./Notices";
 import { heldDraftScope, holdDraft } from "../businessProfile";
 
 const lead = { email_consent_status: "confirmed", id: "lead-1", name: "Jordan", email: "jordan@example.com" };
@@ -359,6 +360,18 @@ describe("with the clients' visits", () => {
     expect(screen.getByRole("textbox", { name: "Message draft" })).toHaveValue("");
   });
 
+  test("the list waits for the first bookings, and lists plain names if they fail", () => {
+    const props = { leads: [early, late], timeZone: "UTC", user: { email: "owner@example.com" } };
+    const { rerender } = render(<AiPromptsDashboard {...props} appointments={[]} appointmentFeed={{ loading: true }} />);
+    expect(screen.getByText("Loading appointments…")).toBeInTheDocument();
+    expect(screen.queryByText("Early Bird")).toBeNull();
+    rerender(<AiPromptsDashboard {...props} appointments={[]} appointmentFeed={{ error: "x" }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh appointments.");
+    expect(screen.getByText("Early Bird")).toBeInTheDocument();
+    rerender(<AiPromptsDashboard {...props} appointments={visits} appointmentFeed={{ updated: Date.now() }} />);
+    expect(screen.getAllByRole("button", { pressed: false })[0]).toHaveTextContent("Late Comer");
+  });
+
   test("a client without recorded permission can be opened from the letter, and nothing is sent", () => {
     const onOpenClient = vi.fn();
     const send = vi.fn();
@@ -388,4 +401,24 @@ test("choosing another kind of message keeps the extra context", () => {
   fireEvent.click(screen.getByRole("button", { name: "Birthday" }));
   expect(screen.getByLabelText("Extra context")).toHaveValue("Asked about March.");
   expect(screen.getByText("Happy birthday, Jordan!")).toBeInTheDocument();
+});
+
+test("a new version can be taken back for the words it replaced", async () => {
+  global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ prompt: "A generated draft." }) });
+  render(<NoticeProvider><AiPromptsDashboard leads={[lead]} user={{ email: "owner@example.com" }} /></NoticeProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
+  const box = screen.getByRole("textbox", { name: "Message draft" });
+  fireEvent.change(box, { target: { value: "My own words." } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate another version" }));
+  await waitFor(() => expect(box).toHaveValue("A generated draft."));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(box).toHaveValue("My own words."));
+});
+
+test("choosing another client starts from the whole list again", () => {
+  render(<AiPromptsDashboard leads={[lead, { ...lead, id: "lead-2", name: "Sam", email: "sam@example.com" }]} user={{ email: "owner@example.com" }} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search clients" }), { target: { value: "jor" } });
+  fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose another client" }));
+  expect(screen.getByRole("button", { name: /Sam/ })).toBeInTheDocument();
 });

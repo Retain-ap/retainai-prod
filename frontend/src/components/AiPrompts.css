@@ -13,16 +13,18 @@
 .studio-search svg { position: absolute; top: 50%; left: 13px; width: 20px; height: 20px; color: var(--ui-ink-2); pointer-events: none; transform: translateY(-50%); }
 .studio-search .product-input { padding-left: 42px; }
 .studio-clients { margin: 0; padding: 0; border-top: 1px solid var(--ui-line); list-style: none; }
+.studio-clients li { border-bottom: 1px solid var(--ui-line); }
+/* The words stand on the page's edge; the tint reaches a little past it. */
 .studio-clients button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(8rem, auto);
   align-items: baseline;
   gap: 0 20px;
-  width: 100%;
+  width: calc(100% + 20px);
   min-height: 52px;
+  margin-inline: -10px;
   padding: 13px 10px;
   border: 0;
-  border-bottom: 1px solid var(--ui-line);
   background: transparent;
   color: var(--ui-ink);
   font: inherit;
@@ -76,6 +78,8 @@
 /* A date that would run off the left edge is left out: --n is the visit's
    day, --span how many days fit. */
 .letter-line .vl .vl-date { bottom: calc(50% + 16px); opacity: calc((var(--span) + var(--n) + 3) * 10); }
+/* However close the visit, its date ends clear of the Today rule. */
+.letter-line .vl-date.by-today { right: max(-2px, calc(50% + 6px + var(--n) * var(--d))); }
 .letter-line .is-long .vl-visit:not(:last-child) .vl-date { display: none; }
 .letter-line .is-long .vl-visit:last-child .vl-date { top: calc(50% + 14px); bottom: auto; }
 
@@ -91,6 +95,7 @@
 .letter-from .ui-hint { margin-top: 8px; }
 .letter-from .ui-field { margin: 18px 0 0; }
 .letter-from textarea { min-height: 7.5rem; line-height: 1.5; resize: vertical; field-sizing: content; }
+.studio .ui-hint { text-wrap: pretty; }
 .letter-context-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
 .letter-from .ui-field .letter-context-hint { margin: 0; }
 
@@ -102,6 +107,7 @@
 .letter-tune label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .letter-tune select { width: auto; font-weight: 400; }
 .letter-create { margin-left: auto; min-width: min(11.5rem, 100%); }
+.product-button.letter-create[data-busy] { opacity: 1; cursor: progress; }
 
 .letter-sheet { border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius); background: var(--ui-page); scroll-margin-block: calc(var(--ui-top, 0px) + 12px) calc(var(--ui-bottom, 0px) + 12px); }
 .letter-sheet dl { margin: 0; padding: 4px 18px 0; }
@@ -130,12 +136,13 @@
 
 .letter-error { margin: 12px 0 0; color: var(--ui-bad); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .letter-error .ui-link { display: inline-flex; align-items: center; }
-.letter-status { min-height: 1.5rem; margin: 10px 0 0; color: var(--ui-action); font-weight: 600; line-height: 1.5; }
-.letter-permission { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 4px 0 14px; color: var(--ui-ink-2); line-height: 1.5; }
+.letter-status { margin: 0; padding-left: 8px; color: var(--ui-action); font-weight: 600; line-height: 1.5; }
+.letter-status:empty { padding: 0; }
+.letter-permission { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 14px 0; color: var(--ui-ink-2); line-height: 1.5; }
 .letter-permission p { flex: 1 1 18rem; max-width: 62ch; margin: 0; }
 .letter-permission.is-held { color: var(--ui-ink); }
 .letter-permission.is-held p { font-weight: 600; }
-.letter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.letter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .letter-send { min-width: 8.5rem; }
 .letter-copy { min-width: 6.75rem; }
 .letter-copy svg { flex: none; width: 20px; height: 20px; }
@@ -148,8 +155,8 @@
 }
 @container studio (max-width: 36rem) {
   .studio-search { flex: 1 1 200px; }
-  .studio-clients button { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0; }
-  .studio-clients span { grid-row: 2; }
+  .studio-clients button { grid-template-columns: minmax(0, 1fr) auto; }
+  .studio-clients span { grid-column: 1 / -1; grid-row: 2; }
   .studio-clients em { grid-column: 2; }
   .letter-head h2 { font-size: 1.5rem; }
   .letter-head .product-button { margin: 0 0 0 -10px; }
@@ -158,18 +165,23 @@
   .letter-tune select { width: 100%; }
   .letter-create { width: 100%; }
   .letter-actions > * { flex: 1; }
+  .letter-actions > .letter-status { flex: 1 0 100%; padding: 4px 0 0; }
+  .letter-actions > .letter-status:empty { margin-top: -8px; padding: 0; }
   .letter-sheet dl, .letter-sheet textarea, .letter-sheet small { padding-inline: 14px; }
 }
-/* Large text: the words go under the line. */
+/* Smallest phones: the words go under the line. */
 @container studio (max-width: 18rem) {
-  .letter-facts div { grid-template-columns: minmax(0, 1fr); }
-  .letter-sheet dl div { flex-direction: column; gap: 0; }
-  .letter-sheet dt { flex: none; }
   .letter-line .va { --room: 72px; height: calc(64px + 2.8rem); }
   .letter-line .va::before { bottom: 1.7rem; }
   .letter-line .vl { bottom: 1.7rem; overflow: visible; }
   .letter-line .vl .vl-date { display: none; }
   .letter-line .va .vl .vl-label { top: auto; bottom: -1.6rem; left: var(--ui-gutter, 0px); max-width: none; margin: 0; transform: none; white-space: nowrap; }
+}
+/* Large text: one thing per line. */
+@container studio (max-width: 16rem) {
+  .letter-facts div { grid-template-columns: minmax(0, 1fr); }
+  .letter-sheet dl div { flex-direction: column; gap: 0; }
+  .letter-sheet dt { flex: none; }
   .studio-clients button { grid-template-columns: minmax(0, 1fr); }
   .studio-clients span, .studio-clients em { grid-column: 1; grid-row: auto; text-align: left; }
 }

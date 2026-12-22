@@ -157,7 +157,7 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
                   </select>
                 </div>
               </div>
-              {code !== accountCurrency ? (
+              {accountCurrency && code !== accountCurrency ? (
                 <p className="ui-hint inv-currency">Your Stripe account uses {accountCurrency}. Billing one client in two currencies can cause errors.</p>
               ) : null}
             </div>
@@ -165,9 +165,9 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
             <div className="inv-foot">
               {error ? <p role="alert" className="inv-error">{error}</p> : null}
               <p className="inv-total"><span>Total in {code}</span> <strong>{money(Number.isFinite(total) && total > 0 ? total : 0, form.currency, false)}</strong></p>
-              <p className="ui-hint">Stripe emails it to your client now, with a link to pay. It is due in 7 days.</p>
+              <p className="ui-hint">Stripe emails it to your client with a link to pay. It is due in 7 days.</p>
               <div className="ui-actions">
-                <button type="submit" className="product-button primary inv-send" disabled={sending}>{sending ? "Sending" : "Send invoice"}</button>
+                <button type="submit" className="product-button primary inv-send" aria-disabled={sending}>{sending ? "Sending" : "Send invoice"}</button>
                 <button type="button" className="product-button" onClick={onClose}>Cancel</button>
               </div>
             </div>
