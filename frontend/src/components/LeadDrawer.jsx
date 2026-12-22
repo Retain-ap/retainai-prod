@@ -56,11 +56,13 @@ const joined = (first, second, between = "\n") => [first, second].filter((text) 
 
 const newId = (kind) => `${kind}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
-function normalizeReminder(r) {
+// Older reminders are stored without an id. Theirs has to be the same each time the client is read.
+function normalizeReminder(r, index) {
+  const id = r?.id || `rem-${index}`;
   if (typeof r === "string") {
-    return { id: newId("rem"), text: r, date: new Date().toISOString(), done: false };
+    return { id, text: r, date: new Date().toISOString(), done: false };
   }
-  return { id: r?.id || newId("rem"), text: r?.text || "", date: r?.date || new Date().toISOString(), done: !!r?.done };
+  return { id, text: r?.text || "", date: r?.date || new Date().toISOString(), done: !!r?.done };
 }
 
 const remindersOf = (lead) => (Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);

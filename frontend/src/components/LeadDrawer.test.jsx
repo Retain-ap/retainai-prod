@@ -372,8 +372,8 @@ describe("what can be done for one client", () => {
     const theirs = { ...second, id: "Theirs", text: "Theirs" };
     let answer;
     // As the dashboard does it: shown at once, and put back a moment after the refusal is told.
-    function Live() {
-      const [client, setClient] = React.useState({ ...lily, reminders: [first, second] });
+    function Live({ reminders = [first, second] }) {
+      const [client, setClient] = React.useState({ ...lily, reminders });
       return <LeadDrawer lead={client} visits={late} today={today} onUpdateLead={async (_whole, patch) => {
         setClient((now) => ({ ...now, ...patch }));
         const stored = await new Promise((resolve) => { answer = resolve; });
@@ -410,6 +410,22 @@ describe("what can be done for one client", () => {
       await act(async () => answer(stored));
       expect(await screen.findByRole("checkbox", { name: /Second/ })).toHaveFocus();
       expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
+    test.each([["with its date", [{ text: "First", date: first.date }, { text: "Second", date: second.date }]], ["as plain text", ["First", "Second"]]])("an older reminder, stored without an id %s, comes back once from a refused delete", async (_case, reminders) => {
+      render(<Live reminders={reminders} />);
+      press("Delete reminder: First");
+      expect(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
+      await act(async () => answer(null));
+      expect(await screen.findByRole("checkbox", { name: /First/ })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+      press("Delete reminder: First");
+      await act(async () => answer("saved"));
+      press("Undo");
+      await act(async () => answer("saved"));
+      expect(screen.getByRole("checkbox", { name: /First/ })).toHaveFocus();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     });
 
     test("the keyboard is left where it is when it has moved on", async () => {
