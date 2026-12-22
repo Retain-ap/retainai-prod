@@ -16,13 +16,13 @@ test("one setup card comes first, opens the right tabs and reflects actual conne
   const open = vi.fn();
   render(<RetentionCommandCenter user={user} onSettings={open} />);
   expect(screen.getByRole("region", {name:"Service business setup"})).toHaveClass("salon-setup");
-  expect(screen.getAllByText(/^(Service business setup|Daily Briefing)$/)[0]).toHaveTextContent("Service business setup");
-  expect(screen.getAllByText(/Optional/)).toHaveLength(4);
+  expect(screen.getAllByRole("heading",{level:2})[0]).toHaveTextContent("Service business setup");
+  expect(screen.getByRole("heading",{name:"Optional"})).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Save business details"}));
   fireEvent.click(screen.getByRole("button",{name:"Connect WhatsApp"}));
   fireEvent.click(screen.getByRole("button",{name:"Invite a teammate"}));
   expect(open.mock.calls).toEqual([["profile"],["integrations"],["team"]]);
-  await waitFor(() => expect(screen.getAllByText(/· Done/)).toHaveLength(4));
+  await waitFor(() => expect(screen.getAllByText(/^(Calendar connected|WhatsApp connected|Stripe connected|Teammate invited)$/)).toHaveLength(4));
 });
 
 test("skip and hide persist per owner and required steps alone finish setup", () => {
@@ -34,6 +34,17 @@ test("skip and hide persist per owner and required steps alone finish setup", ()
   unmount();
   render(<RetentionCommandCenter user={user} />);
   expect(screen.queryByText("Bring in your bookings")).toBeNull();
+});
+
+test("a new workspace that hid its setup can still import clients or add an appointment", () => {
+  localStorage.setItem("retainai:onboarding-dismissed:" + user.email, "1");
+  const onOpenImports = vi.fn(), onOpenAppointments = vi.fn();
+  render(<RetentionCommandCenter user={user} onOpenImports={onOpenImports} onOpenAppointments={onOpenAppointments} />);
+  expect(screen.queryByRole("region", {name:"Service business setup"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Import clients"}));
+  fireEvent.click(screen.getByRole("button",{name:"Add appointment"}));
+  expect(onOpenImports).toHaveBeenCalledTimes(1);
+  expect(onOpenAppointments).toHaveBeenCalledTimes(1);
 });
 
 test("completed workspaces have no setup checklist", () => {

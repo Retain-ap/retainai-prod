@@ -116,3 +116,40 @@ test("links to Stripe setup from the empty view", async () => {
   render(<ValueReceipt />);
   expect(await screen.findByRole("link", { name: "Connect Stripe" })).toHaveAttribute("href", "/app?tab=integrations");
 });
+
+test("a refund and a removal are asked for in the row, not in a browser prompt", async () => {
+  mockApi();
+  render(<ValueReceipt leads={[{ id: "a", name: "Ana" }]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Record refund" }));
+  const refund = screen.getByRole("form", { name: "Record a refund for Ben" });
+  const amount = within(refund).getByLabelText("Total refunded, in CAD");
+  expect(amount).toHaveFocus();
+  fireEvent.change(amount, { target: { value: "ten" } });
+  fireEvent.click(within(refund).getByRole("button", { name: "Save" }));
+  expect(await within(refund).findByRole("alert")).toHaveTextContent("Enter an amount such as 20.00, or 0 for none.");
+  expect(calls.some((call) => call.url.includes("/refund"))).toBe(false);
+  fireEvent.change(amount, { target: { value: "20.00" } });
+  fireEvent.click(within(refund).getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Refund saved. The totals are updated.")).toBeInTheDocument();
+  expect(calls.find((call) => call.url.endsWith("/payments/manual%3Ak1/refund"))).toMatchObject({ method: "POST", body: { refunded_amount: "20.00" } });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  expect(screen.getByText(/This can't be undone/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+  expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove payment" }));
+  await waitFor(() => expect(calls.some((call) => call.method === "DELETE" && call.url.endsWith("/payments/manual%3Ak1"))).toBe(true));
+  expect(await screen.findByText("Removed the payment from Ben.")).toBeInTheDocument();
+});
+
+test("a receipt that could not be read offers another try", async () => {
+  mockApi();
+  const working = global.fetch;
+  global.fetch = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: "The receipt could not be read." }) }));
+  render(<ValueReceipt leads={[]} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The receipt could not be read.");
+  global.fetch = working;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByTestId("value-total-cad")).toBeInTheDocument();
+});
