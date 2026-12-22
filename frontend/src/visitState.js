@@ -73,8 +73,8 @@ export function rhythmWords(item) {
     case "personal": return `usually every ${days}`;
     case "personal_single": return `${days} between 2 visits`;
     case "override": return `every ${days}, set by you`;
-    case "workspace": return `1 visit, ${days} is typical here`;
-    default: return `1 visit, ${days} assumed`;
+    case "workspace": return `${plural(item.completedVisits, "visit")}, ${days} is typical here`;
+    default: return `${plural(item.completedVisits, "visit")}, ${days} assumed`;
   }
 }
 

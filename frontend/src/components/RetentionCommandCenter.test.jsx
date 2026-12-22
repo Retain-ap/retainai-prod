@@ -448,6 +448,13 @@ describe("draft context only calls a measured visit pattern the customer's habit
     expect(context).not.toMatch(/usually/);
   });
 
+  test("two visits days apart are neither called one visit nor given a gap", () => {
+    const close = { id: "c", name: "Cleo Close", email: "cleo@example.com" };
+    const context = draftContextFor(close, [completed(close, 94), completed(close, 90)]);
+    expect(context).toMatch(/no usual gap known from their 2 completed visits; planning uses a standard 60-day interval, not a habit of this client\.$/);
+    expect(context).not.toMatch(/only one/);
+  });
+
   test("an owner-set interval is attributed to the owner, not the customer", () => {
     const owned = { id: "o", name: "Oli Owner", email: "oli@example.com", rebook_interval_days: 21 };
     const context = draftContextFor(owned, [completed(owned, 90)]);
