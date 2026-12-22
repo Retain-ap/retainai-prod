@@ -117,6 +117,9 @@ try {
         // This loopback-only fixture must finish loading before the test tears
         // down its document. Keep all errors, including cancellation errors.
         await page.waitForLoadState('networkidle', { timeout: 15000 });
+        // Back and Forward stay in one document, which counts as idle already
+        // while the page they open is still asking for its data.
+        for (let waited = 0; pendingApi.size && waited < 15000; waited += 100) await page.waitForTimeout(100);
         assert.equal(pendingApi.size, 0, 'Initial fixture API requests must finish before forced navigation');
       };
       const navigate = async (label, action) => {
