@@ -67,7 +67,7 @@ function fallbackContent(meta, path) {
   const rows = page ? page.sections.map((section) => row(section.heading, section.copy)).join("") : "";
   const actions = page
     ? button("/signup", "Start your 14-day trial", true) + button(publicContent.bookingUrl, "Book a 10-minute walkthrough")
-    : path === "/signup" ? button("/signup", "Start a 14-day trial", true) : button("/", "RetainAI home");
+    : button("/", "RetainAI home");
   return (
     `<main><header class="lp-hero-top lp-route-top"><h1>${page ? headline(page.heading) : escapeHtml(meta.title)}</h1>` +
     `<p class="lp-lead">${escapeHtml(page?.intro || meta.description)}</p>` +
