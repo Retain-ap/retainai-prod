@@ -1,285 +1,180 @@
 // src/components/Calendar.jsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LuCake, LuChevronDown, LuChevronLeft, LuChevronRight, LuPencil, LuPlus, LuStickyNote, LuTrash2, LuX } from "react-icons/lu";
+import { FcGoogle } from "react-icons/fc";
+import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import useAppointmentFeed from "./useAppointmentFeed";
-import {
-  FaChevronLeft,
-  FaChevronRight,
-  FaCalendarAlt,
-  FaStickyNote,
-  FaBirthdayCake,
-  FaGoogle,
-  FaPlus,
-  FaEdit,
-  FaTrash,
-} from "react-icons/fa";
+import useNow from "./useNow";
+import FlipScope from "./FlipScope";
+import { useNotify } from "./Notices";
 import { getWorkspaceEmail } from "../workspaceIdentity";
-import { appointmentStatus, appointmentStatusLabel, appointmentTimezoneLabel } from "./appointmentStatus";
+import { plural } from "../visitState";
+import { appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
+import { BookingRow, BookingState, NowRule, clockTime, lengthWords } from "./BookingParts";
 import {
+  addDaysToDateKey,
   appointmentDateTimeParts,
   dateKeyFromParts,
-  formatTimeKey,
+  dayKeyNow,
+  formatDateKey,
+  localDateFromKey,
   localDateKey,
   parseAppointmentDateTime,
   timeKeyFromParts,
+  timeKeyNow,
 } from "./appointmentDateTime";
+import "./product-system.css";
 import "./Calendar.css";
 
-/* ===== THEME ===== */
-const BG = "#181a1b";
-const CARD = "#232323";
-const SOFT = "#1e2326";
-const BORDER = "#2b2f33";
-const TEXT = "#f3f4f5";
-const SUBTEXT = "#9aa3ab";
-const GOLD = "#f7cb53";
-const GREEN = "#30b46c";
-const BLUE = "#5b8def";
-const CAKE = "#d19a66";
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const PHONE = "(max-width: 620px)";
 
-/* ===== API ===== */
+/* ---------- days ---------- */
+const monthOf = (dateKey) => String(dateKey).slice(0, 7);
+const weekdayOf = (dateKey) => new Date(`${dateKey}T12:00:00Z`).getUTCDay();
+const startOfWeek = (dateKey) => addDaysToDateKey(dateKey, -weekdayOf(dateKey));
 
-/* ===== HELPERS ===== */
-function normEmail(v) {
-  return String(v || "").trim().toLowerCase();
+function shiftMonth(monthKey, step) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 + step, 1)).toISOString().slice(0, 7);
 }
 
-function safeDate(v) {
-  return parseAppointmentDateTime(v);
+/** The weeks a month's page shows, each as seven YYYY-MM-DD days. */
+function weeksOf(monthKey) {
+  const first = startOfWeek(`${monthKey}-01`);
+  const days = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5)), 0)).getUTCDate();
+  const rows = Math.ceil((weekdayOf(`${monthKey}-01`) + days) / 7);
+  return Array.from({ length: rows }, (_, row) => (
+    Array.from({ length: 7 }, (__, index) => addDaysToDateKey(first, row * 7 + index))
+  ));
 }
 
-function startOfMonth(d) {
-  return new Date(d.getFullYear(), d.getMonth(), 1);
-}
+/* ---------- day notes, kept in this browser ---------- */
+const noteStorageKey = (email) => `retainai_calendar_notes_${String(email || "").trim().toLowerCase() || "anon"}`;
 
-function endOfMonth(d) {
-  return new Date(d.getFullYear(), d.getMonth() + 1, 0);
-}
-
-function sameDay(a, b) {
-  return (
-    a &&
-    b &&
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
-function dateKey(d) {
-  return localDateKey(d);
-}
-
-function monthTitle(d) {
-  return d.toLocaleDateString([], { month: "long", year: "numeric" });
-}
-
-function weekdayShort() {
-  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-}
-
-function getLeadName(lead) {
-  return lead?.name || lead?.email || "Client";
-}
-
-function noteStorageKey(email) {
-  return `retainai_calendar_notes_${normEmail(email) || "anon"}`;
-}
-
-function loadJSON(key, fallback) {
+function loadNotes(email) {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    const stored = JSON.parse(localStorage.getItem(noteStorageKey(email)) || "{}");
+    return stored && typeof stored === "object" ? stored : {};
   } catch {
-    return fallback;
+    return {};
   }
 }
 
-function saveJSON(key, value) {
+function storeNotes(email, notes) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(noteStorageKey(email), JSON.stringify(notes));
   } catch {}
 }
 
-/* ===== NORMALIZERS ===== */
-function normalizeBackendAppointment(raw, fallbackTimezone = "") {
-  const dt = safeDate(raw?.appointment_time);
+/* ---------- everything a day can hold, in one shape ---------- */
+function fromServer(raw, fallbackTimezone, clientNames) {
+  const at = parseAppointmentDateTime(raw?.appointment_time);
   const timeZone = raw?.timezone || fallbackTimezone;
   const parts = appointmentDateTimeParts(raw?.appointment_time, timeZone);
-  if (!dt || !parts) return null;
-
+  if (!at || !parts) return null;
   return {
-    kind: "appointment",
-    source: "backend",
-    id:
-      raw?.id ||
-      raw?._id ||
-      raw?.appointment_id ||
-      raw?.appointmentId ||
-      `backend-${raw?.lead_email || raw?.lead_id || dt.toISOString()}`,
-    title: raw?.title || raw?.lead_first_name || raw?.business_name || "Appointment",
-    leadName:
-      raw?.lead_full_name ||
-      [raw?.lead_first_name, raw?.lead_last_name].filter(Boolean).join(" ") ||
-      raw?.lead_email ||
-      "",
-    leadEmail: raw?.lead_email || "",
-    leadId: raw?.lead_id || "",
+    kind: "booking",
+    id: raw?.id || raw?._id || raw?.appointment_id || raw?.appointmentId || `server-${raw?.lead_email || raw?.lead_id || at.toISOString()}`,
+    title: raw?.title || "Appointment",
+    client: clientNames.get(String(raw?.lead_id || ""))
+      || raw?.lead_full_name
+      || [raw?.lead_first_name, raw?.lead_last_name].filter(Boolean).join(" ")
+      || raw?.lead_email
+      || "",
+    who: raw?.lead_id || raw?.lead_email || "",
     note: raw?.notes || "",
-    dateObj: dt,
+    at,
     dayKey: dateKeyFromParts(parts),
     timeKey: timeKeyFromParts(parts),
     timeZone,
-    allDay: false,
+    length: raw?.duration,
     status: appointmentStatus(raw),
   };
 }
 
-function normalizeLocalAppointments(leads = [], fallbackTimezone = "") {
-  const out = [];
+// Bookings kept on the client's own record, from before the shared calendar.
+function fromClients(leads, timeZone) {
+  return leads.flatMap((lead) => (Array.isArray(lead.appointments) ? lead.appointments : []).flatMap((visit, index) => {
+    const at = parseAppointmentDateTime(`${visit.date}T${visit.time || "00:00"}`);
+    if (!at) return [];
+    return [{
+      kind: "booking",
+      id: visit._localKey || `${lead.id || lead.email || "client"}-${index}-${visit.title || "visit"}`,
+      title: visit.title || "Appointment",
+      client: lead?.name || lead?.email || "Client",
+      who: lead?.id || lead?.email || "",
+      note: visit?.notes || "",
+      at,
+      dayKey: visit.date,
+      timeKey: visit.time || "",
+      timeZone,
+      length: visit.duration,
+      status: appointmentStatus(visit),
+    }];
+  }));
+}
 
-  (leads || []).forEach((lead) => {
-    (Array.isArray(lead.appointments) ? lead.appointments : []).forEach((appt, idx) => {
-      const dt = safeDate(`${appt.date}T${appt.time || "00:00"}`);
-      if (!dt) return;
-
-      out.push({
-        kind: "appointment",
-        source: "local",
-        id: appt._localKey || `${lead.id || lead.email || "lead"}-${idx}-${appt.title || "appt"}`,
-        title: appt.title || "Appointment",
-        leadName: getLeadName(lead),
-        leadEmail: lead?.email || "",
-        leadId: lead?.id || "",
-        note: appt?.notes || "",
-        dateObj: dt,
-        dayKey: appt.date,
-        timeKey: appt.time || "00:00",
-        timeZone: fallbackTimezone,
-        allDay: !appt.time,
-        status: appointmentStatus(appt),
-      });
-    });
+function fromGoogle(events, fallbackTimezone) {
+  return (events || []).flatMap((event, index) => {
+    const allDay = Boolean(event?.start?.date && !event?.start?.dateTime);
+    const start = event?.start?.dateTime || (event?.start?.date ? `${event.start.date}T00:00:00` : null);
+    const at = parseAppointmentDateTime(start);
+    const timeZone = event?.start?.timeZone || event?.timeZone || fallbackTimezone;
+    const parts = appointmentDateTimeParts(start, timeZone);
+    if (!at || !parts) return [];
+    return [{
+      kind: "google",
+      id: event?.id || `google-${index}-${at.toISOString()}`,
+      title: event?.summary || "Google event",
+      note: event?.location || event?.description || "",
+      at,
+      dayKey: dateKeyFromParts(parts),
+      timeKey: allDay ? "" : timeKeyFromParts(parts),
+      timeZone,
+    }];
   });
-
-  return out;
 }
 
-function normalizeGoogleEvents(events = [], fallbackTimezone = "") {
-  return (events || [])
-    .map((evt, idx) => {
-      const start =
-        evt?.start?.dateTime ||
-        (evt?.start?.date ? `${evt.start.date}T00:00:00` : null);
-      const dt = safeDate(start);
-      const timeZone = evt?.start?.timeZone || evt?.timeZone || fallbackTimezone;
-      const parts = appointmentDateTimeParts(start, timeZone);
-      if (!dt || !parts) return null;
-
-      return {
-        kind: "google",
-        source: "google",
-        id: evt?.id || `google-${idx}-${dt.toISOString()}`,
-        title: evt?.summary || "Google event",
-        leadName: "",
-        leadEmail: "",
-        note: evt?.location || evt?.description || "",
-        dateObj: dt,
-        dayKey: dateKeyFromParts(parts),
-        timeKey: timeKeyFromParts(parts),
-        timeZone,
-        allDay: !!evt?.start?.date && !evt?.start?.dateTime,
-        done: false,
-      };
-    })
-    .filter(Boolean);
-}
-
-function normalizeBirthdays(leads = [], monthDate) {
-  const out = [];
-  const shownYear = monthDate.getFullYear();
+function birthdays(leads, monthKey) {
+  const shown = Number(monthKey.slice(0, 4));
   // A December or January page also shows days that belong to the year next to it.
-  const years = [shownYear - 1, shownYear, shownYear + 1];
-
-  (leads || []).forEach((lead, idx) => {
-    if (!lead?.birthday) return;
-
-    const parts = String(lead.birthday).split("-");
-    if (parts.length !== 3) return;
-
-    const month = Number(parts[1]);
-    const day = Number(parts[2]);
-    if (!month || !day) return;
-
-    years.forEach((year) => {
-      const dt = new Date(year, month - 1, day, 12, 0, 0);
-      if (Number.isNaN(dt.getTime())) return;
-
-      out.push({
+  return leads.flatMap((lead, index) => {
+    const [, month, day] = String(lead?.birthday || "").split("-").map(Number);
+    if (!month || !day) return [];
+    return [shown - 1, shown, shown + 1].map((year) => {
+      const at = new Date(year, month - 1, day, 12);
+      return {
         kind: "birthday",
-        source: "birthday",
-        id: `birthday-${lead.id || idx}-${year}`,
-        title: `${getLeadName(lead)} birthday`,
-        leadName: getLeadName(lead),
-        leadEmail: lead?.email || "",
-        note: "",
-        dateObj: dt,
-        dayKey: dateKey(dt),
+        id: `birthday-${lead.id || index}-${year}`,
+        title: `${lead?.name || lead?.email || "Client"}'s birthday`,
+        at,
+        dayKey: localDateKey(at),
         timeKey: "",
-        timeZone: "",
-        allDay: true,
-        done: false,
-      });
+      };
     });
   });
-
-  return out;
 }
 
-function mergeAndSortItems(items = []) {
-  return [...items].sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
-}
+const signature = (item) => [item.who, `${item.dayKey}T${item.timeKey || "00:00"}`, item.title]
+  .map((part) => String(part || "").trim().toLowerCase()).join("|");
 
-function appointmentSignature(item) {
-  return [
-    String(item?.leadId || item?.leadEmail || "").trim().toLowerCase(),
-    `${item?.dayKey || ""}T${item?.timeKey || "00:00"}`,
-    String(item?.title || "Appointment").trim().toLowerCase(),
-  ].join("|");
-}
+// All-day things first, then the day in order, then what was written on it.
+const RANK = { birthday: 0, google: 1, booking: 1, note: 3 };
+const inDayOrder = (a, b) => (a.timeKey || a.kind === "note" || a.kind === "booking" ? RANK[a.kind] : 0) - (b.timeKey || b.kind === "note" || b.kind === "booking" ? RANK[b.kind] : 0)
+  || a.at.getTime() - b.at.getTime();
 
-function itemTimeLabel(item) {
-  if (item.allDay || item.kind === "birthday") return "All day";
-  return formatTimeKey(item.timeKey) || "Time unavailable";
-}
-
-function itemMeta(item) {
-  if (item.kind === "appointment") {
-    const outcome = item.status !== "scheduled" ? appointmentStatusLabel(item.status) : "";
-    return {
-      icon: <FaCalendarAlt />,
-      color: item.status === "cancelled" ? SUBTEXT : item.status === "no_show" ? CAKE : GREEN,
-      label: outcome ? `${outcome} appointment` : "Appointment",
-    };
-  }
-  if (item.kind === "google") {
-    return {
-      icon: <FaGoogle />,
-      color: BLUE,
-      label: "Google event",
-    };
-  }
-  if (item.kind === "birthday") {
-    return {
-      icon: <FaBirthdayCake />,
-      color: CAKE,
-      label: "Birthday",
-    };
-  }
-  return {
-    icon: <FaStickyNote />,
-    color: GOLD,
-    label: "Note",
-  };
+function useMedia(query) {
+  const [matches, setMatches] = useState(() => Boolean(window.matchMedia?.(query)?.matches));
+  useEffect(() => {
+    const media = window.matchMedia?.(query);
+    if (!media) return undefined;
+    const update = () => setMatches(Boolean(media.matches));
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, [query]);
+  return matches;
 }
 
 export default function Calendar(props) {
@@ -291,798 +186,337 @@ function StandaloneCalendar(props) {
   return <CalendarView {...props} appointmentFeed={appointmentFeed} />;
 }
 
+const NO_LEADS = [];
+
 function CalendarView({
   onClients, clientFeed,
   appointmentFeed,
   user,
-  leads = [],
-  googleEvents = [],
+  leads = NO_LEADS,
+  googleEvents,
   selectedDate,
   setSelectedDate,
   onDayClick,
 }) {
-  const [monthDate, setMonthDate] = useState(() => {
-    const base = selectedDate ? safeDate(selectedDate) : new Date();
-    return base || new Date();
+  const { appointments, timezone, error, loading, reload } = appointmentFeed;
+  const notify = useNotify();
+  const now = useNow();
+  const phone = useMedia(PHONE);
+  const today = dayKeyNow(timezone, now);
+  // Until a day is chosen, today is the one that is open.
+  const selected = selectedDate ? localDateKey(selectedDate) : today;
+  const [month, setMonth] = useState(() => monthOf(selected));
+  const [wholeMonth, setWholeMonth] = useState(false);
+  const weekOnly = phone && !wholeMonth;
+  const [reached, setReached] = useState("");
+  const grid = useRef(null);
+  const moveFocus = useRef("");
+
+  useEffect(() => { setMonth(monthOf(selected)); }, [selected]);
+
+  /* ---------- notes ---------- */
+  const email = getWorkspaceEmail(user);
+  const [notes, setNotes] = useState(() => loadNotes(email));
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteEdited, setNoteEdited] = useState(null);
+  useEffect(() => { setNotes(loadNotes(email)); }, [email]);
+  const changeDayNotes = useCallback((dayKey, change) => setNotes((current) => {
+    const next = { ...current, [dayKey]: change(Array.isArray(current[dayKey]) ? current[dayKey] : []) };
+    storeNotes(email, next);
+    return next;
+  }), [email]);
+
+  const openNote = (note) => {
+    setNoteEdited(note);
+    setNoteOpen(true);
+  };
+  const saveNote = (text) => {
+    const stamp = new Date().toISOString();
+    changeDayNotes(selected, (list) => (noteEdited
+      ? list.map((note) => (note.id === noteEdited.id ? { ...note, text, updatedAt: stamp } : note))
+      : [...list, { id: `note_${Date.now()}_${Math.random().toString(16).slice(2)}`, title: "Day note", text, leadName: "", leadEmail: "", createdAt: stamp }]));
+    setNoteOpen(false);
+  };
+  const deleteNote = (id) => {
+    const day = selected;
+    const list = Array.isArray(notes[day]) ? notes[day] : [];
+    const place = list.findIndex((note) => note.id === id);
+    changeDayNotes(day, (current) => current.filter((note) => note.id !== id));
+    notify("Note deleted.", {
+      undo: async () => changeDayNotes(day, (current) => [...current.slice(0, place), list[place], ...current.slice(place)]),
+    });
+  };
+
+  /* ---------- what is on each day ---------- */
+  const bookings = useMemo(() => {
+    const clientNames = new Map(leads.map((lead) => [String(lead.id || ""), lead.name || ""]));
+    const shared = (appointments || []).map((raw) => fromServer(raw, timezone, clientNames)).filter(Boolean);
+    const known = new Set(shared.map(signature));
+    return [...shared, ...fromClients(leads, timezone).filter((visit) => !known.has(signature(visit)))];
+  }, [appointments, leads, timezone]);
+
+  const days = useMemo(() => {
+    const map = new Map();
+    const add = (item) => {
+      if (!map.has(item.dayKey)) map.set(item.dayKey, []);
+      map.get(item.dayKey).push(item);
+    };
+    [...bookings, ...fromGoogle(googleEvents, timezone), ...birthdays(leads, month)].forEach(add);
+    Object.entries(notes).forEach(([dayKey, list]) => (Array.isArray(list) ? list : []).forEach((note) => add({
+      kind: "note", id: note.id, title: note.text || "", at: parseAppointmentDateTime(note.createdAt) || new Date(0), dayKey, timeKey: "",
+    })));
+    map.forEach((list) => list.sort(inDayOrder));
+    return map;
+  }, [bookings, googleEvents, leads, month, notes, timezone]);
+
+  const dayItems = days.get(selected) || [];
+  const isBooked = (item) => item.kind === "booking" && item.status !== "cancelled";
+  const bookedToday = dayItems.filter(isBooked).length;
+  const monthTotal = bookings.filter((item) => isBooked(item) && monthOf(item.dayKey) === month).length;
+  const next = bookings
+    .filter((item) => item.status === "scheduled" && item.dayKey > selected && item.dayKey >= today)
+    .sort((a, b) => a.at.getTime() - b.at.getTime())[0];
+  // The time zone is said once, unless the day's bookings do not share one.
+  const zones = [...new Set(dayItems.filter((item) => item.timeKey && item.timeZone).map((item) => item.timeZone))];
+
+  /* ---------- moving about ---------- */
+  const select = (dayKey) => {
+    setReached("");
+    setMonth(monthOf(dayKey));
+    setSelectedDate?.(localDateFromKey(dayKey));
+  };
+  const page = (step) => {
+    if (weekOnly) select(addDaysToDateKey(selected, step * 7));
+    else setMonth((current) => shiftMonth(current, step));
+  };
+  const weeks = useMemo(() => weeksOf(month), [month]);
+  const shownWeeks = weekOnly ? [Array.from({ length: 7 }, (_, index) => addDaysToDateKey(startOfWeek(selected), index))] : weeks;
+  const inView = (dayKey) => shownWeeks.some((week) => week.includes(dayKey));
+  // One day at a time is in the tab order; the arrow keys reach the others.
+  const tabStop = [reached, selected, today, `${month}-01`].find((dayKey) => dayKey && inView(dayKey));
+
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    const target = grid.current?.querySelector(`[data-day="${moveFocus.current}"]`);
+    if (!target) return;
+    moveFocus.current = "";
+    target.focus();
   });
 
-  const {
-    appointments: visibleBackendAppointments,
-    timezone: workspaceTimezone,
-    error: backendAppointmentsError,
-    loading: loadingBackendAppointments,
-    reload,
-  } = appointmentFeed;
-  const [notesMap, setNotesMap] = useState({});
-  const [noteModalOpen, setNoteModalOpen] = useState(false);
-  const [noteText, setNoteText] = useState("");
-  const [editingNoteId, setEditingNoteId] = useState(null);
-
-  const userEmail = getWorkspaceEmail(user);
-
-  useEffect(() => {
-    setNotesMap(loadJSON(noteStorageKey(userEmail), {}));
-  }, [userEmail]);
-
-  useEffect(() => {
-    saveJSON(noteStorageKey(userEmail), notesMap);
-  }, [notesMap, userEmail]);
-
-  const normalizedBackendAppointments = useMemo(
-    () => (visibleBackendAppointments || [])
-      .map((raw) => normalizeBackendAppointment(raw, workspaceTimezone))
-      .filter(Boolean),
-    [visibleBackendAppointments, workspaceTimezone]
-  );
-
-  const normalizedLocalAppointments = useMemo(() => {
-    const backendSignatures = new Set(
-      normalizedBackendAppointments.map(appointmentSignature)
-    );
-    return normalizeLocalAppointments(leads, workspaceTimezone).filter(
-      (appointment) => !backendSignatures.has(appointmentSignature(appointment))
-    );
-  }, [leads, normalizedBackendAppointments, workspaceTimezone]);
-
-  const normalizedGoogleEvents = useMemo(
-    () => normalizeGoogleEvents(googleEvents, workspaceTimezone),
-    [googleEvents, workspaceTimezone]
-  );
-
-  const normalizedBirthdays = useMemo(
-    () => normalizeBirthdays(leads, monthDate),
-    [leads, monthDate]
-  );
-
-  const selectedTime = safeDate(selectedDate)?.getTime();
-  const selectedDay = useMemo(
-    () => selectedTime == null ? null : new Date(selectedTime),
-    [selectedTime]
-  );
-  const bookingDay = selectedDay || new Date();
-  const bookingDayVisible = bookingDay.getMonth() === monthDate.getMonth()
-    && bookingDay.getFullYear() === monthDate.getFullYear();
-
-  useEffect(() => {
-    if (selectedDay) setMonthDate(startOfMonth(selectedDay));
-  }, [selectedDay]);
-
-  function selectDay(day) {
-    setMonthDate(startOfMonth(day));
-    setSelectedDate?.(day);
-  }
-  const selectedDayItems = useMemo(() => {
-    if (!selectedDay) return [];
-
-    const key = dateKey(selectedDay);
-
-    const notes = (notesMap[key] || []).map((n) => ({
-      kind: "note",
-      source: "note",
-      id: n.id,
-      title: n.title || "Note",
-      leadName: n.leadName || "",
-      leadEmail: n.leadEmail || "",
-      note: n.text || "",
-      dateObj: safeDate(n.createdAt) || selectedDay,
-      dayKey: key,
-      timeKey: n.createdAt
-        ? timeKeyFromParts(appointmentDateTimeParts(n.createdAt, ""))
-        : "",
-      allDay: false,
-      done: false,
-    }));
-
-    return mergeAndSortItems([
-      ...normalizedBackendAppointments.filter((a) => a.dayKey === key),
-      ...normalizedLocalAppointments.filter((a) => a.dayKey === key),
-      ...normalizedGoogleEvents.filter((a) => a.dayKey === key),
-      ...normalizedBirthdays.filter((a) => a.dayKey === key),
-      ...notes,
-    ]);
-  }, [
-    selectedDay,
-    notesMap,
-    normalizedBackendAppointments,
-    normalizedLocalAppointments,
-    normalizedGoogleEvents,
-    normalizedBirthdays,
-  ]);
-
-  const monthGrid = useMemo(() => {
-    const first = startOfMonth(monthDate);
-    const last = endOfMonth(monthDate);
-    const start = new Date(first);
-    start.setDate(first.getDate() - first.getDay());
-
-    const end = new Date(last);
-    end.setDate(last.getDate() + (6 - last.getDay()));
-
-    const days = [];
-    const cursor = new Date(start);
-
-    while (cursor <= end) {
-      days.push(new Date(cursor));
-      cursor.setDate(cursor.getDate() + 1);
+  const onDayKey = (event, dayKey) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const to = addDaysToDateKey(dayKey, step);
+    moveFocus.current = to;
+    if (!inView(to)) {
+      if (weekOnly) {
+        select(to);
+        return;
+      }
+      setMonth(monthOf(to));
     }
-
-    return days;
-  }, [monthDate]);
-
-  const countsByDate = useMemo(() => {
-    const map = {};
-
-    const add = (key, type) => {
-      if (!key) return;
-      if (!map[key]) map[key] = { appointment: 0, google: 0, birthday: 0, note: 0 };
-      map[key][type] = (map[key][type] || 0) + 1;
-    };
-
-    normalizedBackendAppointments.forEach((a) => add(a.dayKey, "appointment"));
-    normalizedLocalAppointments.forEach((a) => add(a.dayKey, "appointment"));
-    normalizedGoogleEvents.forEach((a) => add(a.dayKey, "google"));
-    normalizedBirthdays.forEach((a) => add(a.dayKey, "birthday"));
-
-    Object.entries(notesMap || {}).forEach(([key, notes]) => {
-      if (!Array.isArray(notes)) return;
-      notes.forEach(() => add(key, "note"));
-    });
-
-    return map;
-  }, [
-    normalizedBackendAppointments,
-    normalizedLocalAppointments,
-    normalizedGoogleEvents,
-    normalizedBirthdays,
-    notesMap,
-  ]);
-
-  function openNewNote() {
-    if (!selectedDay) return;
-    setEditingNoteId(null);
-    setNoteText("");
-    setNoteModalOpen(true);
-  }
-
-  function openEditNote(noteItem) {
-    setEditingNoteId(noteItem.id);
-    setNoteText(noteItem.note || "");
-    setNoteModalOpen(true);
-  }
-
-  function saveNote() {
-    if (!selectedDay) return;
-    const key = dateKey(selectedDay);
-    const existing = Array.isArray(notesMap[key]) ? [...notesMap[key]] : [];
-
-    if (editingNoteId) {
-      const next = existing.map((n) =>
-        n.id === editingNoteId ? { ...n, text: noteText, updatedAt: new Date().toISOString() } : n
-      );
-      setNotesMap((prev) => ({ ...prev, [key]: next }));
-    } else {
-      const newNote = {
-        id: `note_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-        title: "Day note",
-        text: noteText,
-        leadName: "",
-        leadEmail: "",
-        createdAt: new Date().toISOString(),
-      };
-      setNotesMap((prev) => ({ ...prev, [key]: [...existing, newNote] }));
-    }
-
-    setNoteModalOpen(false);
-    setEditingNoteId(null);
-    setNoteText("");
-  }
-
-  function deleteNote(noteItem) {
-    if (!selectedDay) return;
-    const key = dateKey(selectedDay);
-    const existing = Array.isArray(notesMap[key]) ? [...notesMap[key]] : [];
-    const next = existing.filter((n) => n.id !== noteItem.id);
-    setNotesMap((prev) => ({ ...prev, [key]: next }));
-  }
-
-  const currentMonthStats = useMemo(() => {
-    const prefix = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}-`;
-    const inMonth = (item) => String(item?.dayKey || "").startsWith(prefix);
-
-    return {
-      backendAppointments: normalizedBackendAppointments.filter(inMonth).length,
-      googleEvents: normalizedGoogleEvents.filter(inMonth).length,
-      birthdays: normalizedBirthdays.filter(inMonth).length,
-    };
-  }, [monthDate, normalizedBackendAppointments, normalizedGoogleEvents, normalizedBirthdays]);
-
-  return (
-    <div className="calendar-page" style={{ padding: 28, background: BG, minHeight: "100vh", boxSizing: "border-box" }}>
-      <div className="calendar-layout" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(300px, 1fr)", gap: 18 }}>
-        {/* LEFT */}
-        <div
-          className="calendar-month-card"
-          style={{
-            ...card,
-            padding: 18,
-            display: "flex",
-            flexDirection: "column",
-            gap: 16,
-          }}
-        >
-          <div>
-            <div style={{ color: TEXT, fontWeight: 900, fontSize: 18 }}>Calendar</div>
-            <div style={{ color: SUBTEXT, marginTop: 6, lineHeight: 1.45, fontSize: 13 }}>
-              {!loadingBackendAppointments && !backendAppointmentsError && !visibleBackendAppointments.length
-                ? !leads.length && onClients && !clientFeed?.loading && !clientFeed?.error
-                  ? <>Add a client to book your first appointment. <button className="product-button" style={{minHeight:44,marginTop:8}} onClick={onClients}>Open clients</button></>
-                  : "Select a day and choose Add appointment to start your schedule."
-                : "View appointments, Google events, birthdays and notes in one place."}
-            </div>
-          </div>
-
-          {backendAppointmentsError && (
-            <div
-              role="alert"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-                padding: "10px 12px",
-                border: "1px solid rgba(230,101,101,.55)",
-                borderRadius: 10,
-                background: "rgba(230,101,101,.08)",
-                color: "#ff9b9b",
-                fontSize: 12,
-                lineHeight: 1.4,
-              }}
-            >
-              <span>Appointments could not be loaded. Existing calendar notes and Google events are still shown.</span>
-              <button
-                type="button"
-                onClick={reload}
-                disabled={loadingBackendAppointments}
-                style={{
-                  flex: "0 0 auto",
-                  border: "1px solid currentColor",
-                  borderRadius: 8,
-                  padding: "6px 9px",
-                  background: "transparent",
-                  color: "inherit",
-                  font: "inherit",
-                  fontWeight: 900,
-                  cursor: loadingBackendAppointments ? "wait" : "pointer",
-                }}
-              >
-                {loadingBackendAppointments ? "Retrying…" : "Retry"}
-              </button>
-            </div>
-          )}
-
-          <div
-            className="calendar-stats ra-keep-grid"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(3, 1fr)",
-              gap: 10,
-            }}
-          >
-            <MiniStat
-              label="Appointments this month"
-              value={backendAppointmentsError ? "—" : currentMonthStats.backendAppointments}
-            />
-            <MiniStat label="Google events" value={currentMonthStats.googleEvents} />
-            <MiniStat label="Birthdays" value={currentMonthStats.birthdays} />
-          </div>
-
-          <div className="calendar-month-toolbar">
-            <h2 aria-live="polite" aria-atomic="true">
-              {monthTitle(monthDate)}
-            </h2>
-            <button type="button" className="calendar-prev" aria-label="Previous month"
-              onClick={() => setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth() - 1, 1))}>
-              <FaChevronLeft aria-hidden="true" /><span>Previous</span>
-            </button>
-            <button type="button" className="calendar-today" onClick={() => selectDay(new Date())}>Today</button>
-            <button type="button" className="calendar-next" aria-label="Next month"
-              onClick={() => setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1))}>
-              <span>Next</span><FaChevronRight aria-hidden="true" />
-            </button>
-          </div>
-
-          <div
-            className="calendar-days-grid ra-keep-grid"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(7, 1fr)",
-              gap: 8,
-              alignItems: "center",
-            }}
-          >
-            {weekdayShort().map((day) => (
-              <div
-                key={day}
-                style={{
-                  textAlign: "center",
-                  color: GOLD,
-                  fontWeight: 800,
-                  fontSize: 13,
-                  paddingBottom: 4,
-                }}
-              >
-                {day}
-              </div>
-            ))}
-
-            {monthGrid.map((day) => {
-              const key = dateKey(day);
-              const counts = countsByDate[key] || {
-                appointment: 0,
-                google: 0,
-                birthday: 0,
-                note: 0,
-              };
-              const inMonth =
-                day.getMonth() === monthDate.getMonth() &&
-                day.getFullYear() === monthDate.getFullYear();
-              const isSelected = selectedDay && sameDay(day, selectedDay);
-              const appointmentUnit = counts.appointment === 1 ? "appointment" : "appointments";
-
-              return (
-                <button
-                  type="button"
-                  aria-pressed={Boolean(isSelected)}
-                  aria-label={`Select ${day.toLocaleDateString()}${counts.appointment ? `, ${counts.appointment} ${appointmentUnit}` : ""}`}
-                  key={key}
-                  onClick={() => selectDay(day)}
-                  onDoubleClick={() => onDayClick && onDayClick(day)}
-                  style={{
-                    minHeight: 62,
-                    background: isSelected ? "#23262a" : "#181b1e",
-                    border: `2px solid ${isSelected ? GOLD : BORDER}`,
-                    borderRadius: 14,
-                    color: inMonth ? TEXT : "#8a929a",
-                    padding: "8px 8px 6px",
-                    cursor: "pointer",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                    alignItems: "flex-end",
-                  }}
-                >
-                  <div className="calendar-day-number" style={{ fontWeight: 800, fontSize: 14 }}>
-                    <span className="calendar-compact-weekday" aria-hidden="true">
-                      {day.toLocaleDateString(undefined, { weekday: "short" })}
-                    </span>
-                    {day.getDate()}
-                  </div>
-
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 5,
-                      alignSelf: "flex-end",
-                      flexWrap: "wrap",
-                      justifyContent: "flex-end",
-                    }}
-                  >
-                    {counts.appointment > 0 && <DotBadge color={GREEN} text={counts.appointment} />}
-                    {counts.note > 0 && <DotBadge color={GOLD} text={counts.note} />}
-                    {counts.google > 0 && <DotBadge color={BLUE} text={counts.google} />}
-                    {counts.birthday > 0 && <DotBadge color={CAKE} text={counts.birthday} />}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 14,
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginTop: 4,
-            }}
-          >
-            <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-              <LegendPill color={GREEN} label="Appointment" />
-              <LegendPill color={GOLD} label="Note" />
-              <LegendPill color={BLUE} label="Google" />
-              <LegendPill color={CAKE} label="Birthday" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onDayClick?.(bookingDay)}
-              disabled={!onDayClick || !bookingDayVisible}
-              className="calendar-quick-add"
-            >
-              <FaPlus /> {bookingDayVisible ? "Add appointment" : "Select a day to book"}
-            </button>
-          </div>
-        </div>
-
-        {/* RIGHT */}
-        <div className="calendar-agenda"
-          style={{
-            ...card,
-            padding: 18,
-            display: "flex",
-            flexDirection: "column",
-            minHeight: 560,
-          }}
-        >
-          <div className="calendar-agenda-header"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "1fr auto",
-              gap: 12,
-              alignItems: "start",
-              marginBottom: 16,
-            }}
-          >
-            <div>
-              <div style={{ color: GOLD, fontWeight: 900, fontSize: 18 }}>
-                {selectedDay
-                  ? selectedDay.toLocaleDateString([], {
-                      weekday: "long",
-                      month: "long",
-                      day: "numeric",
-                    })
-                  : "Select a date"}
-              </div>
-              <div style={{ color: SUBTEXT, marginTop: 6, fontSize: 13 }}>
-                {selectedDay
-                  ? "Daily timeline for CRM activity and Google Calendar events."
-                  : "Choose a date to inspect activity."}
-              </div>
-            </div>
-
-            <button
-              onClick={openNewNote}
-              disabled={!selectedDay}
-              style={{
-                background: GOLD,
-                color: "#191919",
-                border: "none",
-                borderRadius: 10,
-                fontWeight: 900,
-                padding: "10px 16px",
-                cursor: selectedDay ? "pointer" : "not-allowed",
-                opacity: selectedDay ? 1 : 0.6,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <FaPlus />
-              Add Note
-            </button>
-          </div>
-
-          {!selectedDay ? (
-            <div
-              style={{
-                background: "#17191b",
-                border: `1px solid ${BORDER}`,
-                borderRadius: 14,
-                padding: 16,
-                color: SUBTEXT,
-              }}
-            >
-              <div style={{ color: TEXT, fontWeight: 800, marginBottom: 6 }}>Nothing selected</div>
-              Pick a day on the calendar to review appointments, Google events, notes, and birthdays.
-            </div>
-          ) : selectedDayItems.length === 0 ? (
-            <div
-              style={{
-                background: "#17191b",
-                border: `1px solid ${BORDER}`,
-                borderRadius: 14,
-                padding: 16,
-                color: SUBTEXT,
-              }}
-            >
-              <div style={{ color: TEXT, fontWeight: 800, marginBottom: 6 }}>No activity yet</div>
-              {backendAppointmentsError ? "Check the connection and try again." : loadingBackendAppointments ? "Loading appointments…" : "Choose Add appointment to book a visit for this day."}
-            </div>
-          ) : (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-              }}
-            >
-              {selectedDayItems.map((item) => (
-                <TimelineCard
-                  key={item.id}
-                  item={item}
-                  onEditNote={item.kind === "note" ? () => openEditNote(item) : null}
-                  onDeleteNote={item.kind === "note" ? () => deleteNote(item) : null}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {noteModalOpen && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "#000a",
-            zIndex: 1100,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div
-            style={{
-              width: "92%",
-              maxWidth: 540,
-              background: CARD,
-              border: `2px solid ${GOLD}`,
-              borderRadius: 18,
-              padding: 24,
-              boxShadow: "0 12px 30px rgba(0,0,0,0.45)",
-            }}
-          >
-            <div style={{ color: GOLD, fontWeight: 900, fontSize: 20, marginBottom: 14 }}>
-              {editingNoteId ? "Edit note" : "Add note"}
-            </div>
-
-            <textarea
-              rows={8}
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-              placeholder="Write your note for this day..."
-              style={{
-                width: "100%",
-                resize: "vertical",
-                boxSizing: "border-box",
-                background: BG,
-                color: TEXT,
-                border: `1px solid ${BORDER}`,
-                borderRadius: 12,
-                padding: 14,
-                outline: "none",
-                fontSize: 14,
-                lineHeight: 1.5,
-              }}
-            />
-
-            <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-              <button
-                onClick={saveNote}
-                style={{
-                  flex: 1,
-                  background: GOLD,
-                  color: "#191919",
-                  border: "none",
-                  borderRadius: 10,
-                  fontWeight: 900,
-                  padding: "12px 16px",
-                  cursor: "pointer",
-                }}
-              >
-                Save
-              </button>
-
-              <button
-                onClick={() => {
-                  setNoteModalOpen(false);
-                  setEditingNoteId(null);
-                  setNoteText("");
-                }}
-                style={{
-                  flex: 1,
-                  background: "transparent",
-                  color: TEXT,
-                  border: `1.5px solid ${GOLD}`,
-                  borderRadius: 10,
-                  fontWeight: 900,
-                  padding: "12px 16px",
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ===== SMALL UI ===== */
-const card = {
-  background: CARD,
-  borderRadius: 18,
-  border: `1px solid ${BORDER}`,
-  boxShadow: "0 2px 18px rgba(0,0,0,0.35)",
-};
-
-function MiniStat({ label, value }) {
-  return (
-    <div
-      style={{
-        background: SOFT,
-        border: `1px solid ${BORDER}`,
-        borderRadius: 12,
-        padding: 12,
-      }}
-    >
-      <div style={{ color: SUBTEXT, fontWeight: 700, fontSize: 12 }}>{label}</div>
-      <div style={{ color: TEXT, fontWeight: 900, fontSize: 18, marginTop: 4 }}>{value}</div>
-    </div>
-  );
-}
-
-function DotBadge({ color, text }) {
-  return (
-    <span
-      className="calendar-event-count"
-      style={{ background: color }}
-    >
-      {text}
-    </span>
-  );
-}
-
-function LegendPill({ color, label }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-      <span
-        style={{
-          width: 10,
-          height: 10,
-          borderRadius: "50%",
-          background: color,
-          display: "inline-block",
-        }}
-      />
-      <span style={{ color: SUBTEXT, fontSize: 13, fontWeight: 700 }}>{label}</span>
-    </div>
-  );
-}
-
-function TimelineCard({ item, onEditNote, onDeleteNote }) {
-  const meta = itemMeta(item);
-
-  return (
-    <div
-      className="calendar-timeline-card ra-keep-grid"
-      style={{
-        background: "#17191b",
-        border: `1px solid ${BORDER}`,
-        borderRadius: 14,
-        padding: 14,
-        display: "grid",
-        gridTemplateColumns: "28px 1fr auto",
-        gap: 12,
-        alignItems: "start",
-      }}
-    >
-      <div
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: 8,
-          background: SOFT,
-          color: meta.color,
-          display: "grid",
-          placeItems: "center",
-          marginTop: 2,
-        }}
-      >
-        {meta.icon}
-      </div>
-
-      <div>
-        <div style={{ color: TEXT, fontWeight: 900, fontSize: 16 }}>{item.title}</div>
-        <div style={{ color: meta.color, fontWeight: 800, fontSize: 13, marginTop: 4 }}>
-          {itemTimeLabel(item)}
-          {!item.allDay && item.timeZone ? (
-            <span title={item.timeZone} style={{ color: SUBTEXT, fontWeight: 600, marginLeft: 8 }}>
-              {appointmentTimezoneLabel(item.timeZone)}
-            </span>
-          ) : null}
-        </div>
-
-        {item.leadName ? (
-          <div style={{ color: TEXT, fontWeight: 700, fontSize: 13, marginTop: 6 }}>
-            Client: {item.leadName}
-            {item.leadEmail ? (
-              <span style={{ color: SUBTEXT, marginLeft: 8, fontWeight: 600 }}>
-                {item.leadEmail}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-
-        {item.note ? (
-          <div style={{ color: SUBTEXT, marginTop: 6, lineHeight: 1.5, fontSize: 13 }}>
-            {item.note}
-          </div>
-        ) : null}
-
-        {item.kind === "appointment" && item.status !== "scheduled" ? (
-          <div style={{ color: meta.color, marginTop: 6, fontSize: 12, fontWeight: 800 }}>
-            {appointmentStatusLabel(item.status)}
-          </div>
-        ) : null}
-      </div>
-
-      {item.kind === "note" ? (
-        <div style={{ display: "flex", gap: 8 }}>
-          <button
-            onClick={onEditNote}
-            style={tinyBtn(GOLD, "transparent")}
-            title="Edit note"
-          >
-            <FaEdit />
-          </button>
-          <button
-            onClick={onDeleteNote}
-            style={tinyBtn("#e66565", "transparent")}
-            title="Delete note"
-          >
-            <FaTrash />
-          </button>
-        </div>
-      ) : (
-        <div
-          style={{
-            color: SUBTEXT,
-            fontSize: 12,
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-          }}
-        >
-          {meta.label}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function tinyBtn(color, bg) {
-  return {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    background: bg,
-    color,
-    border: `1px solid ${color}`,
-    cursor: "pointer",
-    display: "grid",
-    placeItems: "center",
+    setReached(to);
   };
+
+  const dayButton = (dayKey) => {
+    const items = days.get(dayKey) || [];
+    const count = (kind) => items.filter((item) => item.kind === kind).length;
+    const booked = items.filter(isBooked).length;
+    const others = [
+      [count("birthday"), "birthday", LuCake],
+      [count("google"), "Google event", FcGoogle],
+      [count("note"), "note", LuStickyNote],
+    ].filter(([total]) => total > 0);
+    const isToday = dayKey === today;
+    return (
+      <button
+        key={dayKey}
+        type="button"
+        data-day={dayKey}
+        className={`cal-date${dayKey < today ? " is-past" : ""}${isToday ? " is-today" : ""}${!weekOnly && monthOf(dayKey) !== month ? " is-other" : ""}`}
+        tabIndex={dayKey === tabStop ? 0 : -1}
+        aria-pressed={dayKey === selected}
+        aria-current={isToday ? "date" : undefined}
+        aria-label={[
+          `Select ${localDateFromKey(dayKey).toLocaleDateString()}`,
+          booked ? plural(booked, "booking") : "",
+          ...others.map(([total, word]) => plural(total, word)),
+        ].filter(Boolean).join(", ")}
+        onClick={() => select(dayKey)}
+        onDoubleClick={() => onDayClick?.(localDateFromKey(dayKey))}
+        onKeyDown={(event) => onDayKey(event, dayKey)}
+      >
+        <span className="cal-number"><b>{Number(dayKey.slice(8))}</b>{isToday ? <em>Today</em> : null}</span>
+        <span className="cal-weekday" aria-hidden="true">{WEEKDAYS[weekdayOf(dayKey)]}</span>
+        {booked ? <span className="cal-booked"><b>{booked}</b> <span>booked</span></span> : null}
+        {others.length ? (
+          <span className="cal-others">
+            {others.map(([total, word, Icon]) => (
+              <span key={word}><Icon aria-hidden="true" /><span>{plural(total, word)}</span></span>
+            ))}
+          </span>
+        ) : null}
+      </button>
+    );
+  };
+
+  /* ---------- the chosen day ---------- */
+  const row = (item) => {
+    const when = item.timeKey ? clockTime(item.timeKey) : item.kind === "booking" ? "Any time" : item.kind === "note" ? "Note" : "All day";
+    const zone = zones.length > 1 && item.timeKey ? item.timeZone : "";
+    if (item.kind === "note") {
+      return (
+        <BookingRow
+          key={item.id}
+          label="Note"
+          when={when}
+          name={item.title}
+          className="is-note"
+          actions={(
+            <>
+              <button type="button" className="cal-icon" aria-label="Edit note" onClick={() => openNote(item)}><LuPencil aria-hidden="true" /></button>
+              <button type="button" className="cal-icon" aria-label="Delete note" onClick={() => deleteNote(item.id)}><LuTrash2 aria-hidden="true" /></button>
+            </>
+          )}
+        />
+      );
+    }
+    if (item.kind !== "booking") {
+      return <BookingRow key={item.id} label={item.title} when={when} name={item.title} detail={item.kind === "google" ? "Google Calendar" : ""} note={item.note} zone={zone} />;
+    }
+    return (
+      <BookingRow
+        key={item.id}
+        label={item.title}
+        when={when}
+        under={lengthWords(item.length)}
+        name={item.client || item.title}
+        detail={item.client ? item.title : ""}
+        note={item.note}
+        zone={zone}
+        state={item.status === "scheduled" ? null : <BookingState status={item.status} />}
+      />
+    );
+  };
+  const clock = timeKeyNow(timezone, now);
+  const nowAt = selected === today && bookedToday
+    ? dayItems.findIndex((item) => item.kind === "note" || (item.timeKey && item.timeKey > clock))
+    : -2;
+  const rows = dayItems.map(row);
+  if (nowAt > -2) rows.splice(nowAt === -1 ? rows.length : nowAt, 0, <NowRule key="now" time={clock} />);
+
+  const noClients = !leads.length && onClients && !clientFeed?.loading && !clientFeed?.error && !(appointments || []).length && !loading && !error;
+  const unit = weekOnly ? "week" : "month";
+  const monthName = formatDateKey(`${month}-01`, { month: phone ? "short" : "long", year: "numeric" });
+
+  return (
+    <div className="cal">
+      {error ? (
+        <div role="alert" className="ui-notice bad">
+          <span>Appointments could not be loaded. Notes, birthdays and Google events are still shown.</span>
+          <button type="button" className="product-button" onClick={reload} disabled={loading}>{loading ? "Trying" : "Try again"}</button>
+        </div>
+      ) : null}
+
+      <FlipScope dep={String(weekOnly)} className="cal-layout">
+        <section className="cal-month" aria-label="Month">
+          <div className="cal-toolbar">
+            <h2 aria-live="polite" aria-atomic="true">
+              {phone ? (
+                <button type="button" className="cal-expand" aria-expanded={wholeMonth} onClick={() => setWholeMonth((open) => !open)}>
+                  {monthName}<LuChevronDown aria-hidden="true" />
+                </button>
+              ) : monthName}
+            </h2>
+            {!phone && !error && monthTotal ? <span className="cal-total">{monthTotal} booked</span> : null}
+            <div className="cal-pager">
+              <button type="button" className="product-button" onClick={() => select(today)}>Today</button>
+              <button type="button" className="cal-icon" aria-label={`Previous ${unit}`} onClick={() => page(-1)}><LuChevronLeft aria-hidden="true" /></button>
+              <button type="button" className="cal-icon" aria-label={`Next ${unit}`} onClick={() => page(1)}><LuChevronRight aria-hidden="true" /></button>
+            </div>
+          </div>
+          <div className="cal-weekdays" aria-hidden="true">{WEEKDAYS.map((name) => <span key={name}>{name[0]}<i>{name.slice(1)}</i></span>)}</div>
+          <div className="cal-grid" ref={grid} role="group" aria-label="Days. Use the arrow keys to move between them.">
+            {shownWeeks.map((week) => <div key={week[0]} className="cal-week" data-flip={`week-${week[0]}`}>{week.map(dayButton)}</div>)}
+          </div>
+        </section>
+
+        <section className="cal-day" data-flip="day" aria-labelledby="cal-day-title">
+          <header className="cal-day-head">
+            <div>
+              <h3 id="cal-day-title">{formatDateKey(selected, { weekday: "long", month: "long", day: "numeric" })}</h3>
+              <p>
+                {selected === today ? <span className="cal-is-today">Today</span> : null}
+                {!error || bookedToday ? <span>{bookedToday ? `${bookedToday} booked` : loading && !bookings.length ? "Loading appointments" : "Nothing booked"}</span> : null}
+                {zones.length === 1 ? <span title={zones[0]}>{appointmentTimezoneLabel(zones[0])}</span> : null}
+              </p>
+            </div>
+            <div className="cal-day-actions">
+              <button type="button" className="product-button primary" onClick={() => onDayClick?.(localDateFromKey(selected))} disabled={!onDayClick}>
+                <LuPlus aria-hidden="true" /> Add booking
+              </button>
+              <button type="button" className="product-button quiet" onClick={() => openNote(null)}>Add note</button>
+            </div>
+          </header>
+
+          {rows.length ? <div className="bk"><ul className="bk-list">{rows}</ul></div> : null}
+          {noClients ? (
+            <p className="cal-hint">
+              <span>Add a client to book your first visit.</span>
+              <button type="button" className="product-button" onClick={onClients}>Open clients</button>
+            </p>
+          ) : !bookedToday && next && !error ? (
+            <p className="cal-hint">
+              <span>Next is {next.client || next.title}{next.timeKey ? ` at ${clockTime(next.timeKey)}` : ""}.</span>
+              <button type="button" className="ui-link" onClick={() => select(next.dayKey)}>
+                Go to {formatDateKey(next.dayKey, { weekday: "long", month: "long", day: "numeric" })}
+              </button>
+            </p>
+          ) : null}
+        </section>
+      </FlipScope>
+
+      <NoteDialog open={noteOpen} note={noteEdited} day={selected} onSave={saveNote} onClose={() => setNoteOpen(false)} />
+    </div>
+  );
+}
+
+function NoteDialog({ open, note, day, onSave, onClose }) {
+  return (
+    <Dialog open={open} className="ui-dialog" onClose={onClose}>
+      <DialogBackdrop transition className="ui-dialog-scrim" />
+      <div className="ui-dialog-layout">
+        <DialogPanel transition className="ui-dialog-panel bk-panel">
+          <div className="ui-dialog-head">
+            <div>
+              <DialogTitle as="h2">{note ? "Edit note" : "Add note"}</DialogTitle>
+              <p>{formatDateKey(day, { weekday: "long", month: "long", day: "numeric" })}</p>
+            </div>
+            <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
+          </div>
+          <NoteForm note={note} onSave={onSave} onClose={onClose} />
+        </DialogPanel>
+      </div>
+    </Dialog>
+  );
+}
+
+function NoteForm({ note, onSave, onClose }) {
+  const [text, setText] = useState(note?.title || "");
+  return (
+    <form onSubmit={(event) => { event.preventDefault(); if (text.trim()) onSave(text); }}>
+      <div className="bk-body">
+        <div className="ui-field">
+          <label htmlFor="calendar-note">Note for the day</label>
+          <textarea id="calendar-note" className="product-input" rows={5} data-autofocus value={text} onChange={(event) => setText(event.target.value)} aria-describedby="calendar-note-hint" />
+          <p id="calendar-note-hint" className="ui-hint">Notes stay in this browser. Your team and your other devices don't see them.</p>
+        </div>
+      </div>
+      <div className="ui-actions">
+        <button type="submit" className="product-button primary bk-save" disabled={!text.trim()}>Save</button>
+        <button type="button" className="product-button" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
 }
