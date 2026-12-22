@@ -57,14 +57,35 @@ function leadKeyOf(lead) {
   return String(lead?.id || lead?.email || "").toLowerCase();
 }
 
+const emailKey = (email) => String(email || "").trim().toLowerCase();
+
+/**
+ * The client each email address belongs to, for older bookings that carry only
+ * that. An address two clients share does not say who came in: it has none.
+ */
+export function clientsByEmail(leads = []) {
+  const out = new Map();
+  leads.forEach((lead) => {
+    const email = emailKey(lead?.email);
+    if (email) out.set(email, out.has(email) ? null : lead);
+  });
+  return out;
+}
+
 /**
  * Completed and upcoming visits per contact key. A visit dated after
  * `todayMs` can't have been completed yet, so it is never completion evidence.
+ * With `leads`, a booking without a client's id counts for the one with its address.
  */
-export function visitsByLead(appointments = [], todayMs = null) {
+export function visitsByLead(appointments = [], todayMs = null, leads = []) {
   const out = new Map();
+  const byEmail = clientsByEmail(leads);
   appointments.forEach((appt) => {
-    const key = leadKeyOf(appt?.lead) || String(appt?.lead_id || appt?.lead_email || "").toLowerCase();
+    const named = appt?.lead?.id || appt?.lead_id;
+    const client = named ? null : byEmail.get(emailKey(appt?.lead?.email || appt?.lead_email));
+    // An address two clients share: no one's visit, and no one's usual gap.
+    if (!named && client === null && appt?.lead_email) return;
+    const key = leadKeyOf(client || appt?.lead) || String(appt?.lead_id || appt?.lead_email || "").toLowerCase();
     const day = dayStart(appt?.date || appt?.appointment_time);
     if (!key || day === null) return;
     const status = String(appt?.status || "").toLowerCase().replace(/_/g, "-");
@@ -109,7 +130,7 @@ const formatDay = (ms) => longDay.format(ms);
  */
 export function rebookingSuggestions({ leads = [], appointments = [], user, today, timeZone = "UTC" }) {
   const todayMs = dayStart(today);
-  const visits = visitsByLead(appointments, todayMs);
+  const visits = visitsByLead(appointments, todayMs, leads);
   const kind = businessKind(user);
 
   const personal = new Map();
@@ -131,6 +152,8 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     let interval;
     let basis;
     let reason;
+    const once = entry.completed.length === 1;
+    const unknown = once ? "Only 1 completed visit recorded" : "Their completed visits show no usual gap yet";
     if (Number.isFinite(override) && override >= MIN_INTERVAL_DAYS && override <= MAX_INTERVAL_DAYS) {
       interval = Math.round(override);
       basis = "override";
@@ -146,11 +169,11 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     } else if (workspaceInterval) {
       interval = workspaceInterval;
       basis = "workspace";
-      reason = `Only 1 completed visit recorded, so this uses your clients' typical ${interval}-day interval.`;
+      reason = `${unknown}, so this uses your clients' typical ${interval}-day interval.`;
     } else {
       interval = DEFAULT_INTERVALS[kind].days;
       basis = "default";
-      reason = `Only 1 completed visit recorded and not enough history yet, so this uses the ${DEFAULT_INTERVALS[kind].label}.`;
+      reason = `${unknown}${once ? " and not enough history yet" : ""}, so this uses the ${DEFAULT_INTERVALS[kind].label}.`;
     }
     const due = lastVisit + interval * DAY;
     const nextBooked = entry.upcoming.find((day) => day >= todayMs);

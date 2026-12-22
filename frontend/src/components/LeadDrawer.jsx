@@ -23,7 +23,10 @@ const NOTES_SHOWN = 3;
 function formatDateTime(value) {
   if (!value) return "";
   const at = new Date(value);
-  return Number.isNaN(at.getTime()) ? String(value) : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  if (Number.isNaN(at.getTime())) return String(value);
+  // A day without a time is that day, wherever it is read.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return at.toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+  return at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function formatDay(value) {
@@ -159,12 +162,13 @@ const PERMISSION = {
   withdrawn: "Do not send follow-up emails",
 };
 
+const noGapYet = (item) => (item.completedVisits === 1 ? "Only 1 completed visit so far" : "Their completed visits show no usual gap yet");
 const GAP_FROM = {
   personal: (item) => `Measured over ${plural(item.completedVisits, "completed visit")}.`,
   personal_single: () => "From the one gap between 2 completed visits. More visits make it more reliable.",
   override: () => "You set this gap for this client.",
-  workspace: () => "Only 1 completed visit so far, so this is the gap that's typical for your clients.",
-  default: () => "Only 1 completed visit so far, so this gap is assumed until there are more.",
+  workspace: (item) => `${noGapYet(item)}, so this is the gap that's typical for your clients.`,
+  default: (item) => `${noGapYet(item)}, so this gap is assumed until there are more.`,
 };
 
 function Facts({ item, today, known }) {

@@ -131,7 +131,9 @@ export function drifting(rhythm) {
   const regular = (item) => ["personal", "personal_single", "override"].includes(item.basis);
   return {
     regulars: rhythm.filter(regular).length,
-    once: rhythm.filter((item) => !regular(item)).length,
+    once: rhythm.filter((item) => !regular(item) && item.completedVisits === 1).length,
+    // They came again, but too soon or too long after for that gap to say anything.
+    uneven: rhythm.filter((item) => !regular(item) && item.completedVisits > 1).length,
     drifting: late.filter((item) => regular(item) && !longGone(item))
       .sort((a, b) => stretch(b) - stretch(a)),
     // The same two lists as in Clients, so the counts match what opens.

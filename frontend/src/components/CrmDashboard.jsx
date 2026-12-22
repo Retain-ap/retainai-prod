@@ -46,11 +46,14 @@ import useAppointmentFeed from "./useAppointmentFeed";
 import useLeaveGuard from "./useLeaveGuard";
 import { startSignOut } from "./SignOutGate";
 import { readLocal, writeLocal } from "../browserStorage";
+import { clientsByEmail } from "../rebooking";
+import { shortDay } from "../visitState";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
   appointmentDateTimeParts,
   buildAppointmentTimestamp,
   dateKeyFromParts,
+  dayKeyNow,
   formatDateKey,
   getBrowserTimeZone,
   parseAppointmentDateTime,
@@ -158,7 +161,7 @@ function appointmentSignature(appointment) {
   ].join("|");
 }
 
-function normalizeBackendAppointment(appointment, leads) {
+function normalizeBackendAppointment(appointment, leads, byEmail) {
   const parsed = parseAppointmentDateTime(appointment?.appointment_time || "");
   const parts = appointmentDateTimeParts(
     appointment?.appointment_time,
@@ -166,9 +169,9 @@ function normalizeBackendAppointment(appointment, leads) {
   );
   if (!parsed || !parts) return null;
   const lead =
-    (leads || []).find(
-      (candidate) => String(candidate?.id || "") === String(appointment?.lead_id || "")
-    ) || {
+    (appointment?.lead_id
+      ? (leads || []).find((candidate) => String(candidate?.id || "") === String(appointment.lead_id))
+      : byEmail.get(normEmail(appointment?.lead_email))) || {
       id: appointment?.lead_id || "",
       name:
         appointment?.lead_full_name ||
@@ -977,7 +980,8 @@ function CrmDashboard({ authenticatedUser }) {
       try {
         const result = await persistLeadsImmediately(next, previous, () => (kept = place !== placesLeft.current));
         tellNotSaved(conflictMessage(result?.conflicts));
-        return updated;
+        // As it was stored: a change someone else made first may have been kept instead.
+        return result?.leads?.find((lead) => match(lead, updated)) || updated;
       } catch (error) {
         if (kept) {
           tellKept(error);
@@ -1221,12 +1225,17 @@ function CrmDashboard({ authenticatedUser }) {
             : `${name} is still marked as contacted. Undo did not go through.`);
         }
         showRecordedContact(lead?.id, back.data.lead);
-        return `${name} is no longer marked as contacted.`;
+        // Someone may have reached them before this press. That is what is back now.
+        const earlier = back.data.lead?.last_outreach_at;
+        if (!earlier) return `${name} is no longer marked as contacted.`;
+        const zone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
+        const [day, today] = [dayKeyNow(zone, earlier), dayKeyNow(zone)];
+        return `Undone. ${name} is still recorded as contacted ${day === today ? "today" : `on ${shortDay(day, today)}`}.`;
       }
       : undefined;
     notify(`${lead?.name || lead?.email || "Client"} marked as contacted.`, { undo, row: `c-${lead?.id}` });
     return data.lead;
-  }, [notify, showRecordedContact]);
+  }, [appointmentsTimezone, notify, showRecordedContact, user?.timezone]);
 
   // From a client's details or the client list: shown at once, and put back if
   // the server says no.
@@ -1290,8 +1299,9 @@ function CrmDashboard({ authenticatedUser }) {
   }, [appointmentWorkspace]);
 
   const crmAppointments = useMemo(() => {
+    const byEmail = clientsByEmail(leads);
     const backend = (backendAppointments || [])
-      .map((appointment) => normalizeBackendAppointment(appointment, leads))
+      .map((appointment) => normalizeBackendAppointment(appointment, leads, byEmail))
       .filter(Boolean);
     const backendSignatures = new Set(backend.map(appointmentSignature));
     const unmatchedLegacy = getAppointmentsFromLeads(leads).filter(
@@ -1618,6 +1628,7 @@ function CrmDashboard({ authenticatedUser }) {
             appointments={crmAppointments}
             user={user}
             onUpdateLead={handleUpdateLead}
+            clientNow={(lead) => leadsRef.current.find((item) => leadKey(item) === leadKey(lead))}
             onOpenClient={setDrawerLead}
             onOpenImports={openImports}
             onOpenAppointments={openAppointments}

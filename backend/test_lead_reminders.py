@@ -56,12 +56,17 @@ def visit(lead_id, written, zone):
 class WhoNeedsAttentionTests(unittest.TestCase):
     """The email names the people the app lists; clientHealth.test.js runs the same examples."""
 
-    def named(self, example, interval):
+    def overdue(self, example, interval):
         zone, clients = example["timeZone"], example["clients"]
         rows = [visit(lead["id"], written, zone) for lead in clients for written in lead.get("visits", [])]
+        rows += [{**visit("", written, zone), "lead_email": lead["email"].strip().lower()}
+                 for lead in clients for written in lead.get("visitsByEmail", [])]
         rows += [visit("no-longer-here", written, zone) for written in example.get("formerClientsVisits", [])]
         now = reminders.utc(example["now"])
-        return [lead["id"] for lead in reminders.overdue_leads(clients, interval, now, rows, example["user"], ZoneInfo(zone))]
+        return reminders.overdue_leads(clients, interval, now, rows, example["user"], ZoneInfo(zone))
+
+    def named(self, example, interval):
+        return [lead["id"] for lead in self.overdue(example, interval)]
 
     def test_email_names_the_clients_the_app_lists(self):
         for example in EXAMPLES:
@@ -72,6 +77,29 @@ class WhoNeedsAttentionTests(unittest.TestCase):
         for example in EXAMPLES:
             with self.subTest(example["what"]):
                 self.assertEqual(self.named(example, 14), example["attentionAfter14"])
+
+    def test_the_last_contact_is_dated_as_the_app_dates_it(self):
+        for example in EXAMPLES:
+            with self.subTest(example["what"]):
+                seen = {lead["id"]: lead["last_seen_on"] for lead in self.overdue(example, 7)}
+                expected = example.get("lastSeen", {})
+                self.assertEqual({key: seen[key] for key in expected}, expected)
+
+    def test_a_date_nobody_can_show_does_not_stop_the_email(self):
+        edges = ("0001-01-01", "0001-01-01T00:00:00Z", "0001-01-01T23:59:59-12:00", "9999-12-31", "9999-12-31T23:59:59Z", "9999-12-31T23:59:59-12:00")
+        for zone in ("UTC", "America/Toronto", "Asia/Tokyo"):
+            for edge in edges:
+                with self.subTest(zone=zone, edge=edge):
+                    rows = [{"lead_id": "lead-1", "date": edge[:10], "time": "00:00", "status": "completed"},
+                            {"lead_id": "lead-1", "appointment_time": edge, "status": "completed"}]
+                    contacted = {**LEADS[0], "last_contacted": edge, "last_inbound_at": edge}
+                    named = reminders.overdue_leads([contacted, {"id": "added", "createdAt": edge}], 14, NOW, rows, {}, ZoneInfo(zone))
+                    # Nor was anyone added two thousand years ago.
+                    self.assertEqual([(lead["id"], lead["last_seen_on"]) for lead in named], [("lead-1", "")])
+
+    def test_a_day_whose_midnight_the_clocks_skipped_is_still_that_day(self):
+        lead = {**LEADS[0], "last_contacted": "2026-04-24"}  # Cairo went from 00:00 to 01:00
+        self.assertEqual(reminders.overdue_leads([lead], 14, NOW, zone=ZoneInfo("Africa/Cairo"))[0]["last_seen_on"], "2026-04-24")
 
     def test_the_last_visit_is_dated_by_the_calendar_it_was_booked_on(self):
         lead = {"id": "lead-1", "last_contacted": "2026-08-01T12:00:00Z"}
@@ -334,6 +362,8 @@ class LeadReminderSchedulerTests(unittest.TestCase):
             {"id": "3", "lead_id": "due-today", "appointment_time": "2026-10-21T10:00:00", "done": True},
             {"id": "4", "lead_id": "late", "appointment_time": "2026-10-21T03:00:00Z", "status": "completed"},  # the 20th there
             {"id": "5", "lead_id": "late", "appointment_time": "not a time", "status": "scheduled"},
+            {"id": "6", "lead_id": "late", "appointment_time": "0001-01-01T00:00:00Z", "status": "completed"},
+            {"id": "7", "lead_id": "late", "appointment_time": "9999-12-31T23:59:59", "status": "completed"},
         ]
         with tempfile.TemporaryDirectory() as directory, patch.object(core, "DATA_ROOT", directory), \
              patch.object(core.datetime, "datetime", VancouverMorning), \

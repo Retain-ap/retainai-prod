@@ -80,7 +80,7 @@ function People({ title, id, rows, today, action, onOpenClient, onRelationship }
   );
 }
 
-export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onUpdateLead, onOpenClient, onOpenImports, onAddBooking, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
+export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onUpdateLead, clientNow, onOpenClient, onOpenImports, onAddBooking, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
   const [tab, setTab] = useState("summary");
   const [showWeek, setShowWeek] = useState(false);
   const [person, setPerson] = useState(null);
@@ -333,6 +333,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
               onContacted={onMarkContacted ? markContacted : undefined}
               onDraftFollowUp={onDraftFollowUp}
               onUpdateLead={onUpdateLead}
+              clientNow={clientNow}
               onOpenClient={openClient}
               onRelationship={showRelationship}
               which={which}

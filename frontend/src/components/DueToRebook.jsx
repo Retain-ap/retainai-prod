@@ -153,7 +153,7 @@ function Details({ id, row, onSaveInterval, onLateError, onRelationship }) {
  * the people already contacted. What explains or changes one client is behind
  * that row's details.
  */
-export default function DueToRebook({ today, due, quiet, waiting, onContacted, onDraftFollowUp, onUpdateLead, onOpenClient, onRelationship, which = () => "" }) {
+export default function DueToRebook({ today, due, quiet, waiting, onContacted, onDraftFollowUp, onUpdateLead, clientNow, onOpenClient, onRelationship, which = () => "" }) {
   const notify = useNotify();
   const [openRow, setOpenRow] = useState("");
   const [all, setAll] = useState({});
@@ -220,17 +220,25 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
   };
 
   const saveInterval = onUpdateLead ? async (lead, days) => {
-    const previous = lead.rebook_interval_days ?? null;
-    // False when it could not be stored but the dashboard kept it, and said so.
+    const setTo = (client) => client.rebook_interval_days ?? null;
+    const previous = setTo(lead);
+    // False when it was not stored and the dashboard said so: it kept it to try
+    // again, or kept what someone else had set by then.
     const put = async (value) => {
-      try { await onUpdateLead({ ...lead, rebook_interval_days: value }, { rebook_interval_days: value }); return true; }
-      catch (error) { if (error?.kept) return false; throw error; }
+      try {
+        const stored = await onUpdateLead({ ...lead, rebook_interval_days: value }, { rebook_interval_days: value });
+        return !stored || setTo(stored) === value;
+      } catch (error) { if (error?.kept) return false; throw error; }
     };
     passFocusOn(lead);
     if (!(await put(days))) return;
     notify(days === null ? `${leadName(lead)}: back to the gap from their visits.` : `${leadName(lead)} is now expected every ${plural(days, "day")}.`, {
       row: keyOf(lead),
-      undo: async () => { await put(previous); },
+      undo: async () => {
+        const now = clientNow?.(lead);
+        if (now && setTo(now) !== days) throw new Error(`${leadName(lead)}'s interval has changed since, so it was left as it is.`);
+        await put(previous);
+      },
     });
   } : null;
 

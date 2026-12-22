@@ -95,6 +95,23 @@ test("with too few months it says when the comparison starts and draws no chart"
   expect(screen.getByText("1 client came back in June so far")).toBeInTheDocument();
 });
 
+test("a second visit days after the first is not called one visit, and no gap is claimed from it", () => {
+  const close = [visit("a", "2026-05-01"), visit("a", "2026-05-05")];
+  const { rerender } = render(<Insights {...feeds} leads={leads} events={close} />);
+  expect(screen.getByRole("heading", { name: "No usual gap to go by yet" })).toBeInTheDocument();
+  expect(screen.getByText("One client has more than one completed visit, but less than a week or more than a year apart, so their usual gap isn't known yet.")).toBeInTheDocument();
+  expect(screen.queryByText(/has one completed visit/)).toBeNull();
+
+  rerender(<Insights {...feeds} leads={leads} events={[...close, visit("b", "2026-05-01")]} />);
+  expect(screen.getByRole("heading", { name: "Usual gaps appear after a second visit" })).toBeInTheDocument();
+  expect(screen.getByText(/^One client has one completed visit\. .* One client has more than one completed visit, but /)).toBeInTheDocument();
+
+  // Someone whose gap is not known may be late, so an all clear leaves them out.
+  rerender(<Insights {...feeds} leads={leads} events={[...close, visit("b", "2026-05-10"), visit("b", "2026-06-05")]} />);
+  expect(screen.getByRole("heading", { name: "No regular is past their usual visit" })).toBeInTheDocument();
+  expect(screen.getByText(/^Every client whose usual gap is known is within it/)).toBeInTheDocument();
+});
+
 test("nothing is counted while the calendar is loading", () => {
   render(<Insights {...feeds} appointmentFeed={{ loading: true }} leads={leads} events={[]} />);
   expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();

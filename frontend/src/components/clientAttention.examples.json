@@ -100,5 +100,68 @@
     ],
     "attention": ["old-record-late"],
     "attentionAfter14": ["old-record-late"]
+  },
+  {
+    "what": "a booking that ended another way than the old copy on the client says",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "cancelled-since", "visits": ["2026-09-01 10:00 completed", "2026-11-14 10:00 cancelled"], "appointments": [{ "date": "2026-11-14", "time": "10:00", "done": true }] },
+      { "id": "did-not-come", "visits": ["2026-09-01 10:00 completed", "2026-11-14 10:00 no-show"], "appointments": [{ "date": "2026-11-14", "time": "10:00", "done": true }] },
+      { "id": "came-later-that-day", "visits": ["2026-09-01 10:00 completed", "2026-11-14 10:00 cancelled"], "appointments": [{ "date": "2026-11-14", "time": "14:00", "done": true }] }
+    ],
+    "attention": ["cancelled-since", "did-not-come"],
+    "attentionAfter14": ["cancelled-since", "did-not-come"]
+  },
+  {
+    "what": "older bookings that carry an email address and no client",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "booked", "email": "Booked@example.invalid ", "visitsByEmail": ["2026-09-01 10:00 completed", "2026-12-02 10:00 scheduled"] },
+      { "id": "first-visit-ahead", "email": "ahead@example.invalid", "last_contacted": "2026-08-01T12:00:00Z", "visitsByEmail": ["2026-12-02 10:00 scheduled"] },
+      { "id": "not-due", "email": "not-due@example.invalid", "visits": ["2026-09-07 10:00 completed"], "visitsByEmail": ["2026-10-19 10:00 completed"] },
+      { "id": "late", "email": "late@example.invalid", "visitsByEmail": ["2026-09-01 10:00 completed"] },
+      { "id": "shares-an-address", "email": "family@example.invalid", "last_contacted": "2026-08-01T12:00:00Z", "visitsByEmail": ["2026-12-02 10:00 scheduled"] },
+      { "id": "shares-it-too", "email": "family@example.invalid", "last_contacted": "2026-08-01T12:00:00Z" }
+    ],
+    "attention": ["late", "shares-an-address", "shares-it-too"],
+    "attentionAfter14": ["late", "shares-an-address", "shares-it-too"]
+  },
+  {
+    "what": "visits under an address two clients share, which say nothing about how often clients come here",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "businessType": "Hair salon" },
+    "clients": [
+      { "id": "regular-1", "visits": ["2026-10-17 10:00 completed", "2026-10-31 10:00 completed", "2026-11-14 10:00 completed"] },
+      { "id": "regular-2", "visits": ["2026-10-18 10:00 completed", "2026-11-01 10:00 completed", "2026-11-15 10:00 completed"] },
+      { "id": "shares-an-address", "email": "family@example.invalid", "last_contacted": "2026-11-16T12:00:00Z", "visitsByEmail": ["2026-06-01 10:00 completed", "2026-06-15 10:00 completed", "2026-06-29 10:00 completed"] },
+      { "id": "shares-it-too", "email": "family@example.invalid", "last_contacted": "2026-11-16T12:00:00Z" },
+      { "id": "came-once", "visits": ["2026-10-29 10:00 completed"] }
+    ],
+    "attention": [],
+    "attentionAfter14": []
+  },
+  {
+    "what": "days without a time, and dates that stand for none, late in the evening in Toronto",
+    "now": "2026-11-19T03:00:00Z", "timeZone": "America/Toronto", "user": {},
+    "clients": [
+      { "id": "spoken-to-six-days-ago", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "2026-11-12" },
+      { "id": "spoken-to-in-october", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "2026-10-01" },
+      { "id": "year-one", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "0001-01-01T00:00:00Z" },
+      { "id": "day-one", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "0001-01-01" },
+      { "id": "visit-in-year-one", "createdAt": "2026-08-01T12:00:00Z", "appointments": [{ "date": "0001-01-01", "time": "10:00", "done": true }] },
+      { "id": "year-9999", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "9999-12-31T23:59:59Z" }
+    ],
+    "attention": ["spoken-to-in-october", "year-one", "day-one", "visit-in-year-one", "year-9999"],
+    "attentionAfter14": ["spoken-to-in-october", "year-one", "day-one", "visit-in-year-one", "year-9999"],
+    "lastSeen": { "spoken-to-in-october": "2026-10-01", "year-one": "", "day-one": "", "visit-in-year-one": "", "year-9999": "" }
+  },
+  {
+    "what": "added a week ago, at a time written without an offset, which means UTC",
+    "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": {},
+    "clients": [
+      { "id": "an-hour-over-a-week", "createdAt": "2026-11-11T14:00:00" },
+      { "id": "an-hour-short-of-it", "createdAt": "2026-11-11T16:00:00" }
+    ],
+    "attention": ["an-hour-over-a-week"],
+    "attentionAfter14": []
   }
 ]

@@ -237,7 +237,9 @@ function DriftChart({ items, today, onOpenClient }) {
 }
 
 function Drifting({ report, attention, known, today, onOpenClient, onOpenClients, onAttention }) {
-  const { regulars, once, pastDue, quiet, quietRegulars } = report;
+  const { regulars, once, uneven, pastDue, quiet, quietRegulars } = report;
+  const have = (count) => (count === 1 ? "One client has" : `${count} clients have`);
+  const within = uneven ? "whose usual gap is known is within it" : "with two or more completed visits is within their usual gap";
   const items = report.drifting.slice(0, DRIFTING_SHOWN);
   const away = items.filter((item) => -item.daysUntilDue >= DRIFT_DAYS);
   const lead = (away.length > 3 ? away.slice(0, 2) : away).map((item) => clientName(item.lead));
@@ -251,16 +253,19 @@ function Drifting({ report, attention, known, today, onOpenClient, onOpenClients
     words = `${items.length === 1 ? "They are past their own usual gap between visits." : "Each is past their own usual gap between visits, furthest first."} The ring is when they normally return, and the yellow runs from there to today.`;
   } else if (quietRegulars.length) {
     title = quietRegulars.length === 1 ? `${clientName(quietRegulars[0].lead)} has gone quiet` : `${quietRegulars.length} regulars have gone quiet`;
-    words = "They are late by more than two of their usual gaps, and by at least three months. Every other client with two or more completed visits is within their usual gap, booked, or was contacted in the last week.";
+    words = `They are late by more than two of their usual gaps, and by at least three months. Every other client ${within}, booked, or was contacted in the last week.`;
   } else if (regulars) {
     title = "No regular is past their usual visit";
-    words = "Every client with two or more completed visits is within their usual gap, booked, or was contacted in the last week. Anyone who falls behind their own rhythm shows here.";
+    words = `Every client ${within}, booked, or was contacted in the last week. Anyone who falls behind their own rhythm shows here.`;
   } else if (known) {
-    title = "Usual gaps appear after a second visit";
-    words = `${once === 1 ? "One client has" : `${once} clients have`} one completed visit. After their second, RetainAI knows how long each of them usually waits and shows who is falling behind it.`;
+    title = once ? "Usual gaps appear after a second visit" : "No usual gap to go by yet";
+    words = [
+      once ? `${have(once)} one completed visit. After their second, RetainAI knows how long each of them usually waits and shows who is falling behind it.` : "",
+      uneven ? `${have(uneven)} more than one completed visit, but less than a week or more than a year apart, so their usual gap isn't known yet.` : "",
+    ].filter(Boolean).join(" ");
   } else {
     title = attention
-      ? `${attention === 1 ? "One client has" : `${attention} clients have`} had no contact or visit in the last 7 days`
+      ? `${have(attention)} had no contact or visit in the last 7 days`
       : "You have been in touch with everyone in the last 7 days";
     words = "Who is drifting is measured against each client's own usual gap, which takes two completed visits to learn. Until then, recent contact is what this page can go by.";
   }

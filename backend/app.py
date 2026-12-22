@@ -3048,6 +3048,13 @@ def api_undo_lead_contacted():
         if any(str(lead.get(field) or "") != recorded_at
                for field in ("last_outreach_at", "last_contacted", "last_activity_at")):
             return jsonify({"ok": False, "error": "contact_changed"}), 409
+        # A WhatsApp message, sent or received, leaves those three as they were.
+        thread = ((load_chats() or {}).get(email) or {}).get(lead_id)
+        exchanges = [lead.get(field) for field in ("last_inbound_at", "last_reply_at", "last_outbound_at")]
+        exchanges += [row.get("time") for row in (thread if isinstance(thread, list) else []) if isinstance(row, dict)]
+        marked = dt_parse(recorded_at)
+        if marked and any((at := dt_parse(value)) and at > marked for value in exchanges):
+            return jsonify({"ok": False, "error": "contact_changed"}), 409
         for field in _CONTACT_FIELDS:
             if previous.get(field) is None:
                 lead.pop(field, None)
@@ -3497,7 +3504,7 @@ def _appointment_record_for_response(appt, workspace_timezone):
             local_dt = _parse_appointment_datetime(normalized, zone_name)
             row["date"] = local_dt.date().isoformat()
             row["time"] = local_dt.strftime("%H:%M")
-        except ValueError:
+        except (ValueError, OverflowError):
             # Preserve malformed legacy rows for diagnostics instead of making
             # the entire calendar endpoint fail.
             row["invalid_appointment_time"] = True

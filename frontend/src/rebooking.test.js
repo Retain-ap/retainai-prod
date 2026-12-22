@@ -20,6 +20,16 @@ test("uses the customer's own completed-visit rhythm and explains it", () => {
   expect(item.reasons.join(" ")).toMatch(/median of 3 gaps between 4 completed visits/);
 });
 
+test("two visits days apart are not called one visit when their gap says nothing", () => {
+  const regulars = ["r1", "r2", "r3"].map((id) => ({ id }));
+  const history = regulars.flatMap((lead) => [done(lead, "2026-06-01"), done(lead, "2026-07-01"), done(lead, "2026-07-31")]);
+  const close = { id: "c" };
+  const own = [done(close, "2026-10-01"), done(close, "2026-10-05")];
+  const reasons = (leads, appointments) => rebookingSuggestions({ leads, appointments, user: {}, today }).find((item) => item.lead === close).reasons;
+  expect(reasons([close], own)).toContain("Their completed visits show no usual gap yet, so this uses the general default (60 days).");
+  expect(reasons([...regulars, close], [...history, ...own])).toContain("Their completed visits show no usual gap yet, so this uses your clients' typical 30-day interval.");
+});
+
 test("ignores cancelled, no-show and duplicate visits, and treats legacy done flags as completed", () => {
   const ben = { id: "b", email: "ben@example.com" };
   const visits = visitsByLead([
@@ -55,6 +65,7 @@ test("falls back from one interval, to the workspace rhythm, to a business defau
   expect(alone.basis).toBe("default");
   expect(alone.intervalDays).toBe(28);
   expect(alone.reasons.join(" ")).toMatch(/barbershop default/);
+  expect(alone.reasons).toContain("Only 1 completed visit recorded and not enough history yet, so this uses the barbershop default (4 weeks).");
   expect(rebookingSuggestions({ leads: [single], appointments: [done(single, "2026-10-01")], user: {}, today })[0].intervalDays).toBe(60);
 });
 

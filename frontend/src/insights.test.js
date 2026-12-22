@@ -69,7 +69,7 @@ test("drifting ranks regulars by how far past their own gap they are, and leaves
     visit("set", "2026-05-20"),
   ], "2026-06-08"));
   expect(report.drifting.map((item) => item.lead.id)).toEqual(["weekly", "set", "monthly"]);
-  expect([report.regulars, report.once, report.pastDue]).toEqual([3, 2, 5]);
+  expect([report.regulars, report.once, report.uneven, report.pastDue]).toEqual([3, 1, 1, 5]);
   expect(report.quietRegulars).toEqual([]);
 });
 

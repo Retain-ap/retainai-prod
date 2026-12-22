@@ -4,9 +4,10 @@ import { appointmentDateTimeParts, isValidTimeZone } from "./appointmentDateTime
 const fields = ["last_inbound_at", "last_reply_at", "last_outbound_at", "last_outreach_at",
   "last_contacted", "lastContacted", "last_contact"];
 
-function instant(value) {
+/** A recorded time in milliseconds, or NaN. Year one stands for no date at all. */
+export function instant(value) {
   const raw = String(value || "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}.*)?$/.test(raw)) return NaN;
+  if (!/^(?!000[01])\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}.*)?$/.test(raw)) return NaN;
   const day = raw.slice(0, 10);
   if (!Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) return NaN;
   return Date.parse(raw.length === 10 || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + "Z");
@@ -56,6 +57,18 @@ function readLocalInstant(wall, timezone) {
   return NaN;
 }
 
+/** When a contact was recorded. A day without a time is that day in the workspace's zone. */
+function contactTime(value, zone) {
+  const raw = String(value || "").trim();
+  const wall = instant(raw);
+  if (raw.length !== 10 || !Number.isFinite(wall)) return wall;
+  const start = localInstant(raw, wall, zone);
+  if (Number.isFinite(start)) return start;
+  // Where the clocks skipped midnight, that day started at one.
+  const later = localInstant(`${raw}T01:00`, wall + 3600000, zone);
+  return Number.isFinite(later) ? later : wall;
+}
+
 function visitTime(row, zone) {
   const raw = visitRaw(row);
   const wall = writtenTime(row);
@@ -82,9 +95,11 @@ function latestVisit(rows = [], zone, now, floor) {
   return best;
 }
 
+const key = value => String(value || "").trim().toLowerCase();
+const slot = row => [row?.date, String(row?.time || "00:00").slice(0, 5), key(row?.title || "appointment")].join(" ");
+
 export function clientActivity(leads, appointments = [], zone = "UTC", now = Date.now()) {
   const visits = new Map();
-  const key = value => String(value || "").trim().toLowerCase();
   // A shared email address does not say which client came in.
   const shared = new Set();
   const seen = new Set();
@@ -102,11 +117,12 @@ export function clientActivity(leads, appointments = [], zone = "UTC", now = Dat
     else visits.set(client, [row]);
   }
   return new Map(leads.map(lead => {
-    const contact = fields.map(field => instant(lead[field])).reduce((best, time) => time <= now && time > best ? time : best, -Infinity);
-    const latest = latestVisit([
-      ...(visits.get(`id:${key(lead.id)}`) || []), ...(visits.get(`email:${key(lead.email)}`) || []),
-      ...(Array.isArray(lead.appointments) ? lead.appointments : []),
-    ], zone, now, contact);
+    const contact = fields.map(field => contactTime(lead[field], zone)).reduce((best, time) => time <= now && time > best ? time : best, -Infinity);
+    const own = [...(visits.get(`id:${key(lead.id)}`) || []), ...(visits.get(`email:${key(lead.email)}`) || [])];
+    // The calendar outranks an old copy of the same booking on the client.
+    const known = new Set(own.map(slot));
+    const copies = (Array.isArray(lead.appointments) ? lead.appointments : []).filter(row => !known.has(slot(row)));
+    const latest = latestVisit([...own, ...copies], zone, now, contact);
     const last = Number.isFinite(latest) ? new Date(latest) : null;
     const days = last ? Math.floor((now - latest) / DAY) : null;
     const status = days === null || days >= 14 ? "cold" : days >= 7 ? "warning" : "active";
