@@ -141,6 +141,33 @@ test("the owner's own file takes them to the answer, and a later change on the p
   }
 });
 
+test("dates that could be read two ways are asked about above the totals, and the answer updates them", async () => {
+  render(<LostRevenueScan />);
+  // Day first: 5 January, 5 February and 5 March. Month first: May 1, 2 and 3, one visit.
+  const lines = ["Client,Date,Price", "Ana,05/01/2025,80", "Ana,05/02/2025,80", "Ana,05/03/2025,80"];
+  fireEvent.change(fileInput(), { target: { files: [csvFile(lines, "bookings.csv")] } });
+  await screen.findByRole("heading", { name: "Your scan" });
+  const order = screen.getByRole("combobox", { name: /^Dates like 03\/05 mean/ });
+  expect(order).toHaveValue("mdy");
+  expect(order).toHaveAccessibleDescription("The scan reads the dates in your file month first.");
+  expect(order).toBeVisible(); // not folded away with the columns
+  const good = screen.getByText(/No regulars have slipped/);
+  expect(order.compareDocumentPosition(good) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.change(order, { target: { value: "dmy" } });
+  expect(order).toHaveAccessibleDescription("The scan reads the dates in your file day first.");
+  expect(winBackList()).toHaveTextContent("Ana");
+  expect(screen.getAllByRole("combobox", { name: /^Dates like/ })).toHaveLength(1);
+});
+
+test("dates that can be read only one way are not asked about", async () => {
+  render(<LostRevenueScan />);
+  const lines = ["Client,Date,Price", "Ana,05/01/2025,80", "Ana,05/02/2025,80", "Ana,25/03/2025,80"];
+  fireEvent.change(fileInput(), { target: { files: [csvFile(lines, "bookings.csv")] } });
+  await screen.findByRole("heading", { name: "Your scan" });
+  expect(winBackList()).toHaveTextContent("Ana");
+  expect(screen.queryByText(/Dates like/)).not.toBeInTheDocument();
+});
+
 test("a file with a column missing takes the owner to the columns, already open", async () => {
   render(<LostRevenueScan />);
   fireEvent.change(fileInput(), { target: { files: [csvFile(["Who,When", `Ana,${daysAgo(90)}`], "export.csv")] } });

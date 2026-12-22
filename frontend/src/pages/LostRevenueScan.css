@@ -53,6 +53,7 @@
 
 .lrs-results { padding-top: 56px; }
 .lrs-page .lrs-note { max-width: 68ch; margin-top: 10px; color: var(--ui-ink-2); }
+.lrs-order { grid-template-columns: minmax(0, 24rem); gap: 5px; margin-top: 20px; }
 .lrs-figures { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 4px 40px; margin-top: 28px; }
 .lrs-figures article { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 .lrs-figures article > div { align-self: end; }

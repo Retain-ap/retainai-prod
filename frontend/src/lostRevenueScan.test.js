@@ -1,6 +1,6 @@
 import {
-  clientTotal, detectColumns, detectDateOrder, detectMode, parseAmount, parseCsv, parseDay, runScan, sampleBookingsCsv, sampleScan, scanFacts,
-  skippedRowsFact, visitLineItem, winBackCsv,
+  clientTotal, detectColumns, detectDateOrder, detectMode, parseAmount, parseCsv, parseDay, readDateOrder, runScan, sampleBookingsCsv, sampleScan,
+  scanFacts, skippedRowsFact, visitLineItem, winBackCsv,
 } from "./lostRevenueScan";
 
 const today = "2026-12-05";
@@ -146,6 +146,21 @@ test("rows that share a phone or email are one client, so a future booking witho
   expect(result.yearlyAtRisk).toBe(0);
 });
 
+test("a row that is not counted never joins two clients", () => {
+  const rows = [
+    "Client,Email,Phone,Date,Status",
+    "Ana,ana@x.com,,2026-06-03,Completed",
+    "Ana,ana@x.com,,2026-07-03,Completed",
+    "Ben,,416-555-0102,2026-06-10,Completed",
+    "Ben,,416-555-0102,2026-07-10,Completed",
+  ];
+  const names = (extra) => scanCsv([...rows, extra].join("\n")).lapsedRegulars.map((client) => client.name).sort();
+  expect(names("Ana,ana@x.com,416-555-0102,2026-11-20,Cancelled")).toEqual(["Ana", "Ben"]);
+  expect(names("Ana,ana@x.com,416-555-0102,,Completed")).toEqual(["Ana", "Ben"]);
+  // A visit that happened does say the two are one person.
+  expect(scanCsv([...rows, "Ana,ana@x.com,416-555-0102,2026-08-02,Completed"].join("\n")).totalClients).toBe(1);
+});
+
 test("the owner can choose customer-list mode when the last visit header isn't recognised", () => {
   const { headers, rows } = parseCsv("Name,Seen On,Visit Count,Total Spend\nEva,2026-06-01,6,600\n");
   const columns = detectColumns(headers);
@@ -162,6 +177,22 @@ test("the owner can say dates are day-first when every day is 12 or less", () =>
   const { headers, rows } = parseCsv(text);
   const result = runScan({ rows, columns: { ...detectColumns(headers), dateOrder: "dmy" }, today, businessType: "Hair salon" });
   expect(result.lapsedRegulars[0]).toMatchObject({ visits: 3, lastVisit: "2026-03-05" });
+});
+
+test("the owner is asked for the date order only when the file does not settle it", () => {
+  const read = (dates, columns = {}) => readDateOrder(dates.map((date) => ({ Date: date })), { date: "Date", ...columns });
+  expect(read(["03/10/2026", "04/11/2026"])).toEqual({ open: true, order: "mdy" });
+  expect(read(["03/10/2026", "04/11/2026"], { dateOrder: "dmy" })).toEqual({ open: true, order: "dmy" });
+  // One day over 12 settles every row, whatever was chosen for another column.
+  expect(read(["03/10/2026", "25/10/2026"], { dateOrder: "mdy" })).toEqual({ open: false, order: "dmy" });
+  expect(read(["03/10/2026", "10/25/2026"], { dateOrder: "dmy" })).toEqual({ open: false, order: "mdy" });
+  // The same day either way, or not a numeric date at all: nothing to ask.
+  expect(read(["05/05/2026", ""]).open).toBe(false);
+  expect(read(["2026-03-10", "March 10, 2026"]).open).toBe(false);
+  // Neither order reads every row, so the owner's choice still counts.
+  expect(read(["25/04/2026", "04/25/2026"], { dateOrder: "mdy" })).toEqual({ open: true, order: "mdy" });
+  // A customer list has two date columns in one order.
+  expect(readDateOrder([{ First: "25/01/2026", Last: "03/10/2026" }], { firstVisit: "First", lastVisit: "Last" })).toEqual({ open: false, order: "dmy" });
 });
 
 test("international phone numbers survive the win-back CSV", () => {
