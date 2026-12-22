@@ -1,324 +1,266 @@
 // src/components/Automations.jsx
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { LuArrowLeft, LuChevronDown, LuPlus } from "react-icons/lu";
+import { prefersCalm } from "../motion";
 import api from "./AutomationsService";
+import FlipScope from "./FlipScope";
+import { useNotify } from "./Notices";
+import TabMarker from "./TabMarker";
+import "./product-system.css";
 import "./Automations.css";
 
-/* -------------------- THEME -------------------- */
-const C = {
-  bg: "#171819",
-  panel: "#1f2022",
-  card: "#242628",
-  soft: "#202224",
-  border: "#2e3134",
-  text: "#eef1f3",
-  muted: "#aab0b6",
-  gold: "#f7cb53",
-  green: "#30b46c",
-  redBg: "#3a1111",
-  redTxt: "#ffbcbc",
-};
-
-const shellCard = {
-  background: C.card,
-  border: `1px solid ${C.border}`,
-  borderRadius: 18,
-  boxShadow: "0 8px 28px rgba(0,0,0,0.22)",
-};
-
-const softCard = {
-  background: C.soft,
-  border: `1px solid ${C.border}`,
-  borderRadius: 16,
-};
-
 /* -------------------- UI PRIMITIVES -------------------- */
-function Btn({ children, onClick, kind = "solid", disabled, type = "button", style = {}, ...props }) {
-  const base = {
-    borderRadius: 12,
-    padding: "10px 14px",
-    minHeight: 44,
-    minWidth: 44,
-    fontWeight: 800,
-    cursor: disabled ? "not-allowed" : "pointer",
-    transition: "0.15s ease",
-    opacity: disabled ? 0.6 : 1,
-    ...style,
-  };
-
-  if (kind === "ghost") {
-    return (
-      <button
-        {...props}
-        type={type}
-        onClick={onClick}
-        disabled={disabled}
-        style={{
-          ...base,
-          background: "#2a2a2a",
-          color: "#fff",
-          border: `1px solid ${C.border}`,
-        }}
-      >
-        {children}
-      </button>
-    );
-  }
-
-  if (kind === "danger") {
-    return (
-      <button
-        {...props}
-        type={type}
-        onClick={onClick}
-        disabled={disabled}
-        style={{
-          ...base,
-          background: C.redBg,
-          color: C.redTxt,
-          border: "1px solid #4a1515",
-        }}
-      >
-        {children}
-      </button>
-    );
-  }
-
-  if (kind === "outline") {
-    return (
-      <button
-        {...props}
-        type={type}
-        onClick={onClick}
-        disabled={disabled}
-        style={{
-          ...base,
-          background: "transparent",
-          color: C.gold,
-          border: `1px solid ${C.gold}`,
-        }}
-      >
-        {children}
-      </button>
-    );
-  }
-
+/** A label, its control and a hint, tied together for screen readers. */
+function Field({ label, hint, children }) {
+  const id = useId();
   return (
-    <button
-      {...props}
-      type={type}
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        ...base,
-        background: C.gold,
-        color: "#111",
-        border: "none",
-      }}
-    >
-      {children}
-    </button>
+    <div className="ui-field">
+      <label htmlFor={id}>{label}</label>
+      {React.cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
+      {hint ? <p className="ui-hint" id={`${id}-hint`}>{hint}</p> : null}
+    </div>
   );
 }
 
-const Input = React.forwardRef(function Input(props, ref) {
+/** A whole number that can be cleared and typed again without snapping back. */
+function NumberField({ label, hint, value, min = 1, max, onChange }) {
+  const [typed, setTyped] = useState(null);
   return (
-    <input
-      ref={ref}
-      {...props}
-      style={{
-        width: "100%",
-        background: "#232323",
-        color: "#fff",
-        border: `1px solid ${C.border}`,
-        borderRadius: 12,
-        padding: "10px 12px",
-        outline: "none",
-        boxSizing: "border-box",
-        ...(props.style || {}),
-      }}
-    />
-  );
-});
-
-const TextArea = React.forwardRef(function TextArea(props, ref) {
-  return (
-    <textarea
-      ref={ref}
-      {...props}
-      style={{
-        width: "100%",
-        background: "#232323",
-        color: "#fff",
-        border: `1px solid ${C.border}`,
-        borderRadius: 12,
-        padding: "10px 12px",
-        outline: "none",
-        resize: "vertical",
-        boxSizing: "border-box",
-        ...(props.style || {}),
-      }}
-    />
-  );
-});
-
-function Select({ children, ...props }) {
-  return (
-    <select
-      {...props}
-      style={{
-        width: "100%",
-        background: "#232323",
-        color: "#fff",
-        border: `1px solid ${C.border}`,
-        borderRadius: 12,
-        padding: "10px 12px",
-        outline: "none",
-        boxSizing: "border-box",
-        ...(props.style || {}),
-      }}
-    >
-      {children}
-    </select>
+    <Field label={label} hint={hint}>
+      <input
+        type="number"
+        inputMode="numeric"
+        className="product-input au-number"
+        min={min}
+        max={max}
+        value={typed ?? value}
+        onChange={(event) => {
+          const text = event.target.value;
+          setTyped(text);
+          if (text !== "" && Number(text) >= min) onChange(Number(text));
+        }}
+        onBlur={() => setTyped(null)}
+      />
+    </Field>
   );
 }
 
-function Toggle({ checked, onChange, label }) {
+/** On or off, in words as well as by position. While `busy` it waits without losing the keyboard's place. */
+function Switch({ checked, onChange, label, describedBy, busy }) {
   return (
-    <label style={{ display: "inline-flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
-      <span style={{ fontSize: 13, color: C.muted }}>Off</span>
-      <div style={{ position: "relative", width: 50, height: 28 }}>
-        <input
-          type="checkbox"
-          aria-label={label}
-          checked={!!checked}
-          onChange={onChange}
-          style={{ position: "absolute", opacity: 0, inset: 0, cursor: "pointer" }}
-        />
-        <div
-          style={{
-            width: 50,
-            height: 28,
-            borderRadius: 999,
-            background: "#2a2a2a",
-            border: `1px solid ${C.border}`,
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            top: 3,
-            left: checked ? 25 : 3,
-            width: 20,
-            height: 20,
-            borderRadius: 999,
-            background: checked ? "#fff" : "#777",
-            transition: "0.15s ease",
-          }}
-        />
-      </div>
-      <span style={{ fontSize: 13, color: C.muted }}>On</span>
+    <label className="au-switch">
+      <span aria-hidden="true">{checked ? "On" : "Off"}</span>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={label}
+        aria-describedby={describedBy}
+        aria-checked={!!checked}
+        checked={!!checked}
+        aria-disabled={busy || undefined}
+        onChange={(event) => { if (!busy) onChange(event.target.checked); }}
+      />
     </label>
   );
 }
 
-function Chip({ children, active, onClick, disabled }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      disabled={disabled}
-      style={{
-        borderRadius: 999,
-        minHeight: 44,
-        minWidth: 44,
-        padding: "7px 11px",
-        fontSize: 12,
-        fontWeight: 800,
-        cursor: "pointer",
-        background: active ? C.gold : "#242424",
-        color: active ? "#111" : "#fff",
-        border: `1px solid ${active ? C.gold : C.border}`,
-      }}
-    >
-      {children}
-    </button>
-  );
+/** What went wrong, next to what was pressed, and never under the edge of the screen. */
+function Problem({ children }) {
+  const line = useRef(null);
+  useEffect(() => { line.current?.scrollIntoView?.({ block: "nearest" }); }, []);
+  return <p className="au-problem" role="alert" ref={line}>{children}</p>;
 }
 
-function SectionTitle({ title, subtitle, right }) {
+/** Asks before something that cannot be taken back. `ask` stays set while the dialog leaves. */
+function Confirm({ open, ask, onClose }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "flex-start",
-        justifyContent: "space-between",
-        gap: 16,
-        marginBottom: 14,
-        flexWrap: "wrap",
-      }}
-    >
-      <div>
-        <div style={{ fontSize: 20, fontWeight: 900, color: C.text }}>{title}</div>
-        {subtitle ? <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>{subtitle}</div> : null}
+    <Dialog open={open} onClose={onClose} className="ui-dialog">
+      <DialogBackdrop transition className="ui-dialog-scrim" />
+      <div className="ui-dialog-layout">
+        <DialogPanel transition className="ui-dialog-panel">
+          <div className="ui-dialog-head">
+            <DialogTitle as="h2">{ask?.title}</DialogTitle>
+          </div>
+          <p className="au-ask">{ask?.text}</p>
+          <div className="ui-actions">
+            <button
+              type="button"
+              className={`product-button ${ask?.danger ? "danger" : "primary"}`}
+              onClick={() => {
+                onClose();
+                ask.run();
+              }}
+            >
+              {ask?.yes}
+            </button>
+            <button type="button" className="product-button" data-autofocus onClick={onClose}>{ask?.no || "Cancel"}</button>
+          </div>
+        </DialogPanel>
       </div>
-      {right}
-    </div>
+    </Dialog>
   );
 }
 
-function StatCard({ label, value, accent }) {
-  return (
-    <div
-      style={{
-        ...softCard,
-        padding: 14,
-        borderColor: accent ? C.gold : C.border,
-      }}
-    >
-      <div style={{ color: C.muted, fontSize: 12, fontWeight: 800 }}>{label}</div>
-      <div style={{ color: C.text, fontSize: 24, fontWeight: 900, marginTop: 6 }}>{value}</div>
-    </div>
-  );
+/* -------------------- WORDS -------------------- */
+const count = (n, word) => `${n} ${word}${Number(n) === 1 ? "" : "s"}`;
+const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const asSentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function when(value) {
+  const date = new Date(value);
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  });
 }
 
-/* -------------------- TOKENS -------------------- */
-const TOKENS = ["{{business_name}}", "{{booking_link}}", "{{lead.first_name}}", "{{last_ai_text}}"];
+/** "20:00" the way this browser writes the time. */
+function clock(time) {
+  const date = new Date(`2000-01-01T${time}`);
+  return Number.isNaN(date.getTime()) ? time : date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
 
-function TokenRow({ onInsert }) {
-  return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-      {TOKENS.map((t) => (
-        <button
-          key={t}
-          type="button"
-          onClick={() => onInsert?.(t)}
-          style={{
-            fontSize: 12,
-            background: "#242424",
-            border: `1px solid ${C.border}`,
-            color: "#fff",
-            padding: "6px 9px",
-            borderRadius: 10,
-            cursor: "pointer",
-          }}
-        >
-          {t}
-        </button>
-      ))}
-    </div>
-  );
+const TRIGGERS = [
+  {
+    type: "no_reply",
+    label: "A client goes quiet",
+    sentence: (trigger) => `When a client has been quiet for ${count(trigger.days || 3, "day")}`,
+    field: { key: "days", value: 3, label: "How many days with no reply?" },
+  },
+  {
+    type: "new_lead",
+    label: "A new client is added",
+    sentence: () => "When a new client is added",
+    field: { key: "within_hours", value: 24, label: "Treat as a new client for how many hours?" },
+    note: "Clients you import and requests from your website do not start it.",
+  },
+  {
+    type: "appointment_reminder",
+    label: "It is the day before a booking",
+    sentence: () => "The day before a booking",
+  },
+  {
+    type: "appointment_no_show",
+    label: "A client misses a booking",
+    sentence: () => "When a client misses a booking",
+  },
+  {
+    type: "appointment_completed",
+    label: "A booking is completed",
+    sentence: () => "After a completed booking",
+    field: { key: "within_days", value: 2, max: 90, label: "Run for bookings completed within how many days?" },
+  },
+];
+
+function triggerSentence(trigger) {
+  if (!trigger?.type) return "";
+  return TRIGGERS.find((item) => item.type === trigger.type)?.sentence(trigger) || asSentence(trigger.type.replaceAll("_", " "));
+}
+
+const isCheck = (step) => step?.type === "if_no_reply" || step?.type === "if_no_booking";
+const checkedFor = (step) => (step.type === "if_no_reply" ? "reply" : "booking");
+
+// One step as part of a sentence: "wait 2 days", "send an email if there is no reply in 2 days".
+function stepWords(step) {
+  if (isCheck(step)) {
+    const then = (step.then || []).map(stepWords);
+    const days = count(step.within_days || 2, "day");
+    return then.length
+      ? `${listed(then)} if there is no ${checkedFor(step)} in ${days}`
+      : `check for a ${checkedFor(step)} after ${days}`;
+  }
+  switch (step?.type) {
+    case "wait": {
+      const time = [[step.days, "day"], [step.hours, "hour"], [step.minutes, "minute"]]
+        .filter(([amount]) => Number(amount) > 0)
+        .map(([amount, unit]) => count(amount, unit));
+      return time.length ? `wait ${listed(time)}` : "wait, with no time set";
+    }
+    case "ai_draft":
+      return "draft a message with AI";
+    case "send_email":
+      return "send an email";
+    case "send_whatsapp":
+      return "send a WhatsApp message";
+    case "push_owner":
+      return "notify the owner";
+    case "add_tag":
+      return `add the tag “${step.tag || "Needs Attention"}”`;
+    default:
+      return String(step?.type || "step").replaceAll("_", " ");
+  }
+}
+
+const stepTitle = (step) => (isCheck(step)
+  ? `If no ${checkedFor(step)} in ${count(step.within_days || 2, "day")}`
+  : asSentence(stepWords(step)));
+
+const READABLE = {
+  "{{lead.first_name}}": "[first name]",
+  "{{lead.full_name}}": "[full name]",
+  "{{business_name}}": "[business name]",
+  "{{booking_link}}": "[booking link]",
+  "{{appointment_time}}": "[booking time]",
+  "{{last_ai_text}}": "[AI draft]",
+};
+const readable = (text) => String(text || "").replace(/\{\{[^{}]+\}\}/g, (code) => READABLE[code] || code);
+
+// The second line under a closed step: what it says, or what it leads to.
+function stepDetail(step) {
+  if (isCheck(step)) return step.then?.length ? asSentence(listed(step.then.map(stepWords))) : "Nothing happens yet";
+  if (step.type === "send_email") return readable(step.subject) || "No subject";
+  if (step.type === "send_whatsapp") return readable(step.text);
+  if (step.type === "push_owner") return step.title || "";
+  return "";
+}
+
+// What a client would read first. Two templates can take the same steps and
+// say different things.
+function firstMessage(steps) {
+  for (const step of steps || []) {
+    const text = step.type === "send_email" ? step.subject
+      : step.type === "send_whatsapp" ? step.text
+        : isCheck(step) ? firstMessage(step.then) : "";
+    if (text) return readable(text);
+  }
+  return "";
+}
+
+function flowSentence(flow) {
+  const starts = triggerSentence(flow?.trigger);
+  const steps = (flow?.steps || []).map(stepWords);
+  const does = steps.length > 1 ? `${steps.slice(0, -1).join(", ")}, then ${steps[steps.length - 1]}` : steps[0];
+  if (!starts) return does ? `${asSentence(does)}.` : "Nothing set up yet.";
+  return does ? `${starts}, ${does}.` : `${starts}. No steps yet.`;
+}
+
+function howManyOn(flows) {
+  const on = flows.filter((flow) => flow.enabled).length;
+  if (flows.length === 1) return on ? "Your automation is on" : "Your automation is off";
+  if (!on) return `None of your ${flows.length} automations are on`;
+  return on === flows.length ? `All ${on} automations are on` : `${on} of ${flows.length} automations are on`;
+}
+
+// Ready-made names arrive as "Salon · Rebook after service".
+const TEMPLATE_NAMES = {
+  "Customer Re-engagement (7-day)": "Check in after a quiet week",
+  "No-show Follow-up": "Follow up after a missed booking",
+  "New Customer Welcome (3-touch)": "Welcome a new client",
+  "Day-before appointment reminder": "Day-before booking reminder",
+  "Post-appointment review": "Ask how the visit went",
+  "Post-visit review": "Ask how the visit went",
+};
+function templateName(template) {
+  const [group, name] = String(template?.name || "Automation").split(" · ");
+  const own = name || group;
+  return { group: name ? group : "", name: TEMPLATE_NAMES[own] || own };
 }
 
 /* -------------------- HELPERS -------------------- */
-const PRETTY_TRIGGER = {
-  no_reply: (t) => `When a customer has not replied for ${t.days || 3} day${Number(t.days || 3) === 1 ? "" : "s"}`,
-  new_lead: (t) => `When a new customer is added (within ${t.within_hours || 24} hours)`,
-  appointment_reminder: () => "Day before an appointment",
-  appointment_no_show: () => "When a customer misses an appointment",
-  appointment_completed: (t) => `After a completed appointment (within ${t.within_days || 2} days)`,
-};
-
 function normalizeFlow(flow, userEmail) {
   return {
     id: flow?.id,
@@ -457,13 +399,14 @@ function normalizeWATemplates(raw) {
   return Object.values(byName).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function collectWhatsAppTemplateIssues(flow, rawTemplates) {
-  const templates = normalizeWATemplates(rawTemplates);
+function collectWhatsAppTemplateIssues(flow, whatsApp) {
+  const templates = normalizeWATemplates(whatsApp.items);
   const issues = [];
 
-  const inspectSteps = (steps, prefix = "") => {
+  // Numbered as in the builder: the first step inside step 2 is step 2.1.
+  const inspectSteps = (steps, path = "") => {
     (Array.isArray(steps) ? steps : []).forEach((step, index) => {
-      const label = `${prefix}step ${index + 1}`;
+      const label = `step ${path}${index + 1}`;
 
       if (step?.type === "send_email" && !step.body?.trim() && (step.body !== undefined || !step.html?.trim())) {
         issues.push(`${label}: write the email message.`);
@@ -473,7 +416,9 @@ function collectWhatsAppTemplateIssues(flow, rawTemplates) {
         const config = step.template || {};
         if (!config.name) {
           issues.push(`${label}: select an approved WhatsApp template fallback.`);
-        } else {
+        } else if (whatsApp.state === "failed") {
+          issues.push(`${label}: your WhatsApp templates could not be checked. Try again shortly.`);
+        } else if (whatsApp.state === "ready") {
           const template = templates.find((item) => item.name === config.name);
           const language =
             template?.languages.find((item) => item.code === config.language) ||
@@ -501,47 +446,13 @@ function collectWhatsAppTemplateIssues(flow, rawTemplates) {
       }
 
       if (Array.isArray(step?.then)) {
-        inspectSteps(step.then, `${label} → `);
+        inspectSteps(step.then, `${path}${index + 1}.`);
       }
     });
   };
 
   inspectSteps(flow?.steps || []);
   return issues;
-}
-
-function humanStepLabel(step) {
-  if (!step?.type) return "Step";
-
-  if (step.type === "wait") {
-    const d = Number(step.days || 0);
-    const h = Number(step.hours || 0);
-    const m = Number(step.minutes || 0);
-    const bits = [];
-    if (d) bits.push(`${d} day${d === 1 ? "" : "s"}`);
-    if (h) bits.push(`${h} hour${h === 1 ? "" : "s"}`);
-    if (m) bits.push(`${m} min`);
-    return `Wait ${bits.length ? bits.join(", ") : "for a bit"}`;
-  }
-
-  if (step.type === "ai_draft") return "Create an AI draft";
-  if (step.type === "send_email") return "Send an email";
-  if (step.type === "send_whatsapp") {
-    return step?.template?.name ? `Send WhatsApp template: ${step.template.name}` : "Send a WhatsApp message";
-  }
-  if (step.type === "push_owner") return "Notify the owner";
-  if (step.type === "add_tag") return `Add tag: ${step.tag || "Needs Attention"}`;
-  if (step.type === "if_no_reply") return `If no reply in ${step.within_days || 2} day(s)`;
-  if (step.type === "if_no_booking") return `If no booking in ${step.within_days || 2} day(s)`;
-
-  return step.type.replaceAll("_", " ");
-}
-
-function flowSummary(flow) {
-  const trig = flow?.trigger || {};
-  const triggerText = trig.type ? PRETTY_TRIGGER[trig.type]?.(trig) || trig.type : "Choose a trigger";
-  const stepCount = Array.isArray(flow?.steps) ? flow.steps.length : 0;
-  return `${triggerText}. ${stepCount} step${stepCount === 1 ? "" : "s"} in this automation.`;
 }
 
 function buildDefaultStep(type) {
@@ -564,7 +475,7 @@ function buildDefaultStep(type) {
     case "if_no_booking":
       return { type: "if_no_booking", within_days: 2, then: [] };
     case "push_owner":
-      return { type: "push_owner", title: "Customer follow-up", message: "This customer may benefit from a personal call." };
+      return { type: "push_owner", title: "Client follow-up", message: "This client may benefit from a personal call." };
     case "add_tag":
       return { type: "add_tag", tag: "Needs Attention" };
     default:
@@ -584,22 +495,22 @@ const STEP_ACTION_LABELS = {
 };
 
 const STEP_DESCRIPTIONS = {
-  send_email: "Write a message for the customer.",
+  send_email: "Write a message for the client.",
   send_whatsapp: "Send a message or an approved template.",
   wait: "Leave time before the next action.",
   ai_draft: "Prepare a draft for a later message step.",
   if_no_reply: "Add actions that run if there is still no reply.",
-  if_no_booking: "Add actions that run if no appointment is booked.",
+  if_no_booking: "Add actions that run if nothing is booked.",
   push_owner: "Send the owner a reminder to follow up.",
-  add_tag: "Keep the customer's record organized.",
+  add_tag: "Mark the client's record so you can find it.",
 };
 
-function publicationIssues(flow, waTemplates) {
+function publicationIssues(flow, whatsApp) {
   const issues = [];
   if (!flow.name?.trim()) issues.push("Give this automation a name.");
   if (!flow.trigger?.type) issues.push("Choose a trigger.");
   if (!flow.steps?.length) issues.push("Add at least one step.");
-  return [...issues, ...collectWhatsAppTemplateIssues(flow, waTemplates)];
+  return [...issues, ...collectWhatsAppTemplateIssues(flow, whatsApp)];
 }
 
 function cloneTemplateToFlow(template, userEmail) {
@@ -607,106 +518,10 @@ function cloneTemplateToFlow(template, userEmail) {
   delete f.id;
   f.enabled = false;
   f.owner = userEmail;
+  f.name = templateName(template).name;
   return normalizeFlow(f, userEmail);
 }
 
-function ArrowRight() {
-  return (
-    <svg width="36" height="16" viewBox="0 0 36 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M0 8H30" stroke="#3a3a3a" strokeWidth="2" />
-      <path d="M25 3L30 8L25 13" stroke="#3a3a3a" strokeWidth="2" />
-    </svg>
-  );
-}
-
-function FlowNode({ title, subtitle }) {
-  return (
-    <div
-      style={{
-        background: C.soft,
-        border: `1px solid ${C.border}`,
-        borderRadius: 14,
-        padding: 12,
-        minWidth: 180,
-        maxWidth: 240,
-        boxShadow: "0 2px 18px rgba(0,0,0,0.18)",
-        flex: "0 0 auto",
-      }}
-    >
-      <div style={{ color: C.muted, fontSize: 12 }}>{subtitle}</div>
-      <div
-        style={{
-          color: "#fff",
-          fontWeight: 900,
-          marginTop: 4,
-          lineHeight: 1.3,
-          wordBreak: "break-word",
-        }}
-      >
-        {title}
-      </div>
-    </div>
-  );
-}
-
-function FlowDiagram({ flow }) {
-  const trig = flow?.trigger || {};
-  const title =
-    trig.type === "no_reply"
-      ? `No reply (${trig.days || 3}d)`
-      : trig.type === "new_lead"
-      ? `New customer (≤ ${trig.within_hours || 24}h)`
-      : trig.type === "appointment_reminder"
-      ? "Day before an appointment"
-      : trig.type === "appointment_no_show"
-      ? "Appointment no-show"
-      : trig.type === "appointment_completed"
-      ? `Appointment completed (≤ ${trig.within_days || 2}d)`
-      : "Trigger";
-
-  const steps = flow?.steps || [];
-
-  return (
-    <div
-      style={{
-        overflowX: "auto",
-        overflowY: "hidden",
-        maxWidth: "100%",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          width: "max-content",
-          minWidth: "100%",
-          paddingBottom: 4,
-        }}
-      >
-        <FlowNode subtitle="Trigger" title={title} />
-        {steps.map((s, i) => (
-          <React.Fragment key={i}>
-            <ArrowRight />
-            <FlowNode subtitle="Step" title={humanStepLabel(s)} />
-          </React.Fragment>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* -------------------- FIELD -------------------- */
-function Field({ label, children }) {
-  return (
-    <label style={{ display: "block" }}>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 6, fontWeight: 800 }}>{label}</div>
-      {children}
-    </label>
-  );
-}
-
-/* -------------------- STEP EDITOR -------------------- */
 function emailText(html) {
   if (!html) return "";
   const template = document.createElement("template");
@@ -718,1125 +533,1068 @@ function emailText(html) {
   return content.textContent.trim();
 }
 
-function StepCard({ step, onChange, onRemove, waTemplates }) {
+/* -------------------- STEP FIELDS -------------------- */
+const INSERTS = [
+  ["First name", "{{lead.first_name}}"],
+  ["Business name", "{{business_name}}"],
+  ["Booking link", "{{booking_link}}"],
+  ["AI draft", "{{last_ai_text}}"],
+];
+
+function Inserts({ onInsert, booking }) {
+  return (
+    <div className="au-inserts" role="group" aria-label="Insert into the message">
+      <span aria-hidden="true">Insert</span>
+      {(booking ? [...INSERTS, ["Booking time", "{{appointment_time}}"]] : INSERTS).map(([name, token]) => (
+        <button key={token} type="button" className="product-button quiet" onClick={() => onInsert(token)}>{name}</button>
+      ))}
+    </div>
+  );
+}
+
+/** What fills one numbered gap in an approved template. */
+function TemplateGap({ name, example, value, onChange }) {
+  const known = WA_PARAM_TOKEN_OPTIONS.some((option) => option.value === value);
+  const [own, setOwn] = useState(Boolean(value) && !known);
+  const writing = own && !known;
+  return (
+    <div className="au-gap">
+      <Field label={`Fill {{${name}}} with`} hint={example ? `Example: ${example}` : ""}>
+        <select
+          className="product-input"
+          value={writing ? "own" : value}
+          onChange={(event) => {
+            const next = event.target.value;
+            setOwn(next === "own");
+            onChange(next === "own" ? "" : next);
+          }}
+        >
+          <option value="">Choose…</option>
+          {WA_PARAM_TOKEN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          <option value="own">Other text</option>
+        </select>
+      </Field>
+      {writing ? (
+        <Field label={`Text for {{${name}}}`}>
+          <input className="product-input" value={value} onChange={(event) => onChange(event.target.value)} />
+        </Field>
+      ) : null}
+    </div>
+  );
+}
+
+function WhatsAppTemplate({ step, set, whatsApp }) {
+  const templates = useMemo(() => normalizeWATemplates(whatsApp.items), [whatsApp.items]);
+  const waTpl = step.template || {};
+  const setTpl = (patch) => set({ template: { ...waTpl, ...patch } });
+
+  const selectedTpl = templates.find((item) => item.name === waTpl.name) || null;
+  const language = selectedTpl
+    ? selectedTpl.languages.find((item) => item.code === waTpl.language) || selectedTpl.languages[0] || null
+    : null;
+  const gaps = Number(language?.body_params || 0);
+  const values = resizeParamValues(waTpl.params, gaps);
+  const filled = values.filter((value) => String(value || "").trim()).length;
+  const supported = language?.supported_by_automations !== false;
+
+  const selectTemplate = (name) => {
+    if (!name) {
+      set({ template: undefined });
+      return;
+    }
+    const template = templates.find((item) => item.name === name);
+    const best = template?.languages.find((item) => item.supported_by_automations) || template?.languages[0] || null;
+    setTpl({
+      name,
+      language: best?.code || "en_US",
+      params: resizeParamValues([], Number(best?.body_params || 0), true),
+    });
+  };
+  const selectLanguage = (code) => {
+    const next = selectedTpl?.languages.find((item) => item.code === code);
+    setTpl({ language: code, params: resizeParamValues(waTpl.params, Number(next?.body_params || 0), true) });
+  };
+
+  return (
+    <div className="au-template">
+      <h4>Approved template</h4>
+      <p className="ui-hint">
+        WhatsApp only delivers a template that Meta has approved when the client has not messaged you in the last 24 hours.
+        Choose one before you turn this automation on.
+      </p>
+
+      {whatsApp.state === "loading" ? <p className="ui-hint">Checking your approved templates…</p> : null}
+      {whatsApp.state === "failed" ? (
+        <p className="ui-notice bad">
+          Your WhatsApp templates could not be loaded. Check the WhatsApp connection in Settings, Integrations, then open Automations again.
+        </p>
+      ) : null}
+      {whatsApp.state === "ready" && !templates.length ? (
+        <p className="ui-notice bad">
+          No approved WhatsApp templates were found. Check the WhatsApp connection in Settings, Integrations, and that your templates are approved in Meta.
+        </p>
+      ) : null}
+
+      {templates.length || waTpl.name ? (
+        <div className="au-pair">
+          <Field label="Template">
+            <select className="product-input" value={waTpl.name || ""} onChange={(event) => selectTemplate(event.target.value)}>
+              <option value="">Select an approved template…</option>
+              {waTpl.name && !selectedTpl ? <option value={waTpl.name}>{waTpl.name} (not found)</option> : null}
+              {templates.map((template) => <option key={template.name} value={template.name}>{template.name}</option>)}
+            </select>
+          </Field>
+          {selectedTpl ? (
+            <Field label="Language">
+              <select className="product-input" value={language?.code || ""} onChange={(event) => selectLanguage(event.target.value)}>
+                {selectedTpl.languages.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.code}{item.supported_by_automations ? "" : " (needs advanced setup)"}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+        </div>
+      ) : null}
+
+      {language ? (
+        <>
+          {!supported ? (
+            <p className="ui-notice bad">
+              This template needs {language.unsupported_reason || "advanced header or button parameters"}. Choose a template with text only.
+            </p>
+          ) : null}
+          <figure className="au-approved">
+            <figcaption>Approved wording{language.category ? `, ${language.category.toLowerCase()}` : ""}</figcaption>
+            <blockquote>{language.body_text || "This template has no preview."}</blockquote>
+          </figure>
+          {values.map((value, index) => (
+            <TemplateGap
+              key={`${waTpl.name}_${language.code}_${index}`}
+              name={language.body_param_keys?.[index] || String(index + 1)}
+              example={language.body_example_params?.[index] || ""}
+              value={value}
+              onChange={(text) => setTpl({ params: values.map((current, at) => (at === index ? text : current)) })}
+            />
+          ))}
+          <p className={`au-ready${supported && filled === gaps ? " is-ready" : ""}`}>
+            {!supported ? "Choose another template before you turn this automation on."
+              : filled === gaps ? (gaps ? `All ${count(gaps, "gap")} filled in. This step is ready.` : "Nothing to fill in. This step is ready.")
+                : `${filled} of ${gaps} filled in. Finish them before you turn this automation on.`}
+            {supported && filled < gaps ? (
+              <button type="button" className="ui-link" onClick={() => setTpl({ params: resizeParamValues([], gaps, true) })}>Use the usual details</button>
+            ) : null}
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function StepFields({ step, onChange, path, trigger, whatsApp }) {
+  const message = useRef(null);
   const set = (patch) => {
     const next = { ...step, ...patch };
     if (step.type === "send_email" && "body" in patch) delete next.html;
     onChange(next);
   };
-  const emailBodyRef = useRef(null);
-  const waBodyRef = useRef(null);
-
-  const insertToken = (ref, tok, key) => {
-    const el = ref.current;
-    if (!el) return;
-    const start = el.selectionStart || 0;
-    const end = el.selectionEnd || 0;
-    const next = el.value.slice(0, start) + tok + el.value.slice(end);
-    el.value = next;
-    el.selectionStart = el.selectionEnd = start + tok.length;
-    el.focus();
-    set({ [key]: next });
-  };
-
-  const normalizedTemplates = useMemo(() => normalizeWATemplates(waTemplates || []), [waTemplates]);
-
-  const waTpl = step.template || {};
-  const setTpl = (patch) => set({ template: { ...(step.template || {}), ...patch } });
-
-  const selectedTpl = useMemo(
-    () => normalizedTemplates.find((t) => t.name === waTpl.name) || null,
-    [normalizedTemplates, waTpl.name]
-  );
-
-  const selectedLangMeta = useMemo(() => {
-    if (!selectedTpl) return null;
-    const code = waTpl.language || selectedTpl.languages[0]?.code;
-    return selectedTpl.languages.find((l) => l.code === code) || selectedTpl.languages[0] || null;
-  }, [selectedTpl, waTpl.language]);
-
-  const paramCount = Number(selectedLangMeta?.body_params || 0);
-  const paramsArray = useMemo(
-    () => resizeParamValues(waTpl.params, paramCount),
-    [waTpl.params, paramCount]
-  );
-  const filledParamCount = paramsArray.filter((value) =>
-    String(value || "").trim()
-  ).length;
-  const templateSupported = selectedLangMeta?.supported_by_automations !== false;
-  const templateReady =
-    !!waTpl.name &&
-    !!selectedLangMeta &&
-    templateSupported &&
-    filledParamCount === paramCount;
-
-  const fillCommonParams = () => {
-    setTpl({ params: resizeParamValues([], paramCount, true) });
-  };
-
-  const selectTemplate = (name) => {
-    const template = normalizedTemplates.find((item) => item.name === name);
-    const language =
-      template?.languages.find((item) => item.supported_by_automations) ||
-      template?.languages[0] ||
-      null;
-    const count = Number(language?.body_params || 0);
-    setTpl({
-      name,
-      language: language?.code || "en_US",
-      params: resizeParamValues([], count, true),
+  const insert = (token, key) => {
+    const box = message.current;
+    if (!box) return;
+    const [start, end] = [box.selectionStart ?? box.value.length, box.selectionEnd ?? box.value.length];
+    set({ [key]: box.value.slice(0, start) + token + box.value.slice(end) });
+    // Put the cursor after what was inserted, once React has written it.
+    window.requestAnimationFrame(() => {
+      box.focus();
+      box.setSelectionRange(start + token.length, start + token.length);
     });
   };
+  const inserts = (key) => <Inserts onInsert={(token) => insert(token, key)} booking={trigger?.type === "appointment_reminder"} />;
 
-  const selectLanguage = (code) => {
-    const language = selectedTpl?.languages.find((item) => item.code === code);
-    const count = Number(language?.body_params || 0);
-    setTpl({
-      language: code,
-      params: resizeParamValues(waTpl.params, count, true),
-    });
+  if (step.type === "wait") {
+    return (
+      <div className="au-times">
+        <NumberField label="Days" min={0} value={step.days || 0} onChange={(days) => set({ days })} />
+        <NumberField label="Hours" min={0} value={step.hours || 0} onChange={(hours) => set({ hours })} />
+        <NumberField label="Minutes" min={0} value={step.minutes || 0} onChange={(minutes) => set({ minutes })} />
+      </div>
+    );
+  }
+
+  if (step.type === "ai_draft") {
+    return (
+      <p className="au-text">
+        RetainAI writes a message for this client. To send it, put “AI draft” in a later message step.
+        It goes out as written, without you reading it first.
+      </p>
+    );
+  }
+
+  if (step.type === "send_email") {
+    return (
+      <>
+        <Field label="Email subject">
+          <input className="product-input" value={step.subject || ""} onChange={(event) => set({ subject: event.target.value })} />
+        </Field>
+        <Field label="Email body">
+          <textarea
+            ref={message}
+            className="product-input"
+            rows={7}
+            value={step.body ?? emailText(step.html)}
+            onChange={(event) => set({ body: event.target.value })}
+          />
+        </Field>
+        {inserts("body")}
+        <p className="ui-hint">Only sent to clients whose permission to email is on record.</p>
+      </>
+    );
+  }
+
+  if (step.type === "send_whatsapp") {
+    return (
+      <>
+        <Field label="WhatsApp message" hint="Sent when the client has messaged you in the last 24 hours.">
+          <textarea ref={message} className="product-input" rows={4} value={step.text || ""} onChange={(event) => set({ text: event.target.value })} />
+        </Field>
+        {inserts("text")}
+        <WhatsAppTemplate step={step} set={set} whatsApp={whatsApp} />
+      </>
+    );
+  }
+
+  if (isCheck(step)) {
+    return (
+      <>
+        <NumberField label="Check after how many days?" value={step.within_days || 2} onChange={(within_days) => set({ within_days })} />
+        <h4>{step.type === "if_no_reply" ? "If there is still no reply" : "If nothing is booked"}</h4>
+        <BranchSteps steps={step.then || []} onChange={(then) => set({ then })} path={path} trigger={trigger} whatsApp={whatsApp} />
+      </>
+    );
+  }
+
+  if (step.type === "push_owner") {
+    return (
+      <>
+        <Field label="Notification title">
+          <input className="product-input" value={step.title ?? "Give them a quick call"} onChange={(event) => set({ title: event.target.value })} />
+        </Field>
+        <Field label="Notification message">
+          <input className="product-input" value={step.message ?? "This client may benefit from a personal call."} onChange={(event) => set({ message: event.target.value })} />
+        </Field>
+      </>
+    );
+  }
+
+  if (step.type === "add_tag") {
+    return (
+      <Field label="Tag to add">
+        <input className="product-input" value={step.tag ?? "Needs Attention"} onChange={(event) => set({ tag: event.target.value })} />
+      </Field>
+    );
+  }
+
+  return null;
+}
+
+/* -------------------- THE SEQUENCE -------------------- */
+let made = 0;
+const newKey = () => `s${(made += 1)}`;
+
+/** One step on the line: a sentence that opens its fields in place. */
+function StepRow({ id, number, name, step, open, onToggle, children }) {
+  const panel = useId();
+  const detail = open ? "" : stepDetail(step);
+  return (
+    <li className={`au-step${open ? " is-open" : ""}`} data-flip={id}>
+      <span className="au-mark ui-num" aria-hidden="true">{number}</span>
+      <h3 className="au-head">
+        <button type="button" data-focus={id} aria-expanded={open} aria-controls={open ? panel : undefined} onClick={onToggle}>
+          <span className="ui-sr">Edit {name}:</span>{" "}
+          <span className="au-says">{stepTitle(step)}</span>{" "}
+          <LuChevronDown aria-hidden="true" />
+          {detail ? <span className="au-detail">{detail}</span> : null}
+        </button>
+      </h3>
+      {open ? <div className="au-panel" id={panel} role="group" aria-label={asSentence(name)}>{children}</div> : null}
+    </li>
+  );
+}
+
+/** The steps inside a check. They follow the same line, one level in. */
+function BranchSteps({ steps, onChange, path, trigger, whatsApp }) {
+  const [keys, setKeys] = useState(() => steps.map(newKey));
+  const [open, setOpen] = useState("");
+  const scope = useRef(null);
+  const focusNext = useRef("");
+
+  useLayoutEffect(() => {
+    if (!focusNext.current) return;
+    scope.current?.querySelector(`[data-focus="${focusNext.current}"]`)?.focus();
+    focusNext.current = "";
+  }, [keys]);
+
+  const add = (type) => {
+    const key = newKey();
+    focusNext.current = key;
+    setKeys([...keys, key]);
+    setOpen(key);
+    onChange([...steps, buildDefaultStep(type)]);
+  };
+  const remove = (index) => {
+    focusNext.current = keys[index + 1] || keys[index - 1] || "branch-add";
+    setKeys(keys.filter((_, at) => at !== index));
+    onChange(steps.filter((_, at) => at !== index));
   };
 
   return (
-    <div style={{ ...softCard, padding: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 12 }}>
-        <div>
-          <div style={{ color: C.text, fontSize: 16, fontWeight: 900 }}>{humanStepLabel(step)}</div>
-          <div style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>{step.type.replaceAll("_", " ")}</div>
-        </div>
-        <Btn kind="danger" onClick={onRemove}>
-          Remove
-        </Btn>
-      </div>
-
-      {step.type === "wait" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 10 }}>
-          <Field label="Days">
-            <Input type="number" value={step.days || 0} onChange={(e) => set({ days: +e.target.value })} />
-          </Field>
-          <Field label="Hours">
-            <Input type="number" value={step.hours || 0} onChange={(e) => set({ hours: +e.target.value })} />
-          </Field>
-          <Field label="Minutes">
-            <Input type="number" value={step.minutes || 0} onChange={(e) => set({ minutes: +e.target.value })} />
-          </Field>
-        </div>
-      )}
-
-      {step.type === "ai_draft" && (
-        <div style={{ color: C.muted, fontSize: 13 }}>
-          RetainAI will draft the message first so the next message step can use <b>{"{{last_ai_text}}"}</b>.
-        </div>
-      )}
-
-      {step.type === "send_email" && (
-        <div style={{ display: "grid", gap: 12 }}>
-          <Field label="Email subject">
-            <Input
-              value={step.subject || ""}
-              onChange={(e) => set({ subject: e.target.value })}
-              placeholder="Quick check-in from {{business_name}}"
-            />
-          </Field>
-
-          <Field label="Email body">
-            <TextArea
-              ref={emailBodyRef}
-              rows={5}
-              value={step.body ?? emailText(step.html)}
-              onChange={(e) => set({ body: e.target.value })}
-              placeholder={"Hi {{lead.first_name}},\n\nJust checking in. Book here: {{booking_link}}\n\nThanks,\n{{business_name}}"}
-            />
-          </Field>
-
-          <TokenRow onInsert={(t) => insertToken(emailBodyRef, t, "body")} />
-        </div>
-      )}
-
-      {step.type === "send_whatsapp" && (
-        <div style={{ display: "grid", gap: 14 }}>
-          <div
-            style={{
-              ...softCard,
-              padding: 14,
-              background: "#1c1e20",
-              display: "grid",
-              gap: 12,
-            }}
-          >
-            <div>
-              <div style={{ color: C.text, fontWeight: 900 }}>Message inside the 24-hour window</div>
-              <div style={{ color: C.muted, fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>
-                RetainAI sends this regular message when the customer has contacted you within the last 24 hours.
-              </div>
-            </div>
-
-            <Field label="WhatsApp message">
-              <TextArea
-                ref={waBodyRef}
-                rows={4}
-                value={step.text || ""}
-                onChange={(e) => set({ text: e.target.value })}
-                placeholder="Use {{last_ai_text}} or write a message with your business and booking link."
-              />
-            </Field>
-
-            <TokenRow onInsert={(token) => insertToken(waBodyRef, token, "text")} />
-          </div>
-
-          <div
-            style={{
-              ...softCard,
-              padding: 16,
-              background: "#191b1d",
-              borderColor: waTpl.name
-                ? templateReady
-                  ? "rgba(48,180,108,0.55)"
-                  : "rgba(247,203,83,0.48)"
-                : C.border,
-              display: "grid",
-              gap: 14,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "flex-start",
-                gap: 14,
-                flexWrap: "wrap",
-              }}
+    <div className="au-branch" ref={scope}>
+      {steps.length ? (
+        <ol className="au-steps">
+          {steps.map((step, index) => (
+            <StepRow
+              key={keys[index]}
+              id={keys[index]}
+              number={`${path}.${index + 1}`}
+              name={`step ${path}.${index + 1}`}
+              step={step}
+              open={open === keys[index]}
+              onToggle={() => setOpen(open === keys[index] ? "" : keys[index])}
             >
-              <div style={{ minWidth: 0 }}>
-                <div style={{ color: C.text, fontWeight: 900, fontSize: 16 }}>
-                  Approved template fallback
-                </div>
-                <div style={{ color: C.muted, fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>
-                  Required when the 24-hour customer-service window is closed. The parameter count must exactly match Meta's approved template.
-                </div>
+              <StepFields
+                step={step}
+                path={`${path}.${index + 1}`}
+                trigger={trigger}
+                whatsApp={whatsApp}
+                onChange={(next) => onChange(steps.map((current, at) => (at === index ? next : current)))}
+              />
+              <div className="au-panel-actions">
+                <button type="button" className="product-button quiet" onClick={() => remove(index)}>Remove</button>
               </div>
+            </StepRow>
+          ))}
+        </ol>
+      ) : null}
+      <div className="au-branch-add">
+        {["send_email", "send_whatsapp", "wait"].map((type, index) => (
+          <button key={type} type="button" className="product-button" data-focus={index ? undefined : "branch-add"} onClick={() => add(type)}>
+            <LuPlus aria-hidden="true" /> {STEP_ACTION_LABELS[type]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  color: C.muted,
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: "pointer",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={!!waTpl.name}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      const first = normalizedTemplates.find((template) =>
-                        template.languages.some((language) => language.supported_by_automations)
-                      ) || normalizedTemplates[0];
-                      selectTemplate(first?.name || "");
-                    } else {
-                      set({ template: undefined });
-                    }
-                  }}
-                />
-                Enabled
-              </label>
-            </div>
-
-            {!normalizedTemplates.length ? (
-              <div
-                style={{
-                  border: "1px solid rgba(255,188,188,0.25)",
-                  background: "rgba(58,17,17,0.5)",
-                  color: C.redTxt,
-                  borderRadius: 12,
-                  padding: 12,
-                  fontSize: 13,
-                  lineHeight: 1.5,
-                }}
-              >
-                No approved WhatsApp templates were returned. Check the Connected Accounts page and confirm the WABA ID, access token, and approved templates in Meta.
-              </div>
-            ) : null}
-
-            {waTpl.name ? (
-              <div style={{ display: "grid", gap: 14 }}>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                    gap: 10,
-                  }}
-                >
-                  <Field label="Template">
-                    <Select value={waTpl.name || ""} onChange={(e) => selectTemplate(e.target.value)}>
-                      <option value="">Select an approved template…</option>
-                      {normalizedTemplates.map((template) => (
-                        <option key={template.name} value={template.name}>
-                          {template.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-
-                  <Field label="Language">
-                    <Select
-                      value={waTpl.language || selectedTpl?.languages?.[0]?.code || "en_US"}
-                      onChange={(e) => selectLanguage(e.target.value)}
-                    >
-                      {(selectedTpl?.languages || []).map((language) => (
-                        <option key={language.code} value={language.code}>
-                          {language.code}
-                          {language.supported_by_automations ? "" : " — needs advanced setup"}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </div>
-
-                {selectedLangMeta ? (
-                  <>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <span
-                        style={{
-                          borderRadius: 999,
-                          padding: "5px 9px",
-                          background: "rgba(48,180,108,0.13)",
-                          border: "1px solid rgba(48,180,108,0.35)",
-                          color: C.green,
-                          fontSize: 11,
-                          fontWeight: 900,
-                        }}
-                      >
-                        Approved
-                      </span>
-                      <span
-                        style={{
-                          borderRadius: 999,
-                          padding: "5px 9px",
-                          background: "rgba(247,203,83,0.1)",
-                          border: "1px solid rgba(247,203,83,0.28)",
-                          color: C.gold,
-                          fontSize: 11,
-                          fontWeight: 900,
-                        }}
-                      >
-                        {paramCount} body variable{paramCount === 1 ? "" : "s"}
-                      </span>
-                      {selectedLangMeta.category ? (
-                        <span
-                          style={{
-                            borderRadius: 999,
-                            padding: "5px 9px",
-                            background: "rgba(170,176,182,0.08)",
-                            border: `1px solid ${C.border}`,
-                            color: C.muted,
-                            fontSize: 11,
-                            fontWeight: 900,
-                          }}
-                        >
-                          {selectedLangMeta.category}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    {!templateSupported ? (
-                      <div
-                        style={{
-                          border: "1px solid rgba(255,188,188,0.3)",
-                          background: "rgba(58,17,17,0.5)",
-                          color: C.redTxt,
-                          borderRadius: 12,
-                          padding: 12,
-                          fontSize: 13,
-                          lineHeight: 1.5,
-                        }}
-                      >
-                        This template needs {selectedLangMeta.unsupported_reason || "advanced header or button parameters"}. Choose a text-body template for this automation.
-                      </div>
-                    ) : null}
-
-                    <div
-                      style={{
-                        border: `1px solid ${C.border}`,
-                        background: "#202224",
-                        borderRadius: 14,
-                        padding: 14,
-                      }}
-                    >
-                      <div style={{ color: C.muted, fontSize: 11, fontWeight: 900, marginBottom: 8 }}>
-                        APPROVED BODY PREVIEW
-                      </div>
-                      <div
-                        style={{
-                          color: C.text,
-                          whiteSpace: "pre-wrap",
-                          lineHeight: 1.55,
-                          fontSize: 13,
-                          wordBreak: "break-word",
-                        }}
-                      >
-                        {selectedLangMeta.body_text || "This template has no body preview."}
-                      </div>
-                    </div>
-
-                    {paramCount > 0 ? (
-                      <div style={{ display: "grid", gap: 10 }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 10,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <div>
-                            <div style={{ color: C.text, fontWeight: 900 }}>Map every template variable</div>
-                            <div style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>
-                              {filledParamCount} of {paramCount} complete. Values are rendered separately and sent to Meta in the approved order.
-                            </div>
-                          </div>
-                          <Btn kind="ghost" onClick={fillCommonParams}>
-                            Use recommended mapping
-                          </Btn>
-                        </div>
-
-                        {paramsArray.map((value, index) => {
-                          const key = selectedLangMeta.body_param_keys?.[index] || String(index + 1);
-                          const example = selectedLangMeta.body_example_params?.[index] || "";
-                          return (
-                            <div
-                              key={`${waTpl.name}_${waTpl.language}_${index}`}
-                              style={{
-                                ...softCard,
-                                padding: 12,
-                                background: "#1e2022",
-                                display: "grid",
-                                gap: 9,
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: "flex",
-                                  justifyContent: "space-between",
-                                  alignItems: "center",
-                                  gap: 10,
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <div style={{ color: C.text, fontWeight: 900, fontSize: 13 }}>
-                                  {`{{${key}}}`}
-                                </div>
-                                {example ? (
-                                  <div style={{ color: C.muted, fontSize: 11 }}>Example: {example}</div>
-                                ) : null}
-                              </div>
-
-                              <Input
-                                value={value}
-                                onChange={(e) => {
-                                  const next = [...paramsArray];
-                                  next[index] = e.target.value;
-                                  setTpl({ params: next });
-                                }}
-                                placeholder={WA_DEFAULT_PARAM_TOKENS[index] || "Enter a fixed value or token"}
-                              />
-
-                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                {WA_PARAM_TOKEN_OPTIONS.map((option) => (
-                                  <button
-                                    key={`${index}_${option.value}`}
-                                    type="button"
-                                    onClick={() => {
-                                      const next = [...paramsArray];
-                                      next[index] = option.value;
-                                      setTpl({ params: next });
-                                    }}
-                                    style={{
-                                      borderRadius: 999,
-                                      border: `1px solid ${C.border}`,
-                                      background: value === option.value ? C.gold : "#252729",
-                                      color: value === option.value ? "#111" : C.text,
-                                      padding: "5px 8px",
-                                      fontSize: 10,
-                                      fontWeight: 900,
-                                      cursor: "pointer",
-                                    }}
-                                  >
-                                    {option.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          border: "1px solid rgba(48,180,108,0.28)",
-                          background: "rgba(48,180,108,0.08)",
-                          color: C.green,
-                          borderRadius: 12,
-                          padding: 12,
-                          fontSize: 13,
-                        }}
-                      >
-                        This approved template has no body variables. No parameter mapping is required.
-                      </div>
-                    )}
-
-                    <div
-                      style={{
-                        border: `1px solid ${
-                          templateReady ? "rgba(48,180,108,0.35)" : "rgba(247,203,83,0.3)"
-                        }`,
-                        background: templateReady
-                          ? "rgba(48,180,108,0.08)"
-                          : "rgba(247,203,83,0.07)",
-                        color: templateReady ? C.green : C.gold,
-                        borderRadius: 12,
-                        padding: 11,
-                        fontSize: 12,
-                        fontWeight: 800,
-                      }}
-                    >
-                      {templateReady
-                        ? `Ready: RetainAI will send exactly ${paramCount} parameter${paramCount === 1 ? "" : "s"}.`
-                        : "Complete the template setup before activating this automation."}
-                    </div>
-                  </>
+function TriggerFields({ trigger, onChange }) {
+  const name = useId();
+  return (
+    <div role="radiogroup" aria-label="When it starts">
+      {TRIGGERS.map((item) => {
+        const chosen = trigger.type === item.type;
+        const { field } = item;
+        return (
+          <div className="au-option" key={item.type}>
+            <label>
+              <input
+                type="radio"
+                name={name}
+                checked={chosen}
+                onChange={() => onChange(field ? { type: item.type, [field.key]: trigger[field.key] || field.value } : { type: item.type })}
+              />
+              {item.label}
+            </label>
+            {chosen && (field || item.note) ? (
+              <div className="au-option-more">
+                {field ? (
+                  <NumberField
+                    label={field.label}
+                    hint={item.note}
+                    max={field.max}
+                    value={trigger[field.key] || field.value}
+                    onChange={(value) => onChange({ ...trigger, [field.key]: value })}
+                  />
                 ) : null}
               </div>
-            ) : (
-              <div style={{ color: C.muted, fontSize: 13 }}>
-                Enable the fallback and choose an approved template before activating this WhatsApp step.
-              </div>
-            )}
+            ) : null}
           </div>
-        </div>
-      )}
+        );
+      })}
+    </div>
+  );
+}
 
-      {(step.type === "if_no_reply" || step.type === "if_no_booking") && (
-        <div style={{ display: "grid", gap: 12 }}>
-          <Field label="Check after how many days?">
-            <Input
-              type="number"
-              value={step.within_days || 2}
-              onChange={(e) => set({ within_days: +e.target.value })}
-              style={{ maxWidth: 160 }}
+function SendingRules({ flow, onChange, profile }) {
+  const id = useId();
+  const { quiet_hours_start: from, quiet_hours_end: until } = profile;
+  return (
+    <section className="au-aside-part" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`}>Sending rules</h3>
+      <div className="au-rule">
+        <div>
+          <strong>Stop if the client replies</strong>
+          <p className="ui-hint" id={`${id}-reply`}>No more follow-ups once the conversation is active again.</p>
+        </div>
+        <Switch
+          label="Stop if the client replies"
+          describedBy={`${id}-reply`}
+          checked={flow.auto_stop_on_reply}
+          onChange={(auto_stop_on_reply) => onChange({ ...flow, auto_stop_on_reply })}
+        />
+      </div>
+      <div className="au-rule">
+        <div>
+          <strong>Respect quiet hours</strong>
+          <p className="ui-hint" id={`${id}-quiet`}>
+            Holds a message that would go out too late or too early.{" "}
+            {from && until ? `Quiet from ${clock(from)} to ${clock(until)}.` : "You have not set quiet hours yet. Add them in Automations, under Settings."}
+          </p>
+        </div>
+        <Switch
+          label="Respect quiet hours"
+          describedBy={`${id}-quiet`}
+          checked={flow.caps?.respect_quiet_hours !== false}
+          onChange={(respect_quiet_hours) => onChange({ ...flow, caps: { ...flow.caps, respect_quiet_hours } })}
+        />
+      </div>
+      <NumberField
+        label="Maximum sends per client each day"
+        hint="Counts email and WhatsApp across all automations, except booking reminders. Resets at midnight in your workspace time zone."
+        value={flow.caps?.per_lead_per_day ?? 1}
+        onChange={(per_lead_per_day) => onChange({ ...flow, caps: { ...flow.caps, per_lead_per_day } })}
+      />
+    </section>
+  );
+}
+
+const DID = { sent: "sent", completed: "done", skipped_for_test: "skipped for this test", would_run: "", would_wait: "", would_send: "", would_push: "", would_add: "", branch_check: "" };
+
+function Outcomes({ title, actions, empty, live }) {
+  if (!actions.length) return <p className="au-text">{empty}</p>;
+  return (
+    <>
+      <h4>{title}</h4>
+      <ol className="au-outcomes">
+        {actions.map((action, index) => {
+          const info = action.info || {};
+          const status = live ? DID[action.status] ?? String(action.status || "unknown").replaceAll("_", " ") : "";
+          const says = [
+            info.subject,
+            info.text,
+            info.html && emailText(info.html),
+            action.type === "push_owner" && info.title,
+            info.message,
+            info.reason,
+            info.template?.name && `Approved template: ${info.template.name}${info.template.language ? ` (${info.template.language})` : ""}`,
+          ].filter(Boolean);
+          return (
+            <li key={index}>
+              <strong>{stepTitle({ type: action.type, ...info })}{status ? `: ${status}` : ""}</strong>
+              {says.map((text, at) => <span key={at}>{text}</span>)}
+            </li>
+          );
+        })}
+      </ol>
+    </>
+  );
+}
+
+function TestIt({ userEmail, flow, onAsk }) {
+  const [leadEmail, setLeadEmail] = useState("");
+  const [would, setWould] = useState(null);
+  const [did, setDid] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  const run = async (kind, request, show) => {
+    setBusy(kind);
+    setError("");
+    setWould(null);
+    setDid(null);
+    try {
+      show(await request());
+    } catch (err) {
+      setError(String(err.message || err));
+    } finally {
+      setBusy("");
+    }
+  };
+  const preview = () => run("preview", () => api.dryRun(userEmail, flow, { lead_email: leadEmail }),
+    (data) => setWould(Array.isArray(data?.would) ? data.would : []));
+  const live = () => run("live", () => api.executeNow(userEmail, flow, {
+    lead_email: leadEmail,
+    ignore_waits: true,
+    ignore_quiet_hours: true,
+    bypass_rate_limits: true,
+  }), (data) => setDid(Array.isArray(data?.did) ? data.did : []));
+
+  return (
+    <section className="au-aside-part" aria-label="Test this automation">
+      <h3>Test this automation</h3>
+      <p className="ui-hint">Preview shows every step for one client and sends nothing. A live test does the steps now and may contact them.</p>
+      <Field label="Client's email">
+        <input
+          className="product-input"
+          type="email"
+          autoComplete="off"
+          value={leadEmail}
+          onChange={(event) => setLeadEmail(event.target.value)}
+        />
+      </Field>
+      <div className="au-test-actions">
+        <button type="button" className="product-button" disabled={!leadEmail || Boolean(busy)} onClick={preview}>
+          {busy === "preview" ? "Checking…" : "Preview"}
+        </button>
+        <button
+          type="button"
+          className="product-button"
+          disabled={!leadEmail || Boolean(busy)}
+          onClick={() => onAsk({
+            title: "Send a live test?",
+            text: `Send this test to ${leadEmail}? Wait steps, quiet hours and the daily maximum are bypassed for this one test.`,
+            yes: "Send it now",
+            run: live,
+          })}
+        >
+          {busy === "live" ? "Sending…" : "Send live test"}
+        </button>
+      </div>
+      {error ? <p className="ui-notice bad" role="alert">{error}</p> : null}
+      <div aria-live="polite">
+        {would ? <Outcomes title="What it would do" actions={would} empty="No actions would run." /> : null}
+        {did ? <Outcomes live title="What it did" actions={did} empty="Nothing ran." /> : null}
+      </div>
+    </section>
+  );
+}
+
+function Builder({ flow, setFlow, saved, dirty, busy, saving, error, whatsApp, profile, userEmail, onBack, onSave, onTurnOff, onDelete, onAsk }) {
+  const notify = useNotify();
+  const steps = flow.steps || [];
+  const trigger = flow.trigger || {};
+  const [keys, setKeys] = useState(() => steps.map(newKey));
+  // Nothing is open on a finished sequence, so it reads as sentences first.
+  const [open, setOpen] = useState(trigger.type ? "" : "trigger");
+  const scope = useRef(null);
+  const heading = useRef(null);
+  const alive = useRef(true);
+  const hold = useRef(null);
+  const focusNext = useRef("");
+
+  useEffect(() => {
+    alive.current = true;
+    const root = document.getElementById("root");
+    if (root) root.scrollTop = 0;
+    heading.current?.focus({ preventScroll: true });
+    return () => { alive.current = false; };
+  }, []);
+
+  useLayoutEffect(() => {
+    // A panel that closes above the pressed row must not move it.
+    if (hold.current) {
+      const { element, top } = hold.current;
+      hold.current = null;
+      const root = document.getElementById("root");
+      if (root && element.isConnected) root.scrollTop += element.getBoundingClientRect().top - top;
+    }
+    if (!focusNext.current) return;
+    const target = scope.current?.querySelector(`[data-focus="${focusNext.current}"]`);
+    focusNext.current = "";
+    target?.focus({ preventScroll: true });
+    const item = target?.closest("li");
+    // Something taller than the screen starts at its heading.
+    const tall = item?.offsetHeight > window.innerHeight / 2;
+    item?.scrollIntoView?.({ block: tall ? "start" : "nearest", behavior: prefersCalm() ? "auto" : "smooth" });
+  }, [open, keys]);
+
+  // The buttons were off while it tried to save, which drops the keyboard's place.
+  useEffect(() => {
+    if (error && document.activeElement === document.body) scope.current?.querySelector(".au-bar .primary")?.focus();
+  }, [error]);
+
+  const toggle = (key) => (event) => {
+    hold.current = { element: event.currentTarget, top: event.currentTarget.getBoundingClientRect().top };
+    setOpen(open === key ? "" : key);
+  };
+  const addStep = (type) => {
+    const key = newKey();
+    focusNext.current = key;
+    setKeys([...keys, key]);
+    setOpen(key);
+    setFlow({ ...flow, steps: [...steps, buildDefaultStep(type)] });
+  };
+  const removeStep = (index) => {
+    const [key, step] = [keys[index], steps[index]];
+    focusNext.current = keys[index + 1] || keys[index - 1] || "add";
+    setKeys(keys.filter((_, at) => at !== index));
+    setOpen("");
+    setFlow({ ...flow, steps: steps.filter((_, at) => at !== index) });
+    const putBack = (items, item) => [...items.slice(0, index), item, ...items.slice(index)];
+    notify(`Step ${index + 1} removed.`, {
+      undo: async () => {
+        if (!alive.current) throw new Error("That automation is no longer open.");
+        setKeys((current) => putBack(current, key));
+        setFlow((current) => ({ ...current, steps: putBack(current.steps, step) }));
+      },
+    });
+  };
+  const moveStep = (index, by) => {
+    const swap = (items) => {
+      const next = [...items];
+      [next[index], next[index + by]] = [next[index + by], next[index]];
+      return next;
+    };
+    setKeys(swap(keys));
+    setFlow({ ...flow, steps: swap(steps) });
+  };
+
+  return (
+    <div className="au-builder" ref={scope}>
+      <button type="button" className="product-button quiet au-back" disabled={busy} onClick={onBack}>
+        <LuArrowLeft aria-hidden="true" /> All automations
+      </button>
+      <h2 ref={heading} tabIndex={-1}>{saved ? saved.name : "New automation"}</h2>
+      <p className="au-lead">
+        {flow.enabled
+          ? "This is on. Your edits start to apply when you save."
+          : "This is off. Turning it on starts it for clients it applies to, with your sending rules."}
+      </p>
+
+      <fieldset className="au-layout" disabled={busy}>
+        <div className="au-main">
+          <Field label="Automation name">
+            <input
+              className="product-input"
+              value={flow.name || ""}
+              onChange={(event) => setFlow({ ...flow, name: event.target.value })}
+              onFocus={(event) => { if (event.target.value === "Untitled Automation") event.target.select(); }}
             />
           </Field>
 
-          <div>
-            <div style={{ color: C.text, fontWeight: 800, marginBottom: 8 }}>Then do this</div>
-            <div style={{ display: "grid", gap: 10 }}>
-              {(step.then || []).map((s, i) => (
-                <StepCard
-                  key={i}
-                  step={s}
-                  waTemplates={waTemplates}
-                  onChange={(patch) => {
-                    const arr = [...(step.then || [])];
-                    arr[i] = patch;
-                    set({ then: arr });
-                  }}
-                  onRemove={() => {
-                    const arr = [...(step.then || [])];
-                    arr.splice(i, 1);
-                    set({ then: arr });
-                  }}
-                />
-              ))}
-            </div>
+          <FlipScope dep={keys.join()}>
+            <ol className="au-steps is-main">
+              <li className={`au-step is-trigger${open === "trigger" ? " is-open" : ""}`}>
+                <span className="au-mark" aria-hidden="true"><i /></span>
+                <div className="au-head">
+                  <h3>When it starts</h3>
+                  <button type="button" aria-expanded={open === "trigger"} onClick={toggle("trigger")}>
+                    <span className="ui-sr">Edit when it starts:</span>{" "}
+                    <span className="au-detail">{triggerSentence(trigger) || "Choose what starts it"}</span>
+                    <LuChevronDown aria-hidden="true" />
+                  </button>
+                </div>
+                {open === "trigger" ? (
+                  <div className="au-panel"><TriggerFields trigger={trigger} onChange={(next) => setFlow({ ...flow, trigger: next })} /></div>
+                ) : null}
+              </li>
 
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-              {["send_email", "send_whatsapp", "wait"].map((t) => (
-                <Btn
-                  key={t}
-                  kind="ghost"
-                  onClick={() => set({ then: [...(step.then || []), buildDefaultStep(t)] })}
+              {steps.map((step, index) => (
+                <StepRow
+                  key={keys[index]}
+                  id={keys[index]}
+                  number={index + 1}
+                  name={`step ${index + 1}`}
+                  step={step}
+                  open={open === keys[index]}
+                  onToggle={toggle(keys[index])}
                 >
-                  + {STEP_ACTION_LABELS[t] || t.replaceAll("_", " ")}
-                </Btn>
+                  <StepFields
+                    step={step}
+                    path={String(index + 1)}
+                    trigger={trigger}
+                    whatsApp={whatsApp}
+                    onChange={(next) => setFlow({ ...flow, steps: steps.map((current, at) => (at === index ? next : current)) })}
+                  />
+                  <div className="au-panel-actions">
+                    <button type="button" className="product-button quiet" disabled={index === 0} onClick={() => moveStep(index, -1)}>Move up</button>
+                    <button type="button" className="product-button quiet" disabled={index === steps.length - 1} onClick={() => moveStep(index, 1)}>Move down</button>
+                    <button type="button" className="product-button quiet" onClick={() => removeStep(index)}>Remove</button>
+                  </div>
+                </StepRow>
               ))}
-            </div>
-          </div>
-        </div>
-      )}
 
-      {step.type === "push_owner" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))", gap: 10 }}>
-          <Field label="Notification title">
-            <Input value={step.title || "Give them a quick call"} onChange={(e) => set({ title: e.target.value })} />
-          </Field>
-          <Field label="Notification message">
-            <Input value={step.message || "This customer may benefit from a personal call."} onChange={(e) => set({ message: e.target.value })} />
-          </Field>
-        </div>
-      )}
-
-      {step.type === "add_tag" && (
-        <Field label="Tag to add">
-          <Input value={step.tag || "Needs Attention"} onChange={(e) => set({ tag: e.target.value })} />
-        </Field>
-      )}
-    </div>
-  );
-}
-
-function TemplateCard({ template, onUse }) {
-  const previewTrigger = PRETTY_TRIGGER[template?.trigger?.type]?.(template.trigger || {}) || "Ready-to-use automation";
-  const stepCount = Array.isArray(template?.steps) ? template.steps.length : 0;
-
-  return (
-    <div style={{ ...shellCard, padding: 18 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
-        <div>
-          <div style={{ color: C.text, fontWeight: 900, fontSize: 18 }}>
-            {template?.name || "Automation Template"}
-          </div>
-          <div style={{ color: C.muted, fontSize: 13, marginTop: 6 }}>{previewTrigger}</div>
-        </div>
-        <div
-          style={{
-            background: "rgba(247,203,83,0.12)",
-            color: C.gold,
-            border: "1px solid rgba(247,203,83,0.3)",
-            borderRadius: 999,
-            padding: "5px 10px",
-            fontSize: 12,
-            fontWeight: 900,
-          }}
-        >
-          {stepCount} step{stepCount === 1 ? "" : "s"}
-        </div>
-      </div>
-
-      <div style={{ marginTop: 14, color: C.text, fontSize: 14, lineHeight: 1.55 }}>
-        {flowSummary(template)}
-      </div>
-
-      <div style={{ marginTop: 16 }}>
-        {onUse && <Btn onClick={onUse}>Use Template</Btn>}
-      </div>
-    </div>
-  );
-}
-
-function FlowCard({ flow, onEdit, onDelete, onToggle, busy, canManage }) {
-  return (
-    <div style={{ ...shellCard, padding: 18 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <div style={{ color: C.text, fontWeight: 900, fontSize: 18 }}>{flow.name}</div>
-            <span
-              style={{
-                background: flow.enabled ? "rgba(48,180,108,0.13)" : "rgba(170,176,182,0.12)",
-                color: flow.enabled ? C.green : C.muted,
-                border: `1px solid ${flow.enabled ? "rgba(48,180,108,0.3)" : "rgba(170,176,182,0.25)"}`,
-                borderRadius: 999,
-                padding: "4px 10px",
-                fontSize: 12,
-                fontWeight: 900,
-              }}
-            >
-              {flow.enabled ? "Active" : "Draft"}
-            </span>
-          </div>
-
-          <div style={{ color: C.muted, fontSize: 13, marginTop: 8 }}>
-            {flowSummary(flow)}
-          </div>
+              <li className={`au-step is-add${open === "add" ? " is-open" : ""}`}>
+                <span className="au-mark" aria-hidden="true"><LuPlus /></span>
+                {open === "add" ? (
+                  <>
+                    <div className="au-head">
+                      <h3 data-focus="adding" tabIndex={-1}>Add a step</h3>
+                      <button type="button" className="product-button quiet" onClick={() => { focusNext.current = "add"; setOpen(""); }}>Cancel</button>
+                    </div>
+                    <ul className="au-choices">
+                      {Object.keys(STEP_DESCRIPTIONS).map((type) => (
+                        <li key={type}>
+                          <button type="button" onClick={() => addStep(type)}>
+                            <strong>{STEP_ACTION_LABELS[type]}</strong> <span>{STEP_DESCRIPTIONS[type]}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <button type="button" className="product-button" data-focus="add" onClick={() => { focusNext.current = "adding"; setOpen("add"); }}>Add step</button>
+                )}
+              </li>
+            </ol>
+          </FlipScope>
         </div>
 
-        {canManage && <Btn kind="outline" onClick={onToggle} disabled={busy} aria-label={`${flow.enabled ? "Pause" : "Publish"} ${flow.name}`}>
-          {flow.enabled ? "Pause" : "Publish"}
-        </Btn>}
-      </div>
-
-      <div style={{ marginTop: 14 }}>
-        <FlowDiagram flow={flow} />
-      </div>
-
-      {canManage && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
-        <Btn kind="ghost" onClick={onEdit} disabled={busy}>
-          Edit
-        </Btn>
-        <Btn kind="danger" onClick={onDelete} disabled={busy}>
-          Delete
-        </Btn>
-      </div>}
-    </div>
-  );
-}
-
-function TriggerChooser({ editing, setEditing }) {
-  const trig = editing?.trigger || { type: "" };
-
-  const setTriggerType = (type) => {
-    setEditing({
-      ...editing,
-      trigger:
-        type === "no_reply"
-          ? { type, days: trig.days || 3 }
-          : type === "new_lead"
-          ? { type, within_hours: trig.within_hours || 24 }
-          : type === "appointment_completed"
-          ? { type, within_days: trig.within_days || 2 }
-          : { type },
-    });
-  };
-
-  return (
-    <div style={{ ...shellCard, padding: 18 }}>
-      <SectionTitle
-        title="Choose a trigger"
-        subtitle="What should start this automation?"
-      />
-
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-        <Chip active={trig.type === "no_reply"} onClick={() => setTriggerType("no_reply")}>
-          No reply
-        </Chip>
-        <Chip active={trig.type === "new_lead"} onClick={() => setTriggerType("new_lead")}>
-          New customer
-        </Chip>
-        <Chip active={trig.type === "appointment_reminder"} onClick={() => setTriggerType("appointment_reminder")}>
-          Day before an appointment
-        </Chip>
-        <Chip active={trig.type === "appointment_no_show"} onClick={() => setTriggerType("appointment_no_show")}>
-          Appointment no-show
-        </Chip>
-        <Chip active={trig.type === "appointment_completed"} onClick={() => setTriggerType("appointment_completed")}>
-          Appointment completed
-        </Chip>
-      </div>
-
-      {trig.type === "no_reply" && (
-        <Field label="How many days with no reply?">
-          <Input
-            type="number"
-            value={trig.days || 3}
-            onChange={(e) =>
-              setEditing({
-                ...editing,
-                trigger: { ...trig, days: +e.target.value },
-              })
-            }
-            style={{ maxWidth: 180 }}
-          />
-        </Field>
-      )}
-
-      {trig.type === "new_lead" && (
-        <Field label="Treat as a new customer for how many hours?">
-          <Input
-            type="number"
-            value={trig.within_hours || 24}
-            onChange={(e) =>
-              setEditing({
-                ...editing,
-                trigger: { ...trig, within_hours: +e.target.value },
-              })
-            }
-            style={{ maxWidth: 180 }}
-          />
-        </Field>
-      )}
-
-      {trig.type === "appointment_completed" && (
-        <Field label="Run for appointments completed within how many days?">
-          <Input
-            type="number"
-            min="1"
-            max="90"
-            value={trig.within_days || 2}
-            onChange={(e) =>
-              setEditing({
-                ...editing,
-                trigger: { ...trig, within_days: +e.target.value },
-              })
-            }
-            style={{ maxWidth: 180 }}
-          />
-        </Field>
-      )}
-    </div>
-  );
-}
-
-function GuardrailsCard({ editing, setEditing }) {
-  return (
-    <div style={{ ...shellCard, padding: 18 }}>
-      <SectionTitle
-        title="Sending rules"
-        subtitle="Choose how this automation respects your customers' time."
-      />
-
-      <div style={{ display: "grid", gap: 14 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-          <div>
-            <div style={{ color: C.text, fontWeight: 800 }}>Stop if the customer replies</div>
-            <div style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>
-              Prevents follow-ups after the conversation becomes active again.
-            </div>
-          </div>
-          <Toggle
-            label="Stop if the customer replies"
-            checked={editing.auto_stop_on_reply}
-            onChange={(e) => setEditing({ ...editing, auto_stop_on_reply: e.target.checked })}
-          />
+        <div className="au-aside">
+          <SendingRules flow={flow} onChange={setFlow} profile={profile} />
+          <TestIt userEmail={userEmail} flow={flow} onAsk={onAsk} />
+          {saved ? (
+            <section className="au-aside-part">
+              <button type="button" className="product-button quiet au-delete" onClick={onDelete}>Delete this automation</button>
+            </section>
+          ) : null}
         </div>
+      </fieldset>
 
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-          <div>
-            <div style={{ color: C.text, fontWeight: 800 }}>Respect quiet hours</div>
-            <div style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>
-              Delays sends if the message would go out too late or too early.
-            </div>
-          </div>
-          <Toggle
-            label="Respect quiet hours"
-            checked={editing.caps?.respect_quiet_hours !== false}
-            onChange={(e) =>
-              setEditing({
-                ...editing,
-                caps: { ...(editing.caps || {}), respect_quiet_hours: e.target.checked },
-              })
-            }
-          />
-        </div>
-
-        <Field label="Maximum sends per client each day">
-          <Input
-            type="number"
-            min={1}
-            value={editing.caps?.per_lead_per_day ?? 1}
-            onChange={(e) =>
-              setEditing({
-                ...editing,
-                caps: { ...(editing.caps || {}), per_lead_per_day: +e.target.value },
-              })
-            }
-            style={{ maxWidth: 180 }}
-          />
-        </Field>
-        <small>Counts email and WhatsApp across all automations, except appointment reminders. Resets at midnight in your workspace time zone.</small>
-      </div>
-    </div>
-  );
-}
-
-function BranchSummary({ steps }) {
-  if (!steps?.length) return null;
-  return (
-    <ol className="workflow-branch" aria-label="Conditional actions">
-      {steps.map((step, index) => (
-        <li key={index}>
-          <span>{humanStepLabel(step)}</span>
-          <BranchSummary steps={step.then} />
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function WorkflowBuilder({ editing, setEditing, waTemplates, busy }) {
-  const [selection, setSelection] = useState("trigger");
-  const editorHeading = useRef(null);
-  const steps = editing.steps || [];
-  const selectedStep = typeof selection === "number" ? steps[selection] : null;
-  const trigger = editing.trigger || {};
-  const triggerLabel = PRETTY_TRIGGER[trigger.type]?.(trigger) || "Choose what starts this workflow";
-
-  const select = (next) => {
-    setSelection(next);
-    // On a narrow screen the editor follows the canvas. Bring the selected
-    // controls into view without moving desktop users away from the sequence.
-    if (window.matchMedia?.("(max-width: 1100px)").matches) {
-      window.requestAnimationFrame(() => editorHeading.current?.focus());
-    }
-  };
-  const addStep = (type) => {
-    setEditing({ ...editing, steps: [...steps, buildDefaultStep(type)] });
-    select(steps.length);
-  };
-  const removeStep = () => {
-    setEditing({ ...editing, steps: steps.filter((_, index) => index !== selection) });
-    select(steps.length > 1 ? Math.min(selection, steps.length - 2) : "trigger");
-  };
-  const moveStep = (direction) => {
-    const next = [...steps];
-    const target = selection + direction;
-    [next[selection], next[target]] = [next[target], next[selection]];
-    setEditing({ ...editing, steps: next });
-    select(target);
-  };
-
-  return (
-    <div className="automation-builder-grid">
-      <section className="workflow-canvas" aria-label="Workflow sequence">
-        <div className="workflow-canvas-heading">
-          <span>YOUR WORKFLOW</span>
-          <span>{steps.length} {steps.length === 1 ? "step" : "steps"}</span>
-        </div>
-        <ol className="workflow-sequence">
-          <li className="workflow-sequence-item">
-            <button type="button" className={`workflow-node ${selection === "trigger" ? "is-selected" : ""}`}
-              onClick={() => select("trigger")} disabled={busy} aria-current={selection === "trigger" ? "step" : undefined}
-              aria-controls="workflow-editor" aria-label="Edit trigger">
-              <span className="workflow-node-number" aria-hidden="true">↳</span>
-              <span className="workflow-node-copy"><span className="workflow-node-kind">Trigger</span><strong>{triggerLabel}</strong></span>
-              <span className="workflow-node-edit" aria-hidden="true">Edit</span>
+      {/* Always in view: the page scrolls behind it. */}
+      <div className="au-bar">
+        {error ? <p className="ui-notice bad" role="alert">{error}</p> : null}
+        <div className="au-bar-actions">
+          <span>{saved ? (dirty ? "You have unsaved changes." : "Everything is saved.") : "Not saved yet."}</span>
+          {flow.enabled ? (
+            <button type="button" className="product-button" disabled={busy} onClick={onTurnOff}>Turn off</button>
+          ) : (
+            <button type="button" className="product-button" disabled={busy} onClick={() => onSave(false)}>
+              {saving === "draft" ? "Saving…" : "Save draft"}
             </button>
-          </li>
-          {steps.map((step, index) => (
-            <li className="workflow-sequence-item" key={index}>
-              <button type="button" className={`workflow-node ${selection === index ? "is-selected" : ""}`}
-                onClick={() => select(index)} disabled={busy} aria-current={selection === index ? "step" : undefined}
-                aria-controls="workflow-editor" aria-label={`Edit step ${index + 1}: ${humanStepLabel(step)}`}>
-                <span className="workflow-node-number" aria-hidden="true">{index + 1}</span>
-                <span className="workflow-node-copy"><span className="workflow-node-kind">Step {index + 1}</span><strong>{humanStepLabel(step)}</strong></span>
-                <span className="workflow-node-edit" aria-hidden="true">Edit</span>
-              </button>
-              <BranchSummary steps={step.then} />
+          )}
+          <button type="button" className="product-button primary" disabled={busy} onClick={() => onSave(true)}>
+            {saving === "on" ? "Saving…" : flow.enabled ? "Save" : "Turn on"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------- LISTS -------------------- */
+function FlowRow({ flow, on, busy, canManage, issues, runs, runsKnown, paused, error, onEdit, onToggle, onRuns }) {
+  const latest = runs.find((run) => run.last_run);
+  const trouble = runs.filter((run) => run.status === "failed" || run.status === "held").length;
+  return (
+    <li className="au-row" data-flip={flow.id}>
+      <h3 className="au-name">{flow.name}</h3>
+      <p className="au-does">{flowSentence(flow)}</p>
+      <p className="au-next">
+        {latest ? <span>Last ran <time dateTime={latest.last_run}>{when(latest.last_run)}</time>{latest.lead_name ? ` for ${latest.lead_name}` : ""}.</span> : null}
+        {trouble ? (
+          <span>
+            <b>{trouble === 1 ? "1 run needs a look." : `${trouble} runs need a look.`}</b>{" "}
+            <button type="button" className="ui-link" onClick={onRuns}>See what happened</button>
+          </span>
+        ) : on && paused ? <span>It will not run while automatic sending is paused.</span>
+          : on ? (!latest && runsKnown ? <span>Waiting for the first client it applies to.</span> : null)
+            : error ? null : issues.length ? <span>Not ready to turn on. {issues.map(asSentence).join(" ")}</span>
+              : <span>Ready to turn on.</span>}
+      </p>
+      {error ? <Problem>{error}</Problem> : null}
+      {canManage ? (
+        <>
+          <Switch label={flow.name} checked={on} busy={busy} onChange={onToggle} />
+          <button type="button" className="product-button au-edit" data-edit={flow.id} aria-label={`Edit ${flow.name}`} onClick={onEdit}>Edit</button>
+        </>
+      ) : <span className="au-state">{on ? "On" : "Off"}</span>}
+    </li>
+  );
+}
+
+function TemplateList({ templates, salonFirst, onUse, onShowAll }) {
+  const groups = new Map([[salonFirst ? "Salon" : "", []]]);
+  templates.forEach((template) => {
+    const { group, name } = templateName(template);
+    groups.set(group, [...(groups.get(group) || []), { template, name }]);
+  });
+  const all = [...groups].filter(([, items]) => items.length);
+  // Under an empty list the first two groups are enough to start from.
+  const shown = onShowAll ? all.slice(0, 2) : all;
+  const lists = shown.map(([group, items]) => (
+    <section key={group} className="au-group" aria-label={group || "Any business"}>
+      <h3>{group || "Any business"}</h3>
+      <ul className="au-list">
+        {items.map(({ template, name }, index) => {
+          const says = firstMessage(template.steps);
+          return (
+            <li className="au-row is-template" key={template.id || index}>
+              <h4 className="au-name">{name}</h4>
+              <p className="au-does">{flowSentence(template)}</p>
+              {says && says !== READABLE["{{last_ai_text}}"] ? <p className="au-next">“{says}”</p> : null}
+              {onUse ? (
+                <button type="button" className="product-button au-edit" aria-label={`Use template: ${name}`} onClick={() => onUse(template)}>
+                  <span>Use<span className="au-wide"> template</span></span>
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  ));
+  return (
+    <>
+      {lists}
+      {shown.length < all.length ? (
+        <button type="button" className="product-button au-more" onClick={onShowAll}>See all {templates.length} templates</button>
+      ) : null}
+    </>
+  );
+}
+
+/* -------------------- RUN HISTORY -------------------- */
+const RUN_STATUS = {
+  running: ["Running", "healthy"],
+  completed: ["Completed", "inactive"],
+  failed: ["Failed", "risk"],
+  held: ["Held", "risk"],
+};
+const EVENT_WORDS = {
+  entered: "Client entered the automation",
+  reply: "Stopped because the client replied",
+  completed: "Finished",
+  retry: "Set to try again",
+};
+
+function Run({ run, canManage, busy, onRetry }) {
+  const [open, setOpen] = useState(false);
+  const events = useId();
+  const [status, tone] = RUN_STATUS[run.status] || [asSentence(String(run.status || "unknown")), "inactive"];
+  const outcomes = [
+    [run.messages_sent, "sent"],
+    [run.messages_skipped, "skipped"],
+    [run.messages_held, "held"],
+    [run.messages_failed, "failed"],
+  ].filter(([amount]) => Number(amount) > 0);
+  return (
+    <li className="au-run">
+      <div className="au-run-who">
+        <strong>{run.lead_name || "Unknown client"}</strong>
+        <span className={`health-pill ${tone}`}>{status}</span>
+      </div>
+      <p>
+        {run.flow_name}
+        {run.last_run ? <>, last activity <time dateTime={run.last_run}>{when(run.last_run)}</time></> : null}
+        {run.status === "running" ? <>, at step {Number(run.current_step || 0) + 1}</> : null}
+      </p>
+      {outcomes.length || run.replies_received ? (
+        <p className="au-run-counts ui-num">
+          {outcomes.map(([amount, word]) => <span key={word}>{amount} {word}</span>)}
+          {run.replies_received ? <span>{run.replies_received} {Number(run.replies_received) === 1 ? "reply" : "replies"}</span> : null}
+        </p>
+      ) : null}
+      {run.failure_reason ? <p className="au-run-why">{run.failure_reason}</p> : null}
+      {run.delivery_held && run.attempted_at ? (
+        <p>Attempted {when(run.attempted_at)}{run.provider_id ? `, reference ${run.provider_id}` : ""}</p>
+      ) : null}
+      <div className="au-run-actions">
+        {canManage && run.status === "failed" && !run.delivery_held && !run.delivery_failed ? (
+          <button type="button" className="product-button" disabled={busy} onClick={onRetry}>{busy ? "Queueing…" : "Retry run"}</button>
+        ) : null}
+        <button type="button" className="product-button quiet" aria-expanded={open} aria-controls={open ? events : undefined} onClick={() => setOpen(!open)}>
+          {open ? "Hide what happened" : "What happened"}
+        </button>
+      </div>
+      {open ? (
+        <ol className="au-events" id={events}>
+          {(run.events || []).map((event, index) => (
+            <li key={`${event.at}-${index}`}>
+              <time dateTime={event.at || undefined}>{event.at ? when(event.at) : ""}</time>
+              <span>{EVENT_WORDS[event.type] || event.label || event.type}</span>
             </li>
           ))}
-          <li className="workflow-sequence-item workflow-sequence-end">
-            <button type="button" className={`workflow-add ${selection === "add" ? "is-selected" : ""}`}
-              onClick={() => select("add")} disabled={busy} aria-controls="workflow-editor" aria-pressed={selection === "add"}>
-              <span aria-hidden="true">＋</span> Add step
-            </button>
-          </li>
+          {!run.events?.length ? <li>Nothing has been recorded yet.</li> : null}
         </ol>
-        <button type="button" className={`workflow-rules ${selection === "rules" ? "is-selected" : ""}`}
-          onClick={() => select("rules")} disabled={busy} aria-controls="workflow-editor" aria-pressed={selection === "rules"}>
-          <strong>Sending rules</strong>
-          <span>{editing.auto_stop_on_reply ? "Stops on reply" : "Continues after a reply"} · {editing.caps?.respect_quiet_hours !== false ? "Quiet hours on" : "Quiet hours off"}</span>
-        </button>
-      </section>
-
-      <section className="workflow-editor" id="workflow-editor" aria-labelledby="workflow-editor-heading">
-        <div className="workflow-editor-heading">
-          <h2 id="workflow-editor-heading" tabIndex={-1} ref={editorHeading}>
-            {selection === "trigger" ? "When it starts" : selection === "rules" ? "Workflow settings" : selection === "add" ? "Add a step" : `Step ${selection + 1}`}
-          </h2>
-          <p>{selection === "add" ? "Choose the next action in your workflow." : "Select any card to edit its details."}</p>
-        </div>
-        <fieldset className="workflow-fields" disabled={busy}>
-          {selection === "trigger" && <TriggerChooser editing={editing} setEditing={setEditing} />}
-          {selection === "rules" && <GuardrailsCard editing={editing} setEditing={setEditing} />}
-          {selection === "add" && (
-            <div className="workflow-actions">
-              {Object.keys(STEP_DESCRIPTIONS).map((type) => (
-                <button type="button" key={type} className="workflow-action" onClick={() => addStep(type)}>
-                  <strong>{STEP_ACTION_LABELS[type]}</strong><span>{STEP_DESCRIPTIONS[type]}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {selectedStep && (
-            <>
-              <div className="workflow-step-order">
-                <Btn kind="ghost" onClick={() => moveStep(-1)} disabled={selection === 0} aria-label="Move step up">↑ Move up</Btn>
-                <Btn kind="ghost" onClick={() => moveStep(1)} disabled={selection === steps.length - 1} aria-label="Move step down">↓ Move down</Btn>
-              </div>
-              <StepCard key={selection} step={selectedStep} waTemplates={waTemplates} onRemove={removeStep}
-                onChange={(step) => setEditing({ ...editing, steps: steps.map((current, index) => index === selection ? step : current) })} />
-            </>
-          )}
-        </fieldset>
-      </section>
-    </div>
-  );
-}
-
-function Preview({ userEmail, flow }) {
-  const [leadEmail, setLeadEmail] = useState("");
-  const [list, setList] = useState(null);
-  const [did, setDid] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState("");
-
-  const run = async () => {
-    setLoading(true);
-    setErr("");
-    setList(null);
-    setDid(null);
-    try {
-      const data = await api.dryRun(userEmail, flow, { lead_email: leadEmail });
-      setList(Array.isArray(data?.would) ? data.would : []);
-    } catch (e) {
-      setErr(String(e.message || e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const runNow = async () => {
-    if (!window.confirm(
-      `Send this test to ${leadEmail}? Wait steps and quiet-hour limits are bypassed for this one test.`
-    )) return;
-    setLoading(true);
-    setErr("");
-    setDid(null);
-    try {
-      const data = await api.executeNow(userEmail, flow, {
-        lead_email: leadEmail,
-        ignore_waits: true,
-        ignore_quiet_hours: true,
-        bypass_rate_limits: true,
-      });
-      setDid(Array.isArray(data?.did) ? data.did : []);
-    } catch (e) {
-      setErr(String(e.message || e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const renderInfoBits = (a) => {
-    const bits = [];
-    if (a.info?.subject) bits.push(a.info.subject);
-    if (a.info?.text) bits.push(a.info.text);
-    if (a.info?.html) bits.push(emailText(a.info.html));
-    if (a.info?.template?.name) bits.push(`[tpl:${a.info.template.name}${a.info.template.language ? "/" + a.info.template.language : ""}]`);
-    if (a.info?.used_lang) bits.push(`lang=${a.info.used_lang}`);
-    if (a.info?.mode) bits.push(`mode=${a.info.mode}`);
-    return bits.length ? <span style={{ opacity: 0.75, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}> — {bits.join(" · ")}</span> : null;
-  };
-
-  return (
-    <div style={{ ...softCard, padding: 16 }}>
-      <SectionTitle
-        title="Test this automation"
-        subtitle="Preview safely first. A live test performs the actions immediately and may contact the selected customer."
-      />
-
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Input
-          placeholder="customer@example.com"
-          aria-label="Test customer email"
-          value={leadEmail}
-          onChange={(e) => setLeadEmail(e.target.value)}
-          style={{ flex: 1, minWidth: 240 }}
-        />
-        <Btn kind="ghost" onClick={run} disabled={!leadEmail || loading}>
-          {loading ? "Running..." : "Preview"}
-        </Btn>
-        <Btn onClick={runNow} disabled={!leadEmail || loading}>
-          {loading ? "Sending..." : "Send Live Test"}
-        </Btn>
-      </div>
-
-      {err ? (
-        <div
-          style={{
-            marginTop: 12,
-            background: C.redBg,
-            color: C.redTxt,
-            border: "1px solid #4a1515",
-            borderRadius: 12,
-            padding: "10px 12px",
-            fontSize: 13,
-          }}
-        >
-          {err}
-        </div>
       ) : null}
-
-      <div style={{ marginTop: 14, display: "grid", gap: 14 }}>
-        <div style={{ ...softCard, padding: 14 }}>
-          <div style={{ color: C.text, fontWeight: 900, marginBottom: 8 }}>Would run now</div>
-          {list === null ? (
-            <div style={{ color: C.muted, fontSize: 13 }}>No preview run yet.</div>
-          ) : !list.length ? (
-            <div style={{ color: C.muted, fontSize: 13 }}>No actions would run.</div>
-          ) : (
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {list.map((a, i) => (
-                <li key={i} style={{ marginBottom: 6 }}>
-                  {STEP_ACTION_LABELS[a.type] || String(a.type || "Action").replaceAll("_", " ")}
-                  {renderInfoBits(a)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div style={{ ...softCard, padding: 14 }}>
-          <div style={{ color: C.text, fontWeight: 900, marginBottom: 8 }}>Executed actions</div>
-          {!Array.isArray(did) ? (
-            <div style={{ color: C.muted, fontSize: 13 }}>
-              No live test has run. Use <b>Send Live Test</b> only when you are ready to perform these actions.
-            </div>
-          ) : !did.length ? (
-            <div style={{ color: C.muted, fontSize: 13 }}>Nothing executed.</div>
-          ) : (
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {did.map((a, i) => (
-                <li key={i} style={{ marginBottom: 6 }}>
-                  {STEP_ACTION_LABELS[a.type] || String(a.type || "Action").replaceAll("_", " ")} — {String(a.status || "unknown").replaceAll("_", " ")}
-                  {renderInfoBits(a)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-    </div>
+    </li>
   );
 }
 
-function RunHistory({ userEmail, canManage }) {
-  const [history, setHistory] = useState([]);
-  const [summary, setSummary] = useState({});
-  const [selected, setSelected] = useState(null);
+function RunHistory({ userEmail, canManage, history, historyError, loadHistory, loadSummary, only, onShowAll }) {
+  const [summary, setSummary] = useState(null);
   const [busy, setBusy] = useState("");
-  const [historyError, setHistoryError] = useState("");
-  const load = async () => {
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
       // Both endpoints take the same nonblocking run-state lock.
-      const historyData = await api.getHistory(userEmail);
-      setHistory(historyData.history || []);
-      const dashboardData = await api.getDashboard(userEmail);
-      setSummary(dashboardData.summary || {}); setHistoryError("");
-    } catch (err) { setHistoryError(err.message || "Could not load automation history."); }
+      await loadHistory();
+      const dashboard = await loadSummary();
+      setSummary(dashboard?.summary || {});
+    } catch (err) {
+      setError(err.message || "Could not load run history.");
+    } finally {
+      setLoading(false);
+    }
+  }, [loadHistory, loadSummary]);
+  useEffect(() => { load(); }, [load]);
+
+  const retry = async (run) => {
+    setBusy(run.id);
+    setError("");
+    try {
+      await api.retryRun(userEmail, run.flow_id, run.run_key || run.lead_id);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
   };
-  useEffect(() => { load(); }, [userEmail]); // eslint-disable-line react-hooks/exhaustive-deps
-  const retry = async (row) => {
-    setBusy(row.id);
-    try { await api.retryRun(userEmail, row.flow_id, row.run_key || row.lead_id); await load(); } catch (err) { setHistoryError(err.message); } finally { setBusy(""); }
-  };
-  return <div style={{ display: "grid", gap: 16 }}>
-    <SectionTitle title="Run history" subtitle="See exactly what ran, what is waiting, and what needs attention." right={<Btn kind="ghost" onClick={load}>Refresh</Btn>} />
-    {historyError && <div style={{ ...softCard, padding: 14, color: C.redTxt }}>{historyError}</div>}
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12 }}>
-      <StatCard label="Customers entered" value={summary.leads_entered || 0} /><StatCard label="Running" value={summary.running || 0} accent /><StatCard label="Completed" value={summary.completed || 0} /><StatCard label="Failed" value={summary.failed || 0} /><StatCard label="Messages sent" value={summary.messages_sent || 0} /><StatCard label="Replies" value={summary.replies || 0} />
-      <StatCard label="Messages skipped" value={summary.messages_skipped || 0} />
-      <StatCard label="Messages held" value={summary.messages_held || 0} />
-      <StatCard label="Messages failed" value={summary.messages_failed || 0} />
-    </div>
-    <div style={{ ...shellCard, overflow: "hidden" }}>
-      {history.map((row) => <div key={row.id} style={{ padding: 16, borderBottom: `1px solid ${C.border}`, display: "grid", gap: 10 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><div><strong>{row.flow_name}</strong><div style={{ color: C.muted, fontSize: 13 }}>{row.lead_name} · Last activity {row.last_run ? new Date(row.last_run).toLocaleString() : "not yet"}</div></div><Chip active={row.status === "running"} onClick={() => setSelected(selected?.id === row.id ? null : row)}>{row.status}</Chip></div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", color: C.muted, fontSize: 13 }}><span>Step {row.current_step}</span><span>{row.messages_sent} sent</span><span>{row.messages_skipped || 0} skipped</span><span>{row.messages_held || 0} held</span><span>{row.messages_failed || 0} failed</span><span>· {row.replies_received} replies</span>{row.failure_reason && <span style={{ color: C.redTxt }}>· {row.failure_reason}</span>}</div>
-        {row.delivery_held && row.attempted_at && (
-          <div style={{ overflowWrap: "anywhere" }}>
-            Attempted {new Date(row.attempted_at).toLocaleString()}{row.provider_id && ` · Reference ${row.provider_id}`}
+
+  const runs = (history || []).filter((run) => !only || run.flow_id === only.id);
+  const figures = summary || {};
+  const problem = error || historyError;
+  return (
+    <section aria-labelledby="au-history">
+      <div className="au-top">
+        <div>
+          <h2 id="au-history">{only ? only.name : "Recent runs"}</h2>
+          {only ? <button type="button" className="ui-link" onClick={onShowAll}>Show runs of every automation</button> : null}
+        </div>
+        <button type="button" className="product-button" disabled={loading} onClick={load}>Refresh</button>
+      </div>
+      {problem ? <p className="ui-notice bad" role="alert">{problem}</p> : null}
+      {!only && history?.length ? (
+        <dl className="au-figures">
+          <div>
+            <dt>Clients entered</dt>
+            <dd>{figures.leads_entered || 0}</dd>
+            <dd className="au-figure-note">{figures.running || 0} running, {figures.completed || 0} completed, {figures.failed || 0} failed</dd>
           </div>
+          <div>
+            <dt>Messages sent</dt>
+            <dd>{figures.messages_sent || 0}</dd>
+            <dd className="au-figure-note">{figures.messages_skipped || 0} skipped, {figures.messages_held || 0} held, {figures.messages_failed || 0} failed</dd>
+          </div>
+          <div>
+            <dt>Replies</dt>
+            <dd>{figures.replies || 0}</dd>
+          </div>
+        </dl>
+      ) : null}
+      {runs.length ? (
+        <ul className="au-list">
+          {runs.map((run) => <Run key={run.id} run={run} canManage={canManage} busy={busy === run.id} onRetry={() => retry(run)} />)}
+        </ul>
+      ) : loading ? <p className="ui-loading" role="status">Loading run history…</p>
+        : problem ? null : (
+          <p className="au-empty">Nothing has run yet. Once an automation is on, every client it applies to is listed here with what was sent.</p>
         )}
-        {canManage && row.status === "failed" && !row.delivery_held && !row.delivery_failed && <div><Btn kind="outline" disabled={busy === row.id} onClick={() => retry(row)}>{busy === row.id ? "Queueing…" : "Retry run"}</Btn></div>}
-        {selected?.id === row.id && <div style={{ ...softCard, padding: 14 }}>{(row.events || []).length ? row.events.map((event, index) => <div key={`${event.at}-${index}`} style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 12, padding: "8px 0", borderBottom: `1px solid ${C.border}` }}><small style={{ color: C.muted }}>{event.at ? new Date(event.at).toLocaleString() : ""}</small><span>{event.label || event.type}</span></div>) : <span style={{ color: C.muted }}>No recorded events yet.</span>}</div>}
-      </div>)}
-      {!history.length && <div style={{ padding: 24, color: C.muted }}>No runs yet. Activate an automation or preview it with one customer.</div>}
-    </div>
-  </div>;
+    </section>
+  );
+}
+
+/* -------------------- SETTINGS -------------------- */
+const ZONES = [
+  ["America/Toronto", "Eastern (Toronto)"],
+  ["America/Winnipeg", "Central (Winnipeg)"],
+  ["America/Edmonton", "Mountain (Edmonton)"],
+  ["America/Vancouver", "Pacific (Vancouver)"],
+  ["UTC", "UTC"],
+];
+
+function SharedSettings({ userEmail, profile, onSaved }) {
+  const [form, setForm] = useState(profile);
+  const [state, setState] = useState("");
+  const [error, setError] = useState("");
+  const settle = useRef(0);
+  useEffect(() => () => clearTimeout(settle.current), []);
+
+  const field = (key) => ({
+    className: "product-input",
+    value: form[key] || "",
+    onChange: (event) => {
+      setState("");
+      setForm({ ...form, [key]: event.target.value });
+    },
+  });
+  const save = async (event) => {
+    event.preventDefault();
+    if (state === "saving") return;
+    clearTimeout(settle.current);
+    setState("saving");
+    setError("");
+    try {
+      const result = await api.saveProfile(userEmail, form);
+      const next = { ...form, ...(result?.profile || {}) };
+      setForm(next);
+      onSaved(next);
+      setState("saved");
+      settle.current = setTimeout(() => setState(""), 2400);
+    } catch (err) {
+      setState("");
+      const message = String(err.message || err);
+      setError(message.includes("booking_link") ? "Enter the whole booking link, starting with https://." : message);
+    }
+  };
+  const zone = form.timezone || "America/Toronto";
+
+  return (
+    <section aria-labelledby="au-settings">
+      <div className="au-top">
+        <div>
+          <h2 id="au-settings">Settings for every automation</h2>
+          <p>Your business name and booking link are written into messages. Messages wait during quiet hours, in the time zone you choose. Leave both times empty for none.</p>
+        </div>
+      </div>
+      <form className="au-settings" onSubmit={save} noValidate>
+        <Field label="Business name"><input {...field("business_name")} autoComplete="organization" /></Field>
+        <Field label="Booking link"><input {...field("booking_link")} type="url" inputMode="url" placeholder="https://" /></Field>
+        <Field label="Quiet hours start"><input {...field("quiet_hours_start")} type="time" /></Field>
+        <Field label="Quiet hours end"><input {...field("quiet_hours_end")} type="time" /></Field>
+        <Field label="Time zone">
+          <select {...field("timezone")} value={zone}>
+            {ZONES.some(([value]) => value === zone) ? null : <option value={zone}>{zone.replaceAll("_", " ")}</option>}
+            {ZONES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </Field>
+        <div className="au-settings-save">
+          <button type="submit" className="product-button primary" disabled={state === "saving"}>
+            {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "Save"}
+          </button>
+          <span className="ui-sr" role="status">{state === "saved" ? "Settings saved." : ""}</span>
+          {error ? <Problem>{error}</Problem> : null}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+/** Whether anything can run at all. The good news is one quiet line; the rest is a notice. */
+function Scheduler({ health }) {
+  if (!health || health.ok) return null;
+  // "unavailable" is our own answer when the check itself failed: that says
+  // nothing about whether sending is paused.
+  if (health.status === "scheduler_status_unknown" || health.status === "unavailable") {
+    return (
+      <p className="ui-notice au-health">
+        <span><strong>Scheduler status is unavailable.</strong> We could not verify automatic scheduling. Refresh to check again, or contact owner@retainai.ca for help.</span>
+      </p>
+    );
+  }
+  if (health.status === "scheduler_waiting") {
+    return (
+      <p className="ui-notice au-health">
+        <span><strong>Automatic scheduling is starting.</strong> Refresh shortly to check its status.</span>
+      </p>
+    );
+  }
+  return (
+    <p className={`ui-notice au-health${health.scheduler_enabled ? " bad" : ""}`}>
+      <span>
+        <strong>{health.scheduler_enabled ? "Automatic scheduling needs attention." : "Automatic sending is paused."}</strong>{" "}
+        {health.scheduler_enabled
+          ? "We could not confirm an active scheduler. Contact owner@retainai.ca for help."
+          : "Active automations will not run until the service is enabled. Contact owner@retainai.ca for help."}
+      </span>
+    </p>
+  );
 }
 
 /* -------------------- MAIN -------------------- */
@@ -1844,18 +1602,17 @@ export default function Automations({ user }) {
   const userEmail = (user?.org_id || user?.email || "").toLowerCase();
   const role = String(user?.role || (userEmail === user?.email?.toLowerCase() ? "owner" : "member")).toLowerCase();
   const canManage = role === "owner" || role === "manager";
+  const notify = useNotify();
 
   const [tab, setTab] = useState("flows");
   const [templates, setTemplates] = useState([]);
   const [flows, setFlows] = useState([]);
-  const [editing, setEditing] = useState(null);
+  const flowsNow = useRef([]);
   const [loading, setLoading] = useState(true);
-  const [savingFlow, setSavingFlow] = useState(false);
-  const flowMutation = useRef(false);
-  const [changingFlow, setChangingFlow] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [playbookError, setPlaybookError] = useState("");
+  const [health, setHealth] = useState(null);
   const [profile, setProfile] = useState({
     business_name: "",
     booking_link: "",
@@ -1863,50 +1620,134 @@ export default function Automations({ user }) {
     quiet_hours_end: "",
     timezone: "America/Toronto",
   });
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [profileSaved, setProfileSaved] = useState(false);
-  const [health, setHealth] = useState(null);
-  const [waTemplates, setWATemplates] = useState([]);
-  const workflowBusy = savingFlow || changingFlow;
 
-  const recordSavedFlow = (saved) => {
-    const next = flows.some((flow) => flow.id === saved.id)
-      ? flows.map((flow) => flow.id === saved.id ? saved : flow)
-      : [...flows, saved];
+  // WhatsApp templates come from Meta and can take seconds, so the page does
+  // not wait for them. Turning an automation on does.
+  const [whatsApp, setWhatsApp] = useState({ state: "loading", items: [] });
+  const whatsAppNow = useRef(whatsApp);
+  const whatsAppReady = useRef(null);
+
+  const [editing, setEditing] = useState(null);
+  const opened = useRef("");
+  const [saving, setSaving] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [turning, setTurning] = useState(null);
+  const [rowError, setRowError] = useState(null);
+  const flowMutation = useRef(false);
+  const busy = Boolean(saving || turning);
+  const returnTo = useRef("");
+  const page = useRef(null);
+
+  const [history, setHistory] = useState(null);
+  const [historyError, setHistoryError] = useState("");
+  const [runsOf, setRunsOf] = useState(null);
+  const historyRequest = useRef(null);
+  const summaryRequest = useRef(null);
+
+  const [ask, setAsk] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const askFirst = (question) => {
+    setAsk(question);
+    setAsking(true);
+  };
+
+  const showFlows = (next) => {
+    flowsNow.current = next;
     setFlows(next);
+    // The setup checklist's "Activate your first playbook" step is done only
+    // while a saved automation is actually active, not when one was opened.
     try {
       if (next.some((flow) => flow.enabled)) localStorage.setItem("retainai:onboarding-playbook", "1");
       else localStorage.removeItem("retainai:onboarding-playbook");
     } catch {}
   };
-
-  async function refreshFlows() {
+  const recordSavedFlow = (saved) => {
+    const current = flowsNow.current;
+    showFlows(current.some((flow) => flow.id === saved.id)
+      ? current.map((flow) => (flow.id === saved.id ? saved : flow))
+      : [...current, saved]);
+  };
+  const refreshFlows = async () => {
     const d = await api.listFlows(userEmail);
     const items = Array.isArray(d?.flows) ? d.flows : [];
-    const normalized = items.map((f) => normalizeFlow(f, userEmail));
-    setFlows(normalized);
-    // The setup checklist's "Activate your first playbook" step is done only
-    // while a saved automation is actually active, not when one was opened.
-    try {
-      if (normalized.some((flow) => flow.enabled)) localStorage.setItem("retainai:onboarding-playbook", "1");
-      else localStorage.removeItem("retainai:onboarding-playbook");
-    } catch {}
-  }
+    showFlows(items.map((f) => normalizeFlow(f, userEmail)));
+  };
+
+  // The list and Run history share one request: the server lets only one
+  // reader or writer at the run state, and refuses the others.
+  const loadHistory = useCallback(() => {
+    if (!historyRequest.current) {
+      historyRequest.current = api.getHistory(userEmail)
+        .then((data) => {
+          setHistory(Array.isArray(data?.history) ? data.history : []);
+          setHistoryError("");
+        })
+        .catch((err) => setHistoryError(err.message || "Could not load run history."))
+        .finally(() => { historyRequest.current = null; });
+    }
+    return historyRequest.current;
+  }, [userEmail]);
+  const loadSummary = useCallback(() => {
+    summaryRequest.current = api.getDashboard(userEmail).finally(() => { summaryRequest.current = null; });
+    return summaryRequest.current;
+  }, [userEmail]);
+
+  const openBuilder = (flow) => {
+    opened.current = JSON.stringify({ ...flow, enabled: null });
+    setSaveError("");
+    setRowError(null);
+    setEditing(flow);
+  };
+  const closeBuilder = (flowId) => {
+    returnTo.current = flowId || "new";
+    setEditing(null);
+    setTab("flows");
+  };
+  const edit = (next) => {
+    setSaveError("");
+    setEditing(next);
+  };
+  const dirty = Boolean(editing) && JSON.stringify({ ...editing, enabled: null }) !== opened.current;
+
+  // Back in the list, the keyboard is where it left off.
+  useEffect(() => {
+    if (editing || loading || !returnTo.current) return undefined;
+    let frame = 0;
+    const land = () => {
+      // A dialog that is still leaving would take the focus somewhere else.
+      if (document.querySelector(".ui-dialog")) {
+        frame = window.requestAnimationFrame(land);
+        return;
+      }
+      const row = page.current?.querySelector(`[data-edit="${returnTo.current}"]`) || page.current?.querySelector('[data-edit="new"]');
+      returnTo.current = "";
+      row?.focus();
+    };
+    land();
+    return () => window.cancelAnimationFrame(frame);
+  }, [editing, loading, flows]);
 
   useEffect(() => {
     let mounted = true;
 
+    const showWhatsApp = (next) => {
+      whatsAppNow.current = next;
+      if (mounted) setWhatsApp(next);
+    };
+    showWhatsApp({ state: "loading", items: [] });
+    whatsAppReady.current = api.getWATemplates(userEmail)
+      .then((wa) => showWhatsApp({ state: "ready", items: Array.isArray(wa?.templates) ? wa.templates : [] }))
+      .catch(() => showWhatsApp({ state: "failed", items: [] }));
+    api.getHealth(userEmail)
+      .catch(() => ({ ok: false, status: "unavailable" }))
+      .then((next) => { if (mounted) setHealth(next); });
+
     (async () => {
       try {
         setLoading(true);
-        setError("");
+        setLoadError("");
 
-        const [t, p, wa, automationHealth] = await Promise.all([
-          api.getTemplates(),
-          api.getProfile(userEmail),
-          api.getWATemplates(userEmail).catch(() => ({ templates: [] })),
-          api.getHealth(userEmail).catch(() => ({ ok: false, status: "unavailable" })),
-        ]);
+        const [t, p] = await Promise.all([api.getTemplates(), api.getProfile(userEmail)]);
 
         if (!mounted) return;
 
@@ -1919,28 +1760,24 @@ export default function Automations({ user }) {
           quiet_hours_end: p?.profile?.quiet_hours_end ?? "",
           timezone: p?.profile?.timezone || "America/Toronto",
         });
-        setHealth(automationHealth);
-
-        const waItems = wa?.templates || [];
-        setWATemplates(Array.isArray(waItems) ? waItems : []);
 
         try {
           const requested = localStorage.getItem("retainai:selected-playbook") || "";
           const match = templateItems.find((template) => template.id === requested);
           if (requested && match && canManage) {
-            setEditing(cloneTemplateToFlow(match, userEmail));
-            setTab("builder");
+            openBuilder(cloneTemplateToFlow(match, userEmail));
           } else if (requested) {
             if (match) setTemplates([match]);
-            else setError("This playbook is unavailable. Choose another template.");
+            else setPlaybookError("This playbook is unavailable. Choose another template.");
             setTab("templates");
           }
           localStorage.removeItem("retainai:selected-playbook");
         } catch {}
 
         await refreshFlows();
+        if (mounted) loadHistory();
       } catch (e) {
-        if (mounted) setError(String(e.message || e));
+        if (mounted) setLoadError(String(e.message || e));
       } finally {
         if (mounted) setLoading(false);
       }
@@ -1950,12 +1787,20 @@ export default function Automations({ user }) {
       mounted = false;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userEmail]);
+  }, [userEmail, attempt]);
 
-  const applyTemplate = (t) => {
-    setError(""); setNotice("");
-    setEditing(cloneTemplateToFlow(t, userEmail));
-    setTab("builder");
+  const applyTemplate = (t) => openBuilder(cloneTemplateToFlow(t, userEmail));
+
+  // Resolves at once when there is nothing to wait for.
+  const readyToWrite = async (enabled) => {
+    if (enabled && whatsAppNow.current.state === "loading") await whatsAppReady.current;
+    if (historyRequest.current) await historyRequest.current;
+    if (summaryRequest.current) await summaryRequest.current.catch(() => {});
+  };
+  const mustWait = (enabled) => Boolean(historyRequest.current || summaryRequest.current) || (enabled && whatsAppNow.current.state === "loading");
+  const stopUnfinished = (flow) => {
+    const issues = publicationIssues(flow, whatsAppNow.current);
+    if (issues.length) throw new Error(`Before turning this on: ${issues.join(" ")}`);
   };
 
   const saveFlow = async (enabled) => {
@@ -1963,18 +1808,13 @@ export default function Automations({ user }) {
     flowMutation.current = true;
 
     try {
-      setSavingFlow(true);
-      setError("");
-      setNotice("");
+      setSaving(enabled ? "on" : "draft");
+      setSaveError("");
 
-      if (enabled) {
-        const issues = publicationIssues(editing, waTemplates);
-        if (issues.length) {
-          throw new Error(`Before publishing: ${issues.join(" ")}`);
-        }
-      }
+      if (mustWait(enabled)) await readyToWrite(enabled);
+      if (enabled) stopUnfinished(editing);
       const payload = normalizeFlow({ ...editing, enabled }, userEmail);
-      const isUpdate = !!payload.id && flows.some((x) => x.id === payload.id);
+      const isUpdate = !!payload.id && flowsNow.current.some((x) => x.id === payload.id);
       const result = isUpdate
         ? await api.updateFlow(userEmail, payload.id, payload)
         : await api.createFlow(userEmail, payload);
@@ -1982,369 +1822,239 @@ export default function Automations({ user }) {
       recordSavedFlow(saved);
       // The write has succeeded. A failed list refresh must not leave a new
       // workflow looking unsaved and cause another create on retry.
-      setNotice(enabled ? "Automation published." : "Draft saved. It will not run until you publish it.");
+      let said = !enabled ? "Draft saved. It will not run until you turn it on."
+        : editing.enabled ? `“${saved.name}” is saved and still on.` : `“${saved.name}” is on.`;
       try { await refreshFlows(); }
-      catch { setNotice("Automation saved. The list could not refresh; reload to check the latest status."); }
-      setEditing(null);
-      setTab("flows");
+      catch { said = "Automation saved. The list could not refresh, so reload to check the latest status."; }
+      notify(said);
+      closeBuilder(saved.id);
     } catch (e) {
-      setError(String(e.message || e));
+      setSaveError(String(e.message || e));
     } finally {
       flowMutation.current = false;
-      setSavingFlow(false);
+      setSaving("");
     }
   };
 
-  const changePublishedState = async (flow, enabled) => {
+  const changePublishedState = async (flow, enabled, inBuilder = false) => {
     if (flowMutation.current) return;
     flowMutation.current = true;
-    setChangingFlow(true); setError(""); setNotice("");
+    setTurning({ id: flow.id, enabled });
+    setSaveError("");
+    setRowError(null);
     try {
-      if (enabled) {
-        const issues = publicationIssues(flow, waTemplates);
-        if (issues.length) throw new Error(`Before publishing: ${issues.join(" ")}`);
-      }
+      if (mustWait(enabled)) await readyToWrite(enabled);
+      if (enabled) stopUnfinished(flow);
       // Only change the saved enabled flag. Pausing must not publish edits
       // that are still open in the builder.
       const result = await api.enableFlow(userEmail, flow.id, enabled);
-      recordSavedFlow(normalizeFlow(result?.flow || { ...flow, enabled }, userEmail));
+      const saved = normalizeFlow(result?.flow || { ...flow, enabled }, userEmail);
+      recordSavedFlow(saved);
       setEditing((current) => current?.id === flow.id ? { ...current, enabled } : current);
-      setNotice(enabled ? "Automation published." : "Automation paused. Any open edits are still unsaved.");
+      let said = `“${saved.name}” is ${enabled ? "on" : "off"}.`;
+      if (inBuilder && dirty) said += " Your edits are not saved yet.";
       try { await refreshFlows(); }
-      catch { setNotice("Status saved. The list could not refresh; reload to check the latest status."); }
+      catch { said = "Status saved. The list could not refresh, so reload to check the latest status."; }
+      notify(said, inBuilder ? {} : {
+        undo: async () => {
+          const back = await api.enableFlow(userEmail, flow.id, !enabled);
+          recordSavedFlow(normalizeFlow(back?.flow || { ...saved, enabled: !enabled }, userEmail));
+          setEditing((current) => current?.id === flow.id ? { ...current, enabled: !enabled } : current);
+        },
+      });
     } catch (err) {
-      setError(String(err.message || err));
+      const text = String(err.message || err);
+      if (inBuilder) setSaveError(text);
+      else setRowError({ id: flow.id, text });
     } finally {
-      flowMutation.current = false; setChangingFlow(false);
+      flowMutation.current = false;
+      setTurning(null);
     }
   };
 
-  const saveProf = async () => {
-    setSavingProfile(true);
-    setProfileSaved(false);
-    setError("");
+  const deleteFlow = async (flow) => {
+    if (flowMutation.current) return;
+    flowMutation.current = true;
+    const before = flowsNow.current;
+    closeBuilder();
+    showFlows(before.filter((item) => item.id !== flow.id));
     try {
-      const result = await api.saveProfile(userEmail, profile);
-      setProfile({ ...profile, ...(result?.profile || {}) });
-      setProfileSaved(true);
-    } catch (e) {
-      setError(String(e.message || e));
+      if (mustWait(false)) await readyToWrite(false);
+      await api.deleteFlow(userEmail, flow.id);
+      notify(`“${flow.name}” deleted.`);
+      await refreshFlows().catch(() => {});
+    } catch (err) {
+      showFlows(before);
+      setRowError({ id: flow.id, text: `This could not be deleted. ${String(err.message || err)}` });
     } finally {
-      setSavingProfile(false);
+      flowMutation.current = false;
     }
   };
 
-  const stats = {
-    totalTemplates: templates.length,
-    totalFlows: flows.length,
-    activeFlows: flows.filter((f) => f.enabled).length,
-    draftFlows: flows.filter((f) => !f.enabled).length,
+  const goBack = () => {
+    if (!dirty) {
+      closeBuilder(editing.id);
+      return;
+    }
+    askFirst({
+      title: "Leave without saving?",
+      text: `Your changes to “${editing.name || "this automation"}” will be lost.`,
+      yes: "Discard changes",
+      no: "Keep editing",
+      danger: true,
+      run: () => closeBuilder(editing.id),
+    });
   };
+
+  const paused = Boolean(health && !health.ok && health.scheduler_enabled === false);
+  const runsKnown = Boolean(history) && history.length < 100;
+  const tabs = [["flows", "Automations"], ["templates", "Templates"], ["history", "History"], ...(canManage ? [["settings", "Settings"]] : [])];
+  const templateList = (onShowAll) => (
+    <TemplateList
+      templates={templates}
+      salonFirst={user?.setup_preset === "salon_barber"}
+      onUse={canManage ? applyTemplate : null}
+      onShowAll={onShowAll}
+    />
+  );
 
   return (
-    <div
-      className="automation-page"
-      style={{
-        width: "100%",
-        minHeight: "100vh",
-        background: C.bg,
-        color: C.text,
-      }}
-    >
-      <div
-        className="automation-header"
-        style={{
-          padding: "22px 22px 16px 22px",
-          borderBottom: `1px solid ${C.border}`,
-          background: C.panel,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "flex-start",
-            justifyContent: "space-between",
-            gap: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          <div>
-            <div style={{ fontSize: 24, fontWeight: 900, letterSpacing: -0.5 }}>Automation workspace</div>
-            <div style={{ color: C.muted, marginTop: 6, fontSize: 14 }}>
-      Build reliable customer follow-ups, review every action, and monitor what actually ran.
-            </div>
-          </div>
-
-          <div className="automation-tabs" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Chip disabled={workflowBusy} active={tab === "templates"} onClick={() => setTab("templates")}>
-              Templates
-            </Chip>
-            <Chip disabled={workflowBusy} active={tab === "flows"} onClick={() => setTab("flows")}>
-              My Automations
-            </Chip>
-            <Chip disabled={workflowBusy} active={tab === "history"} onClick={() => setTab("history")}>
-              Run History
-            </Chip>
-            {canManage && <Chip
-              disabled={workflowBusy}
-              active={tab === "builder"}
+    <div className="au-page" ref={page}>
+      {editing && !loading ? null : (
+        <div className="product-tabs au-tabs" role="group" aria-label="Automations">
+          <TabMarker active={tab} />
+          {tabs.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`product-tab${tab === key ? " active" : ""}`}
+              aria-pressed={tab === key}
               onClick={() => {
-                if (!editing) setEditing(buildEmptyFlow(userEmail));
-                setTab("builder");
+                setRunsOf(null);
+                setPlaybookError("");
+                setTab(key);
               }}
             >
-              Builder
-            </Chip>}
-          </div>
+              {label}
+            </button>
+          ))}
         </div>
-      </div>
+      )}
 
-      <div className="automation-content" style={{ padding: 22 }}>
-        {error ? (
-          <div
-            role="alert"
-            style={{
-              marginBottom: 16,
-              background: C.redBg,
-              color: C.redTxt,
-              border: "1px solid #4a1515",
-              borderRadius: 14,
-              padding: "12px 14px",
-              fontSize: 14,
-            }}
-          >
-            {error}
-          </div>
-        ) : null}
+      <Scheduler health={health} />
+      {loadError ? (
+        <div className="ui-notice bad" role="alert">
+          <span>Automations could not load. {loadError}</span>
+          <button type="button" className="product-button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+        </div>
+      ) : null}
+      {playbookError ? <p className="ui-notice bad" role="alert">{playbookError}</p> : null}
 
-        {notice && <div className="automation-notice" role="status">{notice}</div>}
+      {loading ? <p className="ui-loading" role="status">Loading automations…</p> : null}
 
-        {health?.status === "scheduler_status_unknown" ? (
-          <div className="automation-health automation-health--warning">
-            <strong>Scheduler status is unavailable.</strong> We could not verify automatic scheduling. Refresh to check again, or contact owner@retainai.ca for help.
-          </div>
-        ) : health?.status === "scheduler_waiting" ? (
-          <div className="automation-health automation-health--warning">
-            <strong>Automatic scheduling is starting.</strong> Refresh shortly to check its status.
-          </div>
-        ) : health && !health.ok ? (
-          <div className="automation-health automation-health--warning">
-            <strong>{health.scheduler_enabled ? "Automatic scheduling needs attention." : "Automatic sending is paused."}</strong>{" "}
-            {health.scheduler_enabled ? "We could not confirm an active scheduler. Contact owner@retainai.ca for help." : "Active automations will not run until the service is enabled. Contact owner@retainai.ca for help."}
-          </div>
-        ) : health?.ok ? (
-          <div className="automation-health automation-health--ok">
-            <strong>Automation engine online.</strong> Active automations are checked every {health.evaluation_interval_minutes || 10} minutes.
-          </div>
-        ) : null}
+      {!loading && editing ? (
+        <Builder
+          key={editing.id || "new"}
+          flow={editing}
+          setFlow={edit}
+          saved={flows.find((flow) => flow.id === editing.id)}
+          dirty={dirty}
+          busy={busy}
+          saving={saving}
+          error={saveError}
+          whatsApp={whatsApp}
+          profile={profile}
+          userEmail={userEmail}
+          onBack={goBack}
+          onSave={saveFlow}
+          onTurnOff={() => changePublishedState(editing, false, true)}
+          onAsk={askFirst}
+          onDelete={() => askFirst({
+            title: "Delete this automation?",
+            text: "It stops now, and its run history is deleted with it. This cannot be undone.",
+            yes: "Delete",
+            danger: true,
+            run: () => deleteFlow(editing),
+          })}
+        />
+      ) : null}
 
-        {canManage && <details className="automation-workspace-settings">
-          <summary>Workspace settings <span>Business details, quiet hours and time zone</span></summary>
-        <div
-          className="automation-summary-grid"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "minmax(0,1.3fr) minmax(340px,1fr)",
-            gap: 16,
-            marginBottom: 22,
-            alignItems: "stretch",
-          }}
-        >
-          <div className="automation-stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0,1fr))", gap: 12 }}>
-            <StatCard label="Templates" value={stats.totalTemplates} />
-            <StatCard label="Automations" value={stats.totalFlows} />
-            <StatCard label="Active" value={stats.activeFlows} accent />
-            <StatCard label="Drafts" value={stats.draftFlows} />
-          </div>
-
-          <div style={{ ...shellCard, padding: 16 }}>
-            <SectionTitle
-              title="Automation Settings"
-              subtitle="Shared defaults used by your automations. Quiet hours use the selected time zone."
-              right={
-                <Btn onClick={saveProf} disabled={savingProfile}>
-                  {savingProfile ? "Saving..." : "Save"}
-                </Btn>
-              }
-            />
-
-            <div
-              className="automation-settings-grid"
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, minmax(0,1fr))",
-                gap: 10,
-              }}
-            >
-              <Field label="Business name">
-                <Input
-                  value={profile.business_name}
-                  onChange={(e) => setProfile({ ...profile, business_name: e.target.value })}
-                  placeholder="RetainAI"
-                />
-              </Field>
-
-              <Field label="Booking link">
-                <Input
-                  value={profile.booking_link}
-                  onChange={(e) => setProfile({ ...profile, booking_link: e.target.value })}
-                  placeholder="https://..."
-                />
-              </Field>
-
-              <Field label="Quiet hours start">
-                <Input
-                  type="time"
-                  value={profile.quiet_hours_start}
-                  onChange={(e) => setProfile({ ...profile, quiet_hours_start: e.target.value })}
-                  placeholder="21:00"
-                />
-              </Field>
-
-              <Field label="Quiet hours end">
-                <Input
-                  type="time"
-                  value={profile.quiet_hours_end}
-                  onChange={(e) => setProfile({ ...profile, quiet_hours_end: e.target.value })}
-                  placeholder="08:00"
-                />
-              </Field>
-
-              <Field label="Time zone">
-                <Select
-                  value={profile.timezone || "America/Toronto"}
-                  onChange={(e) => setProfile({ ...profile, timezone: e.target.value })}
-                >
-                  <option value="America/Toronto">Eastern (Toronto)</option>
-                  <option value="America/Winnipeg">Central (Winnipeg)</option>
-                  <option value="America/Edmonton">Mountain (Edmonton)</option>
-                  <option value="America/Vancouver">Pacific (Vancouver)</option>
-                  <option value="UTC">UTC</option>
-                </Select>
-              </Field>
+      {!loading && !editing && tab === "flows" && !loadError ? (
+        <section aria-labelledby="au-yours">
+          <div className="au-top">
+            <div>
+              <h2 id="au-yours">{flows.length ? howManyOn(flows) : "No automations yet"}</h2>
+              {!canManage ? <p>Only owners and managers can change automations.</p> : null}
+              {health?.ok ? (
+                <p><strong>Automatic sending is on.</strong> Automations that are on are checked every {health.evaluation_interval_minutes || 10} minutes.</p>
+              ) : null}
+              {!flows.length && canManage ? <p>Start from one below, or build your own. Nothing runs until you turn it on.</p> : null}
             </div>
-            {profileSaved ? <div className="automation-save-success">Settings saved.</div> : null}
+            {canManage ? (
+              <button type="button" className="product-button primary" data-edit="new" onClick={() => openBuilder(buildEmptyFlow(userEmail))}>
+                New Automation
+              </button>
+            ) : null}
           </div>
-        </div>
-
-        </details>}
-
-        {loading ? (
-          <div style={{ ...shellCard, padding: 22, color: C.muted }}>Loading automations...</div>
-        ) : null}
-
-        {!loading && tab === "templates" && (
-          <div style={{ display: "grid", gap: 18 }}>
-            <SectionTitle
-              title="Start with a goal"
-              subtitle="Pick a ready-made automation and customize it in a minute."
-            />
-
-            {templates.length ? (
-              <div className="automation-template-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
-                {templates.map((t, i) => (
-                  <TemplateCard key={t.id || i} template={t} onUse={canManage ? () => applyTemplate(t) : null} />
-                ))}
-              </div>
-            ) : (
-              <div style={{ ...shellCard, padding: 18, color: C.muted }}>
-                No automation templates were returned by the API right now.
-              </div>
-            )}
-          </div>
-        )}
-
-        {!loading && tab === "flows" && (
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
-            <SectionTitle
-              title="My Automations"
-              subtitle={canManage ? "Manage active and draft automations in one place." : "Only owners and managers can change automations."}
-              right={canManage &&
-                <Btn
-                  disabled={workflowBusy}
-                  onClick={() => {
-                    setError(""); setNotice("");
-                    setEditing(buildEmptyFlow(userEmail));
-                    setTab("builder");
-                  }}
-                >
-                  New Automation
-                </Btn>
-              }
-            />
-
-            {flows.length ? (
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
-                {flows.map((f) => (
-                  <FlowCard
-                    key={f.id}
-                    flow={f}
+          {flows.length ? (
+            <FlipScope dep={flows.map((flow) => flow.id).join()}>
+              <ul className="au-list">
+                {flows.map((flow) => (
+                  <FlowRow
+                    key={flow.id}
+                    flow={flow}
+                    on={turning?.id === flow.id ? turning.enabled : flow.enabled}
+                    busy={busy}
                     canManage={canManage}
-                    onEdit={() => {
-                      setError(""); setNotice("");
-                      setEditing(normalizeFlow(f, userEmail));
-                      setTab("builder");
+                    issues={flow.enabled ? [] : publicationIssues(flow, whatsApp)}
+                    runs={(history || []).filter((run) => run.flow_id === flow.id)}
+                    runsKnown={runsKnown}
+                    paused={paused}
+                    error={rowError?.id === flow.id ? rowError.text : ""}
+                    onEdit={() => openBuilder(normalizeFlow(flow, userEmail))}
+                    onToggle={(enabled) => changePublishedState(flow, enabled)}
+                    onRuns={() => {
+                      setRunsOf(flow);
+                      setTab("history");
                     }}
-                    onDelete={async () => {
-                      if (!window.confirm("Delete this automation and its run history?")) return;
-                      const prev = [...flows];
-                      setFlows((curr) => curr.filter((x) => x.id !== f.id));
-                      try {
-                        await api.deleteFlow(userEmail, f.id);
-                        await refreshFlows();
-                      } catch (err) {
-                        setFlows(prev);
-                        setError(String(err.message || err));
-                      }
-                    }}
-                    busy={workflowBusy}
-                    onToggle={() => changePublishedState(f, !f.enabled)}
                   />
                 ))}
-              </div>
-            ) : (
-              <div style={{ ...shellCard, padding: 18, color: C.muted }}>
-                {canManage ? "No automations yet. Start from a template or create a new one." : "No automations yet."}
-              </div>
-            )}
-          </div>
-        )}
+              </ul>
+            </FlipScope>
+          ) : canManage ? templateList(() => setTab("templates")) : null}
+        </section>
+      ) : null}
 
-        {!loading && tab === "history" && <RunHistory userEmail={userEmail} canManage={canManage} />}
-
-        {!loading && canManage && tab === "builder" && editing && (
-          <div className="workflow-builder">
-            <div className="workflow-toolbar">
-              <div className="workflow-title">
-                <span className={`workflow-status ${editing.enabled ? "is-active" : ""}`}>{editing.enabled ? "Active" : "Draft"}</span>
-                <Field label="Automation name">
-                  <Input value={editing.name || ""} onChange={(event) => setEditing({ ...editing, name: event.target.value })}
-                    placeholder="Reconnect with inactive customers" disabled={workflowBusy} />
-                </Field>
-              </div>
-              <div className="workflow-toolbar-actions">
-                <Btn kind="ghost" disabled={workflowBusy} onClick={() => { setEditing(null); setTab("flows"); }}>Cancel</Btn>
-                {editing.enabled ? (
-                  <Btn kind="outline" disabled={workflowBusy} onClick={() => changePublishedState(editing, false)}>Pause</Btn>
-                ) : (
-                  <Btn kind="outline" disabled={workflowBusy} onClick={() => saveFlow(false)}>Save draft</Btn>
-                )}
-                <Btn disabled={workflowBusy} onClick={() => saveFlow(true)}>
-                  {savingFlow ? "Saving…" : editing.enabled ? "Save and publish" : "Publish"}
-                </Btn>
-              </div>
-              <p className="workflow-publish-note">{editing.enabled
-                ? "Your saved workflow is running. Save and publish to apply edits, or pause it without saving your changes."
-                : "A draft does not run. Publishing starts this workflow for matching customers, with your sending rules."}</p>
+      {!loading && !editing && tab === "templates" ? (
+        <section aria-labelledby="au-templates">
+          <div className="au-top">
+            <div>
+              <h2 id="au-templates">Start from a template</h2>
+              <p>{canManage ? "Each one opens as a draft you can change. Nothing runs until you turn it on." : "Only owners and managers can use a template."}</p>
             </div>
-            <WorkflowBuilder key={editing.id || "new"} editing={editing} setEditing={setEditing} waTemplates={waTemplates} busy={workflowBusy} />
-            <details className="workflow-test">
-              <summary>Test this workflow <span>Preview the steps before sending a live test</span></summary>
-              <Preview userEmail={userEmail} flow={editing} />
-            </details>
           </div>
-        )}
-      </div>
+          {templates.length ? templateList() : <p className="au-empty">No templates are available right now. You can still build your own.</p>}
+        </section>
+      ) : null}
+
+      {!loading && !editing && tab === "history" ? (
+        <RunHistory
+          userEmail={userEmail}
+          canManage={canManage}
+          history={history}
+          historyError={historyError}
+          loadHistory={loadHistory}
+          loadSummary={loadSummary}
+          only={runsOf}
+          onShowAll={() => setRunsOf(null)}
+        />
+      ) : null}
+
+      {!loading && !editing && canManage && tab === "settings" ? (
+        <SharedSettings userEmail={userEmail} profile={profile} onSaved={setProfile} />
+      ) : null}
+
+      <Confirm open={asking} ask={ask} onClose={() => setAsking(false)} />
     </div>
   );
 }
