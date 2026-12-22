@@ -270,6 +270,7 @@ function howManyOn(flows) {
 const SERVER_WORDS = [
   [/^lead[ _]not[ _]found\b.*$/i, "No client has that email address. Check the spelling, or add it to the client first."],
   [/^not_found$/, "This automation no longer exists. Reload to see the current list."],
+  [/^.*(failed to fetch|load failed|networkerror|network request failed).*$/i, "RetainAI could not be reached. Check your connection and try again."],
   [/\bWhatsApp templates could not be verified\b.*$/s, "Your WhatsApp templates could not be checked. Try again shortly."],
   [/ -> step /g, "."],
   [/^Complete the automation profile settings\.$/, "Add your business name and booking link in Automations, under Settings."],

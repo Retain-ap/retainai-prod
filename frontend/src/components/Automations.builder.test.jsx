@@ -681,7 +681,7 @@ test("a new automation whose saved answer was lost is updated, not made again, a
   fireEvent.click(await screen.findByRole("button", { name: "New automation" }));
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  expect(await screen.findByRole("alert")).toHaveTextContent("RetainAI could not be reached. Check your connection and try again.");
   view.unmount();
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Save draft" }));
