@@ -8908,6 +8908,33 @@ def _marketing_permission_error(lead):
                     "error": "Record the customer's permission in their contact details before sending follow-ups."}), 403
 
 
+def _ai_email_held():
+    return jsonify({"ok": False, "delivery_held": True,
+                    "error": "An earlier try may have reached this client, so this was not sent again. "
+                             "Check with them, or change the words to send a new message."}), 409
+
+
+def _ai_email_address_changed(owner_email, lead, seen, send_key):
+    """Refuse an email written for an address this client no longer has.
+
+    The same send may have gone to that address already, with its answer lost, so
+    the journal is read first: `sent: false` always means this send never went out.
+    """
+    earlier = send_key and dispatch_safety.prior_delivery(
+        FILE_EMAIL_DISPATCH, ["ai_email", owner_email, seen, send_key])
+    if earlier and earlier.get("status") == "sent":
+        return jsonify({"ok": True, "sent": True, "to": seen}), 200
+    if earlier and earlier.get("status") != "rejected":
+        return _ai_email_held()
+    name = _bounded_ai_text(lead.get("name"), 120) or "This client"
+    address = str(lead.get("email") or "").strip()[:320]
+    return jsonify({
+        "ok": False, "sent": False, "code": "client_email_changed",
+        "error": f"{name}’s email address is now {address}. Check it, then send." if address
+        else f"{name} no longer has an email address. Add one, then send.",
+    }), 409
+
+
 @app.route("/api/send-ai-message", methods=["POST"])
 def send_ai_message():
     try:
@@ -8949,6 +8976,8 @@ def send_ai_message():
         return jsonify({"ok": False, "error": "lead_not_found"}), 404
     lead = clean_contact(workspace_lead)
     to_email = str(lead.get("email") or "").strip().lower()
+    if requested_email and requested_email != to_email:
+        return _ai_email_address_changed(owner_email, lead, requested_email, send_key)
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to_email) or len(to_email) > 320:
         return jsonify({"ok": False, "error": "The selected customer needs a valid email address."}), 422
     if not marketing_consent.confirmed(lead):
@@ -9044,13 +9073,15 @@ def send_ai_message():
         "unsubscribe_link": unsubscribe_url,
     }
 
-    attempts, unanswered = [], []
+    attempts, unanswered, outcome = [], [], {}
     try:
         permission = _birthday_greeting_permission(owner_email) if prompt_type == "birthday" else nullcontext(True)
         with _marketing_address_lock(owner_email, to_email), permission as enabled:
             current = (_find_lead_by_id_for_owner(owner_email, lead_id) if lead_id
                        else _find_lead_by_email_for_owner(owner_email, to_email))
-            if not marketing_consent.confirmed(current) or marketing_consent.address(current.get("email")) != to_email:
+            if current and marketing_consent.address(current.get("email")) != to_email:
+                return _ai_email_address_changed(owner_email, current, to_email, send_key)
+            if not marketing_consent.confirmed(current):
                 return _marketing_permission_error(current)
             reply_to_addr = make_inbound_reply_address(owner_email, to_email)
             if not enabled:
@@ -9061,29 +9092,35 @@ def send_ai_message():
 
             def deliver():
                 attempts.append(True)
-                return send_email_with_template(
-                    to_email=to_email,
-                    template_id=template_id,
-                    dynamic_data=dynamic_data,
-                    subject=subject,
-                    from_email=Email(SENDER_EMAIL, business_name),
-                    reply_to_email=reply_to_addr,
-                    unsubscribe_url=unsubscribe_url,
-                    unanswered=unanswered,
-                )
+                accepted = False
+                try:
+                    accepted = send_email_with_template(
+                        to_email=to_email,
+                        template_id=template_id,
+                        dynamic_data=dynamic_data,
+                        subject=subject,
+                        from_email=Email(SENDER_EMAIL, business_name),
+                        reply_to_email=reply_to_addr,
+                        unsubscribe_url=unsubscribe_url,
+                        unanswered=unanswered,
+                    )
+                finally:
+                    outcome["rejected"] = not accepted and not unanswered
+                return accepted
 
             if not send_key:
                 ok = deliver()
             else:
                 # The same send, repeated because its answer was lost, goes out once.
                 try:
-                    dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, ["ai_email", owner_email, to_email, send_key], deliver)
+                    dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, ["ai_email", owner_email, to_email, send_key], deliver,
+                                                  details=outcome)
                     ok = True
+                except dispatch_safety.DeliveryRejected:
+                    ok = False
                 except dispatch_safety.DeliveryHeld:
                     if not attempts:
-                        return jsonify({"ok": False, "delivery_held": True,
-                                        "error": "An earlier try may have reached this client, so this was not sent again. "
-                                                 "Check with them, or change the words to send a new message."}), 409
+                        return _ai_email_held()
                     ok = False
     except Exception:
         try:
@@ -9096,7 +9133,9 @@ def send_ai_message():
                 "error": "Failed to send AI message",
             }), 502
         # It was handed over, but the outcome could not be saved.
-        unanswered.append(True)
+        ok = False
+        if not outcome.get("rejected"):
+            unanswered.append(True)
 
     if unanswered:
         return jsonify({"ok": False, "delivery_held": True,
