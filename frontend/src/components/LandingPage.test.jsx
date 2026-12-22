@@ -10,7 +10,7 @@ test("the actual product capture is labelled as example data, not customer proof
   render(<MemoryRouter><LandingPage /></MemoryRouter>);
   const preview = screen.getByRole("figure", { name: "RetainAI workspace with example data" });
   expect(within(preview).getByText("Actual RetainAI workspace · example data")).toBeInTheDocument();
-  expect(within(preview).getByRole("img", { name: /Contacts screen with six fictional customer records/ })).toHaveAttribute("src", "/images/retainai-contacts-example.jpg");
+  expect(within(preview).getByRole("img", { name: /Today screen for an example hair salon/ })).toHaveAttribute("src", "/images/retainai-today-example.webp");
   expect(within(preview).queryByText(/^\s*Live\s*$/)).not.toBeInTheDocument();
 });
 

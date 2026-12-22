@@ -11,10 +11,16 @@
   "usage": null,
   "externalMention": null,
   "productCapture": {
-    "src": "/images/retainai-contacts-example.jpg",
-    "alt": "RetainAI Contacts screen with six fictional customer records, follow-up statuses, search and contact import controls",
+    "src": "/images/retainai-today-example.webp",
+    "alt": "RetainAI Today screen for an example hair salon: three bookings, then four fictional clients past their usual visit, each with the number of days late and a button to follow up",
     "width": 1280,
-    "height": 720,
-    "capturedOn": "2026-11-11"
+    "height": 800,
+    "capturedOn": "2026-12-22",
+    "phone": {
+      "src": "/images/retainai-today-example-phone.webp",
+      "alt": "The same Today screen on a phone",
+      "width": 390,
+      "height": 844
+    }
   }
 }

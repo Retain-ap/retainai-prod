@@ -56,7 +56,7 @@
   .scan-lines.with-dates .va-row > .vl:not(.has-dates) .vl-date { display: block; }
 }
 @container visits (max-width: 620px) {
-  .va.scan-lines { --span: min(var(--fit), 210); }
+  .va.scan-lines { --room: 7.625rem; --span: min(var(--fit), 210); }
   .va.scan-lines.with-dates { --span: min(var(--fit), 152); }   /* room for a date over each mark */
   /* The words stop short of the Today rule and the value stands past it. */
   .scan-lines .va-row { grid-template-columns: calc(var(--tx) - var(--pad) - 6px) minmax(0, 1fr); }
