@@ -32,7 +32,7 @@ import MyDay from "./MyDay.jsx";
 import ClientDrawer from "./ClientDrawer";
 import { unavailable } from "./FeedNotice";
 import { NoticeProvider, useNotify } from "./Notices";
-import { focusRow } from "./FlipScope";
+import { focusPlaceLeft, focusRow, rowNamed } from "./FlipScope";
 import { clockTime, noAddressWords, savedBookingWords } from "./BookingParts";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
@@ -310,26 +310,38 @@ function CrmDashboard({ authenticatedUser }) {
   // #root is the page's scroller. A new section starts at its top; Back returns
   // to where that page was left. The address and the section change in separate
   // renders, and a long list is drawn in parts, so the wanted place is kept
-  // until the right page is up and long enough, or the person scrolls.
+  // until the right page is up and long enough, or the person scrolls. The
+  // keyboard returns with it, to the row it was in.
   const navigationType = useNavigationType();
   const scrollPlaces = useRef(new Map());
   const pageKey = useRef(location.key);
   const wantedPlace = useRef(null);
+  const rowsLeft = useRef(new Map());
+  const goingBack = useRef(false);
   useEffect(() => {
     const scroller = document.getElementById("root");
     if (!scroller) return undefined;
+    // The browser is already at the next address while the old page is on
+    // screen, and a shorter page moves the scroller by itself.
+    const onThisPage = () => (window.history.state?.key ?? "default") === pageKey.current;
     const remember = () => {
-      // The browser is already at the next address while the old page is on
-      // screen, and a shorter page moves the scroller by itself.
-      if ((window.history.state?.key ?? "default") !== pageKey.current) return;
-      if (wantedPlace.current === null) scrollPlaces.current.set(pageKey.current, scroller.scrollTop);
+      if (onThisPage() && wantedPlace.current === null) scrollPlaces.current.set(pageKey.current, scroller.scrollTop);
     };
-    const takeOver = () => { wantedPlace.current = null; };
+    // A drawer or dialog lies over the page: its row is still the one that was left.
+    const rememberRow = ({ target }) => {
+      if (onThisPage() && target.closest(".crm-main-content")) rowsLeft.current.set(pageKey.current, target.closest("[data-flip]")?.dataset.flip);
+    };
+    const takeOver = () => {
+      wantedPlace.current = null;
+      goingBack.current = false;
+    };
     const hands = ["wheel", "touchmove", "pointerdown", "keydown"];
     scroller.addEventListener("scroll", remember, { passive: true });
+    scroller.addEventListener("focusin", rememberRow);
     hands.forEach((name) => window.addEventListener(name, takeOver, { passive: true, capture: true }));
     return () => {
       scroller.removeEventListener("scroll", remember);
+      scroller.removeEventListener("focusin", rememberRow);
       hands.forEach((name) => window.removeEventListener(name, takeOver, { capture: true }));
     };
   }, []);
@@ -340,20 +352,24 @@ function CrmDashboard({ authenticatedUser }) {
       pageKey.current = location.key;
       if (navigationType === "REPLACE") scrollPlaces.current.set(location.key, scroller.scrollTop);
       else wantedPlace.current = navigationType === "POP" ? scrollPlaces.current.get(location.key) || 0 : 0;
+      goingBack.current = navigationType === "POP";
     }
     if (wantedPlace.current === null) return undefined;
     scroller.scrollTop = wantedPlace.current;
     const until = performance.now() + 1500;
+    const row = goingBack.current ? rowsLeft.current.get(location.key) : "";
     let frame;
     const settle = () => {
       if (wantedPlace.current === null) return;
       const long = scroller.scrollHeight - scroller.clientHeight >= wantedPlace.current;
-      if (!long && performance.now() < until) {
+      if (!(long && (!row || rowNamed(row))) && performance.now() < until) {
         frame = requestAnimationFrame(settle);
         return;
       }
       scroller.scrollTop = wantedPlace.current;
       wantedPlace.current = null;
+      if (goingBack.current && lostPlace()) focusPlaceLeft(row);
+      goingBack.current = false;
     };
     frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);
@@ -369,7 +385,7 @@ function CrmDashboard({ authenticatedUser }) {
     if (openedSection.current === section) return undefined;
     openedSection.current = section;
     const frame = requestAnimationFrame(() => {
-      if (!lostPlace()) return;
+      if (goingBack.current || !lostPlace()) return;
       const heading = document.querySelector(".crm-main-content h1");
       heading?.setAttribute("tabindex", "-1");
       heading?.focus({ preventScroll: true });

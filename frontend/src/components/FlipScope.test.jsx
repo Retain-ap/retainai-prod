@@ -2,8 +2,8 @@
    rows are matched by data-flip and measured, which no role exposes */
 import { vi } from "vitest";
 import React from "react";
-import { render } from "@testing-library/react";
-import FlipScope from "./FlipScope";
+import { render, screen } from "@testing-library/react";
+import FlipScope, { focusPlaceLeft } from "./FlipScope";
 import { MOTION } from "../motion";
 
 const HEIGHT = 60;
@@ -76,4 +76,41 @@ test("a second change takes over from the first, and leaving stops everything", 
   expect(second.length).toBeGreaterThan(0);
   unmount();
   second.forEach((run) => expect(run.cancel).toHaveBeenCalled());
+});
+
+describe("the place that was left", () => {
+  // Each line of the page is 100px high, and the page has been scrolled by 150px.
+  const page = () => {
+    render(
+      <main className="crm-main-content">
+        <h1>Clients</h1>
+        <h2 className="ui-sr">Everyone</h2>
+        <h2>Past due</h2>
+        <ul>{["ava", "ben"].map((name) => <li key={name} data-flip={name}><button type="button">{name}</button></li>)}</ul>
+      </main>
+    );
+    [...screen.getAllByRole("heading"), ...screen.getAllByRole("button")].forEach((item, index) => {
+      item.getBoundingClientRect = () => ({ top: index * 100 - 150 });
+    });
+  };
+
+  test("is the row itself while it is there, even off screen", () => {
+    page();
+    screen.getByRole("button", { name: "ben" }).getBoundingClientRect = () => ({ top: -900 });
+    focusPlaceLeft("ben");
+    expect(screen.getByRole("button", { name: "ben" })).toHaveFocus();
+  });
+
+  test("is the first title or row in view once that row has gone, never the page title above", () => {
+    page();
+    focusPlaceLeft("cleo");
+    expect(screen.getByRole("heading", { name: "Past due" })).toHaveFocus();
+  });
+
+  test("is a row when no title is in view", () => {
+    page();
+    screen.getByRole("heading", { name: "Past due" }).getBoundingClientRect = () => ({ top: -10 });
+    focusPlaceLeft();
+    expect(screen.getByRole("button", { name: "ava" })).toHaveFocus();
+  });
 });
