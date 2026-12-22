@@ -277,6 +277,90 @@ test("adding, changing and deleting a client is said once it is stored, with the
   expect(screen.getByText("Theo Park deleted. Their upcoming booking stays in your calendar.")).toBeInTheDocument();
 });
 
+const open = (section) => act(async () => { window.RetainAI.openSection(section); await new Promise((resolve) => setTimeout(resolve, 0)); });
+const openBookings = async () => {
+  await open("calendar");
+  fireEvent.click(screen.getByRole("button", { name: "Bookings" }));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+};
+
+test("taking back a legacy booking's outcome from another page keeps what was saved on the clients since", async () => {
+  const visit = { title: "Colour", date: "2026-12-21", time: "15:00", done: false };
+  server.leads = [{ ...lily, appointments: [visit] }, theo];
+  server.visits = [];
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  await openBookings();
+  fireEvent.click(await screen.findByRole("button", { name: /^No-show/ }));
+  expect(await screen.findByText("Lily Pham marked as a no-show.")).toBeInTheDocument();
+  await open("dashboard");
+  act(() => form.props.onSave({ ...theo, name: "Theo P" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(server.leads[0].appointments[0].status).toBe("scheduled"));
+  expect(storedNames()).toEqual(["Lily Pham", "Theo P"]);
+  expect(drawer.props.leads.map((lead) => lead.name)).toEqual(["Lily Pham", "Theo P"]);
+  expect(server.leads[0].appointments).toEqual([{ ...visit, completed: false, is_done: false, status: "scheduled" }]);
+});
+
+test("an outcome taken back from Today is taken back on the bookings page too, once", async () => {
+  await mount();
+  fireEvent.click(await booking().findByRole("button", { name: /^Complete/ }));
+  await screen.findByRole("button", { name: "Undo" });
+  await openBookings();
+  expect(await screen.findByRole("button", { name: "History" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^No-show/ })).toBeNull();
+  const reads = () => server.calls.filter((call) => call.method === "GET" && call.path.startsWith("appointments/")).length;
+  const before = reads();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: /^No-show/ })).toBeInTheDocument();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  // One read for the page and one for the rest of the app.
+  expect(reads()).toBe(before + 2);
+  expect(screen.getAllByText("Theo Park's booking is open again.")).toHaveLength(1);
+});
+
+test("an outcome taken back after the bookings page was left and opened again shows there too", async () => {
+  await mount();
+  await openBookings();
+  fireEvent.click(await screen.findByRole("button", { name: /^No-show/ }));
+  expect(await screen.findByText("Theo Park marked as a no-show.")).toBeInTheDocument();
+  await open("dashboard");
+  await openBookings();
+  expect(screen.queryByRole("button", { name: /^No-show/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: /^No-show/ })).toBeInTheDocument();
+});
+
+test("a client can be deleted after the bookings page was open", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  await openBookings();
+  await open("dashboard");
+  await act(async () => { expect(await drawer.props.onDeleteLead("theo")).toBe(true); });
+  expect(server.leads).toEqual([lily]);
+});
+
+test("a booking from the month names the address its form showed, also when it is gone", async () => {
+  server.leads = [{ ...lily, email: "old@example.test" }, { ...theo, email: "theo@example.test" }];
+  await mount("/app?section=calendar");
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  const add = async (name) => {
+    fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+    fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: name } });
+    fireEvent.click(dialog.getByRole("option", { name: new RegExp(name) }));
+    fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Cut" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    return server.calls.filter((call) => call.method === "POST" && call.path.startsWith("appointments/")).at(-1).body;
+  };
+  expect(await add("Theo Park")).toMatchObject({ lead_id: "theo", lead_email: "theo@example.test" });
+  server.on = (path, method) => (path === "leads" && method === "POST" ? json({ error: "Storage is busy." }, 500) : null);
+  act(() => form.props.onSave({ ...lily, email: "" }));
+  expect(await add("Lily Pham")).toMatchObject({ lead_id: "lily", lead_email: "" });
+});
+
 test("the tab names the page, and a page opened from a control that went with the old one starts at its title", async () => {
   await mount();
   expect(document.title).toBe("Today | RetainAI");

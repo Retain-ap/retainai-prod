@@ -183,6 +183,35 @@ class AppointmentTimeTests(unittest.TestCase):
                 self.assertEqual(response.get_json()["confirmation_reason"], "delivery_failed")
                 self.assertIn("email service", response.get_json()["message"])
 
+    def test_a_confirmation_goes_only_to_the_address_the_form_showed(self):
+        for shown, reason, words in (
+            ({}, None, "confirmation sent"),
+            ({"lead_email": " J@Example.com "}, None, "confirmation sent"),
+            ({"lead_email": ""}, "client_email_missing", "has no email address"),
+            ({"lead_email": None}, "client_email_missing", "has no email address"),
+            ({"lead_email": "new@example.com"}, "client_email_changed", "was just changed"),
+        ):
+            with self.subTest(shown=shown), patch.object(retainai, "load_users", return_value=_users()), patch.object(
+                retainai, "load_leads", return_value={"owner@example.com": [{"id": "1", "name": "Jenna", "email": "j@example.com"}]}
+            ), patch.object(retainai, "load_appointments", return_value={}), patch.object(
+                retainai, "save_appointments"
+            ) as save, patch.object(retainai, "create_ics_file"), patch.object(
+                retainai, "_appointment_email_footer", return_value={"unsubscribe_url": "https://example.com"}
+            ), patch.object(retainai, "send_email_with_template", return_value=True) as send, patch.object(
+                retainai, "add_notification"
+            ) as notify:
+                response = self._client().post("/api/appointments/owner@example.com",
+                                               json={"lead_id": "1", "appointment_time": "2030-07-02T10:30", **shown})
+            self.assertEqual(response.status_code, 201)
+            save.assert_called_once()
+            payload = response.get_json()
+            self.assertEqual(payload["confirmation_reason"], reason)
+            self.assertIn(words, payload["message"])
+            self.assertEqual(payload["confirmation_skipped"], bool(reason))
+            self.assertEqual([call.kwargs["to_email"] for call in send.call_args_list], [] if reason else ["j@example.com"])
+            if reason:
+                self.assertIn(words, notify.call_args.kwargs["message"])
+
     def test_a_visit_entered_after_the_fact_sends_no_email(self):
         client_row = {"id": "1", "name": "Jenna Park", "email": "j@example.com"}
         for body in (

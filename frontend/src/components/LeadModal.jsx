@@ -43,16 +43,16 @@ export default function LeadModal({ open = true, lead, tags, onClose, onSave }) 
 
 function ClientForm({ contact, tags, onDismiss, onCancel, onSave, changed }) {
   const lead = withoutPlaceholder(contact);
-  const [name, setName] = useState(lead?.name || "");
-  const [email, setEmail] = useState(lead?.email || "");
-  const [phone, setPhone] = useState(lead?.phone || "");
+  const [name, setName] = useState(String(lead?.name || ""));
+  const [email, setEmail] = useState(String(lead?.email || ""));
+  const [phone, setPhone] = useState(String(lead?.phone || ""));
   const [birthday, setBirthday] = useState(lead?.birthday ? lead.birthday.slice(0, 10) : "");
   const [leadTags, setLeadTags] = useState(lead?.tags || []);
   const [note, setNote] = useState("");
   const savedUpdates = Array.isArray(lead?.updates) ? lead.updates : [];
   const notes = contactUpdates({ ...lead, updates: savedUpdates });
 
-  const edited = name !== (lead?.name || "") || email !== (lead?.email || "") || phone !== (lead?.phone || "")
+  const edited = name !== String(lead?.name || "") || email !== String(lead?.email || "") || phone !== String(lead?.phone || "")
     || birthday !== (lead?.birthday ? lead.birthday.slice(0, 10) : "") || leadTags.join() !== (lead?.tags || []).join() || Boolean(note.trim());
   useEffect(() => { changed.current = edited; }, [changed, edited]);
 

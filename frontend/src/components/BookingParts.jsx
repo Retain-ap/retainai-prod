@@ -84,7 +84,7 @@ function FieldError({ id, children }) {
   return children ? <p id={id} className="bk-error" role="alert">{children}</p> : null;
 }
 
-const nameOf = (lead) => lead.name || lead.email || lead.phone || "Unnamed client";
+const nameOf = (lead) => String(lead.name || lead.email || lead.phone || "Unnamed client");
 
 /** Type a few letters, pick a client. Arrow keys, Enter and Escape work as in any list. */
 export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
@@ -194,10 +194,10 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
   );
 }
 
-/** What still has to be filled in, by field. Empty when the form can be saved. */
-export function missingFields(form) {
+/** What still has to be filled in, by field. Empty when the form can be saved. `client` is whether one can be chosen. */
+export function missingFields(form, client = true) {
   return {
-    ...(form.leadId ? {} : { leadId: "Choose a client from the list." }),
+    ...(form.leadId || !client ? {} : { leadId: "Choose a client from the list." }),
     ...(String(form.title || "").trim() ? {} : { title: "Write what the visit is for." }),
     ...(/^\d{4}-\d{2}-\d{2}$/.test(form.date) ? {} : { date: "Choose a day." }),
     ...(/^\d{2}:\d{2}$/.test(form.time) ? {} : { time: "Choose a time." }),

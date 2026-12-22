@@ -203,6 +203,9 @@ describe("appointments saved before keys were stored", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await screen.findByRole("dialog", { name: "Delete this booking?" });
     await pressBack();
+    // To the booking the question was asked from, and from there to the list.
+    expect(await screen.findByRole("dialog", { name: "Ben" })).toBeInTheDocument();
+    await pressBack();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(saveLeads).not.toHaveBeenCalled();
   });
@@ -343,6 +346,23 @@ test("a booking can be marked complete or missed from its dialog only once it ha
       expect(Boolean(dialog.queryByRole("button", { name: "Mark as complete" }))).toBe(offered);
       expect(Boolean(dialog.queryByRole("button", { name: "Mark as no-show" }))).toBe(offered);
       expect(dialog.getByRole("button", { name: "Cancel booking" })).toBeInTheDocument();
+      unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("in the hour that comes twice in the fall, a booking starts once", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const row = { id: "v", lead_id: lead.id, title: "Cut", timezone: "America/Toronto", appointment_time: "2026-11-01T01:30:00-05:00", status: "scheduled" };
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ appointments: [row], timezone: "America/Toronto" }) }));
+    for (const [now, offered] of [["2026-11-01T05:45:00Z", 0], ["2026-11-01T06:30:00Z", 1]]) {
+      vi.setSystemTime(new Date(now));
+      const { unmount } = render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+      await screen.findByRole("article", { name: "Cut" });
+      expect(screen.queryAllByRole("button", { name: /^Complete / })).toHaveLength(offered);
       unmount();
     }
   } finally {
@@ -594,6 +614,22 @@ describe("a button pressed again while its dialog leaves", () => {
     expect(writes).toMatchObject([{ method: "PUT", status: "cancelled" }]);
   });
 
+  test("keeps the booking when its question was answered with that", async () => {
+    const { writes } = stampedServer([later()]);
+    show();
+    await openBooking();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel booking" }));
+    const question = within(await screen.findByRole("dialog", { name: "Cancel this booking?" }));
+    const [keep, yes] = ["Keep booking", "Cancel booking"].map((name) => question.getByRole("button", { name }));
+    fireEvent.click(keep);
+    expect(yes).toBeInTheDocument();
+    fireEvent.click(yes);
+    fireEvent.click(keep);
+    await leave();
+    expect(await screen.findByRole("dialog", { name: "Jamie" })).toBeInTheDocument();
+    expect(writes).toEqual([]);
+  });
+
   test("adds one booking", async () => {
     const { writes } = stampedServer([], { confirmation_sent: true });
     const dialog = await fillBooking();
@@ -605,6 +641,73 @@ describe("a button pressed again while its dialog leaves", () => {
     await leave();
     expect(writes).toHaveLength(1);
   });
+});
+
+test.each(["Cancel booking", "Delete"])("%s asks over the booking, and keeping it goes back to what was typed", async (press) => {
+  const { writes } = stampedServer([later()]);
+  show();
+  await openBooking();
+  fireEvent.change(screen.getByLabelText("Service"), { target: { value: "Cut and colour" } });
+  fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2099-01-22" } });
+  const ask = async () => {
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Jamie" })).getByRole("button", { name: press }));
+    return within(await screen.findByRole("dialog", { name: /this booking\?$/ }));
+  };
+  fireEvent.click((await ask()).getByRole("button", { name: "Keep booking" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Jamie" }));
+  expect(editor.getByLabelText("Service")).toHaveValue("Cut and colour");
+  expect(editor.getByLabelText("Day")).toHaveValue("2099-01-22");
+  expect(writes).toEqual([]);
+  fireEvent.click((await ask()).getByRole("button", { name: press === "Delete" ? "Delete booking" : press }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(writes).toMatchObject([press === "Delete" ? { method: "DELETE" } : { method: "PUT", status: "cancelled" }]));
+});
+
+test.each(["jamie@example.com", ""])("a new booking names the address its form showed (%s)", async (email) => {
+  const { writes } = stampedServer([], { confirmation_sent: Boolean(email) });
+  const dialog = await fillBooking({ leads: [{ ...lead, email, appointments: [] }] });
+  expect(dialog.getByText(email ? `This also sends a confirmation email to ${email}.` : "Jamie has no email address, so no confirmation is sent.")).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+  await waitFor(() => expect(writes).toMatchObject([{ method: "POST", lead_id: lead.id, lead_email: email }]));
+});
+
+test("a booking without a client in the list can be moved", async () => {
+  const { rows } = stampedServer([later({ lead_id: "", lead_full_name: "Walk-in" })]);
+  show();
+  await openBooking("Walk-in");
+  fireEvent.click(screen.getByRole("button", { name: "1 week later" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(rows[0].appointment_time).toBe("2099-01-22T10:00:00"));
+});
+
+test("a time is only suggested by the workspace's clock, also before the first booking", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-22T20:00:00Z"));
+  try {
+    let answer;
+    global.fetch = vi.fn(() => new Promise((resolve) => { answer = () => resolve({ ok: true, status: 200, json: async () => ({ timezone: "Asia/Tokyo", appointments: [] }) }); }));
+    // The page knows the zone, though there are no bookings.
+    const { unmount } = show({ appointmentFeed: { appointments: [], timezone: "Asia/Tokyo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+    await screen.findByRole("dialog", { name: "Add booking" });
+    expect(screen.getByLabelText("Day")).toHaveValue("2026-12-23");
+    expect(screen.getByLabelText("Time")).toHaveValue("05:30");
+    unmount();
+    // Nobody knows it yet: the form waits for it, and then fills it in once.
+    show({ appointmentFeed: { appointments: [], timezone: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+    await screen.findByRole("dialog", { name: "Add booking" });
+    expect(screen.getByLabelText("Day")).toHaveValue("");
+    expect(screen.getByLabelText("Time")).toHaveValue("");
+    await act(async () => answer());
+    expect(screen.getByLabelText("Day")).toHaveValue("2026-12-23");
+    expect(screen.getByLabelText("Time")).toHaveValue("05:30");
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "" } });
+    expect(screen.getByLabelText("Time")).toHaveValue("");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("undo", () => {

@@ -406,7 +406,15 @@ function Client({
 
   // Chosen in the list, and saved with its own button: arrow keys walk through
   // the options, and none of them may be stored on the way.
+  // It is about this address and the permission it has now: when either changes
+  // on another device, the choice must not be saved for the new one.
   const [choice, setChoice] = useState("");
+  const choiceFor = [lead.email, emailConsentStatus, permission?.email_consent_updated_at].join(" ");
+  const [choiceMadeFor, setChoiceMadeFor] = useState(choiceFor);
+  if (choiceMadeFor !== choiceFor) {
+    setChoiceMadeFor(choiceFor);
+    setChoice("");
+  }
   const chosen = choice || emailConsentStatus;
   const permissionSelect = useRef(null);
   const question = noteText.trim() || newReminder.trim() ? "Close without saving what you wrote?"
@@ -485,7 +493,7 @@ function Client({
   }, [lead, reminders, savedUpdates]);
 
   // ---------- what can be done ----------
-  const phone = lead.phone || lead.whatsapp || "";
+  const phone = String(lead.phone || lead.whatsapp || "");
   const canEmail = mayEmail({ ...lead, ...permission });
   const canDraft = Boolean(onDraftFollowUp) && mayDraft({ ...lead, ...permission });
   const state = visitState(visits);
