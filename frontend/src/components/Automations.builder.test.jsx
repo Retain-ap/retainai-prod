@@ -10,7 +10,7 @@ vi.mock("./AutomationsService", () => ({
   default: Object.fromEntries([
     "getTemplates", "getProfile", "getWATemplates", "getHealth", "listFlows",
     "getHistory", "getDashboard", "createFlow", "updateFlow", "enableFlow",
-    "deleteFlow", "dryRun", "executeNow",
+    "deleteFlow", "dryRun", "executeNow", "retryRun",
   ].map((name) => [name, vi.fn()])),
 }));
 
@@ -28,6 +28,7 @@ let flows;
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
   flows = [];
   api.getTemplates.mockResolvedValue({ templates: [] });
   api.getProfile.mockResolvedValue({ profile: {} });
@@ -336,7 +337,7 @@ test("preview remains non-sending and live testing still requires confirmation",
 test("shows the original email with links and keeps only the edited copy on save and preview", async () => {
   await openSaved(savedFlow({ steps: [{ type: "send_email", subject: "Hi", html: "<p>Book <a href='{{booking_link}}'>here</a></p>" }] }));
   fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
-  expect(screen.getByLabelText("Email body").value).toContain("{{booking_link}}");
+  expect(screen.getByLabelText("Email body").value).toContain("[booking link]");
   fireEvent.change(screen.getByLabelText("Email body"), { target: { value: "New wording" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
@@ -447,8 +448,11 @@ test("a removed step can be put back where it was", async () => {
   fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
   fireEvent.click(screen.getByRole("button", { name: "Remove", exact: true }));
   expect(screen.queryByRole("button", { name: /^Edit step 2:/ })).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  undo.focus();
+  fireEvent.click(undo);
   expect(await screen.findByRole("button", { name: /^Edit step 2:/ })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Edit step 1:/ })).toHaveFocus());
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
   expect(api.updateFlow.mock.calls[0][2].steps).toEqual(steps);
@@ -470,4 +474,135 @@ test("a failed status check is not reported as paused", async () => {
   show();
   expect(await screen.findByText("Scheduler status is unavailable.")).toBeInTheDocument();
   expect(screen.queryByText("Automatic sending is paused.")).not.toBeInTheDocument();
+});
+
+test("messages are written in words and saved with the codes the server fills in", async () => {
+  await openSaved();
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
+  const body = screen.getByLabelText("Email body");
+  expect(body).toHaveValue("Hello [first name]");
+  fireEvent.change(body, { target: { value: "Hello [First name], book at [booking link] [soon]" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+  expect(api.updateFlow.mock.calls[0][2].steps[0].body).toBe("Hello {{lead.first_name}}, book at {{booking_link}} [soon]");
+});
+
+test("a removed step inside a check can be put back too", async () => {
+  const steps = [{ type: "if_no_reply", within_days: 2, then: [{ type: "add_tag", tag: "Quiet" }, { type: "wait", days: 1 }] }];
+  await openSaved(savedFlow({ steps }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1\.1:/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Remove", exact: true })[0]);
+  expect(screen.queryByRole("button", { name: /^Edit step 1\.2:/ })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: /^Edit step 1\.2:/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+  expect(api.updateFlow.mock.calls[0][2].steps).toEqual(steps);
+});
+
+test("edits are still there after a trip to another section, until they are discarded", async () => {
+  flows = [savedFlow()];
+  let view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Half an idea" } });
+  view.unmount();
+  view = show();
+  expect(await screen.findByLabelText("Automation name")).toHaveValue("Half an idea");
+  await said("Your unsaved changes to “Half an idea” are still here.");
+  fireEvent.click(screen.getByRole("button", { name: "All automations" }));
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Discard changes" }));
+  expect(await screen.findByRole("button", { name: "Edit Follow up" })).toBeInTheDocument();
+  view.unmount();
+  show();
+  expect(await screen.findByRole("button", { name: "Edit Follow up" })).toBeInTheDocument();
+  expect(api.updateFlow).not.toHaveBeenCalled();
+});
+
+test("one account's unsaved edits are not shown to another", async () => {
+  sessionStorage.setItem("retainai:automation-draft", JSON.stringify({ userEmail: "other@example.com", flow: savedFlow({ name: "Private" }), opened: "" }));
+  show();
+  expect(await screen.findByText("No automations yet")).toBeInTheDocument();
+  expect(screen.queryByDisplayValue("Private")).not.toBeInTheDocument();
+});
+
+test("an automation that is on has nothing to save until something changes", async () => {
+  await openSaved(savedFlow({ enabled: true }));
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Follow up soon" } });
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+test("an unknown client email is explained in plain words", async () => {
+  api.dryRun.mockRejectedValue(new Error("Lead not found for this user"));
+  await openSaved();
+  fireEvent.change(screen.getByLabelText("Client's email"), { target: { value: "nobody@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("No client has that email address.");
+});
+
+test("what happened names each action and gives the reason a message was not sent", async () => {
+  const at = "2026-11-18T17:00:00Z";
+  api.getHistory.mockResolvedValue({ history: [{ id: "r", status: "completed", events: [
+    { type: "started", label: "Automation started", at },
+    { type: "completed", action: "ai_draft", label: "Ai Draft completed", at },
+    { type: "skipped", action: "send_email", label: "Send Email skipped. Customer has no email address.", at },
+    { type: "completed", label: "Automation completed", at },
+  ] }] });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^What happened/ }));
+  expect(screen.getByText("AI draft written")).toBeInTheDocument();
+  expect(screen.getByText(/^Email skipped\. .*no email address/)).not.toHaveTextContent("Customer");
+  expect(screen.getAllByText("Finished")).toHaveLength(1);
+});
+
+test("a failed run can be queued again, and the keyboard stays with it", async () => {
+  let status = "failed";
+  api.getHistory.mockImplementation(async () => ({ history: [{ id: "r", flow_id: "flow-1", run_key: "key", status }] }));
+  api.retryRun.mockImplementation(async () => { status = "running"; return { ok: true }; });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
+  const retry = await screen.findByRole("button", { name: "Retry run" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).not.toHaveAttribute("aria-disabled"));
+  retry.focus();
+  fireEvent.click(retry);
+  await said("Set to try again.");
+  expect(api.retryRun).toHaveBeenCalledWith(user.email, "flow-1", "key");
+  await waitFor(() => expect(screen.getByRole("button", { name: /^What happened/ })).toHaveFocus());
+});
+
+test("WhatsApp templates that could not load are asked for again before turning on", async () => {
+  api.getWATemplates.mockRejectedValueOnce(new Error("Meta is unavailable")).mockResolvedValue({ templates: [
+    { name: "check_in", language: "en_US", status: "APPROVED", body_text: "Hello", body_param_count: 0 },
+  ] });
+  await openSaved(savedFlow({ steps: [{ type: "send_whatsapp", text: "Hello", template: { name: "check_in", language: "en_US", params: [] } }] }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  await said("“Follow up” is on.");
+  expect(api.getWATemplates).toHaveBeenCalledTimes(2);
+  expect(api.updateFlow.mock.calls[0][2].enabled).toBe(true);
+});
+
+test("an automation without WhatsApp turns on without waiting for its templates", async () => {
+  api.getWATemplates.mockReturnValue(new Promise(() => {}));
+  await openSaved();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  await said("“Follow up” is on.");
+});
+
+test("Escape closes the list of steps to add and goes back to its button", async () => {
+  await openSaved();
+  fireEvent.click(screen.getByRole("button", { name: "Add step" }));
+  fireEvent.keyDown(screen.getByRole("heading", { name: "Add a step" }), { key: "Escape" });
+  expect(screen.getByRole("button", { name: "Add step" })).toHaveFocus();
+});
+
+test("a new WhatsApp step uses the AI draft only when there is one", async () => {
+  await openSaved(savedFlow({ steps: [] }));
+  addStep("Send WhatsApp");
+  expect(screen.getByLabelText("WhatsApp message").value).toMatch(/^Hi \[first name\]/);
+  expect(screen.queryByText(/is empty here/)).not.toBeInTheDocument();
+  addStep("Draft with AI");
+  addStep("Send WhatsApp");
+  expect(screen.getByLabelText("WhatsApp message")).toHaveValue("[AI draft]");
 });
