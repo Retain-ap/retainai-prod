@@ -19,6 +19,7 @@ import Messages from "./Messages";
 import NotificationsCenter from "./NotificationsCenter";
 import Notifications from "./Notifications";
 import AiPromptsDashboard from "./AiPromptsDashboard";
+import sendAiEmail from "./aiEmail";
 import Settings from "./Settings";
 import Insights from "./Insights";
 import Invoices from "./Invoices";
@@ -1137,26 +1138,13 @@ function CrmDashboard({ authenticatedUser }) {
       throw new Error("Missing recipient or message.");
     }
 
-    const body = {
+    await sendAiEmail(user, {
       leadId: lead.id,
       leadEmail: lead.email,
       message: aiResponse,
       subject: aiSubject,
       promptType: promptType || "",
-    };
-
-    const response = await fetch(apiUrl("send-ai-message"), {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data?.ok === false) {
-      const error = new Error(data?.error || `Message could not be sent (HTTP ${response.status}).`);
-      error.code = data?.code;
-      throw error;
-    }
     // The server recorded the contact time; reload so rebooking and health reflect it.
     window.dispatchEvent(new Event("leads:changed"));
     return true;

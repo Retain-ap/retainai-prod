@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
 import { daysFromToday, plural, visitState, visitWords } from "../visitState";
+import sendAiEmail from "./aiEmail";
 import { dayKeyNow, formatDateKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { fold } from "./clientText";
 import { clientVisits } from "./clientVisits";
@@ -127,9 +128,6 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
 
-  // The backend uses the saved business name; no placeholder name is sent.
-  const brandName = user.businessName || user.business || "";
-  const userName = user.name || user.email?.split("@")[0] || "Your Team";
   // One held draft per workspace and signed-in person; "" (nothing held) when unknown.
   const heldScope = heldDraftScope("ai-studio", user);
 
@@ -167,17 +165,19 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   // Put back what the owner had written before leaving this screen. It is
   // removed only once it is back on screen for this account's same client;
   // while clients are still loading it stays where it is.
-  // Set once a rebooking focus has been applied in this visit, so clearing the
-  // focus afterwards cannot let an older held draft replace the chosen client.
-  const focusAppliedRef = useRef(false);
+  // Set once a client has been chosen in this visit (here, from the rebooking
+  // list or by a held draft), so a draft held later, or a newer client list,
+  // cannot replace the client and words on screen.
+  const chosenRef = useRef(false);
 
   useEffect(() => {
-    // A client chosen from the rebooking list wins; a held draft stays stored for later.
-    if (initialFocus || focusAppliedRef.current) return;
+    // A client the owner chose wins; a held draft stays stored for later.
+    if (initialFocus || chosenRef.current) return;
     const held = peekHeldDraft(heldScope);
     if (!held) return;
     const lead = leads.find((item) => String(item.id) === String(held.leadId));
     if (!lead) return;
+    chosenRef.current = true;
     setFocusedLead(lead);
     if (PLAYBOOKS.some((playbook) => playbook.key === held.playbook)) setActivePlaybook(held.playbook);
     if (TONES.includes(held.tone)) setTone(held.tone);
@@ -194,7 +194,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     if (!initialFocus?.leadId || !leads.length) return;
     // Any explicit request, even for a client who no longer exists, keeps an
     // unrelated held draft from appearing in its place.
-    focusAppliedRef.current = true;
+    chosenRef.current = true;
     if (leaving.current) holdDraft(heldScope, leaving.current);
     letterNow.current += 1;
     setPendingAction("");
@@ -300,6 +300,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   };
 
   const selectLead = (lead) => {
+    chosenRef.current = true;
     setMissingFocus(false);
     if (focusedLead && currentRecipient === lead) {
       showLetter();
@@ -420,16 +421,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
         );
         if (sent !== true) throw new Error("Message could not be sent.");
       } else {
-        const response = await fetch(apiUrl("send-ai-message"), {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ leadId: focusedLead.id, leadEmail: focusedLead.email, leadName: focusedLead.name || "", userEmail: user.email, userName, businessName: brandName, message: draft.trim(), promptType: activePlaybook, subject }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || isBusinessProfileRequired(data)) {
-          throw Object.assign(new Error(data.error || data.message || "Message could not be sent."), { code: data.code });
-        }
+        await sendAiEmail(user, { leadId: focusedLead.id, leadEmail: focusedLead.email, message: draft.trim(), subject, promptType: activePlaybook });
       }
       if (asked !== letterNow.current) {
         notify(`Message sent to ${to}.`);
@@ -441,7 +433,10 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       if (asked === letterNow.current) showError(err, "Message could not be sent.");
       else {
         const kept = holdDraft(heldScope, written);
-        notify(`The message to ${to} was not sent.${kept ? " It is kept in AI Studio." : ""}`, { tone: "bad" });
+        const outcome = err?.unconfirmed
+          ? `We could not confirm that the message to ${to} was sent. Check Notifications before you send it again.`
+          : `The message to ${to} was not sent.`;
+        notify(`${outcome}${kept ? " It is kept in AI Studio." : ""}`, { tone: "bad" });
       }
     } finally {
       if (asked === letterNow.current) setPendingAction("");

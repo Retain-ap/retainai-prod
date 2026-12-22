@@ -8892,6 +8892,9 @@ def send_ai_message():
 
     if not lead_id and not requested_email:
         return jsonify({"ok": False, "error": "Choose a customer before sending."}), 400
+    send_key = str(data.get("idempotency_key") or "").strip()
+    if send_key and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", send_key):
+        return jsonify({"ok": False, "error": "Invalid idempotency key"}), 400
 
     owner_email = _session_org_email()
     if not owner_email:
@@ -9014,15 +9017,33 @@ def send_ai_message():
                                 "error": "Client birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
             if email_suppressions.lookup(DATA_ROOT, to_email):
                 return jsonify({"ok": False, "error": "Email isn’t reaching this client. Check the address."}), 409
-            ok = send_email_with_template(
-                to_email=to_email,
-                template_id=template_id,
-                dynamic_data=dynamic_data,
-                subject=subject,
-                from_email=Email(SENDER_EMAIL, business_name),
-                reply_to_email=reply_to_addr,
-                unsubscribe_url=unsubscribe_url,
-            )
+            attempts = []
+
+            def deliver():
+                attempts.append(True)
+                return send_email_with_template(
+                    to_email=to_email,
+                    template_id=template_id,
+                    dynamic_data=dynamic_data,
+                    subject=subject,
+                    from_email=Email(SENDER_EMAIL, business_name),
+                    reply_to_email=reply_to_addr,
+                    unsubscribe_url=unsubscribe_url,
+                )
+
+            if not send_key:
+                ok = deliver()
+            else:
+                # The same send, repeated because its answer was lost, goes out once.
+                try:
+                    dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, ["ai_email", owner_email, to_email, send_key], deliver)
+                    ok = True
+                except dispatch_safety.DeliveryHeld:
+                    if not attempts:
+                        return jsonify({"ok": False, "delivery_held": True,
+                                        "error": "An earlier try may have reached this client, so this was not sent again. "
+                                                 "Check with them, or change the words to send a new message."}), 409
+                    ok = False
     except Exception:
         try:
             app.logger.error("[SEND AI MESSAGE] send_email_with_template failed")
@@ -9046,7 +9067,7 @@ def send_ai_message():
             "reply_to": owner_email or None,
         }), 502
 
-    if owner_email:
+    if owner_email and attempts:
         record_followup(owner_email, lead_email=to_email, channel="email", source="ai_email")
         # A sent follow-up is real contact: record it so the customer is shown as
         # contacted (and leaves the rebooking list for a while) instead of untouched.
