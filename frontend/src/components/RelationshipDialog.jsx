@@ -1,13 +1,13 @@
 import React from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
-import { shortDay } from "../visitState";
 import VisitLine, { VisitAxis } from "./VisitLine";
-import { parseAppointmentDateTime } from "./appointmentDateTime";
+import { formatDateKey, parseAppointmentDateTime } from "./appointmentDateTime";
 import { contactUpdates } from "./contactUpdates";
-import { leadName, money } from "./clientHealth";
+import { HEALTH_RULES, leadName, money } from "./clientHealth";
 
-const MOMENT = { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+const DAY = { year: "numeric", month: "short", day: "numeric" };
+const MOMENT = { ...DAY, hour: "numeric", minute: "2-digit" };
 
 function events(lead, item) {
   return [
@@ -32,7 +32,7 @@ export default function RelationshipDialog({ open, person, today, onClose, onOpe
   const { lead, health, item } = person;
   const note = contactUpdates(lead).at(-1)?.text || lead.summary;
   const history = events(lead, item);
-  const reach = [lead.phone || lead.phone_number, lead.email].filter(Boolean);
+  const reach = [lead.phone || lead.phone_number, lead.email, lead.email_opt_out ? "Unsubscribed from email" : ""].filter(Boolean);
   return (
     <Dialog open={open} onClose={onClose} className="ui-dialog">
       <DialogBackdrop transition className="ui-dialog-scrim" />
@@ -56,8 +56,9 @@ export default function RelationshipDialog({ open, person, today, onClose, onOpe
               {health.parts.map((part, index) => (
                 <div key={part.label}><dt>{part.label}</dt><dd>{index && part.points >= 0 ? "+" : part.points < 0 ? "−" : ""}{Math.abs(part.points)}</dd></div>
               ))}
-              <div className="is-total"><dt>{health.label}</dt><dd>{health.score}</dd></div>
+              <div className="is-total"><dt>Score, out of 100</dt><dd>{health.score}</dd></div>
             </dl>
+            <p><b>{health.label}.</b> {HEALTH_RULES[health.kind]}.</p>
             {health.spend > 0 ? <p>{money(health.spend)} is recorded for this client. It is not part of the score.</p> : null}
           </section>
 
@@ -72,7 +73,7 @@ export default function RelationshipDialog({ open, person, today, onClose, onOpe
               <div className="timeline">
                 {history.map(({ label, day, at }) => (
                   <div className="timeline-item" key={label}>
-                    <strong>{label}</strong> <small>{day ? shortDay(day, today) : at?.toLocaleString(undefined, MOMENT) || "Date unavailable"}</small>
+                    <strong>{label}</strong> <small>{day ? formatDateKey(day, DAY) : at?.toLocaleString(undefined, MOMENT) || "Date unavailable"}</small>
                   </div>
                 ))}
               </div>

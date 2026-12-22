@@ -35,6 +35,9 @@ function shortDate(iso) {
   return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }).replace(/ /g, "\u00a0");
 }
 
+/** "on Dec 12, 2026", in one piece. */
+const onDate = (iso) => `on\u00a0${shortDate(iso)}`;
+
 function newKey() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
   return `pay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -94,17 +97,23 @@ const plain = (minor, currency) => {
 
 /** How the money came in, oldest first: the follow-up, what the client did, the payment. */
 function Evidence({ item }) {
-  const paid = [
-    `Paid ${formatMinor(item.amount_minor, item.currency)} on ${shortDate(item.paid_at)}`,
-    item.refunded_minor ? `refunded ${formatMinor(item.refunded_minor, item.currency)}` : "",
-    item.invoice_number ? `invoice ${item.invoice_number}` : "",
+  const { confirmation } = item;
+  // The invoice is named once: by the step that confirmed it, or by the payment.
+  const named = item.invoice_number && confirmation?.label?.includes(item.invoice_number);
+  const more = [
+    item.refunded_minor ? `Refunded ${formatMinor(item.refunded_minor, item.currency)}` : "",
+    item.invoice_number && !named ? `Invoice ${item.invoice_number}` : "",
     item.reference || "",
-  ].filter(Boolean).join(", ");
+    item.paid_precision === "day" ? "Time not recorded" : "",
+  ].filter(Boolean);
   return (
     <ol className="value-chain">
-      {item.followup && <li>Follow-up by {CHANNELS[item.followup.channel] || item.followup.channel} on {shortDate(item.followup.sent_at)} <small>{item.followup.evidence}</small></li>}
-      {item.confirmation && <li>{item.confirmation.label} on {shortDate(item.confirmation.at)}</li>}
-      <li className={`is-paid${item.verification === "unconfirmed" ? " is-open" : ""}`}>{paid}{item.paid_precision === "day" ? <> <small>Time not recorded</small></> : null}</li>
+      {item.followup && <li>Follow-up by {CHANNELS[item.followup.channel] || item.followup.channel} {onDate(item.followup.sent_at)} <small>{item.followup.evidence}</small></li>}
+      {confirmation && <li><span className="value-whole">{confirmation.label}</span> {onDate(confirmation.at)}</li>}
+      <li className={`is-paid${item.verification === "unconfirmed" ? " is-open" : ""}`}>
+        Paid {formatMinor(item.amount_minor, item.currency)} {onDate(item.paid_at)}
+        {more.map((text) => <React.Fragment key={text}> <small>{text}</small></React.Fragment>)}
+      </li>
     </ol>
   );
 }
@@ -182,7 +191,7 @@ function Payment({ item, busy, onRefund, onRemove }) {
           <label htmlFor={field}>Total refunded, in {String(item.currency).toUpperCase()}</label>
           <div className="value-ask-row">
             <input data-first id={field} className="product-input" inputMode="decimal" autoComplete="off" value={amount} aria-invalid={Boolean(error)} aria-describedby={`${field}-help`} onChange={(event) => setAmount(event.target.value)} />
-            <button type="submit" className="product-button primary" disabled={working}>{working ? "Saving" : "Save"}</button>
+            <button type="submit" className="product-button primary" aria-disabled={working || undefined}>{working ? "Saving" : "Save"}</button>
             <button type="button" className="product-button quiet" disabled={working} onClick={() => setAsking("")}>Cancel</button>
           </div>
           <p id={`${field}-help`} className={error ? "value-error" : "ui-hint"} role={error ? "alert" : undefined}>{error || "Enter 0 if nothing was refunded."}</p>
@@ -192,7 +201,7 @@ function Payment({ item, busy, onRefund, onRemove }) {
         <form className="value-ask" onSubmit={run} onKeyDown={onKeyDown} aria-label={`Remove the payment from ${name}`}>
           <p>Remove this owner-recorded payment? This can't be undone.</p>
           <div className="value-ask-row">
-            <button type="submit" className="product-button danger" disabled={working}>{working ? "Removing" : "Remove payment"}</button>
+            <button type="submit" className="product-button danger" aria-disabled={working || undefined}>{working ? "Removing" : "Remove payment"}</button>
             <button data-first type="button" className="product-button" disabled={working} onClick={() => setAsking("")}>Keep it</button>
           </div>
           {error ? <p className="value-error" role="alert">{error}</p> : null}
@@ -218,21 +227,27 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
 
   const query = `since=${localDay(Number(period) - 1)}&until=${localDay(0)}`;
 
-  // Only the newest answer counts: an earlier period can come back later.
+  // Only the newest answer counts: an earlier period can come back later. What
+  // is asked for is the period on screen now, which can change during a save.
+  const wanted = useRef(query);
   const load = useCallback(async () => {
     const turn = ++newest.current;
+    const asked = wanted.current;
     setError("");
     try {
-      const receipt = await call(`value-receipt?${query}`);
-      if (turn === newest.current) setLoaded({ query, receipt });
+      const receipt = await call(`value-receipt?${asked}`);
+      if (turn === newest.current) setLoaded({ query: asked, receipt });
     } catch (err) {
       if (turn !== newest.current) return;
       setLoaded(null);
       setError(err.message);
     }
-  }, [query]);
+  }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    wanted.current = query;
+    load();
+  }, [load, query]);
 
   const formOpen = Boolean(form);
   useEffect(() => {
@@ -249,6 +264,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
   }, [formOpen, busy]);
 
   async function sync() {
+    if (busy) return;
     setBusy("sync"); setNotice(""); setError("");
     try {
       const result = await call("value-receipt/sync", { method: "POST" });
@@ -262,6 +278,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
 
   async function savePayment(event) {
     event.preventDefault();
+    if (busy) return;
     setBusy("save"); setFormError("");
     try {
       await call("value-receipt/payments", { method: "POST", body: JSON.stringify(form) });
@@ -286,6 +303,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
   }
 
   async function exportCsv() {
+    if (busy) return;
     setBusy("export"); setError("");
     try {
       const response = await fetch(apiUrl(`value-receipt/export.csv?${query}`), { credentials: "include" });
@@ -344,7 +362,6 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
   return (
     <section className="value-receipt" aria-labelledby="value-title" aria-busy={loaded.query !== query}>
       {head}
-      <p className="ov-copy">{receipt.rules.linked_means} {receipt.rules.not_causal}</p>
       {error ? <div className="ui-notice bad" role="alert"><span>{error}</span></div> : null}
 
       {currencies.map(([currency, total]) => (
@@ -365,6 +382,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
         </p>
       ) : null}
       {!linkedAny && currencies.length > 0 ? <p className="value-none">No payment in this period followed a recorded RetainAI follow-up and booking or invoice.</p> : null}
+      <p className="ov-copy"><b>What linked means.</b> {receipt.rules.linked_means} {receipt.rules.not_causal}</p>
       {receipt.sync?.last_synced_at && (!receipt.sync.complete || receipt.sync.stale_items > 0) ? (
         <div className="ui-notice" role="note">
           <span>The last Stripe update was partial{receipt.sync.stale_items ? `: refunds for ${receipt.sync.stale_items} payment${receipt.sync.stale_items === 1 ? "" : "s"} shown here were not re-checked` : ""}. Totals may not reflect recent refunds.</span>
@@ -372,17 +390,17 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
       ) : null}
 
       <div className="value-actions">
-        <button ref={recordButton} type="button" className="product-button primary" aria-expanded={formOpen} onClick={() => { setNotice(""); setFormError(""); setForm({ lead_id: clients[0]?.id || "", amount: "", currency: "cad", paid_at: localDay(0), paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() }); }} disabled={Boolean(busy) || formOpen || !clients.length}>Record a payment</button>
+        <button ref={recordButton} type="button" className={`product-button${formOpen ? "" : " primary"}`} aria-expanded={formOpen} onClick={() => { setNotice(""); setFormError(""); setForm({ lead_id: clients[0]?.id || "", amount: "", currency: "cad", paid_at: localDay(0), paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() }); }} disabled={Boolean(busy) || formOpen || !clients.length}>Record a payment</button>
         {receipt.stripe_connected
-          ? <button type="button" className="product-button" onClick={sync} disabled={Boolean(busy)}>{busy === "sync" ? "Reading Stripe" : "Update from Stripe"}</button>
+          ? <button type="button" className="product-button" onClick={sync} aria-disabled={Boolean(busy) || undefined}>{busy === "sync" ? "Reading Stripe" : "Update from Stripe"}</button>
           : <StripeSetupLink status={receipt.stripe_status} />}
-        <button type="button" className="product-button quiet" onClick={exportCsv} disabled={Boolean(busy)}>{busy === "export" ? "Exporting" : "Export CSV"}</button>
+        <button type="button" className="product-button quiet value-export" onClick={exportCsv} aria-disabled={Boolean(busy) || undefined}>{busy === "export" ? "Exporting" : "Export CSV"}</button>
         <p className="value-status" role="status">{notice || lastRead || (clients.length ? "" : "Add a client before you record a payment.")}</p>
       </div>
 
       {form ? (
-        <form className="value-form" onSubmit={savePayment} aria-label="Record a payment" onKeyDown={(event) => { if (event.key === "Escape" && busy !== "save") setForm(null); }}>
-          <p className="ov-copy">For payments taken outside Stripe, such as cash, a card terminal or an e-transfer. They are shown as owner-recorded, never as verified.</p>
+        <form className="value-form" onSubmit={savePayment} aria-label="Record a payment">
+          <p className="ov-copy">For payments taken outside Stripe, such as cash, a card terminal or an <span className="value-whole">e-transfer</span>. They are shown as owner-recorded, never as verified.</p>
           <div className="ui-field">
             <label htmlFor="value-client">Client</label>
             <select ref={client} id="value-client" className="product-input" value={form.lead_id} onChange={(e) => change({ lead_id: e.target.value, appointment_id: "" })}>{clients.map((lead) => <option key={lead.id} value={lead.id}>{lead.name || lead.email || lead.id}</option>)}</select>
@@ -417,7 +435,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
           </div>
           {formError ? <p className="value-error" role="alert">{formError}</p> : null}
           <div className="value-actions">
-            <button type="submit" className="product-button primary" disabled={busy === "save"}>{busy === "save" ? "Saving" : "Save payment"}</button>
+            <button type="submit" className="product-button primary" aria-disabled={busy === "save" || undefined}>{busy === "save" ? "Saving" : "Save payment"}</button>
             <button type="button" className="product-button" disabled={busy === "save"} onClick={() => setForm(null)}>Cancel</button>
           </div>
         </form>

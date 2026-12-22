@@ -2,6 +2,15 @@ import { plural } from "../visitState";
 
 export const HEALTH_LABELS = { healthy: "In touch", vip: "VIP", attention: "Follow up", risk: "At risk", inactive: "Inactive" };
 
+/** Who falls under each word. The four that follow the calendar come in the order the screen lists them. */
+export const HEALTH_RULES = {
+  healthy: "Contact or a visit in the last 7 days",
+  attention: "7 to 13 days since the last contact or visit",
+  risk: "14 to 90 days since the last contact or visit",
+  inactive: "More than 90 days, or nothing recorded",
+  vip: "In touch in the last 7 days, with $1,000 or more recorded",
+};
+
 /**
  * How recently a client was in touch or came in, as a number out of 100, with
  * every part that went into it. A fixed sum, so the screen can show its working.

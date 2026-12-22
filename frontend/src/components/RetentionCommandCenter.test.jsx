@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import RetentionCommandCenter from "./RetentionCommandCenter";
+import { NoticeProvider } from "./Notices";
 import fs from "node:fs";
 
 function daysAgo(days) {
@@ -79,11 +80,40 @@ test("a due customer can be drafted for review or marked contacted; nothing is s
 
 test("a failed mark-contacted shows the reason and keeps the customer on the list", async () => {
   const onMarkContacted = vi.fn().mockRejectedValue(new Error("The contact could not be recorded (HTTP 500)."));
-  render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onMarkContacted={onMarkContacted} />);
+  render(<NoticeProvider><RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onMarkContacted={onMarkContacted} /></NoticeProvider>);
   fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
   fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("The contact could not be recorded (HTTP 500).");
+  // In the notice at the foot of the page, which is in view wherever the row is.
+  expect(await screen.findByText("The contact could not be recorded (HTTP 500).")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Mark as contacted" })).toBeEnabled();
+});
+
+test("a saved interval can be undone, whatever the workspace answers", async () => {
+  // The workspace resolves with the client; only text may reach the notice.
+  const onUpdateLead = vi.fn(async (lead) => lead);
+  render(<NoticeProvider><RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onUpdateLead={onUpdateLead} /></NoticeProvider>);
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  fireEvent.click(screen.getByRole("button", { name: "Details for Ana Rivera" }));
+  fireEvent.click(screen.getByRole("button", { name: "Set interval" }));
+  fireEvent.change(screen.getByLabelText("Days between visits"), { target: { value: "21" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Ana Rivera is now expected every 21 days.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(onUpdateLead).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a", rebook_interval_days: null }), { rebook_interval_days: null }));
+  await waitFor(() => expect(screen.queryByText("Ana Rivera is now expected every 21 days.")).not.toBeInTheDocument());
+  expect(screen.getByRole("heading", { name: "Past due" })).toBeInTheDocument();
+});
+
+test("only the people who are past due get the filled button", () => {
+  const soon = { ...ana, id: "s", name: "Sam Soon", email: "sam@example.com" };
+  const quiet = { ...ben, phone: "416-555-0100" };
+  render(<RetentionCommandCenter leads={[ana, soon, quiet]} appointments={[...appointments, completed(soon, 86), completed(soon, 56), completed(soon, 26)]}
+    user={{ timezone: "UTC" }} onDraftFollowUp={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  const draft = (group) => within(screen.getByRole("region", { name: group })).getByRole("button", { name: "Draft follow-up" });
+  expect(draft("Past due")).toHaveClass("primary");
+  expect(draft("Due this week")).not.toHaveClass("primary");
+  expect(within(screen.getByRole("region", { name: "No completed visit recorded" })).getByRole("link", { name: "Call" })).not.toHaveClass("primary");
 });
 
 test("unsubscribed or email-less customers get no email draft action", () => {
@@ -153,6 +183,32 @@ test("Client health lists the people who need attention first, each with a way t
   expect(onOpenClient).toHaveBeenCalledWith(ben);
 });
 
+test("Client health puts the lowest score first and anyone already booked last", () => {
+  const long = { id: "l", name: "Lee Long", last_contacted: `${daysAgo(60)}T12:00:00Z` };
+  const booked = { id: "k", name: "Kim Booked", last_contacted: `${daysAgo(75)}T12:00:00Z` };
+  const recent = { id: "r", name: "Rae Recent", last_contacted: `${daysAgo(20)}T12:00:00Z` };
+  render(<RetentionCommandCenter leads={[recent, booked, long]} user={{ timezone: "UTC" }} onOpenClient={vi.fn()}
+    appointments={[completed(booked, 75), { lead: booked, date: daysAgo(-3), time: "10:00", status: "scheduled", _backend: {} }]} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  const rows = within(screen.getByRole("region", { name: "Needs attention" })).getAllByRole("listitem");
+  expect(rows.map((row) => within(row).getAllByRole("button")[0].textContent)).toEqual(["Lee Long", "Rae Recent", "Kim Booked"]);
+  expect(rows[0]).toHaveTextContent("Score 40");
+  expect(rows[0]).toHaveTextContent("At risk");
+});
+
+test("Show all hands the keyboard to the first client it adds", () => {
+  const many = Array.from({ length: 22 }, (_, index) => ({ id: `m${index}`, name: `Client ${index + 1}`, phone: "416-555-0100", last_contacted: `${daysAgo(100)}T12:00:00Z` }));
+  render(<RetentionCommandCenter leads={many} appointments={[]} user={{ timezone: "UTC" }} onOpenClient={vi.fn()} onMarkContacted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all 22" }));
+  expect(screen.getByRole("button", { name: "Client 21" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  const more = screen.getByRole("button", { name: "Show all 22" });
+  more.focus();
+  fireEvent.click(more);
+  expect(screen.getByRole("button", { name: "Client 13" })).toHaveFocus();
+});
+
 test("the relationship dialog says what the score is made of and closes on Escape", async () => {
   const onOpenClient = vi.fn();
   render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onOpenClient={onOpenClient} />);
@@ -166,6 +222,16 @@ test("the relationship dialog says what the score is made of and closes on Escap
   fireEvent.click(screen.getByRole("button", { name: "Relationship with Ana Rivera" }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Open client" }));
   expect(onOpenClient).toHaveBeenCalledWith(ana);
+});
+
+test("the relationship dialog explains the word beside the score and says who has unsubscribed", async () => {
+  const away = { ...ben, last_contacted: `${daysAgo(20)}T12:00:00Z`, email_opt_out: true };
+  render(<RetentionCommandCenter leads={[away]} appointments={[]} user={{ timezone: "UTC" }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  fireEvent.click(screen.getByRole("button", { name: "Relationship with Ben Old" }));
+  const dialog = await screen.findByRole("dialog", { name: "Ben Old" });
+  expect(dialog).toHaveTextContent(/Score, out of 10084At risk\. 14 to 90 days since the last contact or visit\./);
+  expect(within(dialog).getByText("Unsubscribed from email")).toBeInTheDocument();
 });
 
 test("the tabs answer to the arrow keys and there is one page heading", () => {
