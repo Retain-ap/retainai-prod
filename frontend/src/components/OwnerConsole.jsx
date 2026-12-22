@@ -559,12 +559,17 @@ export default function OwnerConsole() {
   const downloadBackup = (name) => run(`backup:${name}`, "Backup download failed.",
     () => saveFile(`backups/${encodeURIComponent(name)}`, name, "Backup download failed."), (text) => text && checkedBackup(name, false, text));
 
+  // The account whose outcome was on screen when its panel closed. One still under way has not been read.
+  const read = useRef("");
+  const closeAccount = () => {
+    if (!selectedEmail) return; // pressed again while it slides away
+    read.current = busy.startsWith(`${selectedEmail}:`) ? "" : selectedEmail;
+    setSelectedEmail("");
+  };
   const openAccount = (email) => {
-    // The account that was open last has had its say.
-    const read = lastSelected.current?.email;
-    if (read) {
-      troubleIn(read)("");
-      doneTo(read, "");
+    if (read.current) {
+      troubleIn(read.current)("");
+      doneTo(read.current, "");
     }
     setSelectedEmail(email);
   };
@@ -626,7 +631,7 @@ export default function OwnerConsole() {
       </>}
 
       <AccountPanel open={Boolean(selected)} account={shown} busy={busy} error={troubles[shown?.email]} done={done[shown?.email]}
-        onAction={accountAction} onExport={exportAccount} onClose={() => setSelectedEmail("")} />
+        onAction={accountAction} onExport={exportAccount} onClose={closeAccount} />
       <NewAccountDialog open={adding} busy={busy === "account:create"} error={troubles.adding} onCreate={createAccount} onClose={() => setAdding(false)} />
     </div>
   );

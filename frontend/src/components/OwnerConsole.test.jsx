@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import OwnerConsole from "./OwnerConsole";
 import pressBack from "./pressBack";
 
@@ -352,6 +352,31 @@ test("what happened to one account is never said in another's panel", async () =
     expect(within(again).getByText(words)).toBeInTheDocument();
     await close(again);
   }
+});
+
+test("a failure that came after its account was closed is said when that account opens again, and only once", async () => {
+  serve([shop()]);
+  const read = global.fetch;
+  let finish;
+  global.fetch = vi.fn((url, options = {}) => (options.method === "POST" ? new Promise((resolve) => { finish = resolve; }) : read(url, options)));
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  const open = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+    return screen.findByRole("dialog", { name: "Shop" });
+  };
+  const close = async (panel) => {
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  const panel = await open();
+  fireEvent.click(within(panel).getByRole("button", { name: "Suspend" }));
+  await close(panel);
+  await act(async () => finish(response({ error: "account_not_found" }, 404)));
+  const again = await open();
+  expect(within(again).getByRole("alert")).toHaveTextContent("Account not found.");
+  await close(again);
+  expect(within(await open()).queryByRole("alert")).toBeNull();
 });
 
 test("a failed payment shows as past due, though the account is still active", async () => {
