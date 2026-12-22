@@ -1,6 +1,6 @@
 import {
-  clientTotal, detectColumns, detectDateOrder, detectMode, parseAmount, parseCsv, parseDay, runScan, sampleBookingsCsv, scanFacts,
-  skippedRowsFact, winBackCsv,
+  clientTotal, detectColumns, detectDateOrder, detectMode, parseAmount, parseCsv, parseDay, runScan, sampleBookingsCsv, sampleScan, scanFacts,
+  skippedRowsFact, visitLineItem, winBackCsv,
 } from "./lostRevenueScan";
 
 const today = "2026-12-05";
@@ -108,7 +108,7 @@ test("requires a usable visit count before interpreting lifetime spend or classi
   expect(mixed).toMatchObject({ totalClients: 3, oneTimers: 1, active: 1, typicalTicket: 60, lapsedRegulars: [{ name: "Repeat", ticket: 60 }] });
   expect(scanFacts(mixed)).toEqual([
     "1 client is on rhythm. Check upcoming bookings before following up with anyone on this list.",
-    "1 overdue client has only one recorded visit (excluded from the totals).",
+    "1 client past due has only one recorded visit (excluded from the totals).",
   ]);
   expect(winBackCsv(mixed)).not.toContain("Unknown");
 });
@@ -221,4 +221,27 @@ test("scan facts agree in number for 0, 1 and 2", () => {
   expect(scanFacts({ active: 1, booked: 2, oneTimers: 0, longGone: 0 })).toEqual(["1 client is on rhythm and 2 already have a visit booked."]);
   expect([0, 1, 2].map(skippedRowsFact)).toEqual(["", "1 row had no readable client or date and was skipped.", "2 rows had no readable client or date and were skipped."]);
   expect([0, 1, 2, 1200].map(clientTotal)).toEqual(["0 clients", "1 client", "2 clients", "1,200 clients"]);
+});
+
+test("a lapsed client is drawn from the scan's own dates and arithmetic", () => {
+  const bookings = scanCsv(["Client,Date", "Eva Roy,2026-06-01", "Eva Roy,2026-07-01", "Eva Roy,2026-07-31"].join("\n"));
+  const [eva] = bookings.lapsedRegulars;
+  expect(visitLineItem(eva)).toEqual({
+    visitDates: ["2026-06-01", "2026-07-01", "2026-07-31"],
+    completedVisits: 3,
+    intervalDays: 30,
+    dueDate: "2026-08-30",
+    daysUntilDue: -97,
+    bookedFor: "",
+  });
+  expect(eva.overdueDays).toBe(97);
+
+  // A customer list holds only the last visit, so only that one is drawn.
+  const customers = scanCsv("Client,First visit,Last visit,Visit count\nEva Roy,2026-06-01,2026-07-31,3");
+  expect(visitLineItem(customers.lapsedRegulars[0])).toMatchObject({ visitDates: ["2026-07-31"], completedVisits: 3, dueDate: "2026-08-30", daysUntilDue: -97 });
+});
+
+test("the example result is the sample file's real scan", () => {
+  const { headers, rows } = parseCsv(sampleBookingsCsv(today));
+  expect(sampleScan(today)).toEqual(runScan({ rows, columns: detectColumns(headers), today }));
 });

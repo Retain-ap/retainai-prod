@@ -3,6 +3,15 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import LostRevenueScan from "./LostRevenueScan";
 
+const fileInput = () => screen.getByLabelText("Choose a bookings or customer CSV file");
+const winBackList = () => screen.getByRole("list", { name: "Who to win back first" });
+const daysAgo = (days) => {
+  const day = new Date();
+  day.setDate(day.getDate() - days);
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+};
+const csvFile = (lines, name) => new File([lines.join("\n")], name, { type: "text/csv" });
+
 test("the sample scan shows lapsed regulars, their yearly value and a trial CTA, without any network call", () => {
   const originalFetch = window.fetch;
   const fetchSpy = vi.fn();
@@ -14,8 +23,10 @@ test("the sample scan shows lapsed regulars, their yearly value and a trial CTA,
   expect(screen.getByRole("heading", { name: "Sample salon results" })).toHaveFocus();
   const headline = screen.getAllByRole("article").find((tile) => tile.textContent.startsWith("Revenue at risk each year"));
   expect(headline).toHaveTextContent(/each year\$[\d,]+if these regulars/);
-  const rows = within(screen.getByRole("table")).getAllByRole("row");
+  const rows = within(winBackList()).getAllByRole("listitem");
   expect(rows.length).toBeGreaterThan(3);
+  expect(rows[0]).toHaveTextContent(/\d+ days late/);
+  expect(rows[0]).toHaveTextContent(/\$[\d,]+ a year/);
   expect(screen.getByRole("button", { name: /Download win-back list/ })).toBeInTheDocument();
   for (const trial of screen.getAllByRole("link", { name: /Start (free|your 14-day) trial/ })) {
     sessionStorage.setItem("retainai.scanRecap", JSON.stringify({ lapsed: 3, value: 1000 }));
@@ -36,7 +47,7 @@ test("a one-row customer export describes a single lapsed regular", async () => 
 
   render(<LostRevenueScan />);
   fireEvent.change(screen.getByLabelText("Choose a bookings or customer CSV file"), { target: { files: [file] } });
-  await screen.findByRole("heading", { name: "3. Your scan" });
+  await screen.findByRole("heading", { name: "Your scan" });
   expect(screen.getByText(/one-client\.csv:/)).toHaveTextContent("one-client.csv: 1 row.");
   expect(screen.getByText("of 1 client in this file")).toBeVisible();
   expect(screen.getByText("Regular who stopped returning")).toBeVisible();
@@ -51,7 +62,7 @@ test("a one-row customer export describes a single lapsed regular", async () => 
     target: { files: [new File(["invalid"], "unsupported.pdf")] },
   });
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose a CSV file");
-  expect(screen.queryByRole("heading", { name: "3. Your scan" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Your scan" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Start free trial" })).toHaveAttribute("href", "/signup");
 });
 
@@ -63,7 +74,7 @@ test("lets the owner fix a column the scan could not find", () => {
   return screen.findByText(/couldn't find a visit date/).then(() => {
     fireEvent.change(screen.getByLabelText("Visit date"), { target: { value: "When" } });
     fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Who" } });
-    expect(screen.getByRole("table")).toHaveTextContent("Ana");
+    expect(winBackList()).toHaveTextContent("Ana");
   });
 });
 
@@ -79,17 +90,67 @@ test("a customer list can recover from missing or invalid visit counts without r
   render(<LostRevenueScan />);
   fireEvent.change(screen.getByLabelText("Choose a bookings or customer CSV file"), { target: { files: [file] } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose the Visit count column");
-  expect(screen.queryByRole("heading", { name: "3. Your scan" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Your scan" })).not.toBeInTheDocument();
   const chooseCount = (value) => fireEvent.change(screen.getByLabelText("Visit count"), { target: { value } });
   chooseCount("Bad count");
   expect(screen.getByRole("alert")).toHaveTextContent("No clients had a usable visit count");
   chooseCount("Times seen");
   expect(screen.getByText(/1 row was left out/)).toHaveTextContent("These totals cover 1 client with a usable count.");
-  expect(screen.getByRole("table")).toHaveTextContent("Fictional regular");
+  expect(winBackList()).toHaveTextContent("Fictional regular");
   expect(screen.queryByText("Fictional unknown")).not.toBeInTheDocument();
   expect(screen.getByText(/Check upcoming bookings/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Start free trial" })).toHaveAttribute("href", "/signup?from=scan");
   chooseCount("");
-  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Who to win back first" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Start free trial" })).toHaveAttribute("href", "/signup");
+});
+
+test("before a file is chosen, an example result is drawn from the sample salon", () => {
+  render(<LostRevenueScan />);
+  const example = screen.getByRole("figure", { name: /Example result from a sample salon/ });
+  expect(example).toHaveTextContent(/\$[\d,]+ in revenue at risk each year/);
+  const rows = within(example).getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  rows.forEach((row) => expect(row).toHaveTextContent(/\d+ days late/));
+});
+
+test("the owner's own file takes them to the answer, and a later change on the page leaves them where they are", async () => {
+  const scrolled = vi.fn();
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrolled;
+  try {
+    render(<LostRevenueScan />);
+    fireEvent.change(fileInput(), { target: { files: [csvFile([
+      "Client,Date,Price", `Fictional regular,${daysAgo(148)},60`, `Fictional regular,${daysAgo(120)},60`, `Fictional regular,${daysAgo(92)},60`,
+    ], "bookings.csv")] } });
+    const heading = await screen.findByRole("heading", { name: "Your scan" });
+    expect(heading).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled.mock.contexts[0]).toBe(heading);
+    // Usually every 28 days and last seen 92 days ago: expected 64 days ago.
+    expect(winBackList()).toHaveTextContent("64 days late");
+
+    const price = screen.getByLabelText("Price");
+    price.focus();
+    fireEvent.change(price, { target: { value: "" } });
+    expect(price).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+test("a file with a column missing takes the owner to the columns, already open", async () => {
+  render(<LostRevenueScan />);
+  fireEvent.change(fileInput(), { target: { files: [csvFile(["Who,When", `Ana,${daysAgo(90)}`], "export.csv")] } });
+  expect(await screen.findByRole("heading", { name: "Check the columns" })).toHaveFocus();
+  expect(screen.getByLabelText("Visit date")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose another file" })).toBeInTheDocument();
+});
+
+test("a file that cannot be read says why and returns to the button", async () => {
+  render(<LostRevenueScan />);
+  fireEvent.change(fileInput(), { target: { files: [new File(["x"], "photo.png")] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose a CSV file");
+  expect(screen.getByRole("button", { name: "Choose a CSV file" })).toHaveFocus();
 });

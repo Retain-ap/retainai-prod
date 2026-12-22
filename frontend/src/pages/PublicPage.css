@@ -1,0 +1,87 @@
+/* The frame shared by the scan, partner, legal and not-found pages. Words sit
+   between the page margins; bands and visit lines run to its edges by pulling
+   out by the same --ui-gutter, which matches the shared header's. */
+.lp-page.pg {
+  min-height: 100dvh;
+  overflow: clip;
+  background: var(--ui-page);
+  color: var(--ui-ink);
+  font-family: var(--ui-font);
+}
+.pg-main {
+  --ui-gutter: max(40px, calc((100vw - 1360px) / 2));
+  display: block;
+  background: var(--ui-page);
+  color: var(--ui-ink);
+  font-size: var(--ui-text);
+  line-height: 1.5;
+}
+.pg-main :is(h1, h2, h3, p, ul, ol, dl, dd, figure) { margin: 0; }
+.pg-main [tabindex="-1"]:focus { outline: none; }
+.pg-main [id] { scroll-margin-top: 92px; }
+
+.pg-section { padding: 80px var(--ui-gutter); }
+.pg-band { background: var(--ui-field); }
+.pg-main .pg-title {
+  max-width: none;
+  margin-left: -0.04em;
+  font-size: clamp(2.25rem, 1.2rem + 3.6vw, 4.25rem);
+  font-weight: 700;
+  letter-spacing: -0.034em;
+  line-height: 1;
+}
+.pg-main .pg-heading {
+  font-size: clamp(1.75rem, 1.25rem + 1.8vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.06;
+}
+.pg-main .pg-lead { max-width: 56ch; font-size: clamp(1.0625rem, 0.98rem + 0.35vw, 1.25rem); line-height: 1.5; }
+.pg-main .pg-quiet { color: var(--ui-ink-2); }
+.pg-main .pg-small { color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.5; }
+.pg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.pg-main .product-button { min-height: 48px; padding-inline: 18px; }
+.pg-main .product-button svg { flex: none; width: 20px; height: 20px; }
+.pg-main a.pg-link {
+  color: var(--ui-action);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+@media (hover: hover) { .pg-main a.pg-link:hover { color: var(--ui-ink); } }
+
+/* Questions that open in place. */
+.pg-fold { border-top: 1px solid var(--ui-line); }
+.pg-fold:last-of-type { border-bottom: 1px solid var(--ui-line); }
+.pg-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 64px;
+  padding: 12px 0;
+  font-family: var(--ui-font-head);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.3;
+  list-style: none;
+}
+.pg-fold > summary::-webkit-details-marker { display: none; }
+.pg-fold > summary svg { flex: none; width: 22px; height: 22px; color: var(--ui-action); transition: transform var(--t-fast) var(--e-out); }
+.pg-fold[open] > summary svg { transform: rotate(45deg); }
+.pg-main .pg-fold > p { max-width: 66ch; padding: 0 40px 18px 0; line-height: 1.6; }
+
+@media (max-width: 999px) {
+  .pg-main { --ui-gutter: 32px; }
+  .pg-section { padding-block: 56px; }
+}
+@media (max-width: 620px) {
+  .pg-main { --ui-gutter: 20px; }
+  .pg-section { padding-block: 48px; }
+  .pg-main .pg-fold > p { padding-right: 0; }
+}
+@media (max-width: 360px) {
+  .pg-main { --ui-gutter: 16px; }
+}

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import PrivacyPolicy from "./PrivacyPolicy";
 
@@ -24,4 +24,13 @@ test("the AI disclosure names the one fixed model and provider and what can be s
   expect(text).not.toMatch(/no Google Contacts (data|fields) (is|are) (ever )?sent/i);
   expect(text).not.toMatch(/zero data retention is enabled/i);
   expect(text).not.toMatch(/\bZDR\b/);
+});
+
+test("the contents list links to every section of the policy", () => {
+  render(<PrivacyPolicy />);
+  const links = within(screen.getByRole("navigation", { name: "Contents" })).getAllByRole("link");
+  const headings = screen.getAllByRole("heading", { level: 2 });
+  expect(links.map((link) => link.textContent)).toEqual(headings.map((heading) => heading.textContent));
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(headings.map((heading) => `#${heading.id}`));
+  expect(new Set(headings.map((heading) => heading.id)).size).toBe(headings.length);
 });
