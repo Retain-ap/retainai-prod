@@ -1,7 +1,7 @@
 {
   "name": "RetainAI",
   "short_name": "RetainAI",
-  "description": "Emotionally intelligent CRM for follow-ups, automations, and client retention.",
+  "description": "See which regular clients are due for a visit, and keep bookings, messages and invoices in one place.",
   "id": "/",
   "start_url": "/?source=pwa",
   "scope": "/",
