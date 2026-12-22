@@ -4729,6 +4729,8 @@ def _plan_summary(base: dict) -> dict:
         "trialDaysRemaining": trial["daysRemaining"],
         "trialEndsAt": trial["endsAt"],
         "cancelAtPeriodEnd": base.get("cancel_at_period_end") is True,
+        # Stripe is retrying a failed payment; the workspace closes if none succeeds.
+        "paymentProblem": base.get("billing_status") == "past_due",
         "hasBillingProfile": bool(
             base.get("stripe_customer_id") or base.get("stripe_subscription_id")
         ),
@@ -5913,11 +5915,15 @@ def stripe_verify():
         users[email] = user
         save_users(users)
 
-        return jsonify({"ok": True, "user": _user_payload(email, user)}), 200
+        return jsonify({
+            "ok": True,
+            "trialing": sub_status == "trialing",
+            "user": _user_payload(email, user),
+        }), 200
 
     except Exception as e:
-        print("[STRIPE VERIFY ERROR]", e)
-        return jsonify({"ok": False, "error": str(e)}), 500
+        app.logger.warning("[STRIPE VERIFY] %s", e.__class__.__name__)
+        return jsonify({"ok": False, "error": "verification_unavailable"}), 502
 
 
 # ----------------------------

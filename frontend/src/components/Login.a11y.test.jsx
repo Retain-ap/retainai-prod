@@ -117,3 +117,32 @@ test.each([
   expect(await screen.findByRole("status")).toHaveTextContent(message);
   expect(window.location.search).toBe("");
 });
+
+describe("returning from a finished checkout", () => {
+  const finish = async (response) => {
+    window.history.replaceState({}, "", "/login?paid=1&session_id=cs_test_1");
+    global.fetch.mockResolvedValueOnce(response);
+    render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole("status")).not.toHaveTextContent("Confirming"));
+    return screen.getByRole("status");
+  };
+  const done = (body) => ({ ok: true, status: 200, json: async () => ({ ok: true, ...body }) });
+
+  test("a new trial customer is told to verify their email before signing in", async () => {
+    const notice = await finish(done({ trialing: true, user: { email: "new@salon.test", emailVerified: false } }));
+    expect(notice).toHaveTextContent("Your free trial has started. Open the verification link we sent to new@salon.test, then sign in here.");
+    expect(screen.getByLabelText("Email")).toHaveValue("new@salon.test");
+    expect(screen.getByRole("button", { name: "Send a new verification email" })).toBeInTheDocument();
+  });
+
+  test("a verified customer who paid can sign straight in", async () => {
+    const notice = await finish(done({ trialing: false, user: { email: "back@salon.test", emailVerified: true } }));
+    expect(notice).toHaveTextContent("Your plan is active. Sign in to open your workspace.");
+    expect(screen.queryByRole("button", { name: "Send a new verification email" })).not.toBeInTheDocument();
+  });
+
+  test("an error code from the server is never shown to the customer", async () => {
+    const notice = await finish({ ok: false, status: 502, json: async () => ({ ok: false, error: "verification_unavailable" }) });
+    expect(notice).toHaveTextContent("We couldn't confirm your checkout just now. Sign in to see your account.");
+  });
+});
