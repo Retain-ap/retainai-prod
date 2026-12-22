@@ -60,6 +60,39 @@ test("retrying the same invoice form reuses its idempotency key; a new invoice g
   expect(posts[2].idempotency_key).not.toBe(posts[0].idempotency_key);
 });
 
+test("an invoice nobody confirmed keeps its key after another invoice and after leaving the page", async () => {
+  global.fetch = vi.fn(async (url, options) => {
+    if (options?.method !== "POST") return json({ invoices: [] });
+    posts.push(JSON.parse(options.body));
+    if (posts.length < 4) throw new TypeError("Failed to fetch");
+    return json({ success: true, invoices: [], amount_total: 80, currency: "cad" });
+  });
+  const send = async (item) => {
+    const sent = posts.length;
+    fill();
+    fireEvent.change(screen.getAllByRole("textbox")[2], { target: { value: item } });
+    fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
+    await waitFor(() => expect(posts).toHaveLength(sent + 1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /sending/i })).toBeNull());
+  };
+  const { unmount } = render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  await send("Colour A");
+  await send("Colour B");
+  await send("Colour A");
+  expect(posts[2].idempotency_key).toBe(posts[0].idempotency_key);
+  expect(posts[1].idempotency_key).not.toBe(posts[0].idempotency_key);
+  unmount();
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  await send("Colour A");
+  expect(posts[3].idempotency_key).toBe(posts[0].idempotency_key);
+  // It has gone out: the same details again are a new invoice.
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  await send("Colour A");
+  expect(posts[4].idempotency_key).not.toBe(posts[0].idempotency_key);
+});
+
 test("warns when earlier email to the invoiced client was returned", async () => {
   global.fetch = vi.fn(async (url, options) => json(options?.method === "POST"
     ? { success: true, invoices: [], amount_total: 80, currency: "cad", email_warning: true } : { invoices: [] }));

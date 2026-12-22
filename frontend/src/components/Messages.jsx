@@ -128,6 +128,8 @@ function refusal(status, data) {
   if (status === 403) return failed("This client can’t receive WhatsApp messages.", true);
   return failed("WhatsApp couldn’t send your message. Check the number and try again.");
 }
+// Sent when words are held for a conversation that may be open again already.
+const HELD = "messages:held";
 const UNCONFIRMED = "We couldn’t confirm the send. Check WhatsApp before trying again.";
 
 // Meta's reasons for a message it accepted and then could not deliver.
@@ -354,18 +356,43 @@ export default function Messages({
     setDrafts((all) => ({ ...all, [key]: typeof change === "function" ? change(all[key] || "") : change }));
   }, []);
   // Held replies are keyed to this workspace, the signed-in person and the thread's
-  // customer; "" (nothing held) until all three are known. A reply held while the
-  // owner added a business name comes back to its thread once.
+  // customer; "" (nothing held) until all three are known. A reply held when
+  // Messages was left comes back to its thread once.
   const heldScope = heldDraftScope("messages", user, lead?.id);
+  const [heldTick, setHeldTick] = useState(0);
+  useEffect(() => {
+    const again = () => setHeldTick((n) => n + 1);
+    window.addEventListener(HELD, again);
+    return () => window.removeEventListener(HELD, again);
+  }, []);
   useEffect(() => {
     const held = peekHeldDraft(heldScope);
     if (!held || typeof held.text !== "string") return;
-    writeDraft(draftKey, held.text);
+    writeDraft(draftKey, (text) => (!text.trim() || text === held.text ? held.text : `${held.text}\n\n${text}`));
+    if (held.unconfirmed) setBanners((all) => ({ ...all, [activeThreadKey]: { bad: true, text: UNCONFIRMED } }));
     consumeHeldDraft(heldScope, held);
-  }, [heldScope, draftKey, writeDraft]);
+  }, [heldScope, heldTick, draftKey, activeThreadKey, writeDraft]);
 
   /* ---------- messages ---------- */
   const [outbox, setOutbox] = useState([]);
+  // Leaving Messages holds what is written and not sent, and what did not go out.
+  const left = useRef(false);
+  const latest = useRef({});
+  latest.current = { drafts, outbox, user, mine: `${actor}|${workspaceEmail}|` };
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      const { drafts: written, outbox: items, user: person, mine } = latest.current;
+      const unsent = items.filter((item) => ["failed", "unknown"].includes(item.status) && !item.final && !item.payload.template_name);
+      const keys = new Set([...unsent.map((item) => item.draftKey), ...Object.keys(written)]);
+      [...keys].filter((key) => key.startsWith(mine)).forEach((key) => {
+        const theirs = unsent.filter((item) => item.draftKey === key);
+        const text = [...theirs.map((item) => item.text), written[key]].filter((words) => words?.trim()).join("\n\n");
+        if (text) holdDraft(heldDraftScope("messages", person, key.slice(mine.length)), { text, unconfirmed: theirs.some((item) => item.status === "unknown") ? 1 : 0 });
+      });
+    };
+  }, []);
   const [syncFailed, setSyncFailed] = useState("");
   const [syncTick, setSyncTick] = useState(0);
   const syncNow = () => setSyncTick((n) => n + 1);
@@ -743,13 +770,33 @@ export default function Messages({
   }, [blocked, inside]);
 
   const settle = (id, change) => setOutbox((items) => items.map((item) => (item.id === id ? { ...item, ...change } : item)));
+  // An answer that comes once Messages is closed is said on the page that is
+  // open, and the words wait in their conversation.
+  const tellIfLeft = (item, { status, note, final, unsaved }) => {
+    if (!left.current || (status === "sent" && !unsaved)) return;
+    if (status === "sent") {
+      notify(`The message to ${item.to} was sent but not saved. Please don’t send it again.`, { tone: "bad" });
+      return;
+    }
+    const unknown = status === "unknown";
+    let kept = false;
+    if (!item.payload.template_name && !final) {
+      const scope = heldDraftScope("messages", user, item.payload.lead_id);
+      const held = peekHeldDraft(scope);
+      kept = holdDraft(scope, { text: [item.text, held?.text].filter(Boolean).join("\n\n"), unconfirmed: unknown || held?.unconfirmed ? 1 : 0 });
+      window.dispatchEvent(new Event(HELD));
+    }
+    notify(`${unknown ? `We couldn’t confirm the message to ${item.to}. Check WhatsApp before trying again.` : `The message to ${item.to} was not sent. ${note}`}${kept ? " Your words are still in Messages." : ""}`, { tone: "bad" });
+  };
   const deliver = async (item) => {
     settle(item.id, { status: "sending", note: "" });
     try {
       const res = await fetch(`${API}/api/whatsapp/send`, { ...JSON_POST, body: JSON.stringify(item.payload) });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        settle(item.id, refusal(res.status, data));
+        const refused = refusal(res.status, data);
+        settle(item.id, refused);
+        tellIfLeft(item, refused);
         if (item.payload.template_name) setTemplateSent("");
         if (activeThreadKeyRef.current === item.threadKey) refreshWindow(true);
         return;
@@ -763,12 +810,14 @@ export default function Messages({
         unsaved: data.saved === false,
         note: data.saved === false ? "Message sent but not saved. Please don’t send it again." : "",
       });
+      tellIfLeft(item, { status: "sent", unsaved: data.saved === false });
       writeLocal("retainai:onboarding-test-message", "1");
       setTimeout(() => {
         if (activeThreadKeyRef.current === item.threadKey) syncNow();
       }, 250);
     } catch {
       settle(item.id, { status: "unknown", note: UNCONFIRMED });
+      tellIfLeft(item, { status: "unknown" });
     }
   };
 
@@ -777,6 +826,8 @@ export default function Messages({
       id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       _local: true,
       threadKey: activeThreadKey,
+      draftKey,
+      to: first || "this client",
       from: "user",
       direction: "outbound",
       text,

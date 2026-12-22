@@ -2,7 +2,9 @@ import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { allowHeldDrafts, dropHeldDrafts } from "../businessProfile";
 import Messages from "./Messages";
+import { NoticeProvider } from "./Notices";
 import { inferParamKindsFromBody, normalizeThreadMessages, parseApptFromText, pushTemplateRenderCache } from "./messageText";
 
 const owner = { email: "owner@example.com", name: "Riley Marsh", business: "Northside Hair" };
@@ -186,6 +188,84 @@ test("what was written to one client stays with that client", async () => {
   open("Ben Example");
   await screen.findByRole("heading", { name: "Ben Example" });
   expect(await box()).toHaveValue("For Ben");
+});
+
+describe("when Messages is left", () => {
+  // Another page takes its place, as in the app: the notices stay.
+  const App = ({ here }) => <NoticeProvider>{here ? <Messages user={owner} leads={[ben, ada]} /> : <h1>Today</h1>}</NoticeProvider>;
+  const start = async (text) => {
+    const view = render(<App here />);
+    fireEvent.change(await box(), { target: { value: text } });
+    const leave = () => view.rerender(<App />);
+    const back = async () => { view.rerender(<App here />); return box(); };
+    return { leave, back };
+  };
+  const late = () => {
+    let settle;
+    const wait = new Promise((resolve) => { settle = resolve; });
+    const real = global.fetch;
+    global.fetch = vi.fn((address, options) => (String(address).includes("/send") ? wait.then((fail) => (fail ? Promise.reject(new TypeError("Failed to fetch")) : real(address, options))) : real(address, options)));
+    return (fail) => act(async () => { settle(fail); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  };
+
+  test("what was written and not sent is there on return", async () => {
+    const { leave, back } = await start("Half a thought");
+    leave();
+    expect(await back()).toHaveValue("Half a thought");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  test("a message refused since is announced where the owner is, and its words are back in the box", async () => {
+    server.answer = () => ({ httpStatus: 400, ok: false, error: "Rejected" });
+    const { leave, back } = await start("Can you come at 3?");
+    const answer = late();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    leave();
+    await answer();
+    expect(screen.getByText("The message to Ada was not sent. WhatsApp couldn’t send your message. Check the number and try again. Your words are still in Messages.")).toBeInTheDocument();
+    expect(await back()).toHaveValue("Can you come at 3?");
+  });
+
+  test("a refusal that comes when the conversation is open again puts the words back there", async () => {
+    server.answer = () => ({ httpStatus: 400, ok: false, error: "Rejected" });
+    const { leave, back } = await start("Can you come at 3?");
+    const answer = late();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    leave();
+    fireEvent.change(await back(), { target: { value: "Or at 4?" } });
+    await answer();
+    expect(await box()).toHaveValue("Can you come at 3?\n\nOr at 4?");
+  });
+
+  test.each([["after", true], ["before", false]])("a message nobody can confirm, lost %s leaving, comes back with a warning", async (_when, first) => {
+    const { leave, back } = await start("Running late");
+    const answer = late();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    if (first) leave();
+    await answer(true);
+    if (!first) leave();
+    if (first) expect(screen.getByText("We couldn’t confirm the message to Ada. Check WhatsApp before trying again. Your words are still in Messages.")).toBeInTheDocument();
+    expect(await back()).toHaveValue("Running late");
+    expect(screen.getByText("We couldn’t confirm the send. Check WhatsApp before trying again.")).toBeInTheDocument();
+  });
+
+  test("a message that went out says nothing and leaves nothing", async () => {
+    const { leave, back } = await start("See you at 3");
+    const answer = late();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    leave();
+    await answer();
+    expect(screen.queryByText(/The message to|couldn’t confirm/)).toBeNull();
+    expect(await back()).toHaveValue("");
+  });
+
+  test("nothing is held once the owner has signed out", async () => {
+    const { leave } = await start("Private words");
+    dropHeldDrafts();
+    leave();
+    expect(sessionStorage.length).toBe(0);
+    allowHeldDrafts();
+  });
 });
 
 test("searching the list leaves the open conversation and its draft alone", async () => {

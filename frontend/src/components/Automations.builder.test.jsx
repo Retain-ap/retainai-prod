@@ -712,6 +712,65 @@ test("a step put back while the rest is being saved is not lost", async () => {
   expect(screen.queryByText(/The step you put back/)).toBeNull();
 });
 
+describe("once Automations is left", () => {
+  const App = ({ here }) => <NoticeProvider>{here ? <Automations user={user} /> : <h1>Today</h1>}</NoticeProvider>;
+  const later = (write) => {
+    let answer;
+    write.mockImplementationOnce(() => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
+    return () => answer;
+  };
+  const refused = () => Object.assign(new Error("Write unavailable"), { status: 500 });
+
+  test.each([
+    ["refused", () => refused(), "“Follow up” is still on. Write unavailable."],
+    ["lost", () => new TypeError("Failed to fetch"), "“Follow up” may still be on. RetainAI could not be reached. Check your connection and try again."],
+  ])("a turn-off that is %s says so on the page that is open", async (_how, error, words) => {
+    flows = [savedFlow({ enabled: true })];
+    const answer = later(api.enableFlow);
+    const view = render(<App here />);
+    fireEvent.click(await screen.findByRole("switch", { name: /Follow up/ }));
+    await waitFor(() => expect(api.enableFlow).toHaveBeenCalledTimes(1));
+    view.rerender(<App />);
+    await act(async () => answer().reject(error()));
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
+  test("a save that is refused says so and that the changes are kept", async () => {
+    flows = [savedFlow()];
+    const answer = later(api.updateFlow);
+    const view = render(<App here />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+    fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+    view.rerender(<App />);
+    await act(async () => answer().reject(refused()));
+    expect(screen.getByText("“Check in” was not saved. Write unavailable. Your changes are still in Automations.")).toBeInTheDocument();
+    view.rerender(<App here />);
+    expect(await screen.findByLabelText("Automation name")).toHaveValue("Check in");
+  });
+
+  test("a step put back during the save is there on return, not saved yet", async () => {
+    flows = [savedFlow({ steps: [{ type: "wait", days: 1 }, { type: "add_tag", tag: "Quiet" }] })];
+    const real = api.updateFlow.getMockImplementation();
+    const answer = later(api.updateFlow);
+    const view = render(<App here />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Edit step 2:/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByRole("button", { name: /^Edit step 2:/ });
+    view.rerender(<App />);
+    await act(async () => answer().resolve(real(...api.updateFlow.mock.calls[0])));
+    expect(flows[0].steps).toHaveLength(1);
+    view.rerender(<App here />);
+    expect(await screen.findByRole("button", { name: /^Edit step 2:/ })).toBeInTheDocument();
+    expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
+  });
+});
+
 test("edits are still there after a trip to another section, until they are discarded", async () => {
   flows = [savedFlow()];
   let view = show();

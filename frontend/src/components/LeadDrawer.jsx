@@ -492,7 +492,7 @@ function Client({
             lead_id: lead.id || "", email: lead.email, status: nextStatus,
             previous: [emailConsentStatus, permission?.email_consent_updated_at || ""],
           }),
-        });
+        }).catch(() => { throw Object.assign(new Error(MAYBE_SAVED), { lost: true }); });
         const result = await response.json();
         if ((response.ok || response.status === 409) && result.permission) {
           // Keep the confirmed address decision in the open contact while the
@@ -513,7 +513,7 @@ function Client({
         sayEmail("Email permission saved");
       } catch (error) {
         console.warn("Failed to save email permission:", error);
-        failed(sayEmail, error.message || "Could not save email permission", `The email permission for ${name} was not saved.`);
+        failed(error, sayEmail, error.message || "Could not save email permission", `The email permission for ${name} was not saved.`);
       } finally {
         setSavingConsent(false);
       }

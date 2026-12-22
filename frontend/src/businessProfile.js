@@ -97,6 +97,7 @@ export function peekHeldDraft(scope) {
 // A screen that closes after signing out must not hold its draft again.
 let signedOut = false;
 export const allowHeldDrafts = () => { signedOut = false; };
+export const mayHoldDrafts = () => !signedOut;
 
 /** Signing out: forget every draft held in this tab, and hold no more until someone signs in. */
 export function dropHeldDrafts() {

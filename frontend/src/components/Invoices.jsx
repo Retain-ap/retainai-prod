@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { LuExternalLink, LuPlus, LuRefreshCw, LuX } from "react-icons/lu";
+import { consumeHeldDraft, heldDraftPart, heldDraftScope, heldDraftsUnder, holdDraft } from "../businessProfile";
 import { API_BASE } from "../config";
 import { plural } from "../visitState";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
@@ -52,7 +53,7 @@ export default function Invoices({ user, leads, timeZone = user?.timezone || get
   const workspaceEmail = getWorkspaceEmail(user);
   const { canManageBilling } = getWorkspaceCapabilities(user);
   const accountRequestRef = useRef(0);
-  const submissionRef = useRef({ signature: "", key: "" });
+  const submissionKeys = useRef(new Map());
   const pageRef = useRef(null);
   const invoicesRequestRef = useRef(0);
 
@@ -253,12 +254,15 @@ export default function Invoices({ user, leads, timeZone = user?.timezone || get
     }
 
     setSending(true);
-    // The same unchanged form reuses its key, so retrying after an error or a
-    // lost response finishes the same invoice instead of sending a second one.
+    // The same details reuse their key until that invoice has gone out, whatever
+    // is sent or opened in between, so retrying after an error or a lost response
+    // finishes the same invoice instead of sending a second one.
     const signature = JSON.stringify([form.customer_name, form.customer_email, form.item_name, price, quantity, form.currency]);
-    if (submissionRef.current.signature !== signature) {
-      submissionRef.current = { signature, key: newSubmissionKey() };
-    }
+    const unsettled = heldDraftScope("invoice-send", user);
+    const key = heldDraftsUnder(unsettled).find((send) => send.signature === signature)?.key
+      || submissionKeys.current.get(signature) || newSubmissionKey();
+    submissionKeys.current.set(signature, key);
+    holdDraft(heldDraftPart(unsettled, key), { signature, key });
 
     try {
       const data = await fetchJson(`${API}/api/stripe/invoice`, {
@@ -273,11 +277,13 @@ export default function Invoices({ user, leads, timeZone = user?.timezone || get
           currency: form.currency,
           quantity,
           unit_amount: price,
-          idempotency_key: submissionRef.current.key,
+          idempotency_key: key,
         }),
       });
 
       if (data.success) {
+        submissionKeys.current.delete(signature);
+        heldDraftsUnder(heldDraftPart(unsettled, key)).forEach((send) => consumeHeldDraft(send.scope, send));
         if (Array.isArray(data.invoices)) {
           invoicesRequestRef.current += 1;
           setLoadingPage(false);
@@ -299,7 +305,6 @@ export default function Invoices({ user, leads, timeZone = user?.timezone || get
           notify(sent);
         }
 
-        submissionRef.current = { signature: "", key: "" };
         setFormOpen(false);
         setForm({
           customer_name: "",

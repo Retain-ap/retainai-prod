@@ -2,6 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DialogTitle } from "@headlessui/react";
 import { LuArrowLeft, LuChevronDown, LuPlus } from "react-icons/lu";
+import { mayHoldDrafts } from "../businessProfile";
 import { AUTOMATION_DRAFT } from "../clientCache";
 import { prefersCalm } from "../motion";
 import AppDialog from "./AppDialog";
@@ -108,6 +109,7 @@ function Confirm({ open, ask, onClose }) {
 const count = (n, word) => `${n} ${word}${Number(n) === 1 ? "" : "s"}`;
 const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 const asSentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const ended = (text) => (/[.!?”]$/.test(text) ? text : `${text}.`);
 
 function when(value) {
   const date = new Date(value);
@@ -2171,10 +2173,16 @@ export default function Automations({ user, onOpenBusinessSettings }) {
     return twins.length > 0;
   };
 
+  // What goes wrong is shown beside the automation. Once this page has been
+  // left it is said on the page that is open. `asked` without a status means no
+  // answer came, so it can have been stored all the same.
+  const tellIfLeft = (words) => { if (!mounted.current) notify(words, { tone: "bad" }); };
+
   const saveFlow = async (enabled, sure = false) => {
     if (!editing || flowMutation.current) return;
     flowMutation.current = true;
     let answered;
+    let asked = false;
     lastSave = new Promise((resolve) => { answered = resolve; });
 
     try {
@@ -2187,6 +2195,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       if (enabled && !sure && askedAbout(editing, () => saveFlow(true, true))) return;
       const payload = normalizeFlow({ ...editing, enabled }, userEmail);
       const isUpdate = flowsNow.current.some((x) => x.id === payload.id);
+      asked = true;
       const result = isUpdate
         ? await api.updateFlow(userEmail, payload.id, payload)
         : await api.createFlow(userEmail, payload);
@@ -2195,6 +2204,10 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       try {
         const sent = draftText(userEmail, editing, opened.current);
         if (sessionStorage.getItem(AUTOMATION_DRAFT) === sent) sessionStorage.removeItem(AUTOMATION_DRAFT);
+        // A step put back while this was saving looked saved when the page was left.
+        if (!mounted.current && mayHoldDrafts() && editingNow.current && editingNow.current.steps !== editing.steps) {
+          sessionStorage.setItem(AUTOMATION_DRAFT, draftText(userEmail, editingNow.current, JSON.stringify({ ...editing, enabled: null })));
+        }
       } catch {}
       answered();
       const saved = normalizeFlow(result?.flow || payload, userEmail);
@@ -2221,7 +2234,12 @@ export default function Automations({ user, onOpenBusinessSettings }) {
         recordSavedFlow(theirs);
         setEditing((current) => current && { ...current, enabled: theirs.enabled });
       }
-      setSaveError(`${reasonOf(e, notYet(editing))}${theirs ? " Save again to replace the other version, or close this to keep it." : ""}`);
+      const text = reasonOf(e, notYet(editing));
+      setSaveError(`${text}${theirs ? " Save again to replace the other version, or close this to keep it." : ""}`);
+      let kept = false;
+      try { kept = Boolean(sessionStorage.getItem(AUTOMATION_DRAFT)); } catch {}
+      const name = `“${editing.name || "Your automation"}”`;
+      tellIfLeft(`${asked && !e?.status ? `${name} may not be saved.` : `${name} was not saved.`} ${ended(text)}${kept ? " Your changes are still in Automations." : ""}`);
     } finally {
       answered();
       flowMutation.current = false;
@@ -2235,6 +2253,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
     setTurning({ id: flow.id, enabled });
     setSaveError("");
     setRowError(null);
+    let asked = false;
     try {
       const needsTemplates = enabled && sendsWhatsApp(flow.steps);
       if (mustWait(needsTemplates)) await readyToWrite(needsTemplates);
@@ -2242,6 +2261,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       if (enabled && !sure && askedAbout(flow, () => changePublishedState(flow, true, inBuilder, true))) return;
       // Only change the saved enabled flag. Pausing must not publish edits
       // that are still open in the builder.
+      asked = true;
       const result = await api.enableFlow(userEmail, flow.id, enabled);
       const saved = normalizeFlow(result?.flow || { ...flow, enabled }, userEmail);
       recordSavedFlow(saved);
@@ -2263,6 +2283,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       const text = reasonOf(err);
       if (inBuilder) setSaveError(text);
       else setRowError({ id: flow.id, text });
+      tellIfLeft(`“${flow.name}” ${asked && !err?.status ? "may still be" : "is still"} ${enabled ? "off" : "on"}. ${ended(text)}`);
     } finally {
       flowMutation.current = false;
       setTurning(null);
@@ -2283,6 +2304,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
     } catch (err) {
       showFlows(before);
       setRowError({ id: flow.id, text: `This could not be deleted. ${reasonOf(err)}` });
+      tellIfLeft(`“${flow.name}” was not deleted. ${ended(reasonOf(err))}`);
     } finally {
       flowMutation.current = false;
     }

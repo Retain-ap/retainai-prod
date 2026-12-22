@@ -496,6 +496,25 @@ describe("what can be done for one client", () => {
       expect(screen.getAllByText("Allergic to latex")).toHaveLength(1);
     });
 
+    test.each([
+      ["lost", async () => { throw new TypeError("Failed to fetch"); }, words, 1],
+      ["refused", async () => ({ ok: false, status: 500, json: async () => ({ error: "Try again in a moment." }) }), "Try again in a moment.", 0],
+    ])("an email permission whose answer is %s says so", async (how, answer, said, reread) => {
+      const asked = vi.fn();
+      window.addEventListener("leads:changed", asked);
+      vi.stubGlobal("fetch", vi.fn(answer));
+      try {
+        render(<LeadDrawer lead={{ ...lily, id: `permission-${how}`, email: "lily@example.test" }} visits={late} today={today} />);
+        fireEvent.change(screen.getByLabelText("Follow-up email status"), { target: { value: "withdrawn" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
+        expect(await screen.findByText(said)).toBeInTheDocument();
+        expect(asked).toHaveBeenCalledTimes(reread);
+      } finally {
+        window.removeEventListener("leads:changed", asked);
+        vi.unstubAllGlobals();
+      }
+    });
+
     test("other words are another note", async () => {
       const { first, stored } = await again("note-other", "updates", () => {
         fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
