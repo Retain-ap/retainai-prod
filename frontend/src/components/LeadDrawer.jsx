@@ -330,7 +330,22 @@ function Client({
   const [removed, setRemoved] = useState(null);
   const undoButton = useRef(null);
   const reminderList = useRef(null);
-  useEffect(() => { if (removed) undoButton.current?.focus({ preventScroll: true }); }, [removed]);
+  const lastGone = useRef(null);
+  const restoring = useRef(false);
+  // Either the reminder is in the list or its Undo is, also when a save fails and puts the list back.
+  const gone = removed && !reminders.some((item) => item.id === removed.reminder.id) ? removed : null;
+  useEffect(() => {
+    const pressed = gone && gone !== lastGone.current;
+    if (gone) lastGone.current = gone;
+    // In the list again without Undo: the delete was refused.
+    else if (!restoring.current) setRemoved(null);
+    // Otherwise only where the keyboard's place went with the one that left.
+    if (!pressed && !document.activeElement?.matches("body, [role=dialog]")) return;
+    const rows = [...(reminderList.current?.children || [])];
+    const target = gone ? undoButton.current
+      : rows.find((row) => row.dataset.reminder === lastGone.current?.reminder.id)?.querySelector("input");
+    target?.focus({ preventScroll: true });
+  }, [gone]);
 
   const persistReminders = async (next, later = `The change to the reminders for ${name} was not saved.`) => {
     const before = reminders;
@@ -371,19 +386,17 @@ function Client({
     else keep(reminderKey, text);
   };
 
-  const removeReminder = async (reminder) => {
-    const at = reminders.indexOf(reminder);
-    setRemoved({ reminder, at });
-    if (!(await persistReminders(reminders.filter((item) => item !== reminder)))) setRemoved(null);
+  const removeReminder = (reminder) => {
+    setRemoved({ reminder, at: reminders.indexOf(reminder) });
+    persistReminders(reminders.filter((item) => item !== reminder));
   };
 
-  const restoreReminder = () => {
-    const { reminder, at } = removed;
+  const restoreReminder = async () => {
     const next = [...reminders];
-    next.splice(at, 0, reminder);
-    setRemoved(null);
-    persistReminders(next);
-    requestAnimationFrame(() => reminderList.current?.querySelectorAll("input")[at]?.focus({ preventScroll: true }));
+    next.splice(removed.at, 0, removed.reminder);
+    restoring.current = true;
+    if (await persistReminders(next)) setRemoved((now) => (now === removed ? null : now));
+    restoring.current = false;
   };
 
   const toggleReminder = (reminder) =>
@@ -632,13 +645,13 @@ function Client({
         </Section>
 
         <Section title="Reminders" note={reminderNote}>
-          {reminders.length || removed ? (
+          {reminders.length || gone ? (
             <ul className="client-reminders" ref={reminderList}>
-              {reminders.length === 0 && removed ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+              {reminders.length === 0 && gone ? <Removed removed={gone} button={undoButton} onUndo={restoreReminder} /> : null}
               {reminders.map((reminder, index) => (
                 <React.Fragment key={reminder.id}>
-                  {removed?.at === index ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
-                  <li className={reminder.done ? "is-done" : ""}>
+                  {gone?.at === index ? <Removed removed={gone} button={undoButton} onUndo={restoreReminder} /> : null}
+                  <li className={reminder.done ? "is-done" : ""} data-reminder={reminder.id}>
                     <label>
                       <input type="checkbox" checked={reminder.done} onChange={() => toggleReminder(reminder)} />
                       <span>
@@ -650,8 +663,8 @@ function Client({
                       <LuTrash2 aria-hidden="true" />
                     </button>
                   </li>
-                  {removed && removed.at >= reminders.length && index === reminders.length - 1
-                    ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+                  {gone && gone.at >= reminders.length && index === reminders.length - 1
+                    ? <Removed removed={gone} button={undoButton} onUndo={restoreReminder} /> : null}
                 </React.Fragment>
               ))}
             </ul>
