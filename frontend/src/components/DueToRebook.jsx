@@ -239,12 +239,12 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
     const { lead, item } = row;
     const button = `product-button${main ? " primary" : ""}`;
     const key = keyOf(lead);
-    const canDraft = item && onDraftFollowUp && mayDraft(lead);
+    const canDraft = onDraftFollowUp && mayDraft(lead);
     const phone = lead.phone || lead.phone_number;
     return (
       <>
         {canDraft ? (
-          <button type="button" className={button} aria-label={`Draft follow-up ${leadName(lead)}`} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
+          <button type="button" className={button} aria-label={`Draft follow-up ${leadName(lead)}`} onClick={() => onDraftFollowUp(lead, item ? followUpContext(item) : "")}>Draft follow-up</button>
         ) : phone ? <a className={button} aria-label={`Call ${leadName(lead)}`} href={`tel:${phone}`}>Call</a> : null}
         {onContacted && lead.id ? <button type="button" className="product-button quiet" aria-label={`Mark as contacted ${leadName(lead)}`} onClick={() => contact(row)}>Mark as contacted</button> : null}
         <button

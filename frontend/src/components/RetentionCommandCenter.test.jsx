@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import { NoticeProvider } from "./Notices";
 import fs from "node:fs";
@@ -113,7 +113,7 @@ test("only the people who are past due get the filled button", () => {
   const draft = (group) => within(screen.getByRole("region", { name: group })).getByRole("button", { name: /^Draft follow-up/ });
   expect(draft("Past due")).toHaveClass("primary");
   expect(draft("Due this week")).not.toHaveClass("primary");
-  expect(within(screen.getByRole("region", { name: "No completed visit recorded" })).getByRole("link", { name: /^Call/ })).not.toHaveClass("primary");
+  expect(draft("No completed visit recorded")).not.toHaveClass("primary");
 });
 
 test("unsubscribed or email-less customers get no email draft action", () => {
@@ -126,6 +126,19 @@ test("unsubscribed or email-less customers get no email draft action", () => {
   expect(screen.getByText("Unsubscribed from email")).toBeInTheDocument();
   expect(screen.getByText("No email address")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: /^Mark as contacted/ })).toHaveLength(2);
+});
+
+test("someone with no completed visit gets a draft too, with nothing said about visits; without an email, a call", () => {
+  const onDraftFollowUp = vi.fn();
+  const phone = "416-555-0100";
+  const quiet = [{ ...ben, phone }, { ...ben, id: "c", name: "Cam Quiet", email: "", phone }, { ...ben, id: "d", name: "Dot Quiet", email_opt_out: true, phone }];
+  render(<RetentionCommandCenter leads={quiet} appointments={[]} user={{ timezone: "UTC" }} onDraftFollowUp={onDraftFollowUp} onMarkContacted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  const list = within(screen.getByRole("region", { name: "No completed visit recorded" }));
+  expect(list.getAllByRole("button", { name: /^Draft follow-up/ })).toHaveLength(1);
+  expect(list.getAllByRole("link", { name: /^Call/ }).map((link) => link.getAttribute("aria-label"))).toEqual(["Call Cam Quiet", "Call Dot Quiet"]);
+  fireEvent.click(list.getByRole("button", { name: "Draft follow-up Ben Old" }));
+  expect(onDraftFollowUp).toHaveBeenCalledWith(quiet[0], "");
 });
 
 test("a customer followed up this week waits to book instead of staying on the contact list", () => {
@@ -220,6 +233,17 @@ test("a client who is booked, not due yet or new is never called out of touch or
   expect(steady).not.toHaveTextContent(/Out of touch|Inactive|Follow up/);
   expect(within(steady).getAllByText(/^Score \d+$/)).toHaveLength(4);
   expect(screen.queryByText(/At risk/)).toBeNull();
+});
+
+test("a client brought in today whose visits say they are late needs attention; one with no visits does not", () => {
+  const createdAt = new Date().toISOString();
+  const late = { id: "d", name: "Dee Late", createdAt };
+  const fresh = { id: "n", name: "Nia New", createdAt };
+  render(<RetentionCommandCenter leads={[late, fresh]} appointments={[completed(late, 130), completed(late, 100)]} user={{ timezone: "UTC" }} />);
+  expect(screen.getByRole("button", { name: /^Needs attention ?1/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  expect(screen.getByRole("region", { name: "Needs attention" })).toHaveTextContent(/Dee Late.*Inactive/);
+  expect(screen.getByRole("region", { name: "On schedule or new" })).toHaveTextContent("Nia New");
 });
 
 test("the VIP points go to a client with the VIP tag", async () => {
@@ -492,4 +516,81 @@ test("no healthy verdict or win-back claim for a new workspace without recorded 
   rerender(<RetentionCommandCenter leads={[{id:"a",name:"A",updated_at:new Date().toISOString()}]} />);
   fireEvent.click(screen.getByRole("tab", {name:"Due to rebook"}));
   expect(screen.queryByText(/inactive for 90/)).toBeNull();
+});
+
+describe("a playbook that is already on", () => {
+  const flow = (id, name, trigger, more = {}) => ({ id, name, enabled: true, trigger, steps: [{ type: "send_email", subject: "Hi", body: "Hello" }], ...more });
+  const reminder = (id = "f1", name = "Riley's reminder", more) => flow(id, name, { type: "appointment_reminder", within_hours: 24 }, more);
+  const answer = (flows) => {
+    global.fetch = vi.fn(async (url) => (String(url).endsWith("/automations/")
+      ? { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ flows }) }
+      : { ok: false, status: 403, json: async () => ({ error: "owner_required" }) }));
+  };
+  const show = (more = {}) => render(<RetentionCommandCenter leads={[{ ...ana, email_consent_status: "confirmed" }]} appointments={appointments}
+    user={{ timezone: "UTC", email: "owner@example.com" }} onOpenAutomations={vi.fn()} onOpenClient={vi.fn()} {...more} />);
+  const row = (name) => screen.getAllByRole("listitem").find((item) => within(item).queryByText(name));
+
+  test("is not suggested again on the summary", async () => {
+    answer([reminder()]);
+    show();
+    expect(await screen.findByText(/^Day-before reminders are on/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review reminder" })).not.toBeInTheDocument();
+  });
+
+  test("says so under Playbooks and opens the saved automation", async () => {
+    answer([reminder()]);
+    const onOpenAutomations = vi.fn();
+    show({ onOpenAutomations });
+    fireEvent.click(screen.getByRole("tab", { name: "Playbooks" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Riley's reminder" }));
+    expect(onOpenAutomations).toHaveBeenCalledWith("f1");
+    expect(row("Reminder the day before")).toHaveTextContent("On as “Riley's reminder”.");
+    // The others are still there to set up.
+    fireEvent.click(within(row("Request client reviews")).getByRole("button", { name: /^Review/ }));
+    expect(onOpenAutomations).toHaveBeenLastCalledWith("home-review");
+  });
+
+  test("two reminders on at once are both named, with what that means for a client", async () => {
+    answer([reminder(), reminder("f2", "Second reminder")]);
+    const onOpenAutomations = vi.fn();
+    show({ onOpenAutomations });
+    fireEvent.click(screen.getByRole("tab", { name: "Playbooks" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open automations" }));
+    expect(onOpenAutomations).toHaveBeenCalledWith("");
+    expect(row("Reminder the day before")).toHaveTextContent("On as “Riley's reminder” and “Second reminder”. The same client can get a message from each.");
+  });
+
+  test.each([
+    ["is off", [reminder("f1", "Riley's reminder", { enabled: false })]],
+    ["only tells the owner", [reminder("f1", "Riley's reminder", { steps: [{ type: "push_owner", title: "Tomorrow" }] })]],
+    ["starts at another moment", [flow("f1", "After a visit", { type: "appointment_completed", within_days: 14 })]],
+  ])("a reminder is still suggested when the automation %s", async (_, flows) => {
+    answer(flows);
+    const onOpenAutomations = vi.fn();
+    show({ onOpenAutomations });
+    fireEvent.click(await screen.findByRole("button", { name: "Review reminder" }));
+    expect(onOpenAutomations).toHaveBeenCalledWith("appointment-reminder");
+    fireEvent.click(screen.getByRole("tab", { name: "Playbooks" }));
+    expect(screen.queryByText("On", { exact: true })).not.toBeInTheDocument();
+  });
+
+  test("nothing is suggested before the automations are known, and a busy answer is asked for again", async () => {
+    vi.useFakeTimers();
+    try {
+      answer([reminder()]);
+      const ready = global.fetch;
+      let busy = true;
+      global.fetch = vi.fn((url) => (busy && String(url).endsWith("/automations/")
+        ? Promise.resolve({ ok: false, status: 409, headers: { get: () => "application/json" }, json: async () => ({ error: "busy" }) })
+        : ready(url)));
+      show();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(screen.queryByRole("button", { name: "Review reminder" })).not.toBeInTheDocument();
+      busy = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(screen.getByText(/^Day-before reminders are on/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -5,6 +5,7 @@ import { LuArrowLeft, LuChevronDown, LuPlus } from "react-icons/lu";
 import { AUTOMATION_DRAFT } from "../clientCache";
 import { prefersCalm } from "../motion";
 import api from "./AutomationsService";
+import { messagesOf, twinsOn } from "./automationsOn";
 import FlipScope from "./FlipScope";
 import { useNotify } from "./Notices";
 import TabMarker from "./TabMarker";
@@ -246,6 +247,19 @@ function flowSentence(flow) {
   const does = steps.length > 1 ? `${steps.slice(0, -1).join(", ")}, then ${steps[steps.length - 1]}` : steps[0];
   if (!starts) return does ? `${asSentence(does)}.` : "Nothing set up yet.";
   return does ? `${starts}, ${does}.` : `${starts}. No steps yet.`;
+}
+
+/** Asked before the same client can hear from two automations at once. `flow` would run beside `twins`. */
+function twinQuestion(flow, twins, run) {
+  const names = listed(twins.map((twin) => `“${twin.name}”`));
+  const byEmail = [flow, ...twins].every((item) => messagesOf(item.steps).includes("send_email"));
+  return {
+    title: flow.enabled ? "Keep both on?" : "Turn this on too?",
+    text: `${names} ${twins.length > 1 ? "are" : "is"} already on. ${triggerSentence(flow.trigger)}, the same client can get ${byEmail ? "an email" : "a message"} from each.`,
+    yes: flow.enabled ? "Save anyway" : "Turn on anyway",
+    no: flow.enabled ? "Keep editing" : "Keep it off",
+    run,
+  };
 }
 
 function howManyOn(flows) {
@@ -2049,11 +2063,18 @@ export default function Automations({ user, onOpenBusinessSettings }) {
           timezone: p?.profile?.timezone || "America/Toronto",
         });
 
+        await refreshFlows();
+        if (!current) return;
+
+        // The template to start from, or the saved automation to open.
         let requested = "";
         try {
           requested = localStorage.getItem("retainai:selected-playbook") || "";
           const match = templateItems.find((template) => template.id === requested);
-          if (requested && match && canManage) {
+          const saved = flowsNow.current.find((flow) => flow.id === requested);
+          if (saved) {
+            if (canManage) openBuilder(saved);
+          } else if (requested && match && canManage) {
             openBuilder(cloneTemplateToFlow(match, userEmail));
           } else if (requested) {
             if (match) setTemplates([match]);
@@ -2063,8 +2084,6 @@ export default function Automations({ user, onOpenBusinessSettings }) {
           localStorage.removeItem("retainai:selected-playbook");
         } catch {}
 
-        await refreshFlows();
-        if (!current) return;
         if (canManage && !requested) reopenDraft();
         loadHistory();
       } catch (e) {
@@ -2097,8 +2116,16 @@ export default function Automations({ user, onOpenBusinessSettings }) {
     const issues = publicationIssues(flow, whatsAppNow.current, profile.booking_link, noAddress);
     if (issues.length) throw new Error(unfinishedWords(notYet(flow), issues));
   };
+  // Only about a pair that is not on already.
+  const askedAbout = (flow, run) => {
+    const before = flowsNow.current.find((item) => item.id === flow.id && item.enabled);
+    const known = before ? twinsOn(before, flowsNow.current) : [];
+    const twins = twinsOn(flow, flowsNow.current).filter((twin) => !known.includes(twin));
+    if (twins.length) askFirst(twinQuestion(flow, twins, run));
+    return twins.length > 0;
+  };
 
-  const saveFlow = async (enabled) => {
+  const saveFlow = async (enabled, sure = false) => {
     if (!editing || flowMutation.current) return;
     flowMutation.current = true;
 
@@ -2109,6 +2136,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       const needsTemplates = enabled && sendsWhatsApp(editing.steps);
       if (mustWait(needsTemplates)) await readyToWrite(needsTemplates);
       if (enabled) stopUnfinished(editing);
+      if (enabled && !sure && askedAbout(editing, () => saveFlow(true, true))) return;
       const payload = normalizeFlow({ ...editing, enabled }, userEmail);
       const isUpdate = !!payload.id && flowsNow.current.some((x) => x.id === payload.id);
       const result = isUpdate
@@ -2132,7 +2160,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
     }
   };
 
-  const changePublishedState = async (flow, enabled, inBuilder = false) => {
+  const changePublishedState = async (flow, enabled, inBuilder = false, sure = false) => {
     if (flowMutation.current) return;
     flowMutation.current = true;
     setTurning({ id: flow.id, enabled });
@@ -2142,6 +2170,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       const needsTemplates = enabled && sendsWhatsApp(flow.steps);
       if (mustWait(needsTemplates)) await readyToWrite(needsTemplates);
       if (enabled) stopUnfinished(flow);
+      if (enabled && !sure && askedAbout(flow, () => changePublishedState(flow, true, inBuilder, true))) return;
       // Only change the saved enabled flag. Pausing must not publish edits
       // that are still open in the builder.
       const result = await api.enableFlow(userEmail, flow.id, enabled);
