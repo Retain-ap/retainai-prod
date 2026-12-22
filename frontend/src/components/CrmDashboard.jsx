@@ -31,7 +31,7 @@ import OnboardingGuide from "./OnboardingGuide";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import useAppointmentFeed from "./useAppointmentFeed";
-import { clearClientCache } from "../clientCache";
+import { startSignOut } from "./SignOutGate";
 import { readLocal, writeLocal } from "../browserStorage";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
@@ -896,17 +896,11 @@ function CrmDashboard({ authenticatedUser }) {
     } catch {}
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     profileRequests.current?.abort();
-    try {
-      await fetch(apiUrl("logout"), {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch {}
+    startSignOut();
     setUser(null);
     setUserState(null);
-    clearClientCache();
     setSection("overview");
     navigate("/login", { replace: true });
   };

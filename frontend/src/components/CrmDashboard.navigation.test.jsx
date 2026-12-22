@@ -3,6 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import CrmDashboard from "./CrmDashboard";
+import ProtectedRoute from "./ProtectedRoute";
 import Login from "./Login";
 
 vi.mock("@react-oauth/google", () => ({ GoogleLogin: () => null }));
@@ -95,7 +96,7 @@ test("logout reaches login when the browser denies access to localStorage", asyn
     await act(async () => { await Promise.resolve(); });
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/logout$/), {
-      method: "POST", credentials: "include",
+      method: "POST", credentials: "include", signal: expect.any(AbortSignal),
     });
     expect(storage).toHaveBeenCalled();
   } finally {
@@ -318,4 +319,37 @@ test("the installed My day shortcut opens the owner screen", async () => {
   await mount("/app?section=myday&source=pwa");
   expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Website booking form" })).toBeInTheDocument();
+});
+
+test.each(["offline", "server error"])("failed logout (%s) blocks a fresh workspace visit until retry", async reason => {
+  let recovered = false;
+  const usual = global.fetch;
+  global.fetch = vi.fn(async (url, options) => {
+    if (url.endsWith("/logout")) {
+      if (!recovered && reason === "offline") throw new TypeError("offline");
+      return { ok: recovered, status: recovered ? 200 : 503, json: async () => ({ ok: recovered }) };
+    }
+    if (url.endsWith("/session")) return { ok: true, json: async () => ({ authenticated: true, user: member }) };
+    return usual(url, options);
+  });
+  const mountWorkspace = () => render(
+    <MemoryRouter initialEntries={["/app"]}>
+      <Routes>
+        <Route path="/app" element={<ProtectedRoute><CrmDashboard /></ProtectedRoute>} />
+        <Route path="/login" element={<div>Sign in again</div>} />
+      </Routes>
+    </MemoryRouter>
+  );
+  const view = mountWorkspace();
+  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await screen.findByText("Sign in again");
+  view.unmount();
+  global.fetch.mockClear();
+  mountWorkspace();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/signed out on this device/i);
+  expect(global.fetch.mock.calls.some(([url]) => url.endsWith("/session"))).toBe(false);
+  recovered = true;
+  window.dispatchEvent(new Event("online"));
+  expect(await screen.findByText("Sign in again")).toBeInTheDocument();
+  expect(screen.queryByText("Retention overview")).toBeNull();
 });

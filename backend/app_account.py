@@ -7,6 +7,8 @@ from uuid import uuid4
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
+from app_team import _all_members
+from export_privacy import clean_export
 from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_leads, load_users, save_user_leads, save_users
 from account_history import record_account_deletion
 
@@ -32,6 +34,7 @@ _WORKSPACE_JSON_FILES = (
     "google_tokens.json",
     "google_sync.json",
     "import_history.json",
+    "invoice_usage.json",
     # Value Receipt evidence, the follow-up send log and Square connections are
     # keyed by workspace and are purged with it.
     "revenue_evidence.json",
@@ -62,15 +65,6 @@ def _workspace():
     return workspace, (users, owner), None
 
 
-def _clean(record):
-    blocked = {"password", "password_hash", "totp_secret", "two_factor_secret"}
-    return {
-        key: value
-        for key, value in record.items()
-        if key not in blocked and "token" not in key.lower() and "secret" not in key.lower()
-    }
-
-
 def _atomic_json(path, value):
     temp_path = f"{path}.{uuid4().hex}.tmp"
     with open(temp_path, "w", encoding="utf-8") as handle:
@@ -79,40 +73,7 @@ def _atomic_json(path, value):
 
 
 def _purge_workspace_json(workspace):
-    identity_fields = {"email", "user_email", "owner_email", "org_email", "org_id", "workspace"}
-
-    def scrub(value):
-        changed = False
-        if isinstance(value, list):
-            output = []
-            for item in value:
-                belongs = isinstance(item, dict) and any(
-                    _norm(item.get(field)) == workspace for field in identity_fields
-                )
-                if belongs:
-                    changed = True
-                    continue
-                cleaned, item_changed = scrub(item)
-                output.append(cleaned)
-                changed = changed or item_changed
-            return output, changed
-        if isinstance(value, dict):
-            output = {}
-            for key, item in value.items():
-                belongs = _norm(key) == workspace or (
-                    isinstance(item, dict)
-                    and any(_norm(item.get(field)) == workspace for field in identity_fields)
-                )
-                if belongs:
-                    changed = True
-                    continue
-                cleaned, item_changed = scrub(item)
-                output[key] = cleaned
-                changed = changed or item_changed
-            return output, changed
-        return value, False
-
-    appointment_ids = set()
+    workspace = _norm(workspace)
     for filename in _WORKSPACE_JSON_FILES:
         path = os.path.join(DATA_ROOT, filename)
         if not os.path.isfile(path):
@@ -120,8 +81,14 @@ def _purge_workspace_json(workspace):
         # Hold the same per-file lock the writers use, so a write that started
         # before the purge can't put the workspace's entries back afterwards.
         with _file_lock(path):
-            appointment_ids |= _scrub_file(path, filename, workspace, scrub)
+            appointment_ids = _scrub_file(path, filename, workspace)
+            if not appointment_ids:
+                continue
+            # Keep the appointments lock through calendar file cleanup.
+            _remove_calendar_files(appointment_ids)
 
+
+def _remove_calendar_files(appointment_ids):
     ics_root = os.path.realpath(os.path.join(DATA_ROOT, "ics_files"))
     for appointment_id in appointment_ids:
         safe_id = "".join(
@@ -137,26 +104,52 @@ def _purge_workspace_json(workspace):
 def _file_lock(path):
     from value_receipt import _locked
 
+    if os.path.basename(path) == "import_history.json":
+        return leads_lock()
     return _locked(path)
 
 
-def _scrub_file(path, filename, workspace, scrub):
-    """Remove one workspace's entries from a JSON store; returns its appointment IDs."""
-    ids = set()
+def _scrub_file(path, filename, workspace):
+    """Only the store's ownership boundary identifies a workspace."""
     with open(path, "r", encoding="utf-8") as handle:
         value = json.load(handle)
-    if filename == "appointments.json" and isinstance(value, dict):
-        raw_rows = value.get(workspace) or (
-            (value.get("appointments") or {}).get(workspace)
-            if isinstance(value.get("appointments"), dict) else []
-        )
-        for row in raw_rows or []:
-            if isinstance(row, dict) and row.get("id"):
-                ids.add(str(row["id"]))
-    value, changed = scrub(value)
+
+    removed_ids, retained_ids = set(), set()
+    changed = False
+    if filename in {"whatsapp_webhook_events.json", "whatsapp_unmatched.json"}:
+        if isinstance(value, list):
+            kept = [row for row in value if not isinstance(row, dict) or _norm(row.get("user_email")) != workspace]
+            changed = len(kept) != len(value)
+            value = kept
+    elif isinstance(value, dict):
+        owner_field = {"invites.json": "org_id", "whatsapp_status.json": "user_email"}.get(filename)
+        wrapper = {
+            "automations.json": "users", "automation_users.json": "users",
+            "subscriptions.json": "subscriptions", "appointments_pending.json": "pending",
+            "automations_state.json": "workspaces", "automatic_email_dispatch.json": "workspaces",
+        }.get(filename)
+        if "schema_version" in value and "workspaces" in value:
+            wrapper = "workspaces"
+        buckets = [value.get(wrapper)] if wrapper else [value]
+        if filename == "appointments.json":
+            buckets.append(value.get("appointments"))
+        for bucket in buckets:
+            if not isinstance(bucket, dict):
+                continue
+            for key, row in list(bucket.items()):
+                if owner_field:
+                    owned = isinstance(row, dict) and _norm(row.get(owner_field)) == workspace
+                else:
+                    owned = _norm(key) == workspace
+                if filename == "appointments.json" and isinstance(row, list):
+                    ids = removed_ids if owned else retained_ids
+                    ids.update(str(item["id"]) for item in row if isinstance(item, dict) and item.get("id"))
+                if owned:
+                    del bucket[key]
+                    changed = True
     if changed:
         _atomic_json(path, value)
-    return ids
+    return removed_ids - retained_ids
 
 
 def _purge_workspace(workspace, users):
@@ -322,7 +315,7 @@ def _workspace_records(workspace):
         "follow_ups": read("followup_log.json").get(workspace) or [],
         "square": {key: value for key, value in square.items() if "token" not in key.lower() and key != "pending"} or None,
         "calendly": {key: value for key, value in calendly.items() if "token" not in key.lower() and key != "sync_cursor"} or None,
-        "billing_checkout": {key: checkout.get(key) for key in ("policy", "generation", "created_at", "session_id")} if checkout else None,
+        "billing_checkout": {key: checkout.get(key) for key in ("policy", "generation", "created_at")} if checkout else None,
     }
 
 
@@ -335,23 +328,19 @@ def account_export():
     actor = _norm(session.get("user_email"))
     if actor != workspace:
         return jsonify({"error": "workspace_owner_required"}), 403
-    team = [
-        _clean(member)
-        for member in users.values()
-        if isinstance(member, dict) and _norm(member.get("org_id")) == workspace
-    ]
+    team = _all_members(users, workspace)
     leads = load_leads() or {}
     payload = {
         "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "workspace": workspace,
-        "profile": _clean(owner),
+        "profile": owner,
         "team": team,
         "contacts": leads.get(workspace, []) if isinstance(leads, dict) else [],
         **_workspace_records(workspace),
         "notice": "Credentials, session data, encryption secrets and access tokens are excluded.",
     }
     return Response(
-        json.dumps(payload, indent=2, ensure_ascii=False),
+        json.dumps(clean_export(payload), indent=2, ensure_ascii=False),
         mimetype="application/json",
         headers={"Content-Disposition": 'attachment; filename="retainai-workspace-export.json"'},
     )

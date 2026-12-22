@@ -362,6 +362,8 @@ class BillingCheckoutSafetyTests(unittest.TestCase):
         )
 
         with patch.object(retainai, "load_users", return_value=users), patch.object(
+            retainai.stripe.Account, "retrieve", return_value=SimpleNamespace(charges_enabled=True, details_submitted=True)
+        ), patch.object(
             retainai.stripe.Customer, "list", return_value=SimpleNamespace(data=[])
         ), patch.object(
             retainai.stripe.Customer, "create", return_value=customer

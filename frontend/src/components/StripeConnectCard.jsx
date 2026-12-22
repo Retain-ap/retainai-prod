@@ -8,9 +8,13 @@ export default function StripeConnectCard({ user, refreshUser }) {
 
   const isConnected = user?.stripe_connected === true;
 
+  const unknown = user?.stripe_status === "unknown";
+  const pending = !unknown && !isConnected && Boolean(user?.stripe_account_id);
+
   async function fetchJson(url, options = {}) {
     const res = await fetch(url, {
       credentials: "include",
+      cache: "no-store",
       ...options,
       headers: {
         Accept: "application/json",
@@ -65,8 +69,8 @@ export default function StripeConnectCard({ user, refreshUser }) {
         "Could not open Stripe dashboard"
       );
       window.location.assign(url);
-    } catch (e) {
-      setError(e.message || "Network error");
+    } catch {
+      setError("Could not reach Stripe. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -82,8 +86,8 @@ export default function StripeConnectCard({ user, refreshUser }) {
         "Failed to link existing Stripe account"
       );
       window.location.assign(url);
-    } catch (e) {
-      setError(e.message || "Network error");
+    } catch {
+      setError("Could not reach Stripe. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -99,8 +103,8 @@ export default function StripeConnectCard({ user, refreshUser }) {
         "Failed to create Stripe account"
       );
       window.location.assign(url);
-    } catch (e) {
-      setError(e.message || "Network error");
+    } catch {
+      setError("Could not reach Stripe. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -124,8 +128,8 @@ export default function StripeConnectCard({ user, refreshUser }) {
       if (typeof refreshUser === "function") {
         await refreshUser();
       }
-    } catch (e) {
-      setError(e.message || "Network error");
+    } catch {
+      setError("Could not reach Stripe. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -135,10 +139,13 @@ export default function StripeConnectCard({ user, refreshUser }) {
     setError("");
 
     if (typeof refreshUser === "function") {
+      setLoading(true);
       try {
         await refreshUser();
-      } catch (e) {
-        setError(e.message || "Could not refresh Stripe status");
+      } catch {
+        setError("Could not check Stripe. Please try again.");
+      } finally {
+        setLoading(false);
       }
     }
   }
@@ -153,7 +160,7 @@ export default function StripeConnectCard({ user, refreshUser }) {
         </div>
         <span className={`account-status-badge ${isConnected ? "connected" : "disconnected"}`}>
           <span />
-          {isConnected ? "Connected" : "Not connected"}
+          {isConnected ? "Connected" : unknown ? "Status unknown" : pending ? "Finish setup" : "Not connected"}
         </span>
       </div>
 
@@ -166,6 +173,8 @@ export default function StripeConnectCard({ user, refreshUser }) {
         <div className="account-detail-box">
           {isConnected
             ? "Payments are enabled for this workspace. Open Stripe for payouts, balances, and account settings."
+            : unknown ? "We could not check Stripe. Refresh to try again."
+            : pending ? "Finish setup with Stripe to start sending invoices."
             : "Link an existing Stripe account or create a new one through RetainAI."}
         </div>
         {user?.stripe_account_id ? (
@@ -174,15 +183,18 @@ export default function StripeConnectCard({ user, refreshUser }) {
             <code>{user.stripe_account_id}</code>
           </div>
         ) : null}
-        {error ? <div className="account-inline-message error">{error}</div> : null}
+        {error ? <div role="alert" className="account-inline-message error">{error}</div> : null}
       </div>
 
       <div className="account-card-actions">
-        {isConnected ? (
+        {isConnected || unknown || pending ? (
           <>
-            <button className="account-primary-btn stripe" onClick={handleDashboard} disabled={loading}>
+            {pending && <button className="account-primary-btn stripe" style={{ minHeight: 44 }} onClick={handleSignup} disabled={loading}>
+              Resume setup
+            </button>}
+            {isConnected && <button className="account-primary-btn stripe" onClick={handleDashboard} disabled={loading}>
               {loading ? "Opening…" : "Open Stripe"}
-            </button>
+            </button>}
             <button className="account-secondary-btn" onClick={handleRefresh} disabled={loading}>
               Refresh
             </button>

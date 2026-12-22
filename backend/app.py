@@ -23,6 +23,8 @@ from email.utils import parseaddr
 import stripe
 import billing_checkout_policy as checkout_policy
 import dispatch_safety
+import stripe_readiness
+import invoice_usage
 import automation_state
 import marketing_consent
 from email_text import email_text_from_html
@@ -493,7 +495,7 @@ def _password_reset_email(token: str, to_email: str) -> bool:
         response = SendGridAPIClient(SENDGRID_API_KEY).send(message)
         return 200 <= int(response.status_code) < 300
     except Exception:
-        app.logger.exception("[PASSWORD RESET] Email delivery failed")
+        app.logger.error("[PASSWORD RESET] Email delivery failed")
         return False
 
 
@@ -581,7 +583,7 @@ def _send_verification_email(email: str) -> bool:
         response = SendGridAPIClient(SENDGRID_API_KEY).send(message)
         return 200 <= int(response.status_code) < 300
     except Exception:
-        app.logger.exception("[EMAIL VERIFY] Delivery failed")
+        app.logger.error("[EMAIL VERIFY] Delivery failed")
         return False
 
 
@@ -1625,7 +1627,7 @@ def api_get_user(email):
         "teamSize": base.get("teamSize") or base.get("people", ""),
 
         "stripe_account_id": base.get("stripe_account_id"),
-        "stripe_connected": bool(base.get("stripe_connected", False)),
+        **stripe_readiness.profile(DATA_ROOT, base),
 
         "whatsapp": base.get("whatsapp", ""),
         "gcal_connected": bool(base.get("gcal_connected", False)),
@@ -1696,7 +1698,7 @@ def api_profile():
             "people": base.get("people") or base.get("teamSize", ""),
             "teamSize": base.get("teamSize") or base.get("people", ""),
 
-            "stripe_connected": bool(base.get("stripe_connected", False)),
+            **stripe_readiness.profile(DATA_ROOT, base, refresh=request.args.get("refresh_stripe") == "1" and role == "owner"),
             "stripe_account_id": base.get("stripe_account_id"),
 
             "whatsapp": base.get("whatsapp", ""),
@@ -1820,7 +1822,7 @@ def api_profile():
             "location": target.get("location", ""),
             "people": target.get("people") or target.get("teamSize", ""),
             "teamSize": target.get("teamSize") or target.get("people", ""),
-            "stripe_connected": bool(target.get("stripe_connected", False)),
+            **stripe_readiness.profile(DATA_ROOT, target),
             "stripe_account_id": target.get("stripe_account_id"),
             "role": role,
             "orgOwnerEmail": org_email,
@@ -2010,10 +2012,10 @@ def send_email_with_template(
     try:
         sg = SendGridAPIClient(SENDGRID_API_KEY)
         response = sg.send(message)
-        print(f"[SENDGRID] Status: {response.status_code} | To: {to_email} | Subject: {subject}")
+        print(f"[SENDGRID] status={response.status_code} event={uuid4().hex}")
         return response.status_code == 202
-    except Exception as e:
-        print(f"[SENDGRID ERROR] Failed to send to {to_email}: {e}")
+    except Exception:
+        print(f"[SENDGRID] failed event={uuid4().hex}")
         return False
 
 
@@ -2277,8 +2279,8 @@ def send_post_appointment_update_prompts():
                     ),
                     is_eligible=lambda: _account_has_access((load_users() or {}).get(user_email, {})),
                 )
-            except Exception as e:
-                print(f"[Scheduler] post-appointment update email error for {user_email}: {e}")
+            except Exception:
+                print("[Scheduler] post-appointment update email failed")
     # Delivery claims live separately from appointments. Never write this old
     # snapshot over a booking edited, cancelled or imported while email ran.
 
@@ -2467,7 +2469,7 @@ def _dispatch_birthday_email(user_email, lead, occurrence, *, owner_reminder=Fal
     except dispatch_safety.DeliveryHeld:
         app.logger.warning("[BIRTHDAY] Automatic email held for review; no resend attempted.")
     except Exception:
-        app.logger.exception("[BIRTHDAY] Automatic email claim or confirmation failed.")
+        app.logger.error("[BIRTHDAY] Automatic email claim or confirmation failed.")
     return False
 
 
@@ -2634,7 +2636,7 @@ def send_trial_ending_soon():
                 )
             except Exception:
                 delivered = False
-                app.logger.exception("[TRIAL NOTICE] Delivery failed for %s", email)
+                app.logger.error("[TRIAL NOTICE] Delivery failed")
             if delivered:
                 user["trial_ending_notice_sent"] = True
                 changed = True
@@ -3501,7 +3503,7 @@ def send_appointment_confirmation_email(appt):
         return bool(sent)
     except Exception as e:
         try:
-            app.logger.warning("[APPOINTMENT CONFIRM EMAIL ERROR] %s", e)
+            app.logger.warning("[APPOINTMENT CONFIRM EMAIL] Delivery failed")
         except Exception:
             pass
         return False
@@ -3888,6 +3890,14 @@ def _connected_acct_for(email: str):
         return (None, None, None, None)
     return (role, org_email, org_owner, org_owner.get("stripe_account_id"))
 
+def _invoice_unavailable(account_id):
+    status = stripe_readiness.status(DATA_ROOT, account_id)
+    if status == "unknown":
+        return jsonify({"error": "Could not check Stripe. Please try again."}), 503
+    if status != "ready":
+        return jsonify({"error": "Finish Stripe setup to use invoices."}), 409
+
+
 def _invoice_field(obj, name):
     """Optional Stripe field: Stripe objects raise KeyError or AttributeError when absent."""
     if obj is None:
@@ -3910,7 +3920,9 @@ def serialize_invoice(inv):
     amount_due   = from_minor(inv.amount_due, currency)
     amount_paid  = from_minor(getattr(inv, "amount_paid", 0), currency)
 
-    display = amount_total if str(inv.status).lower() == "paid" else amount_due
+    remaining = _invoice_field(inv, "amount_remaining")
+    amount_remaining = from_minor(remaining, currency) if remaining is not None else None
+    display = amount_remaining if inv.status == "open" and amount_remaining is not None else amount_total
 
     return {
         "id": inv.id,
@@ -3920,6 +3932,7 @@ def serialize_invoice(inv):
         "amount_due": round(amount_due, 2),
         "amount_paid": round(amount_paid, 2),
         "amount_display": round(display, 2),
+        "amount_remaining": amount_remaining,
         "currency": currency,
         "due_date": inv.due_date,
         "status": inv.status,
@@ -3938,7 +3951,7 @@ def get_stripe_connect_url():
         return jsonify({"error": "authentication_required"}), 401
 
     if not STRIPE_SECRET_KEY:
-        return jsonify({"error": "STRIPE_SECRET_KEY is missing"}), 500
+        return jsonify({"error": "Stripe setup is unavailable. Please try again."}), 503
 
     users = load_users() or {}
     if not isinstance(users, dict):
@@ -3951,40 +3964,27 @@ def get_stripe_connect_url():
         return jsonify({"error": "forbidden"}), 403
 
     try:
-        acct_id = org_owner.get("stripe_account_id")
-        acct = None
-
-        if acct_id:
-            try:
-                acct = stripe.Account.retrieve(acct_id)
-            except Exception:
-                acct = None
-
-        if not acct:
-            acct = stripe.Account.create(type="express", email=org_email)
-            org_owner["stripe_account_id"] = acct.id
-            org_owner["stripe_connected"] = True
-            users[org_email] = org_owner
-            save_users(users)
-
-        return_url = f"{FRONTEND_URL}/app/settings?stripe_connected=1"
-        refresh_url = f"{FRONTEND_URL}/app/settings?stripe_refresh=1"
+        with dispatch_safety.exclusive(os.path.join(DATA_ROOT, "stripe_connect"), blocking=True):
+            users = load_users()
+            org_owner = users[org_email]
+            acct_id = org_owner.get("stripe_account_id")
+            if not acct_id:
+                acct_id = stripe.Account.create(type="express", email=org_email).id
+                users = load_users()
+                users[org_email].update(stripe_account_id=acct_id, stripe_connected=False)
+                save_users(users)
 
         link = stripe.AccountLink.create(
-            account=acct.id,
-            refresh_url=refresh_url,
-            return_url=return_url,
+            account=acct_id,
+            refresh_url=f"{FRONTEND_URL}/app?tab=integrations&stripe_refresh=1",
+            return_url=f"{FRONTEND_URL}/app?tab=integrations&stripe_connected=1",
             type="account_onboarding",
         )
 
         return jsonify({"url": link.url}), 200
 
-    except Exception as e:
-        try:
-            app.logger.exception("[STRIPE CONNECT URL] %s", e)
-        except Exception:
-            pass
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return jsonify({"error": "Could not open Stripe. Please try again."}), 502
 
 @app.route("/api/stripe/oauth/connect", methods=["GET"])
 def stripe_oauth_connect():
@@ -4020,48 +4020,31 @@ def stripe_oauth_connect():
 @app.route("/api/stripe/oauth/callback", methods=["GET"])
 def stripe_oauth_callback():
     error = request.args.get("error")
-    error_desc = request.args.get("error_description", "")
+    target = f"{FRONTEND_URL}/app?tab=integrations"
     state = consume_oauth_state("stripe_connect", request.args.get("state"))
-    state_email = _norm_email((state or {}).get("subject"))
+    email = _norm_email((state or {}).get("subject"))
+    if not email or email != _session_org_email() or email != _session_email():
+        return redirect(f"{target}&stripe_error=expired")
+    if error == "access_denied":
+        return redirect(f"{target}&stripe_error=refused")
     code = request.args.get("code")
-
-    if not state or state_email != _session_org_email():
-        return redirect(
-            f"{FRONTEND_URL}/app/settings?stripe_error=1&stripe_error_desc=invalid_or_expired_state"
-        )
-
-    if error:
-        msg = urllib.parse.quote_plus(error_desc or error)
-        return redirect(f"{FRONTEND_URL}/app/settings?stripe_error=1&stripe_error_desc={msg}")
-
-    if not code or not state_email:
-        return redirect(f"{FRONTEND_URL}/app/settings?stripe_error=1&stripe_error_desc=missing_code_or_state")
+    if error or not code:
+        return redirect(f"{target}&stripe_error=failed")
 
     try:
-        resp = stripe.OAuth.token(
-            grant_type="authorization_code",
-            code=code,
-        )
-        stripe_user_id = resp["stripe_user_id"]
-    except Exception as e:
-        msg = urllib.parse.quote_plus(str(e))
-        return redirect(f"{FRONTEND_URL}/app/settings?stripe_error=1&stripe_error_desc={msg}")
-
-    users = load_users() or {}
-    if not isinstance(users, dict):
-        return redirect(f"{FRONTEND_URL}/app/settings?stripe_error=1&stripe_error_desc=storage_not_ready")
-
-    role, org_email, org_owner, _subject = _resolve_org_and_role(state_email, users)
-    if not role:
-        return redirect(f"{FRONTEND_URL}/app/settings?stripe_error=1&stripe_error_desc=user_not_found")
-
-    org_owner = org_owner or {}
-    org_owner["stripe_account_id"] = stripe_user_id
-    org_owner["stripe_connected"] = True
-    users[org_email] = org_owner
-    save_users(users)
-
-    return redirect(f"{FRONTEND_URL}/app/settings?stripe_connected=1")
+        resp = stripe.OAuth.token(grant_type="authorization_code", code=code)
+        account_id = resp["stripe_user_id"]
+        ready = stripe_readiness.status(DATA_ROOT, account_id, refresh=True) == "ready"
+        with dispatch_safety.exclusive(os.path.join(DATA_ROOT, "stripe_connect"), blocking=True):
+            users = load_users()
+            role, _, owner, _ = _resolve_org_and_role(email, users)
+            if role != "owner":
+                return redirect(f"{target}&stripe_error=failed")
+            owner.update(stripe_account_id=account_id, stripe_connected=ready)
+            save_users(users)
+    except Exception:
+        return redirect(f"{target}&stripe_error=failed")
+    return redirect(f"{target}&stripe_connected=1")
 
 @app.route("/api/stripe/dashboard-link", methods=["GET"])
 def stripe_dashboard_link():
@@ -4160,6 +4143,9 @@ def create_stripe_invoice():
         return jsonify({"error": "forbidden"}), 403
     if not acct_id:
         return jsonify({"error": "Stripe account not connected"}), 400
+    unavailable = _invoice_unavailable(acct_id)
+    if unavailable:
+        return unavailable
 
     def step_key(step: str) -> dict:
         # A retry of the same submission (same key) replays Stripe's stored
@@ -4205,12 +4191,16 @@ def create_stripe_invoice():
         )
 
         inv = stripe.Invoice.finalize_invoice(inv.id, stripe_account=acct_id, **step_key("finalize"))
+        try:
+            invoice_usage.record(DATA_ROOT, org_email, acct_id, inv.id, load_users)
+        except Exception:
+            app.logger.warning("[INVOICE] Usage update failed")
         # collection_method=send_invoice does not email the customer merely by
         # finalizing. Explicitly send it so the UI's "Send Invoice" promise is
         # true and the first invoice does not silently remain only in Stripe.
         inv = stripe.Invoice.send_invoice(inv.id, stripe_account=acct_id, **step_key("send"))
 
-        latest = stripe.Invoice.list(limit=100, expand=["data.customer"], stripe_account=acct_id).data
+        latest, cursor = invoice_usage.page(acct_id)
         invoices = [serialize_invoice(x) for x in latest]
 
         return jsonify({
@@ -4223,7 +4213,8 @@ def create_stripe_invoice():
             "amount_total": from_minor(getattr(inv, "total", None) or inv.amount_due, inv.currency),
             "currency": inv.currency,
             "invoice": serialize_invoice(inv),
-            "invoices": invoices
+            "invoices": invoices,
+            "next_cursor": cursor,
         }), 200
 
     except stripe.error.StripeError as e:
@@ -4231,7 +4222,7 @@ def create_stripe_invoice():
         message = getattr(e, "user_message", None) or "Stripe could not create this invoice. Nothing was charged; try again."
         return jsonify({"error": message}), 502
     except Exception:
-        app.logger.exception("[INVOICE] Could not create an invoice")
+        app.logger.error("[INVOICE] Could not create an invoice")
         hint = "Trying again is safe and will not send a duplicate." if request_key else "Check your invoice list before trying again."
         return jsonify({"error": f"The invoice could not be created. {hint}"}), 500
 
@@ -4248,10 +4239,19 @@ def list_stripe_invoices():
         return jsonify({"error": "forbidden"}), 403
     if not acct_id:
         return jsonify({"error": "Stripe account not connected"}), 400
+    unavailable = _invoice_unavailable(acct_id)
+    if unavailable:
+        return unavailable
 
-    invs = stripe.Invoice.list(limit=100, expand=["data.customer"], stripe_account=acct_id).data
-    out = [serialize_invoice(inv) for inv in invs]
-    return jsonify({"invoices": out, "account_id": acct_id}), 200
+    cursor = request.args.get("starting_after", "")
+    if cursor and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", cursor):
+        return jsonify({"error": "Refresh invoices and try again."}), 400
+    try:
+        invs, next_cursor = invoice_usage.page(acct_id, cursor)
+        out = [serialize_invoice(inv) for inv in invs]
+    except Exception:
+        return jsonify({"error": "Could not load invoices. Please try again."}), 502
+    return jsonify({"invoices": out, "account_id": acct_id, "next_cursor": next_cursor}), 200
 
 @app.route("/api/stripe/invoice/send", methods=["POST"])
 def resend_invoice_email():
@@ -4268,6 +4268,9 @@ def resend_invoice_email():
         return jsonify({"error": "forbidden"}), 403
     if not acct_id:
         return jsonify({"error": "Stripe account not connected"}), 400
+    unavailable = _invoice_unavailable(acct_id)
+    if unavailable:
+        return unavailable
     if not SENDGRID_API_KEY:
         return jsonify({"error": "SendGrid not configured"}), 500
 
@@ -4280,7 +4283,10 @@ def resend_invoice_email():
 
     try:
         inv = stripe.Invoice.retrieve(invoice_id, expand=["customer"], stripe_account=acct_id)
-        total = from_minor(getattr(inv, "total", None) or inv.amount_due, inv.currency)
+        remaining = _invoice_field(inv, "amount_remaining")
+        if inv.status != "open" or not remaining or remaining <= 0 or not inv.hosted_invoice_url:
+            return jsonify({"error": "This invoice is no longer payable."}), 409
+        total = from_minor(remaining, inv.currency)
         cust = inv.customer
 
         customer_email = _safe_get(cust, "email", default=None) or inv.customer_email
@@ -4313,19 +4319,23 @@ def resend_invoice_email():
             plain_text_content=email_text_from_html(html_content),
         )
         _apply_email_unsubscribe(msg, unsubscribe)
-        response = SendGridAPIClient(SENDGRID_API_KEY).send(msg)
-        if int(response.status_code or 0) not in {200, 201, 202}:
-            app.logger.error(
-                "[INVOICE EMAIL] SendGrid rejected invoice %s with status %s",
-                invoice_id,
-                response.status_code,
-            )
-            return jsonify({"error": "invoice_email_delivery_failed"}), 502
-        return jsonify({"success": True}), 200
+        # Older clients have no submission ID. Collapse their immediate retries.
+        key = str(data.get("idempotency_key") or int(time.time() // 60))
 
+        def send_reminder():
+            response = SendGridAPIClient(SENDGRID_API_KEY).send(msg)
+            return int(response.status_code or 0) in {200, 201, 202}
+
+        dispatch_safety.dispatch_once(
+            FILE_EMAIL_DISPATCH, ["invoice_reminder", org_email, acct_id, inv.id, key], send_reminder,
+        )
+        return jsonify({"success": True}), 200
+    except dispatch_safety.DeliveryHeld:
+        return jsonify({"error": "Delivery is uncertain. Check before sending another reminder."}), 409
     except Exception:
-        app.logger.exception("[INVOICE EMAIL] Could not send invoice %s", invoice_id)
-        return jsonify({"error": "invoice_email_delivery_failed"}), 502
+        app.logger.error("[INVOICE EMAIL] Could not send reminder")
+        return jsonify({"error": "Could not send the reminder. Please try again."}), 502
+
 
 def _invoice_subscription_id(invoice: Any) -> str:
     """The subscription an invoice bills, from either Stripe invoice shape."""
@@ -4725,7 +4735,7 @@ def _user_payload(email: str, user: dict) -> dict:
         "location": base.get("location", ""),
 
         "stripe_account_id": base.get("stripe_account_id"),
-        "stripe_connected": bool(base.get("stripe_connected", False)),
+        **stripe_readiness.profile(DATA_ROOT, base),
 
         "gcal_connected": bool(base.get("gcal_connected", False)),
         "gcal_calendars": base.get("gcal_calendars", []),
@@ -8680,7 +8690,7 @@ def send_ai_message():
             )
     except Exception:
         try:
-            app.logger.exception("[SEND AI MESSAGE] send_email_with_template failed")
+            app.logger.error("[SEND AI MESSAGE] send_email_with_template failed")
         except Exception:
             pass
         return jsonify({
@@ -8713,7 +8723,7 @@ def send_ai_message():
                     datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
                 )
         except Exception:
-            app.logger.exception("[SEND AI MESSAGE] could not record the contact time")
+            app.logger.error("[SEND AI MESSAGE] could not record the contact time")
         add_notification(
             user_email=owner_email,
             subject="AI email sent",
@@ -8753,7 +8763,14 @@ def billing_usage():
     chats_data = load_chats()
     chats = chats_data.get(workspace, {}) if isinstance(chats_data, dict) else {}
     message_count = sum(len(thread or []) for thread in (chats or {}).values())
-    team_count = len([row for row in users.values() if str(row.get("org_owner_email") or "").lower() == workspace])
+    team_count = len(_all_members(users, workspace))
+    account_id = record.get("stripe_account_id")
+    invoice_count = None if account_id else 0
+    if workspace == _session_email() and stripe_readiness.status(DATA_ROOT, account_id) == "ready":
+        try:
+            invoice_count = invoice_usage.count(DATA_ROOT, workspace, account_id, load_users)
+        except Exception:
+            app.logger.warning("[INVOICE] Could not load usage")
     flows_db = read_json(os.path.join(DATA_ROOT, "automations.json"), {"users": {}}) if "read_json" in globals() else {"users": {}}
     flows = (flows_db.get("users") or {}).get(workspace, []) if isinstance(flows_db, dict) else []
     return jsonify({
@@ -8762,8 +8779,8 @@ def billing_usage():
         "trial_days_remaining": _trial_details(record).get("daysRemaining", 0), "trial_ends_at": _trial_details(record).get("endsAt"),
         "next_payment_at": record.get("current_period_end") or record.get("subscription_period_end"),
         "whatsapp_messages": message_count, "ai_generations": int(record.get("ai_generations") or 0),
-        "active_automations": len([flow for flow in flows if flow.get("enabled")]), "team_seats": team_count + 1,
-        "contacts": len(leads), "invoices_created": int(record.get("invoices_created") or 0),
+        "active_automations": len([flow for flow in flows if flow.get("enabled")]), "team_seats": team_count,
+        "contacts": len(leads), "invoices_created": invoice_count,
     }), 200
 
 CHANNEL_EMAIL = "email"
@@ -9399,8 +9416,8 @@ def send_email_sendgrid_auto(
         resp = sg.send(msg)
         print("[Automations] SendGrid status:", resp.status_code)
         return 200 <= resp.status_code < 300
-    except Exception as e:
-        print("[Automations] SendGrid error:", e)
+    except Exception:
+        print("[Automations] SendGrid delivery failed")
         return False
 
 AUTOMATION_AI_RULES = {
@@ -10980,7 +10997,7 @@ def save_subscription():
 # Blueprints (import AFTER helpers)
 # ----------------------------
 from app_imports import imports_bp
-from app_team import team_bp
+from app_team import team_bp, _all_members
 from app_owner import owner_bp
 from app_account import account_bp
 from partner_commissions import partners_bp, signup_partner

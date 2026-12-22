@@ -1,3 +1,4 @@
+import StripeSetupLink from "./StripeSetupLink";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl } from "../apiBase";
 import "./product-system.css";
@@ -57,9 +58,17 @@ async function call(path, options = {}) {
 }
 
 /** Bookings RetainAI's server knows about, for the owner to tie a payment to. */
-function bookingsFor(appointments, leadId) {
+function bookingsFor(appointments, leadId, leads) {
+  const normalize = value => String(value || "").trim().toLowerCase();
+  const address = normalize(leads.find(lead => String(lead.id) === String(leadId))?.email);
+  const unique = address && leads.filter(lead => normalize(lead.email) === address).length === 1;
   return (appointments || [])
-    .filter((appt) => appt?._backend?.id && String(appt?.lead?.id || appt?._backend?.lead_id || "") === String(leadId))
+    .filter(({ _backend: booking, lead }) => {
+      if (!booking?.id) return false;
+      if (booking.lead_id) return String(booking.lead_id) === String(leadId);
+      if (booking.lead_email) return unique && normalize(booking.lead_email) === address;
+      return String(lead?.id || "") === String(leadId);
+    })
     .filter((appt) => ["scheduled", "completed"].includes(String(appt?._backend?.status || "scheduled").toLowerCase()))
     .map((appt) => ({ id: String(appt._backend.id), label: `${appt.date || ""} ${appt.time || ""} · ${appt.title || "Appointment"} (${appt._backend.status || "scheduled"})`.trim() }));
 }
@@ -194,7 +203,9 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
         {receipt.stripe_connected && <button type="button" className="product-button" onClick={sync} disabled={Boolean(busy)}>{busy === "sync" ? "Reading Stripe…" : "Update from Stripe"}</button>}
         <button type="button" className="product-button" onClick={() => setForm({ lead_id: leads[0]?.id || "", amount: "", currency: "cad", paid_at: localDay(0), paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() })} disabled={Boolean(busy) || !leads.length}>Record a payment</button>
         <button type="button" className="product-button" onClick={exportCsv} disabled={Boolean(busy)}>{busy === "export" ? "Exporting…" : "Export CSV"}</button>
-        <small className="product-card-copy">{receipt.stripe_connected ? `Stripe last read ${receipt.sync?.last_synced_at ? shortDate(receipt.sync.last_synced_at) : "never"}.` : "Connect Stripe in Invoices to add verified payments."}</small>
+        {receipt.stripe_connected
+          ? <small className="product-card-copy">Stripe last read {receipt.sync?.last_synced_at ? shortDate(receipt.sync.last_synced_at) : "never"}.</small>
+          : <StripeSetupLink status={receipt.stripe_status} />}
       </div>
 
       {form && (
@@ -206,7 +217,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
           <label>Date received<input className="product-input" type="date" required max={localDay(0)} value={form.paid_at} onChange={(e) => setForm({ ...form, paid_at: e.target.value })} /></label>
           <label>Booking this payment is for (optional)<select className="product-input" value={form.appointment_id} onChange={(e) => setForm({ ...form, appointment_id: e.target.value })}>
             <option value="">No booking (won't be linked)</option>
-            {bookingsFor(appointments, form.lead_id).map((booking) => <option key={booking.id} value={booking.id}>{booking.label}</option>)}
+            {bookingsFor(appointments, form.lead_id, leads).map((booking) => <option key={booking.id} value={booking.id}>{booking.label}</option>)}
           </select></label>
           <label>Time received (optional)<input className="product-input" type="time" aria-describedby="value-time-help" value={form.paid_time} onChange={(e) => setForm({ ...form, paid_time: e.target.value })} /></label>
           <small id="value-time-help" className="product-card-copy">A payment is linked only through the booking you choose here. Without a time, a booking made the same day can't be linked, because their order is unknown.</small>

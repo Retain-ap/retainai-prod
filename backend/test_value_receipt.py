@@ -58,6 +58,22 @@ def receipt(records, followups=(), appointments=(), leads=LEADS, **kwargs):
 
 
 class EvidenceRuleTests(unittest.TestCase):
+    def test_shared_email_never_overrides_explicit_contact_identity(self):
+        email = "shared@example.com"
+        twins = [{"id": key, "email": email} for key in ("a", "b")]
+        payment = dict(vr.stripe_invoice_record(invoice(email=email), "acct"), source="manual",
+                       lead_id="b", booking_ref="visit", verification=vr.OWNER)
+        def linked(follow_id, booking_id, contacts=twins, record=payment):
+            follow = followup("2026-10-05T09:00:00Z", lead_id=follow_id, email=email)
+            booking = {"id": "visit", "created_at": "2026-10-10T09:00:00Z", "lead_id": booking_id, "lead_email": email}
+            return receipt([record], [follow], [booking], contacts)["items"][0]["linked"]
+        self.assertTrue(linked("b", "b"))
+        for wrong in ("a", ""):
+            self.assertFalse(linked(wrong, "b"))
+            self.assertFalse(linked("b", wrong))
+        self.assertTrue(linked("", "", twins[1:]))
+        self.assertFalse(linked("b", "b", twins[1:], dict(payment, lead_id="removed")))
+
     def test_amounts_are_exact_minor_units(self):
         self.assertEqual(vr.to_minor("120.50", "cad"), 12050)
         self.assertEqual(vr.to_minor("5000", "jpy"), 5000)
@@ -305,6 +321,7 @@ class ValueReceiptApiTests(unittest.TestCase):
             f"user::{self.member}": {"email": self.member, "role": "member", "org_id": self.owner, "security_version": 0},
             self.member: {"email": self.member, "role": "member", "org_id": self.owner, "status": "active", "security_version": 0},
         }
+        self.enterContext(patch.object(retainai.stripe_readiness, "status", return_value="ready"))
         patcher = patch.object(retainai, "load_users", side_effect=lambda: self.users)
         patcher.start()
         self.addCleanup(patcher.stop)

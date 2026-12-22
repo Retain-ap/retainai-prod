@@ -3,6 +3,12 @@
   max-width: 100%;
 }
 
+.invoices-page button,
+.invoices-modal input,
+.invoices-modal select {
+  min-height: 44px;
+}
+
 .invoices-header-actions,
 .invoices-autofill {
   flex-wrap: wrap;

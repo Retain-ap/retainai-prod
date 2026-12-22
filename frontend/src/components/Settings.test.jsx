@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import Settings from "./Settings";
 
@@ -297,4 +297,79 @@ test("the owner saves the mailing address and contact that customer emails must 
 
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toMatchObject({ mailingAddress: "12 Main St, Toronto ON M5V 1A1", businessContact: "416-555-0100" });
+});
+
+test("expired Stripe setup returns to Integrations and can get a fresh link", async () => {
+  renderRouted("/app?tab=integrations&stripe_refresh=1", { ...user, stripe_account_id: "acct_1", stripe_status: "pending" });
+  expect(await screen.findByText(/Stripe link expired/i)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Resume setup" }));
+  await waitFor(() => expect(global.fetch.mock.calls.some(([url]) => url.includes("stripe/connect-url"))).toBe(true));
+});
+
+test.each([
+  ["billing", "Choose a plan", "Billing is unavailable."],
+  ["account", "Download export", "Workspace export is unavailable."],
+  ["account", "Schedule deletion", "Could not schedule account deletion."],
+])("announces %s errors for %s", async (tab, button, message) => {
+  const prompt = vi.spyOn(window, "prompt").mockReturnValue(user.email);
+  renderRouted("/app?tab=" + tab);
+  const action = await screen.findByRole("button", { name: button });
+  global.fetch.mockResolvedValue(response({ error: "internal" }, 500));
+  fireEvent.click(action);
+  expect(await screen.findByText(message)).toHaveAttribute("role", "alert");
+  prompt.mockRestore();
+});
+
+test("shows cancel immediately after scheduling and confirms cancellation", async () => {
+  const prompt = vi.spyOn(window, "prompt").mockReturnValue(user.email);
+  renderRouted("/app?tab=account");
+  const schedule = await screen.findByRole("button", { name: "Schedule deletion" });
+  global.fetch.mockResolvedValueOnce(response({ deletion_scheduled_for: "2027-01-12" }));
+  fireEvent.click(schedule);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel deletion" }));
+  expect(await screen.findByText(/Scheduled deletion cancelled/)).toHaveAttribute("role", "status");
+  expect(screen.getByRole("button", { name: "Schedule deletion" })).toBeInTheDocument();
+  prompt.mockRestore();
+});
+
+test("announces invitation errors inside the dialog", async () => {
+  renderRouted("/app?tab=team");
+  fireEvent.click(await screen.findByRole("button", { name: "Invite member" }));
+  const modal = within(screen.getByRole("dialog"));
+  global.fetch.mockResolvedValue(response({ error: "email_in_use" }, 409));
+  fireEvent.change(modal.getByLabelText("Email address"), { target: { value: "taken@example.test" } });
+  fireEvent.click(modal.getByRole("button", { name: "Send invitation" }));
+  expect(await modal.findByRole("alert")).toHaveTextContent("already belongs");
+});
+
+test("offers only delivered integrations and leaves stored device preferences alone", async () => {
+  const key = "retainai:notification-preferences";
+  const saved = JSON.stringify({ appointmentAlerts: false, weeklyReport: true });
+  localStorage.setItem(key, saved);
+  renderRouted("/app?tab=integrations");
+  await screen.findByText("Connected accounts");
+  expect(screen.queryByText("Instagram")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
+  expect(screen.queryByText(/Browser alerts|Daily action briefing|Automation failures|Appointment alerts|Weekly business report/)).toBeNull();
+  expect(localStorage.getItem(key)).toBe(saved);
+});
+
+test("a stale profile request cannot undo the Stripe return check", async () => {
+  const pending = { ...user, stripe_account_id: "acct_1", stripe_status: "pending" };
+  const ready = { ...pending, stripe_status: "ready", stripe_connected: true };
+  let finish;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  global.fetch = vi.fn(async url => {
+    if (url.includes("refresh_stripe=1")) return response(ready);
+    if (url.includes("/profile?")) return delayed;
+    return response({});
+  });
+  render(<MemoryRouter initialEntries={["/app?tab=integrations&stripe_connected=1"]}>
+    <RoutedSettings profile={pending} />
+  </MemoryRouter>);
+  expect(await screen.findByText("Stripe is ready for payments.")).toHaveAttribute("role", "status");
+  await act(async () => finish(response(pending)));
+  expect(screen.getByRole("button", { name: "Open Stripe" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Billing" }));
+  expect(screen.queryByText("Stripe is ready for payments.")).toBeNull();
 });

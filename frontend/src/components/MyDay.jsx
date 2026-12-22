@@ -1,3 +1,4 @@
+import StripeSetupLink from "./StripeSetupLink";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FaCalendarPlus, FaCopy, FaFileInvoiceDollar, FaGlobe, FaUserPlus } from "react-icons/fa";
 import { API_BASE } from "../config";
@@ -316,10 +317,8 @@ export default function MyDay({
       {invoiceState === "not_connected" ? (
         <section className="myday-card">
           <h2>Get paid by invoice</h2>
-          <p className="myday-empty">Connect Stripe once to send invoices and see what's been paid here.</p>
-          <button type="button" className="myday-primary" onClick={() => onOpenSection?.("invoices")}>
-            Connect Stripe
-          </button>
+          <p className="myday-empty">{user?.stripe_status === "unknown" ? "We could not check Stripe." : "Set up Stripe to send invoices and see what's been paid here."}</p>
+          <StripeSetupLink status={user?.stripe_status} />
         </section>
       ) : null}
       {invoiceState === "error" ? (
