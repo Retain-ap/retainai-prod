@@ -8,10 +8,9 @@ const REVIEWED_KEYS = { general: "retainai:service-playbooks-reviewed", salon_ba
 // Ready-made salon/barber playbooks. Each opens an existing automation template
 // for the owner to review; nothing is switched on from here.
 export const SALON_PLAYBOOKS = [
-  { key: "rebook", name: "Rebook at each client's usual interval", copy: "Suggests a check-in when a client's normal time between cuts or colours has passed." },
-  { key: "no_show", name: "Day-before appointment reminder", copy: "A short reminder before each booking to cut no-shows." },
-  { key: "reviews", name: "Thank-you and review request", copy: "A thank-you after a completed visit, with an optional review link." },
-  { key: "winback", name: "Win back lapsed clients", copy: "A friendly note for clients who haven't been in for a long time." },
+  { key: "reminder", template: "appointment-reminder", name: "Day-before appointment reminder", copy: "Email clients the day before their appointment." },
+  { key: "reviews", template: "salon-review", name: "Thank-you and review request", copy: "Ask clients how their visit went." },
+  { key: "winback", template: "salon-lapsed", name: "Win back lapsed clients", copy: "Check in after 60 days without activity." },
   { key: "birthday", name: "Birthday note", copy: "Sent only to clients whose email consent is confirmed." },
 ];
 
@@ -56,7 +55,7 @@ const COPY = {
     eyebrow: "Service business setup",
     preset: "General service business setup chosen",
     customers: "customer",
-    playbooks: "Review the rebooking and reminder playbooks",
+    playbooks: "Review the reminder and follow-up playbooks",
   },
   salon_barber: {
     region: "Salon and barber setup",

@@ -132,8 +132,10 @@ test("general mode is the default service-business setup; Calendly is optional f
   expect(panel).toHaveTextContent(/No bookings imported from a booking platform yet/);
   expect(panel).not.toHaveTextContent(/connected to Calendly/i); // never claims a live connection
   fireEvent.click(screen.getByRole("tab", { name: "Playbooks" }));
-  expect(screen.getByText("Recover unpaid invoices")).toBeInTheDocument();
-  expect(screen.queryByText("Day-before appointment reminder")).not.toBeInTheDocument();
+  expect(screen.queryByText("Recover unpaid invoices")).not.toBeInTheDocument();
+  expect(screen.queryByText("Smart rebooking")).not.toBeInTheDocument();
+  expect(screen.getByText("Day-before appointment reminder")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /birthday/i })).toHaveAttribute("href", "/app?tab=notifications#description-birthday_greeting_emails");
 });
 
 test("appointments added in RetainAI complete the booking step without Calendly", () => {
@@ -194,8 +196,14 @@ test("the salon preset adds a checklist, count-only metrics and review-only play
 
   fireEvent.click(within(panel).getByRole("button", { name: "Review" }));
   expect(screen.getByText("Day-before appointment reminder")).toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole("button", { name: "Review this playbook" })[0]);
-  expect(onOpenAutomations).toHaveBeenCalledWith("rebook");
+  for (const [name, id] of [
+    ["Day-before appointment reminder", "appointment-reminder"],
+    ["Thank-you and review request", "salon-review"],
+    ["Win back lapsed clients", "salon-lapsed"],
+  ]) {
+    fireEvent.click(screen.getByRole("button", { name: "Review " + name }));
+    expect(onOpenAutomations).toHaveBeenLastCalledWith(id);
+  }
   expect(screen.getAllByText(/Nothing is sent until you activate it/).length).toBeGreaterThan(0);
 });
 

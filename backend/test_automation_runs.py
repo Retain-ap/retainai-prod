@@ -1,0 +1,443 @@
+"""Offline engine tests using real run files and delivery receipts."""
+import datetime
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+_ROOT = tempfile.TemporaryDirectory()
+os.environ.setdefault("DATA_ROOT", _ROOT.name)
+os.environ.setdefault("USE_SQLITE", "false")
+os.environ.setdefault("SESSION_SECRET", "test-only-session-secret-with-adequate-length")
+os.environ.setdefault("DATA_ENCRYPTION_KEY", "different-test-data-encryption-key-with-adequate-length")
+os.environ.setdefault("RUN_SCHEDULER", "0")
+
+import app as api  # noqa: E402
+
+
+class AutomationRuns(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.owner = "owner@example.com"
+        self.now = datetime.datetime(2026, 11, 18, 15, tzinfo=datetime.timezone.utc)
+        self.client = {"id": "c", "owner": self.owner, "email": "client@example.com",
+                       "email_consent_status": "confirmed", "phone": "14165550123", "created_at": self.now.isoformat()}
+        self.clients = [self.client]
+        self.visits = []
+        self.flow = {"id": "flow", "owner": self.owner, "enabled": True, "trigger": {"type": "new_lead"},
+                     "steps": [{"type": "send_email", "body": "Hello"}], "caps": {"respect_quiet_hours": False, "per_lead_per_day": 5}}
+        self.flows = [self.flow]
+        self.profile = {"business_name": "Salon", "timezone": "America/Toronto"}
+        self.users = {self.owner: {"status": "active", "role": "owner", "email": self.owner}}
+        self.mail = Mock(return_value=True)
+        self.wa = Mock(return_value=Mock(status_code=200, json=lambda: {"messages": [{"id": "wamid.1"}]}))
+        self.chat = Mock(return_value=[])
+        self.notify = Mock()
+        self.enterContext(patch.multiple(
+            api, FILE_STATE=str(root / "runs.json"), FILE_EMAIL_DISPATCH=str(root / "dispatch.json"),
+            FILE_AUTOMATIONS=str(root / "flows.json"), ensure_files=Mock(), now_utc=lambda: self.now,
+            load_statuses=Mock(return_value={}), load_users=lambda: self.users, load_leads=lambda: {self.owner: self.clients},
+            load_appointments=lambda: {self.owner: self.visits}, load_user_profile=lambda user: self.profile,
+            _find_lead_by_id_for_owner=lambda user, key: next(c for c in self.clients if c["id"] == key),
+            _workspace_sender_details=lambda *args: {"address": "1 Main", "contact": self.owner},
+            _email_unsubscribe_url=Mock(return_value=""), send_email_sendgrid_auto=self.mail,
+            add_notification=self.notify, record_followup=Mock(), append_chat_message=self.chat,
+            wa_send_template=self.wa, wa_send_text=self.wa, within_24h=Mock(return_value=True),
+            choose_wa_template=Mock(return_value=("approved", "en", 0, {}))))
+        self.enterContext(patch.dict(api._MSG_CACHE, {}))
+
+    def tick(self, ok=True):
+        api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: self.flows}})
+        self.assertEqual(api.engine_tick(self.owner)["ok"], ok)
+
+    def runs(self):
+        return api.load_state()["workspaces"][self.owner]["flow"]
+
+    def test_whatsapp_recovery_including_nested_template(self):
+        for inside in (True, False):
+            self.flow["id"] = str(inside)
+            api.within_24h.return_value = inside
+            send = {"type": "send_whatsapp", "text": "Hello"}
+            self.flow["steps"] = [send if inside else {"type": "if_no_reply", "then": [send]}]
+            original = api.save_state
+
+            def save(state):
+                if self.wa.called:
+                    raise OSError("disk full")
+                original(state)
+
+            with patch.object(api, "save_state", save), patch.object(api.app.logger, "exception"):
+                self.tick(ok=False)
+            self.tick()
+            self.wa.assert_called_once()
+            self.wa.reset_mock()
+            receipts = api.dispatch_safety.read_state(api.FILE_EMAIL_DISPATCH)["workspaces"][self.owner]
+            self.assertTrue(all(r["provider_id"] == "wamid.1" and r["status"] == "sent" for r in receipts.values()))
+
+    def test_whatsapp_timeout_is_held(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
+        self.wa.side_effect = TimeoutError()
+        self.tick()
+        self.tick()
+        self.wa.assert_called_once()
+        self.assertEqual(self.runs()["c"]["step"], 0)
+
+    def visit(self, key, status="completed", **fields):
+        visit = {"id": key, "lead_id": "c", "lead_email": self.client["email"], "status": status,
+                 "appointment_time": (self.now - datetime.timedelta(hours=1)).isoformat(), **fields}
+        self.visits.append(visit)
+        return visit
+
+    def test_repeat_visits_and_unambiguous_client_matching(self):
+        self.clients.append(dict(self.client, id="other"))
+        self.flow["trigger"] = {"type": "appointment_completed"}
+        self.visit("1")
+        self.visit("ambiguous", lead_id="")
+        self.visit("wrong", lead_id="absent")
+        self.tick()
+        self.assertEqual(self.mail.call_count, 1)
+        self.tick()
+        self.visit("2")
+        self.tick()
+        self.assertEqual(self.mail.call_count, 2)
+        self.assertEqual({r["appointment_id"] for r in self.runs().values()}, {"1", "2"})
+        self.assertEqual({r["lead_id"] for r in api._automation_history_for_user(self.owner)}, {"c"})
+
+    def test_two_missed_visits_with_unique_legacy_email(self):
+        self.flow["trigger"] = {"type": "appointment_no_show"}
+        self.visit("1", "no-show", lead_id="")
+        self.visit("2", "no-show", lead_id=None)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.mail.call_count, 2)
+
+    def test_legacy_completion_skips_old_visits_and_allows_new_ones(self):
+        self.flow["trigger"] = {"type": "appointment_completed"}
+        api.write_json(api.FILE_STATE, {"flow": {"c": {"done": True, "step": 1}}})
+        self.visit("old")
+        self.tick()
+        self.mail.assert_not_called()
+        self.now += datetime.timedelta(days=1)
+        self.visit("new")
+        self.tick()
+        self.mail.assert_called_once()
+
+    def test_nested_wait_resumes_once_without_repeating_previous_action(self):
+        self.flow["steps"] = [{"type": "if_no_reply", "then": [
+            {"type": "push_owner", "title": "First"}, {"type": "if_no_booking", "then": [
+                {"type": "wait", "hours": 24}, {"type": "send_email", "body": "Hello"}]}]}]
+        self.tick()
+        self.mail.assert_not_called()
+        self.now += datetime.timedelta(hours=23)
+        self.tick()
+        self.mail.assert_not_called()
+        self.now += datetime.timedelta(hours=1)
+        self.tick()
+        self.tick()
+        self.mail.assert_called_once()
+        self.notify.assert_called_once()
+
+    def test_quiet_hours_suspend_the_branch(self):
+        self.flow["steps"] = [{"type": "if_no_booking", "then": self.flow["steps"]}]
+        self.flow["caps"]["respect_quiet_hours"] = True
+        self.profile.update(quiet_hours_start="09:00", quiet_hours_end="11:00")
+        self.tick()
+        self.mail.assert_not_called()
+        self.now += datetime.timedelta(hours=2)
+        self.tick()
+        self.mail.assert_called_once()
+
+    def test_first_wait_outlives_trigger_window(self):
+        self.flow["steps"].insert(0, {"type": "wait", "hours": 48})
+        self.tick()
+        self.now += datetime.timedelta(hours=49)
+        self.tick()
+        self.tick()
+        self.mail.assert_called_once()
+
+    def test_cancelled_during_wait_is_no_longer_a_visit(self):
+        self.flow["trigger"] = {"type": "appointment_completed"}
+        visit = self.visit("1")
+        self.flow["steps"].insert(0, {"type": "wait", "minutes": 1})
+        self.tick()
+        self.now += datetime.timedelta(hours=1)
+        self.tick()
+        visit["status"] = "cancelled"
+        self.tick()
+        self.mail.assert_not_called()
+
+    def test_all_builtin_email_edits_match_preview_and_delivery(self):
+        checked = 0
+        for template in api.builtin_templates():
+            for _, step in api._walk_automation_steps(template["steps"]):
+                if step["type"] != "send_email":
+                    continue
+                checked += 1
+                step["body"] = "Changed & saved for {{business_name}}"
+                flow = dict(self.flow, steps=[{"type": "if_no_reply", "then": [
+                    {"type": "if_no_booking", "then": [step]}]}])
+                preview = api._flow_actions_preview(flow, self.client, self.profile)[-1]["info"]["html"]
+                self.assertEqual(preview, "Changed &amp; saved for Salon")
+                api.execute_step(flow, step, self.client, {}, flow["caps"], self.profile)
+                self.assertEqual(self.mail.call_args.args[2], preview)
+        self.assertGreaterEqual(checked, 3)
+
+    def test_daily_allowance_counts_both_channels_and_flows_until_local_midnight(self):
+        self.now = self.now.replace(hour=23)
+        self.flow["caps"]["per_lead_per_day"] = 2
+        self.flow["steps"] *= 3
+        self.tick()
+        self.tick()
+        self.assertEqual(self.mail.call_count, 2)
+        self.flows.insert(0, dict(self.flow, id="second", steps=[{"type": "send_whatsapp", "text": "Hi"}]))
+        self.now += datetime.timedelta(hours=2)
+        self.tick()
+        self.wa.assert_not_called()
+        self.assertEqual(self.mail.call_count, 2)
+        self.now += datetime.timedelta(hours=4)
+        self.tick()
+        self.wa.assert_called_once()
+        self.assertEqual(self.mail.call_count, 3)
+
+    def test_daily_allowance_one_across_flows_and_recovery(self):
+        self.flow["caps"]["per_lead_per_day"] = 1
+        self.flows.append(dict(self.flow, id="second", steps=[{"type": "send_whatsapp", "text": "Hi"}]))
+        self.tick()
+        self.tick()
+        self.mail.assert_called_once()
+        self.wa.assert_not_called()
+
+    def test_live_test_bypasses_daily_limit_only_when_requested(self):
+        self.flow["caps"]["per_lead_per_day"] = 1
+        self.flow["steps"] *= 2
+        for bypass, count in ((False, 1), (True, 3)):
+            with api.app.test_request_context("/api/automations/test-live", method="POST", json={
+                "flow": self.flow, "lead_email": self.client["email"], "confirm_live": True,
+                "bypass_rate_limits": bypass,
+            }), patch.object(api, "user_from_request", return_value=self.owner):
+                self.assertEqual(api.automations_test_live()[1], 200)
+            self.assertEqual(self.mail.call_count, count)
+
+    def test_skips_and_uncertain_actions_are_not_sends(self):
+        self.client["email_consent_status"] = "withdrawn"
+        self.tick()
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertEqual((row["messages_sent"], row["messages_skipped"]), (0, 1))
+        self.flow["id"] = "uncertain"
+        self.client["email_consent_status"] = "confirmed"
+        self.mail.return_value = False
+        self.tick()
+        row = next(r for r in api._automation_history_for_user(self.owner) if r["flow_id"] == "uncertain")
+        self.assertEqual((row["status"], row["messages_sent"], row["messages_held"]), ("held", 0, 1))
+
+    def test_late_whatsapp_failure_matches_chat_and_original_run_once(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
+        self.tick()
+        self.tick()
+        self.assertEqual(self.chat.call_args.args[2]["message_id"], "wamid.1")
+        self.assertEqual(api._automation_history_for_user(self.owner)[0]["messages_sent"], 1)
+        self.notify.reset_mock()
+        with patch.object(api, "load_statuses", return_value={"wamid.1": {"status": "failed"}}):
+            row = api._automation_history_for_user(self.owner)[0]
+            self.assertEqual((row["status"], row["messages_sent"], row["messages_failed"]), ("failed", 0, 1))
+            self.tick()
+            self.assertTrue(self.runs()["c"]["delivery_failed"])
+        self.notify.assert_called_once()
+        self.wa.assert_called_once()
+
+    def test_nested_success_kept_when_next_send_is_held(self):
+        self.flow["steps"] = [{"type": "if_no_reply", "then": [
+            {"type": "send_email", "body": "Hello"}, {"type": "send_whatsapp", "text": "Hello"}]}]
+        self.wa.side_effect = TimeoutError()
+        self.tick()
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertEqual((row["messages_sent"], row["messages_held"]), (1, 1))
+
+    def test_explicit_whatsapp_rejection_is_failed(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
+        self.wa.return_value = Mock(status_code=400, json=lambda: {"error": {"code": 100}})
+        self.tick()
+        self.tick()
+        self.wa.assert_called_once()
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertEqual((row["status"], row["messages_sent"], row["messages_failed"]), ("failed", 0, 1))
+
+    def test_held_receipt_visible_even_before_run_error_was_saved(self):
+        self.mail.return_value = False
+        self.tick()
+        state = api.load_state()
+        run = state["workspaces"][self.owner]["flow"]["c"]
+        run.pop("delivery_held", None)
+        run["events"] = []
+        api.save_state(state)
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertTrue(row["delivery_held"])
+        self.assertTrue(row["attempted_at"])
+        self.assertEqual(row["status"], "held")
+        self.assertIn("support", row["failure_reason"].lower())
+        self.assertEqual(row["messages_held"], 1)
+
+    def test_automation_permissions_follow_stored_role_not_cookie(self):
+        client = api.app.test_client()
+        actor = "team@example.com"
+        prefix = "/api/automations"
+        for role in ("member", "manager", "owner"):
+            email = self.owner if role == "owner" else actor
+            self.users[actor] = {"email": actor, "org_id": self.owner, "role": role}
+            with client.session_transaction() as session:
+                session.update(user_email=email, org_email=self.owner, role="owner", security_version=0)
+            api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: self.flows}})
+            api.write_json(api.FILE_STATE, {"flow": {"c": {"error": "failed"}}})
+            before = Path(api.FILE_AUTOMATIONS).read_bytes()
+            for path in ("/", "/history", "/templates", "/dashboard"):
+                self.assertEqual(client.get(prefix + path).status_code, 200)
+            for method, path, body in [
+                ("POST", "/", {"flow": {"id": "new"}}),
+                ("PUT", "/flow", {"flow": {"name": "Edited"}}),
+                ("POST", "/enable/flow", {"enabled": True}),
+                ("POST", "/enable/flow", {"enabled": False}),
+                ("POST", "/history/flow/c/retry", {}),
+                ("POST", "/run", {}),
+                ("POST", "/test-live", {"confirm_live": True, "flow": self.flow, "lead_email": self.client["email"]}),
+                ("POST", "/test", {"mode": "execute", "flow": self.flow, "lead_email": self.client["email"]}),
+                ("POST", "/user/profile", {"business_name": "Salon"}),
+                ("DELETE", "/flow", {}),
+            ]:
+                with self.subTest(role=role, path=path), patch.object(api, "save_user_profile"):
+                    response = client.open(prefix + path, method=method, json=body)
+                    self.assertEqual(response.status_code, 403 if role == "member" else 200, response.data)
+            if role == "member":
+                self.mail.assert_not_called()
+                self.assertEqual(Path(api.FILE_AUTOMATIONS).read_bytes(), before)
+
+    def test_reminder_local_day_and_rescheduled_slot(self):
+        self.now = datetime.datetime(2026, 11, 19, 2, tzinfo=datetime.timezone.utc)
+        self.flow["trigger"] = {"type": "appointment_reminder"}
+        self.flow["steps"] = [{"type": "send_email", "body": "Tomorrow at {{appointment_time}}"}]
+        visit = self.visit("slot", "scheduled", appointment_time="2026-11-20T01:00:00Z")
+        self.visit("cancel", "cancelled", appointment_time=visit["appointment_time"])
+        self.visit("today", "scheduled", appointment_time="2026-11-19T04:00:00Z")
+        self.tick()
+        self.tick()
+        self.mail.assert_called_once()
+        self.assertIn("8:00 PM", self.mail.call_args.args[2])
+        visit["appointment_time"] = "2026-11-19T20:00:00-05:00"
+        self.tick()
+        self.mail.assert_called_once()
+        visit["appointment_time"] = "2026-11-20T09:00"
+        self.tick()
+        self.mail.assert_called_once()
+        self.now += datetime.timedelta(days=1)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.mail.call_count, 2)
+
+    def test_reminder_rechecks_time_before_dispatch(self):
+        self.flow["trigger"] = {"type": "appointment_reminder"}
+        visit = self.visit("slot", "scheduled", appointment_time="2026-11-19T09:00")
+
+        def move(*args):
+            visit["appointment_time"] = "2026-11-20T10:00"
+            return ""
+
+        api._email_unsubscribe_url.side_effect = move
+        self.tick()
+        api._email_unsubscribe_url.assert_called_once()
+        self.mail.assert_not_called()
+
+    def test_reminder_does_not_follow_stale_wait_after_move_or_cancellation(self):
+        self.flow["trigger"] = {"type": "appointment_reminder"}
+        self.flow["steps"].insert(0, {"type": "wait", "hours": 1})
+        visit = self.visit("slot", "scheduled", appointment_time="2026-11-19T09:00")
+        self.tick()
+        self.assertEqual(len(self.runs()), 1)
+        visit["appointment_time"] = "2026-11-19T10:00"
+        self.now += datetime.timedelta(hours=2)
+        self.tick()
+        self.tick()
+        self.mail.assert_not_called()
+        visit["status"] = "cancelled"
+        self.now += datetime.timedelta(hours=2)
+        self.tick()
+        self.tick()
+        self.mail.assert_not_called()
+
+    def test_reminder_template_is_ready_to_review(self):
+        template = next(t for t in api.builtin_templates() if t["id"] == "appointment-reminder")
+        self.assertEqual(template["trigger"], {"type": "appointment_reminder"})
+        self.assertEqual(template["steps"][0]["type"], "send_email")
+        self.assertFalse(template["enabled"])
+
+    def test_workspace_zone_fallback_for_reminders_and_daily_limit(self):
+        self.profile.pop("timezone")
+        self.users[self.owner]["timezone"] = "America/Vancouver"
+        self.now = datetime.datetime(2026, 11, 19, 6, tzinfo=datetime.timezone.utc)
+        self.flow["trigger"] = {"type": "appointment_reminder"}
+        self.flow["caps"]["per_lead_per_day"] = 1
+        self.visit("slot", "scheduled", appointment_time="2026-11-19T13:00")
+        self.tick()
+        self.mail.assert_called_once()
+        self.flows.append(dict(self.flow, id="next", trigger={"type": "new_lead"}))
+        self.now += datetime.timedelta(hours=2)
+        self.tick()
+        self.assertEqual(self.mail.call_count, 2)
+
+    def test_missed_receipt_save_is_held_without_counting_a_failure(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
+        original = api.dispatch_safety.write_state
+
+        def save(path, data):
+            if self.wa.called:
+                raise OSError("disk full")
+            original(path, data)
+
+        with patch.object(api.dispatch_safety, "write_state", save):
+            self.tick()
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertEqual((row["messages_failed"], row["messages_held"]), (0, 1))
+        self.assertEqual(row["provider_id"], "wamid.1")
+        self.tick()
+        self.wa.assert_called_once()
+
+    def test_whatsapp_acceptance_survives_window_change_before_recovery(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
+        original = api.save_state
+
+        def save(state):
+            if self.wa.called:
+                raise OSError("disk full")
+            original(state)
+
+        with patch.object(api, "save_state", save), patch.object(api.app.logger, "exception"):
+            self.tick(ok=False)
+        api.within_24h.return_value = False
+        api.choose_wa_template.return_value = (None, None, 0, {})
+        self.tick()
+        self.wa.assert_called_once()
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertEqual(row["messages_sent"], 1)
+        self.assertEqual(row["events"][-1]["info"]["provider_id"], "wamid.1")
+
+    def test_reminder_trigger_checks_tomorrow_and_skips_terminal_status(self):
+        trigger = {"type": "appointment_reminder"}
+        visit = self.visit("appointment", "booked", appointment_time="2026-11-19T11:30")
+        contact = dict(self.client, appointments=[visit])
+        self.assertTrue(api.trigger_met(trigger, contact))
+        visit["status"] = "cancelled"
+        self.assertFalse(api.trigger_met(trigger, contact))
+
+    def test_legacy_same_day_send_still_counts_after_upgrade(self):
+        self.flow["caps"]["per_lead_per_day"] = 1
+        self.flows.append(dict(self.flow, id="old", enabled=False))
+        api.write_json(api.FILE_STATE, {"old": {"c": {
+            "step": 1, "done": True, "last_sent": {"whatsapp": self.now.isoformat()},
+        }}})
+        self.tick()
+        self.mail.assert_not_called()
+        self.now += datetime.timedelta(days=1)
+        self.tick()
+        self.mail.assert_called_once()
+

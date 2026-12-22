@@ -41,6 +41,14 @@ class QuietHoursTests(unittest.TestCase):
 
 
 class AppointmentTriggerTests(unittest.TestCase):
+    def test_terminal_flags_do_not_mean_a_visit_happened(self):
+        recent = (retainai.now_utc() - datetime.timedelta(hours=1)).isoformat()
+        visit = {"appointment_time": recent, "done": True, "is_done": True}
+        self.assertTrue(retainai.trig_completed_appointment({"appointments": [visit]}))
+        for status in ("no-show", "cancelled", "scheduled"):
+            saved = retainai._appointment_record_for_response(dict(visit, status=status), "America/Toronto")
+            self.assertFalse(retainai.trig_completed_appointment({"appointments": [saved]}), status)
+
     def test_recent_no_show_triggers_but_old_no_show_does_not(self):
         recent = (retainai.now_utc() - datetime.timedelta(hours=2)).isoformat()
         old = (retainai.now_utc() - datetime.timedelta(days=10)).isoformat()
