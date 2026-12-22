@@ -35,6 +35,33 @@ export function heldDraftScope(kind, user, ...parts) {
   return [PREFIX, kind, workspace, actor, ...values].map(encodeURIComponent).join(":");
 }
 
+/** The scope with one part more, such as one client's draft among all of a person's. */
+export const heldDraftPart = (scope, part) => {
+  const value = String(part ?? "").trim();
+  return scope && value ? `${scope}:${encodeURIComponent(value)}` : "";
+};
+
+/**
+ * Every draft held under a scope or a part of it, newest first, each with the
+ * `scope` it is held under. Those past their age are removed.
+ */
+export function heldDraftsUnder(scope) {
+  if (!scope) return [];
+  try {
+    return Object.keys(sessionStorage)
+      .filter((key) => key === scope || key.startsWith(`${scope}:`))
+      .flatMap((key) => {
+        const held = peekHeldDraft(key);
+        if (held) return [{ ...held, scope: key }];
+        sessionStorage.removeItem(key);
+        return [];
+      })
+      .sort((one, other) => other.savedAt - one.savedAt);
+  } catch {
+    return [];
+  }
+}
+
 // Text longer than the limit is refused, never cut short: a held draft comes
 // back exactly as it was or not at all.
 export function holdDraft(scope, fields) {

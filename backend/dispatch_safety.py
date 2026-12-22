@@ -189,8 +189,10 @@ def dispatch_once(path, identity, send, *, is_eligible=None, details=None, allow
     was purged while in flight;
     callers must not recreate owner notifications for a purged claim.
 
-    Provider rejection and transport ambiguity are both held because the
-    existing mail adapter returns only a boolean, not proof of non-delivery.
+    A failed send is held as uncertain, because most mail adapters return only
+    a boolean, not proof of non-delivery. A caller that knows the provider
+    refused sets `details["rejected"]`; repeating that send raises
+    DeliveryRejected, never DeliveryHeld.
     A pending claim survives process death and is never silently retried.
     """
     if len(identity) < 2 or not str(identity[1]).strip():
