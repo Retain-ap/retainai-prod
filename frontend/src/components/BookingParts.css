@@ -150,7 +150,7 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 .bk-slot .ui-field { margin-bottom: 6px; }
 .bk-slot .product-input { min-width: 0; padding-inline: 10px; }
 .bk-slot > p { grid-column: 1 / -1; margin: 0; }
-.bk-moves { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 4px; }
+.bk-slot > .bk-moves { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 4px; }
 .bk-moves > span { margin-right: 4px; color: var(--ui-ink-2); }
 .bk-moves .product-button { padding-inline: 8px; }
 /* The list of past services opens as you type; Chrome's black triangle adds nothing. */
@@ -197,13 +197,16 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 @container booking-form (max-width: 27rem) {
   .bk-slot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bk-slot:not([data-day="false"]) > .ui-field:first-child { grid-column: 1 / -1; margin-bottom: 14px; }
-  .bk-moves { justify-content: space-between; margin-inline: -8px; }
+  .bk-slot > .bk-moves { gap: 0; justify-content: space-between; margin-inline: -8px; }
+  .bk-other { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .bk-other .product-button { padding-inline: 6px; }
   .bk-moves > span { display: none; }
 }
 @container booking-form (max-width: 17rem) {
   .bk-slot, .bk-slot[data-day="false"], .bk-facts { grid-template-columns: minmax(0, 1fr); }
   .bk-slot .ui-field { margin-bottom: 14px; }
   .bk-facts { gap: 0; }
+  .bk-other { grid-template-columns: minmax(0, 1fr); }
   .bk-facts dd { margin-bottom: 8px; }
 }
 @media (max-width: 480px) {
