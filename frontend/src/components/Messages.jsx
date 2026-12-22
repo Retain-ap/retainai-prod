@@ -389,7 +389,7 @@ export default function Messages({
         if (stop) return;
         const next = normalizeThreadMessages(j?.messages, workspaceEmail, leadId);
         setThreads((all) => (all[key] && JSON.stringify(all[key]) === JSON.stringify(next) ? all : { ...all, [key]: next }));
-        if (typeof j.wa_opt_out === "boolean") {
+        if (typeof j?.wa_opt_out === "boolean") {
           const told = { key, wa_opt_out: j.wa_opt_out, wa_opt_out_number: j.wa_opt_out_number };
           setPermission((current) => (JSON.stringify(current) === JSON.stringify(told) ? current : told));
         }

@@ -71,6 +71,25 @@ test("a second change waits until the first is saved, from the list and from Und
   expect(await screen.findByText("Sam is now a member.")).toBeInTheDocument();
 });
 
+test("a change still being saved holds the next one after leaving the page and coming back", async () => {
+  const working = global.fetch;
+  let save;
+  global.fetch = vi.fn((url, options) => (url.includes("team/role")
+    ? new Promise((resolve) => { save = () => resolve(working(url, options)); })
+    : working(url, options)));
+  const { unmount } = show();
+  fireEvent.change(await screen.findByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+  unmount();
+  show();
+  fireEvent.change(await screen.findByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+  expect(await screen.findByText("The role for Sam is still being saved. Try again in a moment.")).toBeInTheDocument();
+  expect(sent("team/role")).toHaveLength(1);
+  await act(async () => save());
+  fireEvent.change(screen.getByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+  expect(sent("team/role")).toHaveLength(2);
+  await act(async () => save());
+});
+
 test("a role the server refuses goes back, with the reason", async () => {
   show();
   const role = await screen.findByRole("combobox", { name: "Role for Sam" });

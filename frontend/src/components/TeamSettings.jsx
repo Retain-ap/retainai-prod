@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl } from "../apiBase";
 import FlipScope from "./FlipScope";
 import { fold } from "./clientText";
@@ -12,6 +12,10 @@ import { plural } from "../visitState";
 const SEARCH_FROM = 9;
 
 const nameOf = (member) => member.name || member.email;
+
+// One role change per person at a time, also after leaving this tab and coming
+// back: two at once can reach the server in either order.
+const savingRoles = new Set();
 
 function lastActive(value) {
   const date = new Date(value || NaN);
@@ -96,15 +100,12 @@ export default function TeamSettings({ user }) {
       .some((value) => fold(value).includes(words)));
   }, [members, search]);
 
-  // One change per person at a time: two at once can reach the server in either order.
-  const savingRoles = useRef(new Set());
   const [heldRoles, setHeldRoles] = useState([]);
   const setRole = async (member, role) => {
-    const saving = savingRoles.current;
-    if (saving.has(member.email)) throw new Error(`The role for ${nameOf(member)} is still being saved. Try again in a moment.`);
+    if (savingRoles.has(member.email)) throw new Error(`The role for ${nameOf(member)} is still being saved. Try again in a moment.`);
     const swap = (next) => setMembers((current) => current.map((item) => (item.email === member.email ? { ...item, ...next } : item)));
-    saving.add(member.email);
-    setHeldRoles([...saving]);
+    savingRoles.add(member.email);
+    setHeldRoles((held) => [...held, member.email]);
     swap({ role });
     try {
       const data = await teamAction("team/role", { email: member.email, role });
@@ -113,8 +114,8 @@ export default function TeamSettings({ user }) {
       swap({ role: member.role });
       throw failure;
     } finally {
-      saving.delete(member.email);
-      setHeldRoles([...saving]);
+      savingRoles.delete(member.email);
+      setHeldRoles((held) => held.filter((email) => email !== member.email));
     }
   };
 
