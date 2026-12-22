@@ -701,10 +701,15 @@ test("a step put back while the rest is being saved is not lost", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await screen.findByRole("button", { name: /^Edit step 2:/ });
   answer();
+  // A phone has no room for the line beside the buttons, so the notice says it too.
+  await said("Draft saved. It will not run until you turn it on. The step you put back is not saved yet.");
   expect(await screen.findByText("You have unsaved changes.")).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(flows[0].steps).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByLabelText("Automation name")).toBeNull());
+  await said("Draft saved. It will not run until you turn it on.");
+  expect(screen.queryByText(/The step you put back/)).toBeNull();
 });
 
 test("edits are still there after a trip to another section, until they are discarded", async () => {

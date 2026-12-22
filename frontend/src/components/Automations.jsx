@@ -2205,9 +2205,11 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       // The server reads the list for one page at a time, and a page opened since reads its own.
       try { if (mounted.current) await refreshFlows(); }
       catch { said = "Automation saved. The list could not refresh, so reload to check the latest status."; }
-      notify(said);
       // Undo works while this saves, and what it puts back is not saved yet.
-      if (editingNow.current !== editing) {
+      const putBack = editingNow.current?.steps !== editing.steps;
+      if (putBack) said += " The step you put back is not saved yet.";
+      notify(said);
+      if (putBack) {
         opened.current = JSON.stringify({ ...editing, enabled: null });
         setEditing((current) => current && { ...current, enabled: saved.enabled });
       } else closeBuilder(saved.id);
