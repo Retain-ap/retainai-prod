@@ -61,4 +61,30 @@ describe("AcceptInvite", () => {
       password: "StrongPassword12!",
     });
   });
+
+  test.each([
+    [{ error: "expired" }, /has expired\. Ask the person who invited you/],
+    [{ error: "some_new_code" }, /went wrong on our side/],
+  ])("explains an invitation that can't be used in plain words: %o", async (body, words) => {
+    global.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(body, false));
+    render(<AcceptInvite />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(screen.queryByText(body.error)).not.toBeInTheDocument(); // the bare code
+    expect(screen.getByRole("link", { name: "Go to log in" })).toHaveAttribute("href", "/login");
+  });
+
+  test("a lost connection is not described as a bad invitation", async () => {
+    global.fetch = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    render(<AcceptInvite />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't reach RetainAI. Check your connection and try again.");
+  });
+
+  test("moves to the field that needs attention", async () => {
+    render(<AcceptInvite />);
+    fireEvent.change(await screen.findByLabelText(/your name/i), { target: { value: "Taylor Member" } });
+    fireEvent.click(screen.getByRole("button", { name: /accept invite/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Use at least 12 characters.");
+    expect(screen.getByLabelText(/^create a password$/i)).toHaveFocus();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
 });
