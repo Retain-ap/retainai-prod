@@ -119,8 +119,9 @@ export function VisitAxis({ className = "", today, ruler = true, children, ...re
 /**
  * One client in a list of lines: who, their line, and what can be done.
  * `actions` sits above the row's own press target, so a button in it works.
+ * `which` tells two clients with the same name apart.
  */
-export function VisitRow({ id, name, detail, item, today, actions, onOpen, state = "", label = true, words = "", className = "", ...rest }) {
+export function VisitRow({ id, name, which = "", detail, item, today, actions, onOpen, state = "", label = true, words = "", className = "", ...rest }) {
   const now = state || visitState(item);
   return (
     <li className={`va-row ${className}`} data-flip={id} data-state={now} {...rest}>
@@ -129,7 +130,11 @@ export function VisitRow({ id, name, detail, item, today, actions, onOpen, state
         {onOpen
           ? <button type="button" className="va-name" aria-haspopup="dialog" onClick={onOpen}>{name}</button>
           : <strong className="va-name">{name}</strong>}
-        {detail ? <span className="va-detail">{detail}</span> : null}
+        {which || detail ? (
+          <span className="va-detail">
+            {which ? <span className="va-which">{which}</span> : null}{which && detail ? ", " : null}{detail}
+          </span>
+        ) : null}
       </div>
       <VisitLine item={item} today={today} state={state} label={label} words={words} />
       {actions ? <div className="va-actions">{actions}</div> : null}

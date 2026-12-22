@@ -67,13 +67,13 @@ test("a due customer can be drafted for review or marked contacted; nothing is s
   render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onDraftFollowUp={onDraftFollowUp} onMarkContacted={onMarkContacted} />);
   fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "Draft follow-up" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Draft follow-up/ }));
   expect(onDraftFollowUp).toHaveBeenCalledTimes(1);
   const [lead, context] = onDraftFollowUp.mock.calls[0];
   expect(lead).toBe(ana);
   expect(context).toMatch(/^Due to rebook: last completed visit .+; they usually return about every 30 days \(measured from their completed visits\)\.$/);
 
-  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Mark as contacted/ }));
   await waitFor(() => expect(onMarkContacted).toHaveBeenCalledWith(ana));
   expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining("send-ai-message"), expect.anything());
 });
@@ -82,10 +82,10 @@ test("a failed mark-contacted shows the reason and keeps the customer on the lis
   const onMarkContacted = vi.fn().mockRejectedValue(new Error("The contact could not be recorded (HTTP 500)."));
   render(<NoticeProvider><RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onMarkContacted={onMarkContacted} /></NoticeProvider>);
   fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
-  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Mark as contacted/ }));
   // In the notice at the foot of the page, which is in view wherever the row is.
   expect(await screen.findByText("The contact could not be recorded (HTTP 500).")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Mark as contacted" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Mark as contacted/ })).toBeEnabled();
 });
 
 test("a saved interval can be undone, whatever the workspace answers", async () => {
@@ -110,10 +110,10 @@ test("only the people who are past due get the filled button", () => {
   render(<RetentionCommandCenter leads={[ana, soon, quiet]} appointments={[...appointments, completed(soon, 86), completed(soon, 56), completed(soon, 26)]}
     user={{ timezone: "UTC" }} onDraftFollowUp={vi.fn()} />);
   fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
-  const draft = (group) => within(screen.getByRole("region", { name: group })).getByRole("button", { name: "Draft follow-up" });
+  const draft = (group) => within(screen.getByRole("region", { name: group })).getByRole("button", { name: /^Draft follow-up/ });
   expect(draft("Past due")).toHaveClass("primary");
   expect(draft("Due this week")).not.toHaveClass("primary");
-  expect(within(screen.getByRole("region", { name: "No completed visit recorded" })).getByRole("link", { name: "Call" })).not.toHaveClass("primary");
+  expect(within(screen.getByRole("region", { name: "No completed visit recorded" })).getByRole("link", { name: /^Call/ })).not.toHaveClass("primary");
 });
 
 test("unsubscribed or email-less customers get no email draft action", () => {
@@ -122,10 +122,10 @@ test("unsubscribed or email-less customers get no email draft action", () => {
   render(<RetentionCommandCenter leads={[optedOut, noEmail]} appointments={[...appointments.map((a) => ({ ...a, lead: optedOut })), ...appointments.map((a) => ({ ...a, lead: noEmail }))]}
     user={{ timezone: "UTC" }} onDraftFollowUp={vi.fn()} onMarkContacted={vi.fn()} />);
   fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
-  expect(screen.queryByRole("button", { name: "Draft follow-up" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Draft follow-up/ })).not.toBeInTheDocument();
   expect(screen.getByText("Unsubscribed from email")).toBeInTheDocument();
   expect(screen.getByText("No email address")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Mark as contacted" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^Mark as contacted/ })).toHaveLength(2);
 });
 
 test("a customer followed up this week waits to book instead of staying on the contact list", () => {
@@ -191,9 +191,44 @@ test("Client health puts the lowest score first and anyone already booked last",
     appointments={[completed(booked, 75), { lead: booked, date: daysAgo(-3), time: "10:00", status: "scheduled", _backend: {} }]} />);
   fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
   const rows = within(screen.getByRole("region", { name: "Needs attention" })).getAllByRole("listitem");
-  expect(rows.map((row) => within(row).getAllByRole("button")[0].textContent)).toEqual(["Lee Long", "Rae Recent", "Kim Booked"]);
+  expect(rows.map((row) => within(row).getAllByRole("button")[0].textContent)).toEqual(["Lee Long", "Rae Recent"]);
   expect(rows[0]).toHaveTextContent("Score 40");
-  expect(rows[0]).toHaveTextContent("At risk");
+  expect(rows[0]).toHaveTextContent("Out of touch");
+  const last = screen.getAllByRole("listitem").at(-1);
+  expect(within(last).getByRole("button", { name: "Kim Booked" })).toBeInTheDocument();
+});
+
+test("a client who is booked, not due yet or new is never called out of touch or counted as needing attention", () => {
+  const long = { id: "l", name: "Lee Long", last_contacted: `${daysAgo(60)}T12:00:00Z` };
+  const booked = { id: "k", name: "Kim Booked", last_contacted: `${daysAgo(75)}T12:00:00Z` };
+  const first = { id: "f", name: "Flo First", last_contacted: `${daysAgo(120)}T12:00:00Z` };
+  const regular = { id: "g", name: "Gus Regular", rebook_interval_days: 40 };
+  const late = { id: "d", name: "Dee Late", rebook_interval_days: 20 };
+  const fresh = { id: "n", name: "Nia New", createdAt: `${daysAgo(2)}T12:00:00Z` };
+  const ahead = (lead) => ({ lead, date: daysAgo(-3), time: "10:00", status: "scheduled", _backend: {} });
+  render(<RetentionCommandCenter leads={[long, booked, first, regular, late, fresh]} user={{ timezone: "UTC" }} onOpenClient={vi.fn()}
+    appointments={[completed(booked, 75), ahead(booked), ahead(first), completed(regular, 25), completed(late, 25)]} />);
+  expect(screen.getByRole("button", { name: /^Needs attention ?2/ })).toBeInTheDocument();
+  // Someone with a first visit ahead is not among the ones to win back either.
+  expect(screen.getByRole("button", { name: /^Due to rebook ?1/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  const namesIn = (region) => within(screen.getByRole("region", { name: region })).getAllByRole("listitem")
+    .map((row) => within(row).getAllByRole("button")[0].textContent);
+  expect(namesIn("Needs attention")).toEqual(["Lee Long", "Dee Late"]);
+  const steady = screen.getByRole("region", { name: "On schedule or new" });
+  expect(namesIn("On schedule or new").sort()).toEqual(["Flo First", "Gus Regular", "Kim Booked", "Nia New"]);
+  expect(steady).not.toHaveTextContent(/Out of touch|Inactive|Follow up/);
+  expect(within(steady).getAllByText(/^Score \d+$/)).toHaveLength(4);
+  expect(screen.queryByText(/At risk/)).toBeNull();
+});
+
+test("the VIP points go to a client with the VIP tag", async () => {
+  const vip = { id: "v", name: "Vi", tags: ["VIP"], last_contacted: new Date(Date.now() - 30.5 * 86400000).toISOString() };
+  render(<RetentionCommandCenter leads={[vip]} appointments={[]} user={{ timezone: "UTC" }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  expect(screen.getByText("Score 82")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Relationship with Vi" }));
+  expect(await screen.findByRole("dialog", { name: "Vi" })).toHaveTextContent("Marked as VIP+12");
 });
 
 test("Show all hands the keyboard to the first client it adds", () => {
@@ -230,7 +265,7 @@ test("the relationship dialog explains the word beside the score and says who ha
   fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
   fireEvent.click(screen.getByRole("button", { name: "Relationship with Ben Old" }));
   const dialog = await screen.findByRole("dialog", { name: "Ben Old" });
-  expect(dialog).toHaveTextContent(/Score, out of 10084At risk\. 14 to 90 days since the last contact or visit\./);
+  expect(dialog).toHaveTextContent(/Score, out of 10084Out of touch\. 14 to 90 days since the last contact or visit\./);
   expect(within(dialog).getByText("Unsubscribed from email")).toBeInTheDocument();
 });
 
@@ -258,8 +293,8 @@ test("the Value Receipt keeps estimates separate and makes no protected-value cl
 test("general mode is the default service-business setup; Calendly is optional for the booking step", () => {
   render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} />);
   expect(screen.queryByRole("region", { name: "Salon and barber setup" })).not.toBeInTheDocument();
-  const panel = screen.getByRole("region", { name: "Service business setup" });
-  expect(within(panel).getByRole("heading", { name: "Service business setup" })).toBeInTheDocument();
+  const panel = screen.getByRole("region", { name: "Set up RetainAI" });
+  expect(within(panel).getByRole("heading", { name: "Set up RetainAI" })).toBeInTheDocument();
   expect(within(panel).getByText("Bring in your bookings")).toBeInTheDocument();
   expect(within(panel).getByTestId("setup-step-bookings")).toHaveClass("done"); // no Calendly booking among them
   expect(within(panel).getByText(/Importing or syncing never records consent/)).toBeInTheDocument();
@@ -268,28 +303,28 @@ test("general mode is the default service-business setup; Calendly is optional f
   fireEvent.click(screen.getByRole("tab", { name: "Playbooks" }));
   expect(screen.queryByText("Recover unpaid invoices")).not.toBeInTheDocument();
   expect(screen.queryByText("Smart rebooking")).not.toBeInTheDocument();
-  expect(screen.getByText("Day-before appointment reminder")).toBeInTheDocument();
+  expect(screen.getByText("Reminder the day before")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /birthday/i })).toHaveAttribute("href", "/app?tab=notifications#description-birthday_greeting_emails");
 });
 
 test("appointments added in RetainAI complete the booking step without Calendly", () => {
   render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} />);
-  const panel = screen.getByRole("region", { name: "Service business setup" });
+  const panel = screen.getByRole("region", { name: "Set up RetainAI" });
   const step = within(panel).getByTestId("setup-step-bookings");
   expect(step).toHaveClass("done");
-  expect(within(step).queryByRole("button", { name: "Add appointment" })).not.toBeInTheDocument();
+  expect(within(step).queryByRole("button", { name: "Add booking" })).not.toBeInTheDocument();
 });
 
 test("with no bookings yet, the booking step offers Add appointment, separate from contact import", () => {
   const onOpenImports = vi.fn();
   const onOpenAppointments = vi.fn();
   render(<RetentionCommandCenter leads={[]} appointments={[]} user={{ timezone: "UTC" }} onOpenImports={onOpenImports} onOpenAppointments={onOpenAppointments} />);
-  const panel = screen.getByRole("region", { name: "Service business setup" });
+  const panel = screen.getByRole("region", { name: "Set up RetainAI" });
   const step = within(panel).getByTestId("setup-step-bookings");
   expect(step).not.toHaveClass("done");
   expect(within(step).getByText(/or sync them from Calendly if it is available/)).toBeInTheDocument();
   expect(within(step).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
-  fireEvent.click(within(step).getByRole("button", { name: "Add appointment" }));
+  fireEvent.click(within(step).getByRole("button", { name: "Add booking" }));
   expect(onOpenAppointments).toHaveBeenCalledTimes(1);
   expect(onOpenImports).not.toHaveBeenCalled();
   // Importing contacts keeps its own action.
@@ -301,8 +336,8 @@ test("with no bookings yet, the booking step offers Add appointment, separate fr
 test("bookings synced from Calendly tick the booking step and are counted, not named", () => {
   const synced = { ...appointments[0], source: "calendly", id: "calendly:E1:I1" };
   render(<RetentionCommandCenter leads={[ana]} appointments={[synced, ...appointments.slice(1)]} user={{ timezone: "UTC" }} />);
-  const panel = screen.getByRole("region", { name: "Service business setup" });
-  expect(panel).toHaveTextContent("1 booking imported from Calendly, plus appointments added in RetainAI.");
+  const panel = screen.getByRole("region", { name: "Set up RetainAI" });
+  expect(panel).toHaveTextContent("1 booking imported from Calendly, plus the ones added in RetainAI.");
   expect(within(panel).queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
   expect(panel).not.toHaveTextContent("Ana Rivera");
 });
@@ -331,9 +366,9 @@ test("the salon preset adds a checklist, count-only metrics and review-only play
 
   fireEvent.click(within(panel).getByText("Rebooking and email tips"));
   fireEvent.click(within(panel).getByRole("button", { name: "Review" }));
-  expect(screen.getByText("Day-before appointment reminder")).toBeInTheDocument();
+  expect(screen.getByText("Reminder the day before")).toBeInTheDocument();
   for (const [name, id] of [
-    ["Day-before appointment reminder", "appointment-reminder"],
+    ["Reminder the day before", "appointment-reminder"],
     ["Thank-you and review request", "salon-review"],
     ["Win back lapsed clients", "salon-lapsed"],
   ]) {
@@ -348,7 +383,7 @@ describe("draft context only calls a measured visit pattern the customer's habit
     const onDraftFollowUp = vi.fn();
     const { unmount } = render(<RetentionCommandCenter leads={[lead]} appointments={visits} user={{ timezone: "UTC" }} onDraftFollowUp={onDraftFollowUp} />);
     fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
-    fireEvent.click(screen.getByRole("button", { name: "Draft follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Draft follow-up/ }));
     unmount();
     return onDraftFollowUp.mock.calls[0][1];
   };
@@ -393,7 +428,7 @@ test("Mark contacted right after a same-day visit moves the customer to waiting"
   render(<Host />);
   fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
   expect(within(screen.getByRole("region", { name: "Due this week" })).getByText("Tia Today")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Mark as contacted/ }));
   expect(await screen.findByRole("heading", { name: "Contacted, waiting to book (1)" })).toBeInTheDocument();
   expect(screen.getByText("No one is due right now")).toBeInTheDocument();
 });
@@ -409,11 +444,33 @@ test("Needs attention opens only clients without recent contact or a completed v
   expect(onAttention).toHaveBeenCalled();
 });
 
+test("a client whose email bounces is called, not sent a draft that would be refused", () => {
+  const cut = { ...ana, phone: "4165550199", email_delivery: { reason: "Returned." } };
+  render(<RetentionCommandCenter leads={[cut]} appointments={appointments.map((item) => ({ ...item, lead: cut }))} user={{ timezone: "UTC" }} onDraftFollowUp={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  expect(screen.queryByRole("button", { name: /^Draft follow-up/ })).toBeNull();
+  expect(screen.getByRole("link", { name: "Call Ana Rivera" })).toHaveAttribute("href", "tel:4165550199");
+  expect(screen.getByText("Email isn't reaching them")).toBeInTheDocument();
+});
+
+test("the second half of a double-click does not mark the next client", async () => {
+  const onMarkContacted = vi.fn().mockResolvedValue({});
+  const two = [ana, { ...ana, id: "z", name: "Zoe Next", email: "zoe@example.com" }];
+  render(<RetentionCommandCenter leads={two} appointments={two.flatMap((lead) => appointments.map((item) => ({ ...item, lead })))}
+    user={{ timezone: "UTC" }} onMarkContacted={onMarkContacted} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  const [first, second] = screen.getAllByRole("button", { name: /^Mark as contacted/ });
+  fireEvent.click(first, { detail: 1 });
+  fireEvent.click(second, { detail: 2 });
+  expect(onMarkContacted).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Mark as contacted/ })).toHaveLength(2));
+});
+
 test("next 7 days opens exactly the upcoming appointments, excluding terminal and eighth day", () => {
   const events = [1,6,7,2].map((day,i) => ({id:String(i),lead:ana,title:"Visit "+i,date:daysAgo(-day),time:"12:00",status:i===3?"no-show":"scheduled"}));
   render(<RetentionCommandCenter appointments={events} user={{timezone:"UTC"}} />);
   fireEvent.click(screen.getByRole("button",{name:/Next 7 days.*2/}));
-  const list = screen.getByRole("list",{name:"Appointments in the next 7 days"});
+  const list = screen.getByRole("list",{name:"Bookings in the next 7 days"});
   expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   expect(list).toHaveTextContent("Visit 0");
   expect(list).toHaveTextContent("Visit 1");

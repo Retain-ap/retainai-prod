@@ -151,6 +151,8 @@
 .va-month {
   /* How far along the scale the month starts, and whether its name fits there. */
   --at: calc(var(--n) * var(--d));
+  /* Left out too when the Today line would run through it. */
+  --clear: max(-1 * var(--at) - 2rem, var(--at) + 1px);
   bottom: 6px;
   max-width: calc(999 * min(var(--tx) + var(--at), 100% - var(--tx) - var(--at) - 2.2rem, var(--clear, 1px)));
   margin-left: 5px;
@@ -235,6 +237,8 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   white-space: nowrap;
 }
 .va-detail::first-letter { text-transform: uppercase; }
+/* An email address keeps its own small letters. */
+.va-which { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .va-row > .vl { position: absolute; inset: 0; clip-path: inset(0 -400px 0 calc(var(--from) - 6px)); }
 .va-actions { position: relative; z-index: 2; grid-column: 3; display: flex; background: inherit; align-items: center; gap: 4px; justify-self: start; }
 .va-actions .product-button { flex: none; max-width: 100%; padding-inline: 14px; }

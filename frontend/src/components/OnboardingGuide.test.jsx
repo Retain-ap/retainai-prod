@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { NoticeProvider } from "./Notices";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import TrialCommandBar from "./TrialCommandBar";
 
@@ -15,8 +16,8 @@ afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 test("one setup card comes first, opens the right tabs and reflects actual connections", async () => {
   const open = vi.fn();
   render(<RetentionCommandCenter user={user} onSettings={open} />);
-  expect(screen.getByRole("region", {name:"Service business setup"})).toHaveClass("salon-setup");
-  expect(screen.getAllByRole("heading",{level:2})[0]).toHaveTextContent("Service business setup");
+  expect(screen.getByRole("region", {name:"Set up RetainAI"})).toHaveClass("salon-setup");
+  expect(screen.getAllByRole("heading",{level:2})[0]).toHaveTextContent("Set up RetainAI");
   expect(screen.getByRole("heading",{name:"Optional"})).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Save business details"}));
   fireEvent.click(screen.getByRole("button",{name:"Connect WhatsApp"}));
@@ -36,13 +37,37 @@ test("skip and hide persist per owner and required steps alone finish setup", ()
   expect(screen.queryByText("Bring in your bookings")).toBeNull();
 });
 
+test("Hide setup says so and can be taken back", async () => {
+  render(<NoticeProvider><RetentionCommandCenter user={user} /></NoticeProvider>);
+  fireEvent.click(screen.getByRole("button",{name:"Hide setup"}));
+  expect(screen.getByText("Setup is hidden.")).toBeInTheDocument();
+  expect(screen.queryByText("Bring in your bookings")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:/^Undo/}));
+  expect(await screen.findByText("Bring in your bookings")).toBeInTheDocument();
+  expect(localStorage.getItem("retainai:onboarding-dismissed:" + user.email)).toBeFalsy();
+});
+
+test("Add booking opens the booking form where there is one", () => {
+  const onAddBooking = vi.fn(), onOpenAppointments = vi.fn();
+  const {rerender} = render(<RetentionCommandCenter user={user} onAddBooking={onAddBooking} onOpenAppointments={onOpenAppointments} />);
+  fireEvent.click(screen.getByRole("button",{name:"Add booking"}));
+  expect(onAddBooking.mock.calls).toEqual([[]]);
+  fireEvent.click(screen.getByRole("button",{name:"Hide setup"}));
+  fireEvent.click(screen.getByRole("button",{name:"Add booking"}));
+  expect(onAddBooking.mock.calls).toEqual([[], []]);
+  expect(onOpenAppointments).not.toHaveBeenCalled();
+  rerender(<RetentionCommandCenter user={user} onOpenAppointments={onOpenAppointments} />);
+  fireEvent.click(screen.getByRole("button",{name:"Add booking"}));
+  expect(onOpenAppointments).toHaveBeenCalledTimes(1);
+});
+
 test("a new workspace that hid its setup can still import clients or add an appointment", () => {
   localStorage.setItem("retainai:onboarding-dismissed:" + user.email, "1");
   const onOpenImports = vi.fn(), onOpenAppointments = vi.fn();
   render(<RetentionCommandCenter user={user} onOpenImports={onOpenImports} onOpenAppointments={onOpenAppointments} />);
-  expect(screen.queryByRole("region", {name:"Service business setup"})).toBeNull();
+  expect(screen.queryByRole("region", {name:"Set up RetainAI"})).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:"Import clients"}));
-  fireEvent.click(screen.getByRole("button",{name:"Add appointment"}));
+  fireEvent.click(screen.getByRole("button",{name:"Add booking"}));
   expect(onOpenImports).toHaveBeenCalledTimes(1);
   expect(onOpenAppointments).toHaveBeenCalledTimes(1);
 });
