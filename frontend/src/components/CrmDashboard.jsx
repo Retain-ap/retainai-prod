@@ -1113,7 +1113,9 @@ function CrmDashboard({ authenticatedUser }) {
       if (gone && !result.conflicts.length) notify(`${leadToDelete?.name || leadToDelete?.email || leadToDelete?.phone || "Client"} deleted.${staying}`);
       // Another client opened since hands the keyboard back to their own row.
       const stayed = place === placesLeft.current;
-      if (gone && at >= 0) afterDialogs(() => { if (stayed || lostPlace()) focusRow(rows[at + 1] || rows[at - 1]); });
+      // Closing this one's own panel left it at the title of the same page.
+      const atTitle = () => openedSection.current === section && document.activeElement.matches(".crm-main-content h1");
+      if (gone && at >= 0) afterDialogs(() => { if (stayed || lostPlace() || atTitle()) focusRow(rows[at + 1] || rows[at - 1]); });
       return gone;
     } catch (error) {
       if (normEmail(effectiveEmail) === normEmail(email)) {

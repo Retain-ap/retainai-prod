@@ -172,7 +172,8 @@ test("a change to a client deleted on another device is refused, and does not br
 
 test("after a delete the keyboard goes to the next client, unless another was opened meanwhile", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  server.leads = [lily, theo, { id: "vera", name: "Vera Quinn" }, { id: "wes", name: "Wes Moss" }];
+  server.leads = [lily, theo, { id: "vera", name: "Vera Quinn" }, { id: "wes", name: "Wes Moss" }, { id: "yara", name: "Yara Voss" }];
+  server.visits = ["2026-10-01", "2026-11-01"].map((day) => ({ id: day, lead_id: "lily", title: "Cut", appointment_time: `${day}T16:00:00Z`, timezone: "America/Toronto", status: "completed", done: true }));
   await mount("/app?section=dashboard");
   const name = (text) => screen.findByRole("button", { name: text });
   await name("Theo Park");
@@ -197,6 +198,23 @@ test("after a delete the keyboard goes to the next client, unless another was op
     (await name("Lily Pham")).focus();
   });
   expect(await name("Lily Pham")).toHaveFocus();
+  // Their own panel closed while it ran: its row has gone, so the title was given the keyboard.
+  const close = async () => {
+    act(() => { drawer.props.setLead(null); });
+    const title = screen.getByRole("heading", { level: 1 });
+    title.tabIndex = -1;
+    title.focus();
+  };
+  await remove("wes", close);
+  expect(await name("Yara Voss")).toHaveFocus();
+  // Not from the title of another page, which can list the same clients.
+  await remove("yara", async () => {
+    await close();
+    act(() => window.RetainAI.openSection("myday"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+  });
+  expect(await name("Lily Pham")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
 });
 
 test("a booking that carries only an email address is given to the one client who has it", async () => {
