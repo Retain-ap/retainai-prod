@@ -97,6 +97,12 @@
 .client-first strong { display: block; color: var(--ui-ink); font-size: 1.125rem; font-weight: 650; }
 .client-off { max-width: 56ch; margin: 14px 0 -4px; font-weight: 600; line-height: 1.5; text-wrap: pretty; }
 
+/* The narrowest phones: too little room for several dates in one row, so the
+   last visit is written under its mark and the earlier ones are left out. */
+@container client (max-width: 21rem) {
+  .client-line .vl-visit:not(:last-child) .vl-date { display: none; }
+  .client-line .vl-visit:last-child .vl-date { top: calc(50% + 14px); bottom: auto; }
+}
 /* Large text: the words go under the line, and the dates are read in the list below it. */
 @container client (max-width: 17.9rem) {
   .client-line .va { --room: 72px; height: calc(64px + 2.8rem); }
@@ -175,6 +181,7 @@
 .client-add .product-input { flex: 1; min-width: 0; text-overflow: ellipsis; }
 
 .client-section .ui-field { margin: 6px 0 10px; }
+.client-section .client-permission-save { margin: 0 0 10px; }
 .client-unsubscribed { margin: 0 0 10px; font-weight: 600; line-height: 1.5; }
 
 .client-tags { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-top: 4px; }
