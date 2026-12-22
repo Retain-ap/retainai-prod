@@ -10,7 +10,7 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const font = (name) => `url(data:font/woff2;base64,${readFileSync(join(root, "src/assets/fonts", name)).toString("base64")})`;
 const token = (name) => readFileSync(join(root, "src/tokens.css"), "utf8").match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`))[1];
-const [page, ink, ink2, line, action, due] = ["--ui-page", "--ui-ink", "--ui-ink-2", "--ui-line", "--ui-action", "--ui-due"].map(token);
+const [page, ink, ink2, action, due] = ["--ui-page", "--ui-ink", "--ui-ink-2", "--ui-action", "--ui-due"].map(token);
 
 // The mark in components/BrandMark.jsx cut down to what fits a square: the last
 // visit and the next one, still open. Four marks in a row are lost at 16px.
