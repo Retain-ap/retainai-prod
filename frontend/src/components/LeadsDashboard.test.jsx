@@ -59,9 +59,11 @@ test("without a handler a choice still opens its import guide, never OAuth", asy
 });
 
 test("only a client contacted long ago is overdue", () => {
-  render(<LeadsDashboard leads={[{id:"1",name:"New"},{id:"2",name:"Old",last_reply_at:"2026-01-05T10:00:00Z"}]} />);
-  expect(screen.getAllByText("Overdue")).toHaveLength(1);
+  render(<LeadsDashboard leads={[{id:"1",name:"New"},{id:"2",name:"Old",last_reply_at:"2026-01-05T10:00:00Z"}]} attentionOnly />);
+  expect(screen.getAllByText(/^Last contact \d+ days ago$/)).toHaveLength(1);
   expect(screen.getAllByText("No contact yet")).toHaveLength(1);
+  // Time since contact never makes a client past due; only their own visits do.
+  expect(screen.queryByText(/late$|overdue/i)).toBeNull();
 });
 
 test("attention filter ignores stale status and includes every overdue client", () => {
@@ -105,7 +107,7 @@ test("empty Insights offers clients without a health verdict", () => {
 });
 
 test("overdue row has a plain action", () => {
-  render(<LeadsDashboard leads={[{id:"a",name:"Ann"}]} />);
+  render(<LeadsDashboard leads={[{id:"a",name:"Ann"}]} attentionOnly />);
   expect(screen.getByRole("button",{name:"Mark as contacted"})).toBeInTheDocument();
 });
 
@@ -129,7 +131,7 @@ test("legacy visit times use the workspace clock at the seven-day boundary", () 
     vi.setSystemTime(new Date("2026-12-15T14:00:00Z"));
     render(<LeadsDashboard user={{timezone:"America/Toronto"}} leads={[{id:"a",name:"A",
       appointments:[{done:true,date:"2026-12-08",time:"10:00"}]}]} />);
-    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Needs attention (0)"})).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
 });
 
@@ -140,4 +142,93 @@ test("Clients offers the same unsearched attention count and clears search befor
   fireEvent.click(screen.getByRole("button",{name:"Needs attention (1)"}));
   expect(open).toHaveBeenCalled();
   expect(screen.getByRole("textbox")).toHaveValue("");
+});
+
+describe("the list of clients", () => {
+  const zone = "America/Toronto";
+  const day = (offset) => new Date(Date.parse("2026-12-22T00:00:00Z") + offset * 86400000).toISOString().slice(0, 10);
+  const leads = ["Zed", "Quinn", "Sol", "Wren", "Bea", "Ora", "New", "Ada"].map((name) => ({ id: name, name, email: `${name.toLowerCase()}@example.test` }));
+  leads.find((lead) => lead.id === "Wren").last_outreach_at = "2026-12-20T15:00:00Z";
+  leads.find((lead) => lead.id === "Zed").tags = ["VIP"];
+  leads.find((lead) => lead.id === "Zed").phone = "(416) 555-0199";
+  const visit = (id, offset, status = "completed") => ({ id: `${id}${offset}`, lead_id: id, status, date: day(offset), time: "10:00" });
+  const every = (id, gap, last) => [3, 2, 1, 0].map((back) => visit(id, last - gap * back));
+  const appointments = [
+    ...every("Zed", 28, -40), ...every("Quinn", 28, -250), ...every("Sol", 28, -25), ...every("Wren", 28, -35),
+    ...every("Bea", 28, -20), visit("Bea", 6, "scheduled"), visit("Ora", 4, "scheduled"), ...every("Ada", 60, -10),
+  ];
+  const names = () => screen.getAllByRole("listitem").map((row) => within(row).getAllByRole("button")[0].textContent);
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-22T15:00:00Z")); });
+  afterEach(() => vi.useRealTimers());
+
+  test("puts past due first, then due soon, waiting, and everyone else by name", () => {
+    render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} />);
+    expect(names()).toEqual(["Zed", "Quinn", "Sol", "Wren", "Ada", "Bea", "New", "Ora"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent))
+      .toEqual(["Past due", "Gone quiet", "Due this week", "Waiting to book", "Everyone else"]);
+    expect(screen.getByText("12 days late")).toBeInTheDocument();
+    expect(screen.getByText("No completed visits")).toBeInTheDocument();
+    expect(screen.getByText("First visit")).toBeInTheDocument();
+  });
+
+  test.each([
+    ["due", "Past due 1", ["Zed"]],
+    ["quiet", "Gone quiet 1", ["Quinn"]],
+    ["soon", "Due this week 1", ["Sol"]],
+    ["waiting", "Waiting to book 1", ["Wren"]],
+    ["booked", "Booked 2", ["Bea", "Ora"]],
+  ])("?filter=%s shows that group under its count", (filter, name, expected) => {
+    const onFilter = vi.fn();
+    const { rerender } = render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onFilter={onFilter} />);
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(onFilter).toHaveBeenCalledWith(filter);
+    rerender(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onFilter={onFilter} filter={filter} />);
+    expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+    expect(names()).toEqual(expected);
+  });
+
+  test("finds a client by phone number and by tag", () => {
+    render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "555-0199" } });
+    expect(names()).toEqual(["Zed"]);
+    expect(screen.getByRole("button", { name: "Past due 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Booked 0" })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "VIP" } });
+    expect(names()).toEqual(["Zed"]);
+  });
+
+  test("Mark as contacted moves the client at once and back again if it is not recorded", async () => {
+    let settle;
+    const onContactedLead = vi.fn(() => new Promise((resolve) => { settle = resolve; }));
+    render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onContactedLead={onContactedLead} />);
+    const zed = screen.getAllByRole("listitem").find((row) => within(row).queryByRole("button", { name: "Zed" }));
+    fireEvent.click(within(zed).getByRole("button", { name: "Mark as contacted" }));
+    expect(onContactedLead).toHaveBeenCalledWith(expect.objectContaining({ id: "Zed" }));
+    expect(screen.getByRole("button", { name: "Waiting to book 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quinn" })).toHaveFocus();
+    settle();
+    expect(await screen.findByRole("button", { name: "Waiting to book 1" })).toBeInTheDocument();
+  });
+
+  test("waits for the first bookings, so names don't change places as they arrive", () => {
+    const { rerender } = render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ loading: true }} user={{ timezone: zone }} />);
+    expect(screen.getByText("Loading appointments…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Zed" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    rerender(<LeadsDashboard leads={leads} appointments={appointments} appointmentFeed={{ updated: Date.now() }} user={{ timezone: zone }} />);
+    expect(names()[0]).toBe("Zed");
+    // Trying again after a failure keeps the names that are already there.
+    rerender(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ error: true }} user={{ timezone: zone }} />);
+    rerender(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ loading: true }} user={{ timezone: zone }} />);
+    expect(screen.getByRole("button", { name: "Zed" })).toBeInTheDocument();
+  });
+
+  test("without the bookings, nothing is claimed about anyone's visits", () => {
+    render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ error: true, reload: vi.fn() }} user={{ timezone: zone }} />);
+    expect(names()).toHaveLength(8);
+    expect(screen.queryByText("No completed visits")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Past due|Needs attention/ })).toBeNull();
+  });
 });

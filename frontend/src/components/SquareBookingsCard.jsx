@@ -100,17 +100,13 @@ export default function SquareBookingsCard() {
   if (hidden) return null;
   return (
     <section className="product-card" aria-label="Square Appointments">
-      <div className="product-card-header">
-        <div>
-          <h2>Square Appointments (optional, read-only)</h2>
-          <p className="product-card-copy">
-            For businesses that book through Square instead of Calendly. Imports your Square bookings so rebooking and the Value Receipt use real visits. RetainAI reads bookings and each
-            booking customer's email or phone only to match contacts you already have. It never changes Square, adds contacts,
-            records consent or messages anyone.
-          </p>
-        </div>
-      </div>
-      {message && <div className={`product-alert ${message.ok ? "success" : "danger"}`} role="status">{message.text}</div>}
+      <h2>Square Appointments (optional, read-only)</h2>
+      <p className="product-card-copy">
+        For businesses that book through Square instead of Calendly. Imports your Square bookings so rebooking and the Value Receipt use real visits. RetainAI reads bookings and each
+        booking customer's email or phone only to match contacts you already have. It never changes Square, adds contacts,
+        records consent or messages anyone.
+      </p>
+      {message && <div className={`ui-notice ${message.ok ? "good" : "bad"}`} role="status"><span>{message.text}</span></div>}
       {!status && !message && <p className="product-card-copy">Checking Square…</p>}
       {status && !status.configured && !status.connected && (
         <p className="product-card-copy" data-testid="square-unavailable">
@@ -118,18 +114,18 @@ export default function SquareBookingsCard() {
         </p>
       )}
       {status && status.configured && !status.connected && !status.needs_reconnect && (
-        <button type="button" className="product-button primary" onClick={connect} disabled={Boolean(busy)}>
+        <button type="button" className="product-button" onClick={connect} disabled={Boolean(busy)}>
           {busy === "connect" ? "Opening Square…" : "Connect Square"}
         </button>
       )}
       {status && (status.connected || status.needs_reconnect) && (
         <div className="google-import-actions">
-          <p className="product-card-copy" style={{ width: "100%" }}>
+          <p className="product-card-copy">
             {status.needs_reconnect ? "Square no longer accepts RetainAI's access. Reconnect to keep importing." : `Connected to Square account ${status.merchant}.`}
             {" "}Last sync: {when(status.last_sync?.at)}.
           </p>
-          {status.connected && <button type="button" className="product-button primary" onClick={sync} disabled={Boolean(busy)}>{busy === "sync" ? "Syncing…" : "Sync now"}</button>}
-          {status.needs_reconnect && status.configured && <button type="button" className="product-button primary" onClick={async () => { await disconnect(); }} disabled={Boolean(busy)}>Disconnect, then reconnect</button>}
+          {status.connected && <button type="button" className="product-button" onClick={sync} disabled={Boolean(busy)}>{busy === "sync" ? "Syncing…" : "Sync now"}</button>}
+          {status.needs_reconnect && status.configured && <button type="button" className="product-button" onClick={async () => { await disconnect(); }} disabled={Boolean(busy)}>Disconnect, then reconnect</button>}
           {status.connected && <button type="button" className="product-button danger" onClick={disconnect} disabled={Boolean(busy)}>{busy === "disconnect" ? "Disconnecting…" : "Disconnect"}</button>}
         </div>
       )}

@@ -1,46 +1,197 @@
-.lead-drawer-tabs {
+/* One client, sliding in from the right over the page they were opened from. */
+
+.client-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100vw);
+  height: 100dvh;
+  background: var(--ui-page);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow-over);
+  transition: transform var(--t-panel) var(--e-out);
+  --ui-gutter: 24px;
+}
+.client-drawer[data-closed] { transform: translateX(100%); box-shadow: none; }
+.client-drawer[data-leave] { transition-duration: var(--t-fast); transition-timing-function: var(--e-in); }
+
+.client-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: max(12px, env(safe-area-inset-top)) var(--ui-gutter) 10px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.client-head h2 {
+  flex: 1;
   min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  margin: 0;
+  padding-top: 7px;
+  font-size: 1.625rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.client-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px var(--ui-gutter) max(28px, env(safe-area-inset-bottom));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  container: client / inline-size;
+}
+.client-body > :last-child { margin-bottom: 0; }
+
+/* ---------- the visit line, large enough to read on its own ---------- */
+.client-line { margin-block: 0 2px; }
+.client-line .va {
+  --room: 146px;
+  --from: 30px;
+  --tx: calc(100cqw - var(--room));
+  --d: calc((var(--tx) - var(--from)) / var(--span));
+  --dot: 12px;
+  --ring: 18px;
+  --bar: 24px;
+  --edge: 1.75px;
+  height: calc(98px + 1.125rem);
+}
+.client-line .va::before {
+  content: "";
+  position: absolute;
+  top: calc(8px + 1.125rem);
+  bottom: 6px;
+  left: var(--tx);
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--ui-ink);
+}
+.client-today {
+  position: absolute;
+  top: 4px;
+  left: var(--tx);
+  transform: translateX(-50%);
+  font-size: 0.9375rem;
+  font-stretch: 84%;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.client-line .vl { position: absolute; inset: calc(2px + 1.125rem) 0 0; overflow: clip; }
+.client-line .vl-label { --label-gap: 12px; font-size: 1.1875rem; }
+.client-line .vl-label.after-ring { --label-gap: 17px; }
+/* Dates share one line above the bar. One that would run off the left edge is
+   left out: --n is the visit's day, --span how many days fit. */
+.client-line .vl .vl-date { bottom: calc(50% + 16px); opacity: calc((var(--span) + var(--n) + 3) * 10); }
+/* Away for so long that the dates would run together: the newest one is
+   written under its mark and the expected one over its own. */
+.client-line .is-long .vl-visit:not(:last-child) .vl-date { display: none; }
+.client-line .is-long .vl-visit:last-child .vl-date { top: calc(50% + 14px); bottom: auto; }
+
+.client-facts { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 4px 16px; margin: 6px 0 0; }
+.client-facts dt { color: var(--ui-ink-2); font-size: 0.9375rem; line-height: 1.35; }
+.client-facts dd { margin: 0; font-size: 1.125rem; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1.35; }
+.client-line-note { max-width: 56ch; margin: 8px 0 0; color: var(--ui-ink-2); font-size: 0.9375rem; line-height: 1.45; }
+
+/* Large text: the words go under the line, and the dates are read in the list below it. */
+@container client (max-width: 18rem) {
+  .client-line .va { --room: 72px; height: calc(64px + 2.8rem); }
+  .client-line .va::before { bottom: 1.7rem; }
+  .client-line .vl { bottom: 1.7rem; overflow: visible; }
+  .client-line .vl .vl-date { display: none; }
+  .client-line .va .vl .vl-label { top: auto; bottom: -1.6rem; left: var(--pad); max-width: none; margin: 0; transform: none; white-space: nowrap; }
+  .client-facts { grid-template-columns: minmax(0, 1fr); }
+  .client-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
 }
 
-.lead-drawer-tabs::-webkit-scrollbar {
-  display: none;
+/* ---------- what can be done ---------- */
+.client-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.client-actions > * { flex: 1 1 80px; }
+.client-actions .product-button { justify-content: center; padding-inline: 10px; }
+.client-actions .is-wide { flex-basis: 100%; }
+.client-reach { position: relative; display: flex; }
+.client-reach > .product-button { flex: 1; }
+.client-code {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 232px;
+  padding: 18px 20px 8px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-dialog);
+  background: var(--ui-page);
+  box-shadow: var(--ui-shadow-over);
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-out);
 }
+.client-code[data-closed] { opacity: 0; transform: translateY(-6px); }
+.client-code svg { display: block; margin: 0 auto; }
+.client-code p { margin: 12px 0 0; line-height: 1.4; text-align: center; }
+.client-code b { white-space: nowrap; }
+.client-code .ui-link { display: flex; align-items: center; justify-content: center; }
+.client-bounce { margin: 18px 0 0; }
+.client-bounce > span > * { display: block; }
 
-.lead-drawer-tab {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
+/* ---------- everything known about them ---------- */
+.client-section,
+.client-history { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--ui-line); }
+.client-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.client-section-head h3 { margin: 0; font-size: var(--ui-h3); line-height: 1.3; }
+.client-section-head span { color: var(--ui-action); font-size: 0.9375rem; font-weight: 600; text-align: right; }
+.client-section-head .is-bad { color: var(--ui-bad); }
+.client-none { margin: 4px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.client-when,
+.client-notes li > span { color: var(--ui-ink-2); font-size: 0.9375rem; }
 
-@media (max-width: 900px) {
-  .lead-drawer-tabs {
-    scroll-snap-type: x proximity;
-  }
+.client-notes,
+.client-reminders,
+.client-tags,
+.client-history ol { margin: 0; padding: 0; list-style: none; }
+.client-notes li { padding: 10px 0; }
+.client-notes li + li { border-top: 1px solid var(--ui-line); }
+.client-notes p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.client-write { margin: 6px 0 4px; }
+.client-write textarea { display: block; line-height: 1.5; resize: vertical; }
+.client-write > div { display: flex; gap: 6px; margin-top: 8px; }
 
-  .lead-drawer-tab {
-    scroll-snap-align: start;
-  }
+.client-reminders li { display: flex; align-items: flex-start; gap: 4px; min-height: var(--ui-target); }
+.client-reminders li + li { border-top: 1px solid var(--ui-line); }
+.client-reminders label { flex: 1; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 10px 0; cursor: pointer; }
+.client-reminders input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--ui-action); cursor: pointer; }
+.client-reminders label > span { min-width: 0; }
+.client-reminder-text { display: block; line-height: 1.45; overflow-wrap: anywhere; }
+.client-reminders .is-done .client-reminder-text { color: var(--ui-ink-2); text-decoration: line-through; }
+.client-reminders .is-removed { align-items: center; justify-content: space-between; min-height: 60px; color: var(--ui-ink-2); }
+.client-reminders .is-removed > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.client-reminders .is-removed button { flex: none; margin-right: -10px; }
+.client-add { display: flex; gap: 8px; margin-top: 8px; }
+.client-add .product-input { flex: 1; min-width: 0; }
 
-  .lead-drawer {
-    width: min(430px, 100vw) !important;
-    min-width: 0 !important;
-    max-width: 100vw !important;
-    height: 100dvh !important;
-  }
-}
+.client-section .ui-field { margin: 6px 0 10px; }
+.client-unsubscribed { margin: 0 0 10px; font-weight: 600; line-height: 1.5; }
+
+.client-tags { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-top: 4px; }
+.client-tags li { font-weight: 600; line-height: 1.5; }
+
+.client-details { margin: 6px 0 0; }
+.client-details > div { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 0 12px; padding: 7px 0; line-height: 1.45; }
+.client-details dt { color: var(--ui-ink-2); }
+.client-details dd { margin: 0; overflow-wrap: anywhere; }
+.client-details .is-none { color: var(--ui-ink-2); }
+@container client (max-width: 18rem) { .client-details > div { grid-template-columns: minmax(0, 1fr); } }
+/* A record of what was agreed: the whole sentence fits on a phone. */
+#client-permission { font-stretch: 76%; padding-left: 11px; }
+
+.client-history { padding-top: 6px; }
+.client-history summary { min-height: var(--ui-target); padding: 9px 0; font-family: var(--ui-font-head); font-size: var(--ui-h3); font-weight: 650; line-height: 1.4; cursor: pointer; }
+.client-count { color: var(--ui-ink-2); font-family: var(--ui-font); font-variant-numeric: tabular-nums; font-weight: 500; }
+.client-history li { padding: 9px 0; line-height: 1.45; }
+.client-history li + li { border-top: 1px solid var(--ui-line); }
+.client-history li strong { margin-right: 6px; font-weight: 600; }
+.client-history li strong::first-letter { text-transform: uppercase; }
+.client-history li p { margin: 2px 0 0; color: var(--ui-ink-2); overflow-wrap: anywhere; }
+.client-delete { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--ui-line); }
 
 @media (max-width: 620px) {
-
-  .lead-drawer-tabs {
-    gap: 5px !important;
-    padding: 10px 12px 8px !important;
-  }
-
-  .lead-drawer-tab {
-    min-height: 40px;
-    padding: 8px 12px !important;
-  }
+  .client-drawer { --ui-gutter: 16px; }
+  .client-line .va { --room: 134px; --from: 22px; }
 }
