@@ -7819,7 +7819,8 @@ def get_whatsapp_messages():
     lead_id = (request.args.get("lead_id") or "").strip()
     if not user_email or not lead_id:
         return jsonify({"error": "lead_id is required", "messages": []}), 400
-    if not _find_lead_by_id_for_owner(user_email, lead_id):
+    lead = _find_lead_by_id_for_owner(user_email, lead_id)
+    if not lead:
         return jsonify({"error": "Contact not found in this workspace", "messages": []}), 404
 
     msgs, cached = _get_thread_cached(user_email, lead_id)
@@ -7840,6 +7841,9 @@ def get_whatsapp_messages():
         "count": len(msgs),
         "cached": bool(cached),
         "last_message_at": (msgs[-1].get("time") if msgs else None),
+        # A STOP or START in this conversation changes it while the page is open.
+        "wa_opt_out": bool(lead.get("wa_opt_out")),
+        "wa_opt_out_number": str(lead.get("wa_opt_out_number") or ""),
         "server_time": datetime.datetime.utcnow().isoformat() + "Z",
     }
     response = jsonify(payload)

@@ -28,7 +28,7 @@ beforeEach(() => {
     let status = 200;
     let data = {};
     if (url.pathname.endsWith("/health")) data = server.health;
-    if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [] };
+    if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [], ...server.permission };
     if (url.pathname.includes("/api/appointments/")) data = { appointments: server.bookings || [], timezone: "UTC" };
     if (url.pathname.endsWith("/conversations") && server.listFails) status = 503;
     else if (url.pathname.endsWith("/conversations")) {
@@ -301,6 +301,27 @@ test("a client who opted out is offered the other ways only", async () => {
   expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   expect(screen.getByRole("link", { name: "Call Ada" })).toHaveAttribute("href", "tel:+14165550101");
   screen.getAllByRole("link").forEach((link) => expect(link).not.toHaveClass("primary"));
+});
+
+test("a STOP closes the message box and a START opens it, without reloading the page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    server.permission = { wa_opt_out: false, wa_opt_out_number: "" };
+    render(<Messages user={owner} leads={[ada]} />);
+    await box();
+    server.permission = { wa_opt_out: true, wa_opt_out_number: "14165550101" };
+    server.chats.ada = [...server.chats.ada, row("a3", "inbound", "STOP", 0)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(screen.getByRole("heading", { name: "This client can’t receive WhatsApp messages" })).toBeVisible();
+    expect(screen.queryByPlaceholderText("Type a message")).toBeNull();
+    server.permission = { wa_opt_out: false, wa_opt_out_number: "14165550101" };
+    server.chats.ada = [...server.chats.ada, row("a4", "inbound", "START", 0)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(screen.queryByRole("heading", { name: "This client can’t receive WhatsApp messages" })).toBeNull();
+    expect(screen.getByPlaceholderText("Type a message")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a client without a number or email says what is missing", async () => {

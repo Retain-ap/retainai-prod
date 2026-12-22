@@ -368,6 +368,9 @@ export default function Messages({
   const [syncTick, setSyncTick] = useState(0);
   const syncNow = () => setSyncTick((n) => n + 1);
   const stored = threads[activeThreadKey];
+  // Whether they may be written to, as of the last answer: a STOP or a START
+  // arrives here before the client list is read again.
+  const [permission, setPermission] = useState({ key: "" });
   const leadId = lead?.id;
   useEffect(() => {
     if (!API || !workspaceEmail || !leadId) return undefined;
@@ -385,6 +388,10 @@ export default function Messages({
         if (stop) return;
         const next = normalizeThreadMessages(j?.messages, workspaceEmail, leadId);
         setThreads((all) => (all[key] && JSON.stringify(all[key]) === JSON.stringify(next) ? all : { ...all, [key]: next }));
+        if (typeof j.wa_opt_out === "boolean") {
+          const told = { key, wa_opt_out: j.wa_opt_out, wa_opt_out_number: j.wa_opt_out_number };
+          setPermission((current) => (JSON.stringify(current) === JSON.stringify(told) ? current : told));
+        }
         setSyncFailed("");
       } catch {
         if (!stop) setSyncFailed(key);
@@ -717,7 +724,7 @@ export default function Messages({
   const blocked = health?.unavailable ? "unchecked"
     : health?.graph_ok === false ? "disconnected"
     : !toE164 ? "no-number"
-    : optedOut(lead) ? "opted-out"
+    : optedOut(permission.key === activeThreadKey ? { ...lead, ...permission } : lead) ? "opted-out"
     : "";
   const sending = outbox.some((item) => item.threadKey === activeThreadKey && item.status === "sending");
   const box = useRef(null);
