@@ -1,9 +1,11 @@
 """Signup may defer a business profile, but never identity, consent or billing."""
 
 import os
+import re
 import tempfile
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -69,6 +71,18 @@ class SignupTests(unittest.TestCase):
         self.verify.assert_not_called()
         with self.client.session_transaction() as session:
             self.assertNotIn("user_email", session)
+
+    def test_an_account_records_the_policy_dates_the_site_shows(self):
+        module = (Path(__file__).parents[1] / "frontend/src/policyVersions.js").read_text(encoding="utf-8")
+        shown = dict(re.findall(r'(TERMS|PRIVACY)_VERSION = "([\d-]+)"', module))
+        started = {"status": "pending_payment", "password": retainai.generate_password_hash(self.payload["password"])}
+        for account in ({}, {"new@example.com": started}):  # a new account, and one that has not agreed yet
+            with self.subTest(existing=bool(account)):
+                self.users.clear()
+                self.users.update(account)
+                self.assertEqual(self.post().status_code, 200)
+                saved = self.users["new@example.com"]
+                self.assertEqual({"TERMS": saved["terms_version"], "PRIVACY": saved["privacy_version"]}, shown)
 
     def test_old_clients_may_supply_valid_business_profile(self):
         self.assertEqual(self.post(businessName="Sample Salon", businessType="Salon", location="Toronto", teamSize=2).status_code, 200)

@@ -156,10 +156,12 @@ function isoDay(year, month, day) {
   return dayStart(key) === null ? null : key;
 }
 
+const NUMERIC_DATE = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}/;
+
 /** Whether slash dates in this column read day-first ("dmy") or month-first ("mdy"). */
 export function detectDateOrder(values) {
   for (const value of values) {
-    const match = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}/.exec(String(value || ""));
+    const match = NUMERIC_DATE.exec(String(value || ""));
     if (!match) continue;
     if (Number(match[1]) > 12) return "dmy";
     if (Number(match[2]) > 12) return "mdy";
@@ -167,9 +169,19 @@ export function detectDateOrder(values) {
   return "mdy";
 }
 
-/** Whether any value is a numeric day/month date such as 03/05/2026, whose order is ambiguous. */
-export function hasNumericDates(values) {
-  return values.some((value) => /^\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(String(value || "")));
+/**
+ * How the file's numeric dates (03/05/2026) are read. `open` when the file does
+ * not settle it, so the owner's choice counts: both orders fit every date and
+ * give different days, or neither fits them all.
+ */
+export function readDateOrder(rows, columns) {
+  const read = detectMode(columns) === "customers" ? [columns.lastVisit, columns.firstVisit] : [columns.date];
+  const values = read.filter(Boolean).flatMap((column) => rows.map((row) => row[column]));
+  const numeric = values.map((value) => NUMERIC_DATE.exec(String(value || ""))).filter(Boolean);
+  const monthFirst = numeric.every((match) => Number(match[1]) <= 12);
+  const dayFirst = numeric.every((match) => Number(match[2]) <= 12);
+  const open = monthFirst === dayFirst && numeric.some((match) => Number(match[1]) !== Number(match[2]));
+  return { open, order: (open && columns.dateOrder) || detectDateOrder(values) };
 }
 
 /** A calendar day (YYYY-MM-DD) from the date formats booking tools export, or null. */
@@ -256,18 +268,23 @@ function lapseOf({ intervalDays, daysSinceLast, ticket }) {
 }
 
 function bookingClients({ rows, columns, today, businessType }) {
-  const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.date]));
+  const { order } = readDateOrder(rows, columns);
   const todayMs = dayStart(today);
   const clients = new Map();
   const appointments = [];
   let skipped = 0;
-  const identities = rows.map((row) => clientIdentity(row, columns));
-  const resolve = identityResolver(identities);
-  rows.forEach((row, index) => {
-    const who = { ...identities[index], key: resolve(identities[index]) };
+  const visits = [];
+  rows.forEach((row) => {
+    const identity = clientIdentity(row, columns);
     const date = parseDay(row[columns.date], order);
-    if (!who.key || !date) { skipped += 1; return; }
+    if (!identity.key || !date) { skipped += 1; return; }
     if (columns.status && isCancelled(columns.status, row[columns.status])) return;
+    visits.push({ row, identity, date });
+  });
+  // Only visits that count: a cancelled row can hold one client's email and another's phone.
+  const resolve = identityResolver(visits.map(({ identity }) => identity));
+  visits.forEach(({ row, identity, date }) => {
+    const who = { ...identity, key: resolve(identity) };
     const client = clients.get(who.key) || { ...who, amounts: [] };
     if (!client.email && who.email) client.email = who.email;
     if (!client.name && who.name) client.name = who.name;
@@ -316,7 +333,7 @@ function customerClients({ rows, columns, today, businessType }) {
   if (!columns.visits) {
     throw new ScanError("Choose the Visit count column so the scan can identify repeat clients. If your customer list has no visit counts, use a bookings export with one row per visit.");
   }
-  const order = columns.dateOrder || detectDateOrder(rows.map((row) => row[columns.lastVisit]));
+  const { order } = readDateOrder(rows, columns);
   const kind = /barber/i.test(businessType) ? "barber" : /salon|hair|beauty|nail|lash|brow|spa|esthet/i.test(businessType) ? "salon" : "general";
   const todayMs = dayStart(today);
   let skipped = 0;

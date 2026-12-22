@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import PrivacyPolicy from "./PrivacyPolicy";
 import RefundPolicy from "./RefundPolicy";
 import TermsOfService from "./TermsOfService";
+import { PRIVACY_VERSION, TERMS_VERSION } from "../policyVersions";
 
 const textOf = (page) => {
   const { container, unmount } = render(<MemoryRouter>{page}</MemoryRouter>);
@@ -24,6 +25,12 @@ test("terms and refund policy describe how deletion and cancellation really affe
     expect(text).not.toMatch(/separate from cancel/i);
   }
   expect(textOf(<RefundPolicy />)).toMatch(/takes effect at the end of the current paid period \(or at the end of the trial\)/);
+});
+
+test("sign-up records the dates the terms and the privacy policy show", () => {
+  expect([TERMS_VERSION, PRIVACY_VERSION]).toEqual(["2026-12-11", "2026-12-22"]);
+  expect(textOf(<TermsOfService />)).toContain("Effective August 21, 2026 · Updated December 11, 2026");
+  expect(textOf(<PrivacyPolicy />)).toContain("Effective August 21, 2026 · Updated December 22, 2026 (what the data export contains)");
 });
 
 test("the terms carry no drafting notes", () => {

@@ -4,15 +4,17 @@ import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentit
 import React, { useState } from "react";
 import { apiUrl } from "../apiBase";
 import { focusRow } from "./FlipScope";
+import { dayKeyNow, getBrowserTimeZone, isValidTimeZone } from "./appointmentDateTime";
 
-export default function TrialCommandBar({ user }) {
+export default function TrialCommandBar({ user, timeZone }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(() =>
     new URLSearchParams(window.location.search).get("billing") === "canceled"
       ? "Checkout was cancelled. You haven't been charged." : "");
   const days = Number(user?.trialDaysRemaining || 0);
   const key = "retainai:trial-dismissed:" + getWorkspaceEmail(user);
-  const today = new Date().toDateString();
+  const zone = [timeZone, user?.timezone].find(isValidTimeZone) || getBrowserTimeZone();
+  const today = dayKeyNow(zone);
   const [hidden, setHidden] = useState(() => readLocal(key));
   // Stripe is still retrying the card, so the workspace stays open for now.
   const paymentProblem = Boolean(user?.paymentProblem);
@@ -23,7 +25,7 @@ export default function TrialCommandBar({ user }) {
   const manage = Boolean(user.hasBillingProfile);
   const end = new Date(user.trialEndsAt || NaN);
   const date = Number.isFinite(end.getTime())
-    ? end.toLocaleDateString("en-CA", { month:"short", day:"numeric" }) : "";
+    ? end.toLocaleDateString("en-CA", { month:"short", day:"numeric", timeZone:zone }) : "";
   const until = date ? "until " + date : "for " + days + " more days";
   const text = paymentProblem ? "Your last payment didn't go through. Update your card to keep your workspace open." :
     user.billingRequired ? "Reactivate your workspace" :

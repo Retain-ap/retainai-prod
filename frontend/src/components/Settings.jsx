@@ -9,6 +9,7 @@ import WhatsAppHealthCard from "./WhatsAppHealthCard";
 import TwoFactorSettings from "./TwoFactorSettings";
 import WorkspaceEmailSettings from "./WorkspaceEmailSettings";
 import ImportContacts from "./ImportContacts";
+import { isValidTimeZone } from "./appointmentDateTime";
 import TeamSettings from "./TeamSettings";
 import TabMarker from "./TabMarker";
 import { AppRow, ConfirmDialog, Fact, Facts, Heard, Said, SectionHead, StateButton, Task, useAnswer } from "./SettingsParts";
@@ -144,12 +145,12 @@ function stateWord(value) {
   return words[0].toUpperCase() + words.slice(1);
 }
 
-const longDate = (value) => new Date(value).toLocaleDateString([], { dateStyle: "long" });
+const longDate = (value, timeZone) => new Date(value).toLocaleDateString([], { dateStyle: "long", timeZone });
 /** "10 days remain in your trial. It ends on January 1, 2027." */
-function trialLine(days, endsAt) {
+function trialLine(days, endsAt, timeZone) {
   const left = Number(days) || 0;
   const count = `${left} ${left === 1 ? "day remains" : "days remain"} in your trial.`;
-  return endsAt ? `${count} It ends on ${longDate(endsAt).replace(/ /g, "\u00a0")}.` : count;
+  return endsAt ? `${count} It ends on ${longDate(endsAt, timeZone).replace(/ /g, "\u00a0")}.` : count;
 }
 const dateAndTime = (value) => new Date(value).toLocaleString([], { dateStyle: "long", timeStyle: "short" });
 
@@ -172,6 +173,7 @@ export default function Settings({
   setGcalStatus,
   initialTab,
   refreshUser,
+  timeZone,
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -794,9 +796,11 @@ export default function Settings({
     ),
 
     billing: () => {
+      // The same days as the trial bar above this page.
+      const zone = [timeZone, user?.timezone].find(isValidTimeZone);
       const usage = billingUsage || {};
       const ending = usage.cancel_at_period_end || profile.cancelAtPeriodEnd;
-      const next = usage.next_payment_at ? longDate(Number(usage.next_payment_at) * 1000) : "";
+      const next = usage.next_payment_at ? longDate(Number(usage.next_payment_at) * 1000, zone) : "";
       const reading = billingUsage === null ? "Checking" : "";
       return (
         <>
@@ -806,8 +810,8 @@ export default function Settings({
               {profile.paymentProblem ? "Payment didn't go through" : stateWord(profile.status)}
             </Fact>
             <Fact label="Current plan">{reading || usage.plan || "Standard"}</Fact>
-            {profile.trialActive ? <Fact label="Trial">{trialLine(profile.trialDaysRemaining, usage.trial_ends_at)}</Fact>
-              : usage.trial_ends_at ? <Fact label={new Date(usage.trial_ends_at) < new Date() ? "Trial ended" : "Trial ends"}>{longDate(usage.trial_ends_at)}</Fact> : null}
+            {profile.trialActive ? <Fact label="Trial">{trialLine(profile.trialDaysRemaining, usage.trial_ends_at, zone)}</Fact>
+              : usage.trial_ends_at ? <Fact label={new Date(usage.trial_ends_at) < new Date() ? "Trial ended" : "Trial ends"}>{longDate(usage.trial_ends_at, zone)}</Fact> : null}
             <Fact label={ending ? "Plan ends" : "Next payment"}>
               {reading || (ending ? `${next || "At the end of this period"}. It won't renew.` : next || (profile.hasBillingProfile ? "Shown in Stripe" : "None"))}
             </Fact>

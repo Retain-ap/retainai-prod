@@ -71,6 +71,31 @@
     <!-- The workspace and the forms that open it start from this same file. They stay
          blank until they are ready, not a public page that then turns into a form. -->
     <script>if (/^\/(app|login|signup|accept-invite)(\/|$)/.test(location.pathname)) document.documentElement.classList.add("in-app");</script>
+    <!-- If the main script fails, or has not started after 10 seconds, those blank pages
+         say so. It needs nothing else to load; React clears #root, and this, when it starts. -->
+    <script>
+      if (document.documentElement.classList.contains("in-app")) (function () {
+        function say() {
+          var page = document.querySelector("#root > [data-static]");
+          if (!page) { // the app has started, or this is said already, or the page is still arriving
+            if (document.readyState === "loading") setTimeout(say, 100);
+            return;
+          }
+          var box = document.createElement("div");
+          box.setAttribute("role", "alert");
+          box.style.cssText = "padding:12vh 6vw;color:#12211b;font:1rem/1.5 system-ui,sans-serif;text-align:center";
+          box.appendChild(document.createElement("p")).textContent = "RetainAI did not load. Check your connection and try again.";
+          var again = box.appendChild(document.createElement("a"));
+          again.href = "";
+          again.textContent = "Try again";
+          again.style.cssText = "display:inline-block;margin-top:16px;padding:0 20px;border-radius:6px;background:#17573f;color:#fff;line-height:48px;text-decoration:none";
+          again.onclick = function () { location.reload(); return false; };
+          page.parentNode.replaceChild(box, page);
+        }
+        addEventListener("error", function (event) { if (event.target.type === "module") say(); }, true);
+        setTimeout(say, 10000);
+      })();
+    </script>
   </head>
   <body>
     <!-- What shows before the app starts, and without JavaScript. The classes are

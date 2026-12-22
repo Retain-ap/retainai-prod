@@ -1597,7 +1597,7 @@ function CrmDashboard({ authenticatedUser }) {
 
       <main id="main" className={`crm-main-content crm-section-${section}${sidebarCollapsed ? " is-wide" : ""}`}>
         {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
-        <TrialCommandBar key={"trial-" + effectiveEmail} user={user} />
+        <TrialCommandBar key={"trial-" + effectiveEmail} user={user} timeZone={appointmentsTimezone} />
         {/* A client can be changed from any page, so a failed save is said on all of them.
             Not an alert: tellNotSaved or tellKept has announced it. */}
         {(leadPersistenceError || notSaved) && (
@@ -1818,6 +1818,7 @@ function CrmDashboard({ authenticatedUser }) {
             user={user}
             refreshUser={handleRefreshUser}
             initialTab={settingsTab}
+            timeZone={appointmentsTimezone}
           />
         )}
 

@@ -4,17 +4,20 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import Signup from "./Signup";
 import pressBack from "./pressBack";
+import { PRIVACY_VERSION, TERMS_VERSION } from "../policyVersions";
 
 vi.mock("@react-oauth/google", () => ({
   GoogleOAuthProvider: ({ children }) => children,
   GoogleLogin: ({ onSuccess }) => <button type="button" onClick={() => onSuccess({ credential: "signed-google-token" })}>Sign up with Google</button>,
 }));
-vi.mock("jwt-decode", () => ({ jwtDecode: () => ({ email: "google@example.com", name: "Google Sample" }) }));
+const google = vi.hoisted(() => ({ email: "google@example.com" }));
+vi.mock("jwt-decode", () => ({ jwtDecode: () => ({ email: google.email, name: "Google Sample" }) }));
 
 const originalFetch = global.fetch;
 const originalLocation = window.location;
 
 beforeEach(() => {
+  google.email = "google@example.com";
   global.fetch = vi.fn();
   localStorage.clear();
   delete window.location;
@@ -49,7 +52,7 @@ test("email signup has four steps and defers all business questions until after 
   fireEvent.click(screen.getByRole("button", { name: "Continue to Stripe checkout" }));
   await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith("https://checkout.stripe.com/test-only"));
   const payload = JSON.parse(global.fetch.mock.calls[0][1].body);
-  expect(payload).toEqual({ email: "member@example.com", password: "Safe example 123!", name: "Sample Owner", termsAccepted: true, termsVersion: "2026-09-13", privacyVersion: "2026-09-13" });
+  expect(payload).toEqual({ email: "member@example.com", password: "Safe example 123!", name: "Sample Owner", termsAccepted: true, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION });
   expect(localStorage.getItem("user")).toBeNull();
 });
 
@@ -88,6 +91,44 @@ test("a final review cannot submit without explicit terms consent", () => {
   fireEvent.click(screen.getByRole("button", { name: "Continue to Stripe checkout" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Please agree to the Terms and Privacy Policy");
   expect(global.fetch).not.toHaveBeenCalled();
+});
+
+describe("the agreement belongs to the account it was given for", () => {
+  const press = (name) => fireEvent.click(screen.getByRole("button", { name }));
+  const agreed = () => screen.getByRole("checkbox").checked;
+
+  test("another email has to agree again, and the same one does not", () => {
+    openSignup();
+    emailReview();
+    fireEvent.click(screen.getByRole("checkbox"));
+    ["Back", "Back", "Back", "Continue", "Continue", "Continue"].forEach(press);
+    expect(agreed()).toBe(true);
+    ["Back", "Back", "Back"].forEach(press);
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "other@example.com" } });
+    ["Continue", "Continue", "Continue"].forEach(press);
+    expect(screen.getByText("other@example.com")).toBeInTheDocument();
+    expect(agreed()).toBe(false);
+    press("Continue to Stripe checkout");
+    expect(screen.getByRole("alert")).toHaveTextContent("Please agree to the Terms and Privacy Policy");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test("another Google account, or a password in place of Google, has to agree again", () => {
+    openSignup();
+    ["Sign up with Google", "Continue"].forEach(press);
+    fireEvent.click(screen.getByRole("checkbox"));
+    ["Back", "Back"].forEach(press);
+    google.email = "second@example.com";
+    ["Sign up with Google", "Continue"].forEach(press);
+    expect(screen.getByText("second@example.com")).toBeInTheDocument();
+    expect(agreed()).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox"));
+    ["Back", "Back", "Continue"].forEach(press);
+    fireEvent.change(screen.getByLabelText("Create a password"), { target: { value: "Safe example 123!" } });
+    ["Continue", "Continue"].forEach(press);
+    expect(screen.getByText("second@example.com")).toBeInTheDocument();
+    expect(agreed()).toBe(false);
+  });
 });
 
 test("Google signup skips password and submits the signed credential for server verification", async () => {
