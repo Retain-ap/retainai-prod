@@ -75,7 +75,6 @@
 .auth-field > label { font-weight: 600; }
 .auth-field .auth-hint { margin: 0; }
 .auth-panel .product-input:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 1px; }
-.auth-panel .product-input[aria-invalid] { border-color: var(--ui-bad); }
 .auth-panel .product-input[readonly] { border-color: var(--ui-line); background: var(--ui-field); }
 
 .auth-password { position: relative; }
