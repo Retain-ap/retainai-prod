@@ -4,21 +4,22 @@
 .value-receipt { container: receipt / inline-size; }
 .value-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; margin: 22px 0 8px; }
 .value-head h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
-.value-period { display: flex; align-items: center; gap: 10px; }
+.value-period { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; max-width: 100%; }
 .value-period label { color: var(--ui-ink-2); }
-.value-period .product-input { width: auto; }
+.value-period .product-input { width: auto; max-width: 100%; }
 .value-stopped { display: grid; justify-items: start; gap: 12px; }
 .value-stopped p { margin: 0; }
 .value-stopped .product-button { margin: 0; }
 .value-receipt[aria-busy="true"] :is(.value-total, .value-items) { opacity: 0.55; }
 
-.value-total { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); gap: 0 56px; margin: 20px 0 0; padding: 14px 0; border-block: 1px solid var(--ui-line); }
+.value-total { display: grid; grid-template-columns: repeat(2, fit-content(40%)) minmax(0, 1fr); gap: 0 56px; margin: 20px 0 0; padding: 14px 0; border-block: 1px solid var(--ui-line); }
 .value-total + .value-total { margin-top: 0; border-top: 0; }
 .value-total span { color: var(--ui-ink-2); }
 .value-total strong { display: block; font-family: var(--ui-font-head); font-size: 1.75rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; overflow-wrap: anywhere; }
 .value-total p { grid-column: 1 / -1; max-width: 75ch; margin: 8px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 .value-none { max-width: 65ch; margin: 16px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 .value-receipt > .ui-notice { margin: 16px 0 0; }
+.value-receipt > .ov-copy { margin-top: 14px; }
 
 .value-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .value-receipt > .value-actions { margin-top: 18px; }
@@ -28,6 +29,8 @@
 .value-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 20px; margin: 16px 0 0; padding: 18px 20px 20px; background: var(--ui-field); }
 .value-form > :is(p, .value-actions, .is-wide) { grid-column: 1 / -1; margin: 0; }
 .value-form .ui-field { align-content: start; margin: 0; }
+/* A date field is a little taller by nature; here they all match. */
+.value-form .product-input { height: max(44px, 2.875rem); }
 .value-form .primary { min-width: 9.5rem; }
 .value-error { margin: 0; color: var(--ui-bad); font-weight: 600; line-height: 1.45; }
 
@@ -35,7 +38,7 @@
 .value-items { margin: 0; padding: 0; list-style: none; }
 .value-item {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) auto;
+  grid-template-columns: 13.5rem minmax(0, 1fr) minmax(6.5rem, max-content);
   align-items: start;
   gap: 6px 24px;
   padding: 16px 0;
@@ -44,16 +47,18 @@
 .value-who { grid-row: span 2; min-width: 0; }
 .value-who h3 { margin: 0 0 4px; font-family: inherit; font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; line-height: 1.3; overflow-wrap: anywhere; }
 .value-net { grid-column: 3; grid-row: 1; font-size: 1.0625rem; font-variant-numeric: tabular-nums; font-weight: 650; text-align: right; }
-.value-item > :is(.value-reason, .value-actions, .value-ask) { grid-column: 2 / -1; }
+.value-item > :is(.value-reason, .value-actions, .value-ask) { grid-column: 2 / -1; justify-self: start; }
 .value-item > .value-actions { margin-left: -10px; }
 .value-reason { margin: 0; color: var(--ui-ink-2); font-size: 0.9375rem; line-height: 1.45; }
 
-.value-chain { grid-column: 2; grid-row: 1; display: flex; margin: 0; padding: 0; list-style: none; }
-.value-chain li { position: relative; flex: 0 1 220px; min-width: 0; padding: 20px 18px 0 0; line-height: 1.4; overflow-wrap: anywhere; }
+/* Three steps in three equal columns, so the same step lines up down the list. */
+.value-chain { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.value-chain li { position: relative; min-width: 0; padding: 20px 18px 0 0; line-height: 1.4; overflow-wrap: anywhere; }
 .value-chain li::before { content: ""; position: absolute; top: 4px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--ui-ink); }
 .value-chain li:not(:last-child)::after { content: ""; position: absolute; top: 8px; left: 5px; right: -5px; height: 1.5px; background: var(--ui-ink); }
 .value-chain .is-paid::before { top: 2px; width: 14px; height: 14px; background: var(--ui-action); }
-.value-chain li:only-child { flex: 1; }
+.value-chain li:only-child { grid-column: 1 / -1; }
+.value-whole { display: inline-block; max-width: 100%; } /* an invoice number stays in one piece */
 /* Shown as paid, but no charge confirmed it: still an open ring. */
 .value-chain .is-paid.is-open::before { border: 2.25px solid var(--ui-ink); background: var(--ui-page); }
 .value-chain small { display: block; color: var(--ui-ink-2); font-size: var(--ui-text-s); }
@@ -68,20 +73,27 @@
 .value-ask-row .danger { min-width: 10rem; }
 .value-excluded { max-width: 75ch; margin-top: 16px; }
 
-@container receipt (max-width: 760px) {
+@container receipt (max-width: 56rem) {
+  .value-item { grid-template-columns: 10rem minmax(0, 1fr) minmax(5.5rem, max-content); column-gap: 20px; }
+  .value-who .status-pill { white-space: normal; }
+}
+@container receipt (max-width: 47.5rem) {
   .value-status { padding-left: 0; }
   .value-form { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; }
   .value-item { grid-template-columns: minmax(0, 1fr) auto; }
   .value-who { grid-row: auto; }
   .value-net { grid-column: 2; }
   .value-item > :is(.value-chain, .value-reason, .value-actions, .value-ask) { grid-column: 1 / -1; grid-row: auto; }
-  .value-chain { display: grid; margin-top: 4px; }
+  .value-chain { grid-template-columns: minmax(0, 1fr); margin-top: 4px; }
   .value-chain li { padding: 3px 0 7px 26px; }
   .value-chain li::before { top: 9px; left: 2px; }
   .value-chain .is-paid::before { top: 7px; left: 0; }
   .value-chain li:not(:last-child)::after { top: 14px; bottom: -14px; left: 6.25px; right: auto; width: 1.5px; height: auto; }
 }
-@container receipt (max-width: 480px) {
+@container receipt (max-width: 27.25rem) {
+  .value-export { margin-left: -10px; } /* starts a line here: its words meet the edge */
+}
+@container receipt (max-width: 30rem) {
   .value-form { grid-template-columns: minmax(0, 1fr); }
   .value-total { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .value-total p { margin: 0; }

@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LuChevronDown } from "react-icons/lu";
 import { EASE_OUT, MOTION, prefersCalm } from "../motion";
 import { MAX_INTERVAL_DAYS, MIN_INTERVAL_DAYS } from "../rebooking";
-import { longGone, plural, rhythmWords, shortDay } from "../visitState";
+import { longGone, plural, rhythmWords, shortDay, visitWords } from "../visitState";
 import { VisitAxis, VisitRow } from "./VisitLine";
 import FlipScope from "./FlipScope";
 import { useNotify } from "./Notices";
@@ -11,6 +11,8 @@ import { leadName, money, recordedValue } from "./clientHealth";
 
 const SHOWN = 12;
 const keyOf = (lead) => String(lead.id || lead.email);
+// "Contacted Dec 20" may break before the date, never inside it.
+const lineWords = (item, today) => visitWords(item, today).replace(/ (?=\d)/g, "\u00a0");
 
 const places = (list) => new Map([...list.querySelectorAll(".va-row, .va-head, .va-note, .due-note")].map((node) => [node, node.getBoundingClientRect().top]));
 
@@ -82,7 +84,7 @@ function IntervalForm({ id, item, onSave, onCancel, onLateError }) {
           aria-describedby={`${id}-help`}
           onChange={(event) => setValue(event.target.value)}
         />
-        <button type="submit" className="product-button primary" disabled={busy}>{busy ? "Saving" : "Save"}</button>
+        <button type="submit" className="product-button primary" aria-disabled={busy || undefined}>{busy ? "Saving" : "Save"}</button>
         <button type="button" className="product-button quiet" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
       <p id={`${id}-help`} className={error ? "due-error" : "ui-hint"} role={error ? "alert" : undefined}>
@@ -142,11 +144,12 @@ function Details({ id, row, onSaveInterval, onLateError, onRelationship }) {
  * the people already contacted. What explains or changes one client is behind
  * that row's details.
  */
-export default function DueToRebook({ today, due, quiet, waiting, error, onContacted, onDraftFollowUp, onUpdateLead, onOpenClient, onRelationship }) {
+export default function DueToRebook({ today, due, quiet, waiting, onContacted, onDraftFollowUp, onUpdateLead, onOpenClient, onRelationship }) {
   const notify = useNotify();
   const [openRow, setOpenRow] = useState("");
   const [all, setAll] = useState({});
-  const [saveError, setSaveError] = useState("");
+  // Said at the foot of the page, which is in view wherever the row was.
+  const sayError = (message) => notify(message, { tone: "bad" });
   const list = useRef(null);
   const nextFocus = useRef("");
   const before = useRef(null);
@@ -209,22 +212,26 @@ export default function DueToRebook({ today, due, quiet, waiting, error, onConta
   const saveInterval = onUpdateLead ? async (lead, days) => {
     const previous = lead.rebook_interval_days ?? null;
     const put = (value) => onUpdateLead({ ...lead, rebook_interval_days: value }, { rebook_interval_days: value });
-    setSaveError("");
     passFocusOn(lead);
     await put(days);
-    notify(days === null ? `${leadName(lead)}: back to the gap from their visits.` : `${leadName(lead)} is now expected every ${plural(days, "day")}.`, { undo: () => put(previous) });
+    notify(days === null ? `${leadName(lead)}: back to the gap from their visits.` : `${leadName(lead)} is now expected every ${plural(days, "day")}.`, {
+      row: keyOf(lead),
+      undo: async () => { await put(previous); },
+    });
   } : null;
 
-  const actions = (row) => {
+  // Only the people a message would bring back get the filled button.
+  const actions = (row, main) => {
     const { lead, item } = row;
+    const button = `product-button${main ? " primary" : ""}`;
     const key = keyOf(lead);
     const canDraft = item && onDraftFollowUp && lead.email && !lead.email_opt_out;
     const phone = lead.phone || lead.phone_number;
     return (
       <>
         {canDraft ? (
-          <button type="button" className="product-button primary" onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
-        ) : phone ? <a className="product-button primary" href={`tel:${phone}`}>Call</a> : null}
+          <button type="button" className={button} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
+        ) : phone ? <a className={button} href={`tel:${phone}`}>Call</a> : null}
         {onContacted && lead.id ? <button type="button" className="product-button quiet" onClick={() => contact(row)}>Mark as contacted</button> : null}
         <button
           type="button"
@@ -241,10 +248,8 @@ export default function DueToRebook({ today, due, quiet, waiting, error, onConta
     );
   };
 
-  const problem = error || saveError;
   return (
     <div ref={list} className="due">
-      {problem ? <div className="ui-notice bad" role="alert"><span>{problem}</span></div> : null}
       <FlipScope dep={[...everyone.map((row) => keyOf(row.lead)), "|", ...waiting.map((item) => keyOf(item.lead))].join()}>
         <VisitAxis today={today} ruler={everyone.length + waiting.length > 0} className={everyone.length + waiting.length ? "" : "is-empty"}>
           {shown.map(({ key, title, note, rows }) => {
@@ -271,18 +276,19 @@ export default function DueToRebook({ today, due, quiet, waiting, error, onConta
                               : !row.lead.email ? <span className="due-reach">No email address</span> : null}
                           </>}
                           item={row.item}
-                          words={row.item ? "" : "No visits yet"}
+                          label={Boolean(row.item)}
+                          words={row.item ? lineWords(row.item, today) : ""}
                           today={today}
                           onOpen={onOpenClient ? () => onOpenClient(row.lead) : undefined}
-                          actions={actions(row)}
+                          actions={actions(row, key === "late")}
                         />
-                        {openRow === id ? <Details id={`due-${id}`} row={row} onSaveInterval={saveInterval} onLateError={setSaveError} onRelationship={onRelationship} /> : null}
+                        {openRow === id ? <Details id={`due-${id}`} row={row} onSaveInterval={saveInterval} onLateError={sayError} onRelationship={onRelationship} /> : null}
                       </React.Fragment>
                     );
                   })}
                 </ul>
                 {rows.length > visible.length ? (
-                  <p className="va-note"><button type="button" className="ui-link" onClick={() => setAll({ ...all, [key]: true })}>Show all {rows.length}</button></p>
+                  <p className="va-note"><button type="button" className="ui-link" onClick={() => { nextFocus.current = keyOf(rows[SHOWN].lead); setAll({ ...all, [key]: true }); }}>Show all {rows.length}</button></p>
                 ) : null}
               </section>
             );
@@ -304,6 +310,7 @@ export default function DueToRebook({ today, due, quiet, waiting, error, onConta
                     name={leadName(item.lead)}
                     detail={rhythmWords(item)}
                     item={item}
+                    words={lineWords(item, today)}
                     today={today}
                     onOpen={onOpenClient ? () => onOpenClient(item.lead) : undefined}
                     actions={<p className="due-back">Back on the list {shortDay(item.waitingUntil, today)} if they haven't booked.</p>}

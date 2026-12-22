@@ -49,7 +49,9 @@ test("keeps Stripe-verified and owner-recorded revenue apart and shows the evide
   expect(screen.getByText("Verified by Stripe")).toBeInTheDocument();
   expect(screen.getByText("Owner-recorded")).toBeInTheDocument();
   expect(screen.getByText(/Follow-up by email on/)).toBeInTheDocument();
-  expect(screen.getByText(/Invoice N-1 on/)).toBeInTheDocument();
+  // The number is in one piece of its own, so the step is read as a whole.
+  expect(screen.getByText("Invoice N-1")).toBeInTheDocument();
+  expect(screen.getAllByRole("listitem").filter((step) => /^Invoice N-1\s+on\s/.test(step.textContent))).toHaveLength(1);
   expect(screen.getByText(/does not prove/)).toBeInTheDocument();
   expect(screen.queryByText("Cleo")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Not linked" }));
@@ -109,6 +111,39 @@ test("requests the chosen period and formats currencies without mixing them", as
   expect(calls[calls.length - 1].url).toMatch(/since=\d{4}-\d{2}-\d{2}&until=\d{4}-\d{2}-\d{2}/);
   expect(formatMinor(5000, "jpy")).toMatch(/5,000/);
   expect(formatMinor(12345, "usd")).toMatch(/123\.45/);
+});
+
+test("a period chosen while Stripe is being read is the one that stays", async () => {
+  mockApi();
+  const working = global.fetch;
+  let finish;
+  global.fetch = vi.fn((url, options) => (String(url).includes("/value-receipt/sync")
+    ? new Promise((resolve) => { finish = () => resolve(working(url, options)); })
+    : working(url, options)));
+  render(<ValueReceipt leads={[]} />);
+  await screen.findByTestId("value-total-cad");
+  fireEvent.click(screen.getByRole("button", { name: "Update from Stripe" }));
+  fireEvent.change(screen.getByLabelText("Period"), { target: { value: "30" } });
+  const region = screen.getByRole("region", { name: "Verified revenue" });
+  await waitFor(() => expect(region).toHaveAttribute("aria-busy", "false"));
+  finish();
+  expect(await screen.findByText(/Read 2 paid Stripe invoices/)).toBeInTheDocument();
+  const reads = () => calls.filter((call) => call.url.includes("/value-receipt?")).map((call) => call.url);
+  await waitFor(() => expect(reads()).toHaveLength(3));
+  expect(reads()[2]).toBe(reads()[1]);
+  await waitFor(() => expect(region).toHaveAttribute("aria-busy", "false"));
+});
+
+test("Escape does not throw away a payment that is being typed", async () => {
+  mockApi();
+  render(<ValueReceipt leads={[{ id: "a", name: "Ana" }]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Record a payment" }));
+  const form = screen.getByRole("form", { name: "Record a payment" });
+  fireEvent.change(within(form).getByLabelText("Amount"), { target: { value: "80.00" } });
+  fireEvent.keyDown(within(form).getByLabelText("Amount"), { key: "Escape" });
+  expect(screen.getByLabelText("Amount")).toHaveValue("80.00");
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("form", { name: "Record a payment" })).not.toBeInTheDocument();
 });
 
 test("links to Stripe setup from the empty view", async () => {

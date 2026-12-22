@@ -5,7 +5,8 @@ import { upcomingWeek, appointmentName } from "./myDay";
 import { dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { dueForRebooking, rebookingSuggestions, waitingToBook } from "../rebooking";
 import { plural, visitState, visitWords } from "../visitState";
-import { HEALTH_LABELS, clientHealth, leadName, money, recordedValue } from "./clientHealth";
+import { HEALTH_LABELS, HEALTH_RULES, clientHealth, leadName, money, recordedValue } from "./clientHealth";
+import { useNotify } from "./Notices";
 import ServiceSetupPanel, { SALON_PLAYBOOKS } from "./ServiceSetupPanel";
 import ValueReceipt from "./ValueReceipt";
 import RegularsLine from "./RegularsLine";
@@ -30,25 +31,22 @@ const TABS = [
   ["value", "Value receipt"],
 ];
 
-// Who falls under each word, in the order the screen lists them.
-const HEALTH_RULES = [
-  ["healthy", "Contact or a visit in the last 7 days"],
-  ["attention", "7 to 13 days since the last one"],
-  ["risk", "14 to 90 days"],
-  ["inactive", "More than 90 days, or nothing recorded"],
-];
-
 const PEOPLE_SHOWN = 20;
 const waitsForPermission = (lead) => lead?.email && !lead.email_opt_out && !["confirmed", "withdrawn"].includes(lead.email_consent_status);
 
 function People({ title, id, rows, today, action, onOpenClient, onRelationship }) {
   const [all, setAll] = useState(false);
+  const list = useRef(null);
+  // "Show all" leaves with its press; the keyboard goes on to the first new row.
+  useEffect(() => {
+    if (all) list.current?.children[PEOPLE_SHOWN]?.querySelector("button")?.focus();
+  }, [all]);
   if (!rows.length) return null;
   const visible = all ? rows : rows.slice(0, PEOPLE_SHOWN);
   return (
     <section className="ov-people" aria-labelledby={id}>
       <div className="ov-head"><h2 id={id}>{title}</h2><span className="va-count">{rows.length}</span></div>
-      <ul>
+      <ul ref={list}>
         {visible.map(({ lead, health, item }) => (
           <li key={lead.id || lead.email}>
             <div className="ov-who">
@@ -61,7 +59,7 @@ function People({ title, id, rows, today, action, onOpenClient, onRelationship }
               </span>
             </div>
             <span className={`ov-next is-${visitState(item)}`}>{visitWords(item, today)}</span>
-            <span className="ov-health"><b>{health.label}</b> <span>Score {health.score}</span></span>
+            <span className="ov-health"><b>Score {health.score}</b> <span>{health.label}</span></span>
             <span className="ov-do">
               {action && onOpenClient ? <button type="button" className="product-button" aria-label={`Open client ${leadName(lead)}`} onClick={() => onOpenClient(lead)}>Open client</button> : null}
               <button type="button" className="product-button quiet" aria-label={`Relationship with ${leadName(lead)}`} aria-haspopup="dialog" onClick={() => onRelationship(lead)}>Relationship</button>
@@ -77,7 +75,6 @@ function People({ title, id, rows, today, action, onOpenClient, onRelationship }
 export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onUpdateLead, onOpenClient, onOpenImports, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
   const [tab, setTab] = useState("summary");
   const [showWeek, setShowWeek] = useState(false);
-  const [actionError, setActionError] = useState("");
   const [person, setPerson] = useState(null);
   const [personOpen, setPersonOpen] = useState(false);
   // Marking someone shows at once and is taken back if the server refuses. An
@@ -85,6 +82,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
   const [contacted, setContacted] = useState({});
   const tabs = useRef(null);
   const goTo = useRef(false);
+  const notify = useNotify();
 
   const zone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
   const today = dayKeyNow(zone);
@@ -100,7 +98,8 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
     const activity = clientActivity(shownLeads, appointments, zone);
     const visits = new Map(rhythm.map((item) => [item.lead, item]));
     return shownLeads.map((lead) => ({ lead, health: clientHealth(lead, activity.get(lead)), item: visits.get(lead) || null }))
-      .sort((a, b) => a.health.score - b.health.score);
+      // Someone who is already booked needs the owner least.
+      .sort((a, b) => Boolean(a.item?.bookedFor) - Boolean(b.item?.bookedFor) || a.health.score - b.health.score);
   }, [shownLeads, appointments, rhythm, zone]);
 
   const attention = people.filter(({ health }) => ["risk", "inactive", "attention"].includes(health.kind));
@@ -141,12 +140,11 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
 
   const markContacted = async (lead) => {
     const original = leads.find((item) => item.id === lead.id) || lead;
-    setActionError("");
     setContacted((current) => ({ ...current, [lead.id]: new Date().toISOString() }));
     try {
       await onMarkContacted(original);
     } catch (error) {
-      setActionError(error?.message || "The contact could not be recorded.");
+      notify(error?.message || "The contact could not be recorded.", { tone: "bad" });
     } finally {
       setContacted(({ [lead.id]: _settled, ...rest }) => rest);
     }
@@ -190,7 +188,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
             aria-label={label}
             tabIndex={tab === key ? 0 : -1}
           >
-            <span className="product-tab-label">{label}</span>
+            <span className="product-tab-label" data-label={label}>{label}</span>
           </button>
         ))}
       </div>
@@ -220,11 +218,11 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                 <div className="metric-grid ov-metrics">
                   <button type="button" className="metric-card" onClick={() => openTab("due")}><span>Due to rebook</span><strong>{dueLeads.length}</strong><small>{valued.length ? `${total} recorded for ${valued.length} of ${dueLeads.length}` : "No client values recorded"}</small></button>
                   <button type="button" className="metric-card" onClick={onAttention}><span>Needs attention</span><strong>{attention.length}</strong><small>No contact or visit in 7 days</small></button>
-                  <button type="button" className="metric-card" aria-expanded={showWeek} onClick={() => setShowWeek(!showWeek)}><span>Next 7 days</span><strong>{upcoming.length}</strong><small>{upcoming.length === 1 ? "Booking ahead" : "Bookings ahead"}</small></button>
+                  <button type="button" className="metric-card" aria-expanded={showWeek} aria-controls={showWeek ? "overview-week-list" : undefined} onClick={() => setShowWeek(!showWeek)}><span>Next 7 days</span><strong>{upcoming.length}</strong><small>{upcoming.length === 1 ? "Booking ahead" : "Bookings ahead"}</small></button>
                   <div className="metric-card"><span>Health score</span><strong>{score ?? "None yet"}</strong><small>{score === null ? "It appears with your first client" : "Average, out of 100"}</small></div>
                 </div>
                 {showWeek ? (
-                  <section className="ov-week" aria-labelledby="overview-week">
+                  <section id="overview-week-list" className="ov-week" aria-labelledby="overview-week">
                     <div className="ov-head"><h2 id="overview-week">Next 7 days</h2></div>
                     {upcoming.length ? (
                       <ul aria-label="Appointments in the next 7 days">
@@ -247,7 +245,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                     <>
                       <p className="ov-copy">
                         One mark for each client with a completed visit, in the week they are next expected or booked.
-                        {people.length > rhythm.length ? ` ${plural(people.length - rhythm.length, "client")} without one ${people.length - rhythm.length === 1 ? "is" : "are"} left out.` : ""}
+                        {people.length > rhythm.length ? ` ${plural(people.length - rhythm.length, "client")} with no completed visit ${people.length - rhythm.length === 1 ? "is" : "are"} left out.` : ""}
                       </p>
                       <RegularsLine rhythm={rhythm} today={today} />
                     </>
@@ -284,9 +282,9 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                       An email address and a phone number add 4 each, and VIP status 12, up to 100.
                     </p>
                     <dl className="ov-mix">
-                      {HEALTH_RULES.map(([kind, rule]) => (
+                      {["healthy", "attention", "risk", "inactive"].map((kind) => (
                         <div key={kind}>
-                          <dt><b>{HEALTH_LABELS[kind]}</b> <span>{rule}</span></dt>
+                          <dt><b>{HEALTH_LABELS[kind]}</b> <span>{HEALTH_RULES[kind]}</span></dt>
                           <dd>{kind === "healthy" ? inTouch.length : people.filter(({ health }) => health.kind === kind).length}</dd>
                         </div>
                       ))}
@@ -301,7 +299,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
         {tab === "due" && (
           <>
             <p className="ov-copy">
-              Rebooking dates come from each client's completed visits. Nothing is sent automatically: draft a follow-up to review, or mark a client contacted once you've reached them.
+              Dates come from completed visits. Nothing is sent automatically.
               {valued.length ? <span className="ov-total"><b>{total}</b> recorded for {valued.length} of {dueLeads.length} clients due. An estimate, not revenue.</span> : null}
             </p>
             <DueToRebook
@@ -309,7 +307,6 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
               due={due}
               quiet={quiet}
               waiting={waiting}
-              error={actionError}
               onContacted={onMarkContacted ? markContacted : undefined}
               onDraftFollowUp={onDraftFollowUp}
               onUpdateLead={onUpdateLead}
@@ -321,7 +318,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
 
         {tab === "health" && (
           <>
-            <p className="ov-copy">Scores go by how recently a client was in touch or came in, and whether you can reach them. The people who need you come first.</p>
+            <p className="ov-copy">Scores go by how recent the last contact or visit was, and whether you can reach the client. Anyone already booked comes last.</p>
             {people.length ? (
               <>
                 {!attention.length ? <p className="ov-empty">Everyone has been in touch or came in within the last 7 days.</p> : null}
