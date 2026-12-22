@@ -1130,7 +1130,12 @@ function CrmDashboard({ authenticatedUser }) {
           return restored;
         });
         setTags((current) => extractTags([leadToDelete], current));
-        tellNotSaved(`${leadToDelete?.name || leadToDelete?.email || "This client"} was not deleted. ${error?.message || "Please try again."}`);
+        const who = leadToDelete?.name || leadToDelete?.email || "This client";
+        // No answer came, so they can be gone all the same: the list is read again.
+        if (error?.lost) window.dispatchEvent(new Event("leads:changed"));
+        tellNotSaved(error?.lost
+          ? `RetainAI could not be reached. ${who} may already be deleted, so check before trying again.`
+          : `${who} was not deleted. ${error?.message || "Please try again."}`);
       }
       return false;
     } finally {

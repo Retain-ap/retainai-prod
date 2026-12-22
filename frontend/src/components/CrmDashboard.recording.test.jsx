@@ -299,6 +299,20 @@ test("a delete that fails is said on the page it was made from, and cleared on t
   expect(screen.getAllByText("Lily Pham was not deleted. The list could not be saved.")).toHaveLength(1);
 });
 
+test("a delete that was stored but whose answer was lost says so and reads the list again", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  server.on = (path, method) => {
+    if (path !== "leads" || method !== "POST") return null;
+    server.leads = [theo];
+    throw new TypeError("Failed to fetch");
+  };
+  await act(async () => { await drawer.props.onDeleteLead("lily"); });
+  expect(screen.getAllByText("RetainAI could not be reached. Lily Pham may already be deleted, so check before trying again.")[0]).toBeInTheDocument();
+  await waitFor(() => expect(drawer.props.leads.map((lead) => lead.id)).toEqual(["theo"]));
+});
+
 test("a note whose save fails after the client was closed is kept, said, and saved on a retry", async () => {
   await mount();
   await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
