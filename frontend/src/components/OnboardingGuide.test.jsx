@@ -94,6 +94,26 @@ test.each([true,false])("trial uses the correct billing action with profile %s",
   expect(screen.queryByRole("complementary")).toBeNull();
 });
 
+test("the trial's last day and a dismissal follow the workspace's time zone, not the browser's", () => {
+  vi.useFakeTimers({ toFake:["Date"], now:new Date("2027-01-07T10:30:00Z") });
+  try {
+    // One instant: January 14 in Los Angeles, January 15 in Auckland.
+    const bar = zone => <TrialCommandBar timeZone={zone} user={{...user,trialActive:true,trialEndsAt:"2027-01-15T04:00:00Z",trialDaysRemaining:8}} />;
+    const {rerender} = render(bar("America/Los_Angeles"));
+    expect(screen.getByText(/Free trial until/)).toHaveTextContent(/14/);
+    rerender(bar("Pacific/Auckland"));
+    expect(screen.getByText(/Free trial until/)).toHaveTextContent(/15/);
+    // 11:30 pm on January 7 in Auckland: an hour later is another day there, and only there.
+    fireEvent.click(screen.getByRole("button",{name:"Dismiss for today"}));
+    vi.setSystemTime(new Date("2027-01-07T10:50:00Z"));
+    rerender(bar("Pacific/Auckland"));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    vi.setSystemTime(new Date("2027-01-07T11:30:00Z"));
+    rerender(bar("Pacific/Auckland"));
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});
+
 test("the trial bar never drops the keyboard", async () => {
   render(<main className="crm-main-content"><TrialCommandBar user={{...user,trialActive:true,trialEndsAt:"2027-01-15T16:00:00Z",trialDaysRemaining:8}} /><h1>Today</h1></main>);
   const plan = screen.getByRole("button",{name:"Choose plan"});
