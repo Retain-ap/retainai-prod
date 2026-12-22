@@ -47,6 +47,15 @@
 .ui-toast button:focus-visible { outline-color: var(--ui-page); outline-offset: -4px; }
 @media (max-width: 900px) {
   .ui-toast { right: 16px; bottom: calc(16px + var(--ui-bottom)); left: 16px; max-width: none; justify-content: space-between; }
+  /* Every dialog ends in buttons. At its top this only covers the title: it
+     keeps clear of the Close button on the right (520px wide at most). */
+  body:has(.ui-dialog-panel:not([data-closed])) .ui-toast {
+    top: calc(28px + env(safe-area-inset-top));
+    right: max(64px, calc(50vw - 196px));
+    bottom: auto;
+    left: max(16px, calc(50vw - 244px));
+    animation: ui-toast-in var(--t-fast) linear;
+  }
 }
 /* A dialog in the middle of a wide window ends in the buttons this would
    cover, so it moves to the space on the dialog's left (520px wide). */

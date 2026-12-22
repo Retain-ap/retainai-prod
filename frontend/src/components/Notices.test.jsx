@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -140,4 +141,13 @@ test("a pointer that leaves an old notice does not cut the next one short", asyn
   show("Second.");
   await pass(5800);
   expect(screen.getByRole("status")).toHaveTextContent("Second.");
+});
+
+test("on a phone it is at the top of an open dialog, clear of the buttons below and of Close beside it", () => {
+  const css = fs.readFileSync("src/components/Notices.css", "utf8");
+  const phone = css.slice(css.indexOf("@media (max-width: 900px)"), css.indexOf("@media (min-width: 901px)"));
+  const over = phone.match(/body:has\(\.ui-dialog-panel:not\(\[data-closed\]\)\) \.ui-toast \{([^}]*)\}/)?.[1];
+  expect(over).toMatch(/top: calc\(/);
+  expect(over).toMatch(/bottom: auto/);
+  expect(over).toMatch(/right: max\(64px/);
 });
