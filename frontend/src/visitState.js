@@ -4,6 +4,9 @@
 
 const DAY = 24 * 60 * 60 * 1000;
 const MONTH_DAY = { month: "short", day: "numeric", timeZone: "UTC" };
+// Kept, because a long list writes hundreds of dates and each new formatter is slow.
+const withoutYear = new Intl.DateTimeFormat(undefined, MONTH_DAY);
+const withYear = new Intl.DateTimeFormat(undefined, { ...MONTH_DAY, year: "numeric" });
 
 const ms = (dateKey) => Date.parse(`${String(dateKey || "").slice(0, 10)}T00:00:00Z`);
 
@@ -17,7 +20,7 @@ export function shortDay(dateKey, today = "") {
   const at = ms(dateKey);
   if (!Number.isFinite(at)) return String(dateKey || "");
   const otherYear = today && String(dateKey).slice(0, 4) !== String(today).slice(0, 4) && Math.abs(daysFromToday(dateKey, today)) > 180;
-  return new Date(at).toLocaleDateString(undefined, otherYear ? { ...MONTH_DAY, year: "numeric" } : MONTH_DAY);
+  return (otherYear ? withYear : withoutYear).format(at);
 }
 
 export const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;

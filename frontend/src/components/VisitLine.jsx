@@ -60,7 +60,7 @@ export default function VisitLine({ item, today, label = true, dates = "", state
   });
 
   // A date past the end of the scale is said in words instead of drawn.
-  const reach = goal > 21 ? " is-far" : goal > 8 ? " is-ahead" : "";
+  const reach = goal > 21 ? " is-far" : goal > 4 ? " is-ahead" : "";
   return (
     <span className={`vl${dates === "always" ? " has-dates" : ""}${reach}`} data-state={now}>
       <span className="vl-marks" aria-hidden="true">{parts}</span>
