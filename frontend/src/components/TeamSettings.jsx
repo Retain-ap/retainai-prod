@@ -4,8 +4,9 @@ import FlipScope from "./FlipScope";
 import { fold } from "./clientText";
 import InviteTeamModal, { lastDay, roleName, TEAM_CHANGED } from "./InviteTeamModal";
 import { useNotify } from "./Notices";
-import { ConfirmDialog, SectionHead, StateButton, useAnswer } from "./SettingsParts";
+import { ConfirmDialog, Heard, SectionHead, StateButton, useAnswer } from "./SettingsParts";
 import { fetchJson, serverError, teamProblem } from "./settingsRequest";
+import { plural } from "../visitState";
 
 // A list this short is quicker to read than to search.
 const SEARCH_FROM = 9;
@@ -202,6 +203,7 @@ export default function TeamSettings({ user }) {
             </ul>
           </FlipScope>
           {shown.length === 0 ? <p className="set-note">Nobody on the team matches that search.</p> : null}
+          <Heard text={!search.trim() ? "" : shown.length ? `${plural(shown.length, "team member")} found.` : "Nobody on the team matches."} />
           {canManage && members.length === 1 && invites.length === 0 ? (
             <p className="set-note">It's only you so far. Invite someone and they get their own sign-in, with the access you choose.</p>
           ) : null}
