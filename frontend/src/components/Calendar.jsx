@@ -74,6 +74,9 @@ function storeNotes(email, notes) {
   } catch {}
 }
 
+/** Enough of a note to tell it from the others. */
+const firstWords = (text) => String(text).trim().split(/\s+/).slice(0, 8).join(" ");
+
 /* ---------- everything a day can hold, in one shape ---------- */
 function fromServer(raw, fallbackTimezone, clientNames) {
   const at = parseAppointmentDateTime(raw?.appointment_time);
@@ -255,7 +258,10 @@ function CalendarView({
     const place = list.findIndex((note) => note.id === id);
     changeDayNotes(day, (current) => current.filter((note) => note.id !== id));
     notify("Note deleted.", {
-      undo: async () => changeDayNotes(day, (current) => [...current.slice(0, place), list[place], ...current.slice(place)]),
+      undo: async () => {
+        changeDayNotes(day, (current) => [...current.slice(0, place), list[place], ...current.slice(place)]);
+        return "Note restored.";
+      },
     });
   };
 
@@ -354,7 +360,7 @@ function CalendarView({
         aria-pressed={dayKey === selected}
         aria-current={isToday ? "date" : undefined}
         aria-label={[
-          `Select ${localDateFromKey(dayKey).toLocaleDateString()}`,
+          `Select ${formatDateKey(dayKey, { weekday: "long", month: "long", day: "numeric" })}`,
           booked ? plural(booked, "booking") : "",
           ...others.map(([total, word]) => plural(total, word)),
         ].filter(Boolean).join(", ")}
@@ -395,8 +401,8 @@ function CalendarView({
           className="is-note"
           actions={(
             <>
-              <button type="button" className="cal-icon" aria-label="Edit note" onClick={() => openNote(item)}><LuPencil aria-hidden="true" /></button>
-              <button type="button" className="cal-icon" aria-label="Delete note" onClick={() => deleteNote(item.id)}><LuTrash2 aria-hidden="true" /></button>
+              <button type="button" className="cal-icon" aria-label={`Edit note: ${firstWords(item.title)}`} onClick={() => openNote(item)}><LuPencil aria-hidden="true" /></button>
+              <button type="button" className="cal-icon" aria-label={`Delete note: ${firstWords(item.title)}`} onClick={() => deleteNote(item.id)}><LuTrash2 aria-hidden="true" /></button>
             </>
           )}
         />
@@ -435,7 +441,7 @@ function CalendarView({
     <div className="cal">
       {error ? (
         <div role="alert" className="ui-notice bad">
-          <span>Appointments could not be loaded. Notes, birthdays and Google events are still shown.</span>
+          <span>Bookings could not be loaded. Notes, birthdays and Google events are still shown.</span>
           <button type="button" className="product-button" onClick={reload} disabled={loading}>{loading ? "Trying" : "Try again"}</button>
         </div>
       ) : null}
@@ -469,7 +475,7 @@ function CalendarView({
               <h3 id="cal-day-title" ref={dayTitle} tabIndex={-1}>{formatDateKey(selected, { weekday: "long", month: "long", day: "numeric" })}</h3>
               <p>
                 {selected === today ? <span className="cal-is-today">Today</span> : null}
-                {!error || bookedToday ? <span>{bookedToday ? `${bookedToday} booked` : loading && !bookings.length ? "Loading appointments" : "Nothing booked"}</span> : null}
+                {!error || bookedToday ? <span>{bookedToday ? `${bookedToday} booked` : loading && !bookings.length ? "Loading bookings" : "Nothing booked"}</span> : null}
                 {zones.length === 1 ? <span title={zones[0]}>{appointmentTimezoneLabel(zones[0])}</span> : null}
               </p>
             </div>

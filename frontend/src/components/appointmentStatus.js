@@ -12,9 +12,11 @@ export function appointmentStatus(appointment) {
     : "scheduled";
 }
 
+/** Why a client who could expect an email got none. A visit that is over is not one of those. */
 export function bookingConfirmationWarning(result) {
+  if (result?.confirmation_reason === "visit_in_past") return "";
   if (result?.confirmation_sent !== false && !result?.confirmation_reason) return "";
-  return result.message || "Appointment saved. The email service could not send the confirmation. Please contact the client directly.";
+  return result.message || "Booking saved. The email service could not send the confirmation. Please contact the client directly.";
 }
 
 export function appointmentStatusLabel(status) {

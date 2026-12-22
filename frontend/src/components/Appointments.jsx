@@ -7,8 +7,10 @@ import { plural } from "../visitState";
 import { conflictMessage, createLeadsApi, diffLeads, hasChanges, saveFreshLeadChanges } from "../leadSync";
 import FlipScope from "./FlipScope";
 import useNow from "./useNow";
+import usePressOnce from "./usePressOnce";
+import { fold } from "./clientText";
 import { useNotify } from "./Notices";
-import { BookingRow, BookingState, DEFAULT_LENGTH, NowRule, clockTime, lengthWords } from "./BookingParts";
+import { BookingRow, BookingState, DEFAULT_LENGTH, NO_ADDRESS, NowRule, clockTime, isAhead, lengthWords, noEmailTo } from "./BookingParts";
 import { BookingDialog, ConfirmDialog, VisitNoteDialog } from "./BookingDialogs";
 import { appointmentStatus, appointmentStatusLabel, appointmentTimezoneLabel, bookingConfirmationWarning } from "./appointmentStatus";
 import {
@@ -200,11 +202,12 @@ const NO_LEADS = [];
 const CLOSED = { kind: "", booking: null };
 
 /**
- * The appointment list. With `opened`, a new { id } for each booking pressed on
- * the calendar, it is only the dialogs of that booking, over the page it is on,
- * and reads from that page's `appointmentFeed`.
+ * The bookings list. It starts with what the page's `appointmentFeed` already
+ * holds. With `opened`, a new { id } for each booking pressed on the calendar,
+ * it is only the dialogs of that booking, over the page it is on, and reads
+ * from that feed alone.
  */
-export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLeads, opened = null, appointmentFeed = null, onGone }) {
+export default function Appointments({ user, leads = NO_LEADS, clientFeed = null, setLeads, saveLeads, opened = null, appointmentFeed = null, onGone }) {
   const notify = useNotify();
   const onlyDialogs = Boolean(opened);
   const now = useNow();
@@ -215,9 +218,11 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   latestLeads.current = leads;
 
   /* ---------- the list from the server ---------- */
-  const [ownFeed, setFeed] = useState({ workspace: "", rows: [], timezone: "" });
   const pageRows = appointmentFeed?.appointments;
   const pageZone = appointmentFeed?.timezone;
+  const [ownFeed, setFeed] = useState(() => (pageRows?.length
+    ? { workspace, rows: pageRows, timezone: pageZone || "" }
+    : { workspace: "", rows: [], timezone: "" }));
   const feed = useMemo(
     () => (onlyDialogs ? { workspace, rows: pageRows || [], timezone: pageZone || "" } : ownFeed),
     [onlyDialogs, ownFeed, pageRows, pageZone, workspace]
@@ -361,11 +366,11 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   };
   const upcoming = bookings.filter(isUpcoming);
   const history = bookings.filter((booking) => booking.status !== OPEN).reverse();
-  const query = search.trim().toLowerCase();
-  const matches = (booking) => !query || [
+  const query = fold(search.trim());
+  const matches = (booking) => !query || fold([
     booking.clientName, booking.email, booking.title, booking.notes, booking.date, appointmentStatusLabel(booking.status),
     formatDateKey(booking.date, { weekday: "long", month: "long", day: "numeric", year: "numeric" }),
-  ].join(" ").toLowerCase().includes(query);
+  ].join(" ")).includes(query);
   const inView = (view === "upcoming" ? upcoming : history).filter(matches);
   const inOther = query ? (view === "upcoming" ? history : upcoming).filter(matches).length : 0;
 
@@ -411,6 +416,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
 
   /* ---------- where the keyboard goes when a row leaves ---------- */
   const list = useRef(null);
+  const pressOnce = usePressOnce();
   // A dialog hands the focus back when it has left, so this waits for that.
   const focusRow = (id) => {
     const giveUp = Date.now() + 1500;
@@ -451,11 +457,16 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const payload = await response.json().catch(() => ({}));
+    if (response.status === 409) {
+      fetchBackend();
+      throw new Error(`Something newer is recorded for ${booking.clientName}'s booking, so it was left as it is.`);
+    }
     if (!response.ok) throw new Error(payload?.error || `The booking could not be ${method === "DELETE" ? "deleted" : "saved"} (HTTP ${response.status}).`);
     return payload?.appointment;
   }
 
-  async function putBooking(booking, { status, appointmentTime, title, notes, duration }) {
+  /** `since` is the save an undo takes back: the server refuses if there is a newer one. */
+  async function putBooking(booking, { status, appointmentTime, title, notes, duration, since }) {
     const stored = await request(booking, "PUT", {
       title,
       notes,
@@ -463,6 +474,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
       timezone: booking.timeZone || zone,
       ...(status ? { status, done: status !== OPEN, is_done: status !== OPEN, completed: status === "completed" } : {}),
       ...(appointmentTime ? { appointment_time: appointmentTime, date: appointmentTime.slice(0, 10), time: appointmentTime.slice(11, 16) } : {}),
+      if_updated_at: since,
     });
     // The list already agrees with the server while the next read is under way.
     if (stored) {
@@ -471,6 +483,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         rows: current.rows.map((row) => (String(serverId(row)) === String(serverId(booking.server)) ? { ...row, ...stored } : row)),
       }));
     }
+    return stored?.updated_at;
   }
 
   // Appointments kept on a contact are saved as a change to those contacts
@@ -506,21 +519,21 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   // Each booking is busy on its own: the others stay usable meanwhile.
   const busy = useRef(new Set());
   const withBooking = async (booking, work) => {
-    if (busy.current.has(booking.id)) return false;
+    if (busy.current.has(booking.id)) throw new Error("The last change to this booking is still being saved. Try again in a moment.");
     busy.current.add(booking.id);
     setMessage("");
     setProblems(({ [booking.id]: _gone, ...others }) => others);
     try {
-      await work();
-      return true;
+      return { since: await work() };
     } finally {
       busy.current.delete(booking.id);
     }
   };
 
   /** Shows the new status at once, saves it, and lets go once the list has it too. */
-  const saveStatus = (booking, status) => withBooking(booking, async () => {
+  const saveStatus = (booking, status, since) => withBooking(booking, async () => {
     const held = { status };
+    let saved;
     const letGo = () => setOutcomes((current) => {
       if (current[booking.id] !== held) return current;
       const { [booking.id]: _gone, ...others } = current;
@@ -529,7 +542,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     setOutcomes((current) => ({ ...current, [booking.id]: held }));
     try {
       if (booking.server) {
-        await putBooking(booking, { status });
+        saved = await putBooking(booking, { status, since });
         fetchBackend().then(letGo);
       } else {
         await updateLocal(booking, (visit) => (status === "completed" || status === OPEN
@@ -544,6 +557,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         letGo();
       }
       announce();
+      return saved;
     } catch (error) {
       letGo();
       throw error;
@@ -556,13 +570,14 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     else setProblems((current) => ({ ...current, [booking.id]: problem }));
     return false;
   };
-  const stillSaving = () => new Error("The last change to this booking is still being saved. Try again in a moment.");
   // Undo leaves with its button, so the keyboard goes to the booking it brought back.
   const backTo = (booking) => (onlyDialogs ? onGone?.() : focusRow(booking.id));
-  const undoTo = (booking, status) => ({
+  const isBack = (booking) => `${booking.clientName}'s booking is back as it was.`;
+  const undoTo = (booking, status, { since }) => ({
     undo: async () => {
       backTo(booking);
-      if (!await saveStatus(booking, status)) throw stillSaving();
+      await saveStatus(booking, status, since);
+      return isBack(booking);
     },
   });
 
@@ -573,40 +588,43 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   // The booking stays while its dialog leaves, so the words don't vanish first.
   const closeDialog = () => {
     openDialog.current = "";
-    setDialog((current) => ({ ...current, kind: "", left: current.kind }));
+    setDialog((current) => (current.kind ? { ...current, kind: "", left: current.kind } : current));
   };
+  // While it leaves, its buttons can still be pressed from the keyboard.
+  const whileOpen = (act) => (...given) => { if (openDialog.current) act(...given); };
   const openBooking = (booking, focus = "") => setDialog({ kind: "booking", booking, focus });
 
   async function complete(booking) {
     const next = rowAfter(booking, "completed");
     setFresh(booking.id);
-    if (!await saveStatus(booking, "completed").catch(reportOn(booking))) return;
+    const saved = await saveStatus(booking, "completed").catch(reportOn(booking));
+    if (!saved) return;
     if (openDialog.current) {
       // Something else was opened meanwhile: it is not taken away for the note.
-      notify(`${booking.clientName}'s visit is complete.`, undoTo(booking, OPEN));
+      notify(`${booking.clientName}'s visit is complete.`, undoTo(booking, OPEN, saved));
       return;
     }
-    setDialog({ kind: "note", booking, next, undo: undoTo(booking, OPEN) });
+    setDialog({ kind: "note", booking, next, undo: undoTo(booking, OPEN, saved) });
   }
 
   async function missed(booking) {
     focusRow(rowAfter(booking, "no_show"));
-    if (!await saveStatus(booking, "no_show").catch(reportOn(booking))) return;
-    notify(`${booking.clientName} marked as a no-show.`, undoTo(booking, OPEN));
+    const saved = await saveStatus(booking, "no_show").catch(reportOn(booking));
+    if (saved) notify(`${booking.clientName} marked as a no-show.`, undoTo(booking, OPEN, saved));
   }
 
   async function reopen(booking) {
     focusRow(rowAfter(booking, OPEN));
     closeDialog();
-    if (!await saveStatus(booking, OPEN).catch(reportOn(booking))) return;
-    notify(`${booking.clientName}'s visit is no longer marked complete.`, undoTo(booking, "completed"));
+    const saved = await saveStatus(booking, OPEN).catch(reportOn(booking));
+    if (saved) notify(`${booking.clientName}'s visit is no longer marked complete.`, undoTo(booking, "completed", saved));
   }
 
   async function cancel(booking) {
     focusRow(rowAfter(booking, "cancelled"));
     closeDialog();
-    if (!await saveStatus(booking, "cancelled").catch(reportOn(booking))) return;
-    notify(`${booking.clientName}'s booking is cancelled.`, undoTo(booking, OPEN));
+    const saved = await saveStatus(booking, "cancelled").catch(reportOn(booking));
+    if (saved) notify(`${booking.clientName}'s booking is cancelled.`, undoTo(booking, OPEN, saved));
   }
 
   async function remove(booking) {
@@ -644,22 +662,29 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
 
     if (!booking) {
       const result = await createBooking({ ...form, title, notes }, appointmentTime);
-      setMessage(bookingConfirmationWarning(result));
-      closeDialog();
       const name = leads.find((lead) => String(lead.id) === String(form.leadId))?.name || "The client";
-      notify(`${name} is booked for ${when}.${result?.confirmation_sent === true ? " A confirmation email was sent." : ""}`);
+      const unsent = Boolean(bookingConfirmationWarning(result));
+      const reason = result?.confirmation_reason;
+      // What the owner still has to do stays on the page. A client without an address was said in the form.
+      setMessage(!unsent || reason === "client_email_missing" ? ""
+        : reason === "sender_address_required" ? NO_ADDRESS
+          : `The confirmation email to ${name} could not be sent. Please let them know yourself.`);
+      closeDialog();
+      notify(`${name} is booked for ${when}.${result?.confirmation_sent === true ? " A confirmation email was sent." : unsent ? " No confirmation email was sent." : ""}`);
       return;
     }
 
-    const saved = await withBooking(booking, async () => {
+    const length = booking.duration || DEFAULT_LENGTH;
+    const { since } = await withBooking(booking, async () => {
+      let stamp;
       if (booking.server) {
-        await putBooking(booking, {
+        stamp = await putBooking(booking, {
           // An unchanged time goes back as it came, so the hour that happens
           // twice in the fall stays the one it was.
           appointmentTime: moved ? appointmentTime : booking.server.appointment_time,
           title,
           notes,
-          ...(form.duration !== (booking.duration || DEFAULT_LENGTH) ? { duration: form.duration } : {}),
+          ...(form.duration !== length ? { duration: form.duration } : {}),
         });
         await fetchBackend();
       } else {
@@ -682,20 +707,25 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         }));
       }
       announce();
+      return stamp;
     });
-    if (!saved) throw stillSaving();
     closeDialog();
-    notify(moved ? `${booking.clientName} is moved to ${when}.` : `${booking.clientName}'s booking is saved.`, booking.server ? {
+    const untold = booking.status === OPEN && isAhead(form.date, form.time, booking.timeZone) ? ` ${noEmailTo(booking.clientName)}` : "";
+    notify(moved ? `${booking.clientName} is moved to ${when}.${untold}` : `${booking.clientName}'s booking is saved.`, booking.server ? {
       undo: async () => {
         backTo(booking);
-        await putBooking(booking, {
-          appointmentTime: booking.server.appointment_time,
-          title: booking.title,
-          notes: booking.notes,
-          ...(booking.duration ? { duration: booking.duration } : {}),
+        await withBooking(booking, async () => {
+          await putBooking(booking, {
+            appointmentTime: booking.server.appointment_time,
+            title: booking.title,
+            notes: booking.notes,
+            ...(form.duration !== length ? { duration: length } : {}),
+            since,
+          });
+          await fetchBackend();
+          announce();
         });
-        await fetchBackend();
-        announce();
+        return isBack(booking);
       },
     } : {});
   }
@@ -742,7 +772,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
       note.details && `Service notes: ${note.details.trim()}`,
       note.preferences && `Preferences: ${note.preferences.trim()}`,
       note.followUp && `Follow-up: ${note.followUp.trim()}`,
-      note.rebook && `Suggested rebook: ${note.rebook}`,
+      note.rebook && `Suggested rebook: ${formatDateKey(note.rebook, { month: "long", day: "numeric", year: "numeric" })}`,
     ].filter(Boolean).join("\n");
     const capturedAt = new Date().toISOString();
     const withNote = (notes) => [safe(notes).trim(), summary].filter(Boolean).join("\n\n");
@@ -785,6 +815,25 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     captured.current = true;
     setDialog({ kind: "note", booking: last });
   }, [bookings, onlyDialogs]);
+
+  // "Add booking" on another page, or on a client, links here with ?book=<client id>
+  // or ?book=new. It opens the form once: a reload or Back must not open it again.
+  const addButton = useRef(null);
+  const book = onlyDialogs ? "" : new URLSearchParams(window.location.search).get("book") || "";
+  const inList = leads.some(({ id }) => String(id) === book);
+  // The clients on screen can be an earlier list, so one who is missing may still come.
+  const waiting = !inList && !(book === "new" && leads.length) && (clientFeed ? clientFeed.loading : book !== "new" && !leads.length);
+  useEffect(() => {
+    if (!book || waiting) return;
+    const address = new URL(window.location.href);
+    address.searchParams.delete("book");
+    window.history.replaceState(window.history.state, "", address);
+    if (openDialog.current) return;
+    // The form gives the keyboard back to where it was: the button that was pressed is gone.
+    addButton.current?.focus({ preventScroll: true });
+    setDialog({ kind: "booking", booking: null, leadId: inList ? book : "" });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book, waiting]);
 
   useEffect(() => {
     const booking = opened && bookings.find(({ id }) => id === opened.id);
@@ -843,7 +892,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   const editing = dialog.booking;
   const start = editing
     ? { leadId: editing.leadId, title: editing.title, date: editing.date, time: editing.time, duration: editing.duration || DEFAULT_LENGTH, notes: editing.notes }
-    : { leadId: "", title: "", ...soonest(zone), duration: DEFAULT_LENGTH, notes: "" };
+    : { leadId: dialog.leadId || "", title: "", ...soonest(zone), duration: DEFAULT_LENGTH, notes: "" };
   const takenOn = (date) => (dialog.kind === "booking" ? bookings : [])
     .filter((booking) => booking.date === date && booking.status === OPEN && booking.time && booking.id !== editing?.id)
     .map((booking) => clockTime(booking.time));
@@ -859,6 +908,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         start={start}
         focus={dialog.focus}
         leads={leads}
+        mailingAddress={user?.mailingAddress}
         timeZone={editing?.timeZone || zone}
         services={services}
         takenOn={takenOn}
@@ -867,23 +917,23 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         canCancel={Boolean(editing && !KEPT_ELSEWHERE.includes(editing.source))}
         onSave={saveBooking}
         onClose={closeDialog}
-        onComplete={(booking) => {
+        onComplete={whileOpen((booking) => {
           closeDialog();
           complete(booking);
-        }}
-        onMissed={(booking) => {
+        })}
+        onMissed={whileOpen((booking) => {
           closeDialog();
           missed(booking);
-        }}
-        onReopen={reopen}
-        onCancelBooking={(booking) => setDialog({ kind: "cancel", booking })}
-        onDelete={(booking) => setDialog({ kind: "delete", booking })}
+        })}
+        onReopen={whileOpen(reopen)}
+        onCancelBooking={whileOpen((booking) => setDialog({ kind: "cancel", booking }))}
+        onDelete={whileOpen((booking) => setDialog({ kind: "delete", booking }))}
       />
       <ConfirmDialog
         open={dialog.kind === "cancel" || dialog.kind === "delete"}
         booking={editing}
         action={dialog.kind || dialog.left}
-        onConfirm={() => (dialog.kind === "cancel" ? cancel(editing) : remove(editing))}
+        onConfirm={whileOpen(() => (dialog.kind === "cancel" ? cancel(editing) : remove(editing)))}
         onClose={closeDialog}
       />
       <VisitNoteDialog
@@ -892,7 +942,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         timeZone={zone}
         weeks={usualWeeks(user)}
         onSave={saveVisitNote}
-        onClose={skipVisitNote}
+        onClose={whileOpen(skipVisitNote)}
       />
     </>
   );
@@ -919,22 +969,31 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
             }}
           />
         </label>
-        <button type="button" className="product-button primary" onClick={() => setDialog({ kind: "booking", booking: null })}>
+        <button ref={addButton} type="button" className="product-button primary" onClick={() => setDialog({ kind: "booking", booking: null })}>
           <LuPlus aria-hidden="true" /> Add booking
         </button>
       </div>
 
       {loadError ? (
         <div className="ui-notice bad" role="alert">
-          <span>{!bookings.length ? "Appointments could not be loaded."
-            : feed.workspace === workspace ? "Appointments could not be refreshed. This is the list from the last time they loaded."
-              : "Appointments could not be loaded. Only visits kept with a client are shown."}</span>
+          <span>{!bookings.length ? "Bookings could not be loaded."
+            : feed.workspace === workspace ? "Bookings could not be refreshed. This is the list from the last time they loaded."
+              : "Bookings could not be loaded. Only visits kept with a client are shown."}</span>
           <button type="button" className="product-button" onClick={fetchBackend} disabled={loading}>{loading ? "Trying" : "Try again"}</button>
         </div>
       ) : null}
-      {message ? <div className="ui-notice" role="status"><span>{message}</span></div> : null}
+      <div role="status">
+        {message ? (
+          <div className="ui-notice">
+            <span>{message}</span>
+            {message === NO_ADDRESS ? (
+              <button type="button" className="product-button" onClick={() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: "settings" }))}>Open Settings</button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
-      <div ref={list}>
+      <div ref={list} onClickCapture={pressOnce}>
         {/* The first rows are simply there; only what changes later moves. */}
         <FlipScope key={groups.length ? "rows" : "none"} dep={order} className="bk appts-list">
           {groups.map((group) => (

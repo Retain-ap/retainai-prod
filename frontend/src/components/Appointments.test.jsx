@@ -34,6 +34,7 @@ function mockServer(storedLeads) {
 
 afterEach(() => {
   delete global.fetch;
+  window.history.replaceState(null, "", "/");
 });
 
 /** Pressing a row opens its booking. */
@@ -444,4 +445,297 @@ test("a new booking is sent with its client, service, time and length", async ()
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ lead_id: "lead-1", title: "Cut", appointment_time: "2099-01-15T14:15:00", duration: 45, timezone: "America/Toronto", status: "scheduled" });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+/**
+ * A server that stamps every save and refuses one made from an older copy.
+ * `answers` is what a new booking gets back.
+ */
+function stampedServer(rows, answers = {}) {
+  let minute = 0;
+  const stamp = () => `2026-11-14T15:${String(minute += 1).padStart(2, "0")}:00+00:00`;
+  const writes = [];
+  rows.forEach((row) => { row.updated_at = stamp(); });
+  global.fetch = vi.fn(async (url, options = {}) => {
+    const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+    const method = options.method || "GET";
+    if (method === "GET") return reply(200, { timezone: "America/Toronto", appointments: rows.map((row) => ({ ...row })) });
+    const body = options.body ? JSON.parse(options.body) : null;
+    writes.push({ method, ...body });
+    const at = rows.findIndex((row) => String(url).endsWith(`/${row.id}`));
+    if (method === "DELETE") {
+      rows.splice(at, 1);
+      return reply(200, {});
+    }
+    if (method === "POST") {
+      rows.push({ id: `new-${rows.length}`, ...body, updated_at: stamp() });
+      return reply(201, { appointment: { ...rows.at(-1) }, ...answers });
+    }
+    if (body.if_updated_at && body.if_updated_at !== rows[at].updated_at) return reply(409, { error: "This booking has changed since." });
+    const { if_updated_at: _since, ...changes } = body;
+    Object.assign(rows[at], changes, { updated_at: stamp() });
+    return reply(200, { appointment: { ...rows[at] } });
+  });
+  return { rows, writes, elsewhere: (changes) => Object.assign(rows[0], changes, { updated_at: stamp() }) };
+}
+const later = (more = {}) => ({ id: "a", title: "Cut", lead_id: lead.id, appointment_time: "2099-01-15T10:00:00", timezone: "America/Toronto", status: "scheduled", ...more });
+const earlier = (more = {}) => later({ appointment_time: "2026-11-14T10:00:00", ...more });
+const show = (props = {}) => render(
+  <NoticeProvider><Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} {...props} /></NoticeProvider>
+);
+/** A booking form, filled in for Jamie. */
+const fillBooking = async ({ day = "2099-01-15", ...props } = {}) => {
+  show(props);
+  fireEvent.click(await screen.findByRole("button", { name: "Add booking" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+  fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "jam" } });
+  fireEvent.click(dialog.getByRole("option", { name: /Jamie/ }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Cut" } });
+  fireEvent.change(dialog.getByLabelText("Day"), { target: { value: day } });
+  fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "14:15" } });
+  return dialog;
+};
+
+describe("a button pressed again while its dialog leaves", () => {
+  // Leaving takes a moment in the browser; here it takes until `leave` is called.
+  let leave;
+  beforeEach(() => {
+    const running = [];
+    Element.prototype.getAnimations = function getAnimations() {
+      if (!this.hasAttribute("data-leave")) return [];
+      return [{ finished: new Promise((resolve) => running.push(resolve)), cancel() {} }];
+    };
+    leave = () => act(async () => { running.splice(0).forEach((done) => done()); });
+  });
+  afterEach(() => { delete Element.prototype.getAnimations; });
+
+  test("cancels the booking and does not delete it as well", async () => {
+    const { writes } = stampedServer([later()]);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel booking" }));
+    const answer = within(await screen.findByRole("dialog", { name: "Cancel this booking?" })).getByRole("button", { name: "Cancel booking" });
+    fireEvent.click(answer);
+    expect(await screen.findByText("Jamie's booking is cancelled.")).toBeInTheDocument();
+    expect(answer).toBeInTheDocument();
+    fireEvent.click(answer);
+    await leave();
+    expect(writes).toMatchObject([{ method: "PUT", status: "cancelled" }]);
+  });
+
+  test("adds one booking", async () => {
+    const { writes } = stampedServer([], { confirmation_sent: true });
+    const dialog = await fillBooking();
+    const add = dialog.getByRole("button", { name: "Add booking" });
+    fireEvent.click(add);
+    expect(await screen.findByText(/^Jamie is booked for/)).toBeInTheDocument();
+    expect(add).toBeInTheDocument();
+    fireEvent.click(add);
+    await leave();
+    expect(writes).toHaveLength(1);
+  });
+});
+
+describe("undo", () => {
+  const undo = async () => fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+  test("puts back the day, the words and the length, and says so", async () => {
+    const { rows, writes } = stampedServer([later()]);
+    show();
+    await openBooking();
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2099-01-22" } });
+    fireEvent.change(screen.getByLabelText("Length"), { target: { value: "240" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(rows[0]).toMatchObject({ appointment_time: "2099-01-22T10:00:00", duration: 240 }));
+    const saved = rows[0].updated_at;
+    await undo();
+    expect(await screen.findByText("Jamie's booking is back as it was.")).toBeInTheDocument();
+    expect(writes[1]).toMatchObject({ if_updated_at: saved, duration: 30 });
+    expect(rows[0]).toMatchObject({ appointment_time: "2099-01-15T10:00:00", title: "Cut", duration: 30 });
+  });
+
+  test("leaves a length alone that was not changed", async () => {
+    const { writes } = stampedServer([later()]);
+    show();
+    await openBooking();
+    fireEvent.change(screen.getByLabelText("Service"), { target: { value: "Colour" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await undo();
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]).toMatchObject({ title: "Cut" });
+    expect(writes[1]).not.toHaveProperty("duration");
+  });
+
+  test.each([
+    ["an edit", later(), async () => {
+      await openBooking();
+      fireEvent.change(screen.getByLabelText("Service"), { target: { value: "Colour" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    }],
+    ["a no-show", earlier(), async () => fireEvent.click(await screen.findByRole("button", { name: "No-show" }))],
+  ])("of %s never writes over what someone else saved since", async (_what, row, change) => {
+    const { rows, elsewhere } = stampedServer([row]);
+    show();
+    await change();
+    await screen.findByRole("button", { name: "Undo" });
+    elsewhere({ title: "Cut and colour", notes: "Patch test done", status: "completed" });
+    await undo();
+    expect(await screen.findByText(/Something newer is recorded for Jamie's booking, so it was left as it is\./)).toBeInTheDocument();
+    expect(rows[0]).toMatchObject({ title: "Cut and colour", notes: "Patch test done", status: "completed" });
+  });
+});
+
+describe("a link to a new booking", () => {
+  const link = (book) => window.history.replaceState(null, "", `/app?section=calendar&view=appointments&book=${book}`);
+  const address = () => window.location.pathname + window.location.search;
+  const client = (dialog) => within(dialog).getByRole("combobox", { name: "Client" });
+
+  test("opens the form with its client and leaves the address clean", async () => {
+    stampedServer([]);
+    link("lead-1");
+    show();
+    const dialog = await screen.findByRole("dialog", { name: "Add booking" });
+    expect(client(dialog)).toHaveValue("Jamie");
+    expect(within(dialog).getByLabelText("Service")).toHaveFocus();
+    expect(address()).toBe("/app?section=calendar&view=appointments");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // The button that was pressed is on another page, so the keyboard is on this one's.
+    expect(screen.getByRole("button", { name: "Add booking" })).toHaveFocus();
+  });
+
+  test.each(["new", "gone"])("with %s opens a form without a client", async (book) => {
+    stampedServer([]);
+    link(book);
+    show({ clientFeed: { loading: false } });
+    expect(client(await screen.findByRole("dialog", { name: "Add booking" }))).toHaveValue("");
+    expect(address()).toBe("/app?section=calendar&view=appointments");
+  });
+
+  test("waits for a client who is not in the list yet", async () => {
+    stampedServer([]);
+    link("lead-2");
+    const page = (leads, loading) => (
+      <NoticeProvider><Appointments user={user} leads={leads} setLeads={vi.fn()} clientFeed={{ loading }} /></NoticeProvider>
+    );
+    const { rerender } = render(page([lead], true));
+    await screen.findByRole("button", { name: "Add booking" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    rerender(page([lead, { id: "lead-2", name: "Omar" }], false));
+    expect(client(await screen.findByRole("dialog", { name: "Add booking" }))).toHaveValue("Omar");
+  });
+});
+
+describe("what the client is told", () => {
+  const unsent = (reason) => ({ confirmation_sent: false, confirmation_reason: reason, message: "Booking saved." });
+  const add = (dialog) => fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+
+  test("a visit in the past promises no email and warns about none", async () => {
+    stampedServer([], { ...unsent("visit_in_past"), confirmation_skipped: true });
+    const dialog = await fillBooking({ day: "2026-08-04" });
+    expect(dialog.getByText("This visit is in the past, so no email is sent.")).toBeInTheDocument();
+    add(dialog);
+    expect(await screen.findByText(/^Jamie is booked for Tuesday, August 4(, 2026)? at 2:15 PM\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/confirmation/)).not.toBeInTheDocument();
+  });
+
+  test("without a mailing address the form says no email goes out, and the page where to add it", async () => {
+    stampedServer([], unsent("sender_address_required"));
+    const goTo = vi.fn();
+    window.addEventListener("retainai:navigate", goTo);
+    const dialog = await fillBooking({ user: { ...user, mailingAddress: "" } });
+    const words = "No confirmation email goes out until you add your mailing address in Settings.";
+    expect(dialog.getByText(words)).toBeInTheDocument();
+    add(dialog);
+    expect(await screen.findByText(/^Jamie is booked for .* No confirmation email was sent\.$/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText(words)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(goTo.mock.calls[0][0].detail).toBe("settings");
+    window.removeEventListener("retainai:navigate", goTo);
+  });
+
+  test("an email that failed is said on the page, after the booking itself", async () => {
+    stampedServer([], unsent("delivery_failed"));
+    add(await fillBooking());
+    expect(await screen.findByText(/^Jamie is booked for .* No confirmation email was sent\.$/)).toBeInTheDocument();
+    expect(screen.getByText("The confirmation email to Jamie could not be sent. Please let them know yourself.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a moved booking says before and after saving that nobody is told", async () => {
+    stampedServer([later()]);
+    show();
+    await openBooking();
+    const words = /Jamie won't get an email, so let them know yourself\./;
+    expect(screen.queryByText(words)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2099-01-22" } });
+    expect(screen.getByText(words)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/^Jamie is moved to .* Jamie won't get an email, so let them know yourself\.$/)).toBeInTheDocument();
+  });
+});
+
+describe("finding a client", () => {
+  const chloe = { id: "chloe", name: "Chlo\u00e9 B\u00e9langer", appointments: [] };
+
+  test("works without the accents, in the list and in the form", async () => {
+    stampedServer([later({ lead_id: "chloe" })]);
+    show({ leads: [chloe] });
+    await screen.findByRole("article", { name: "Cut" });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "belanger" } });
+    expect(screen.getByRole("article", { name: "Cut" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+    fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "chloe" } });
+    expect(dialog.getByRole("option", { name: /Chlo\u00e9/ })).toBeInTheDocument();
+  });
+
+  test("a name nobody has is said aloud", async () => {
+    stampedServer([]);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Add booking" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+    const status = dialog.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "zz" } });
+    expect(status).toHaveTextContent("No client matches \u201czz\u201d.");
+  });
+});
+
+test("the list starts with the bookings the page already has", () => {
+  global.fetch = vi.fn(() => new Promise(() => {}));
+  show({ appointmentFeed: { appointments: [later()], timezone: "America/Toronto" } });
+  expect(screen.getByRole("article", { name: "Cut" })).toBeInTheDocument();
+  expect(screen.queryByText("Loading bookings")).not.toBeInTheDocument();
+});
+
+test("a double-click on Complete does not reach the visit that moves up", async () => {
+  const { writes } = stampedServer([earlier(), earlier({ id: "b", title: "Colour", appointment_time: "2026-11-14T12:00:00" })]);
+  show();
+  const first = (await screen.findAllByRole("button", { name: "No-show" }))[0];
+  fireEvent.click(first, { detail: 1 });
+  fireEvent.click(screen.getAllByRole("button", { name: "No-show" })[0], { detail: 2 });
+  expect(await screen.findByText(/marked as a no-show\.$/)).toBeInTheDocument();
+  expect(writes).toHaveLength(1);
+});
+
+describe("the next visit suggested in a visit note", () => {
+  const today = new Date("2026-11-14T16:00:00Z");
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: today }));
+  afterEach(() => vi.useRealTimers());
+
+  test.each([
+    ["counts from the visit", "2026-11-10T10:00:00", "After 4 weeks, Dec 8", "2026-12-08", "December 8, 2026"],
+    ["counts from today once that day is over", "2026-08-04T10:00:00", "In 4 weeks, Dec 12", "2026-12-12", "December 12, 2026"],
+  ])("%s, and is written in words", async (_how, visited, offer, day, words) => {
+    const { writes } = stampedServer([later({ appointment_time: visited })]);
+    show({ saveLeads: vi.fn(async (_user, change) => change([{ ...lead, appointments: [] }])) });
+    fireEvent.click(await screen.findByRole("button", { name: "Complete" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
+    fireEvent.click(dialog.getByRole("button", { name: offer }));
+    expect(dialog.getByLabelText("Suggest their next visit around")).toHaveValue(day);
+    fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1].notes).toBe(`Visit outcome: Completed\nSuggested rebook: ${words}`);
+  });
 });

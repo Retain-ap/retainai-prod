@@ -1,7 +1,8 @@
 import React, { useId, useMemo, useRef, useState } from "react";
 import { LuCheck, LuChevronDown } from "react-icons/lu";
 import { appointmentStatusLabel, appointmentTimezoneLabel } from "./appointmentStatus";
-import { addDaysToDateKey, formatDateKey, formatTimeKey } from "./appointmentDateTime";
+import { addDaysToDateKey, compareAppointmentToNow, formatDateKey, formatTimeKey } from "./appointmentDateTime";
+import { fold, formatPhone } from "./clientText";
 import "./product-system.css";
 import "./BookingParts.css";
 
@@ -27,6 +28,11 @@ export const firstNameOf = (name) => {
   const text = String(name || "").trim();
   return !text || text.includes("@") ? "" : text.split(/\s+/)[0];
 };
+
+/** Only a new booking is emailed. */
+export const noEmailTo = (clientName) => `${firstNameOf(clientName) || "The client"} won't get an email, so let them know yourself.`;
+
+export const isAhead = (dateKey, timeKey, timeZone) => compareAppointmentToNow(dateKey, timeKey, timeZone) > 0;
 
 /** How a booking ended, in a word. A tick only for a visit that happened. */
 export function BookingState({ status }) {
@@ -88,14 +94,15 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
   const list = useRef(null);
   const selected = leads.find((lead) => String(lead.id) === String(value)) || null;
   const sorted = useMemo(() => [...leads].sort((a, b) => nameOf(a).localeCompare(nameOf(b))), [leads]);
-  const query = typed.trim().toLowerCase();
+  const query = fold(typed.trim());
   // Names that start with what was typed come first, then any other match.
-  const starts = (lead) => (` ${nameOf(lead).toLowerCase()}`.includes(` ${query}`) ? 0 : 1);
+  const starts = (lead) => (` ${fold(nameOf(lead))}`.includes(` ${query}`) ? 0 : 1);
   const found = query
-    ? sorted.filter((lead) => `${lead.name || ""} ${lead.email || ""} ${lead.phone || ""}`.toLowerCase().includes(query))
+    ? sorted.filter((lead) => fold(`${lead.name || ""} ${lead.email || ""} ${lead.phone || ""}`).includes(query))
       .sort((a, b) => starts(a) - starts(b))
     : sorted;
   const shown = found.slice(0, MATCHES_SHOWN);
+  const nobody = leads.length && !found.length ? `No client matches “${typed.trim()}”.` : "";
 
   const choose = (lead) => {
     onChange(String(lead.id));
@@ -139,7 +146,7 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
         onBlur={() => {
           setOpen(false);
           if (selected || !query) return;
-          const exact = leads.filter((lead) => nameOf(lead).trim().toLowerCase() === query);
+          const exact = leads.filter((lead) => fold(nameOf(lead).trim()) === query);
           if (exact.length === 1) choose(exact[0]);
         }}
         onKeyDown={(event) => {
@@ -161,7 +168,7 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
       <div className="bk-options" hidden={!open || !leads.length} onMouseDown={(event) => event.preventDefault()}>
         <ul id={`${id}-list`} ref={list} role="listbox" aria-label="Clients">
           {shown.map((lead, index) => {
-            const contact = lead.name ? lead.email || lead.phone : "";
+            const contact = lead.name ? lead.email || formatPhone(lead.phone) : "";
             return (
               <li
                 key={lead.id}
@@ -177,10 +184,10 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
             );
           })}
         </ul>
-        {!leads.length ? null
-          : !found.length ? <p>No client matches “{typed.trim()}”.</p>
-            : found.length > shown.length ? <p>Keep typing to see the other {found.length - shown.length}.</p> : null}
+        {nobody ? <p aria-hidden="true">{nobody}</p>
+          : found.length > shown.length ? <p>Keep typing to see the other {found.length - shown.length}.</p> : null}
       </div>
+      <span role="status" className="ui-sr">{open ? nobody : ""}</span>
       {leads.length ? null : <p id={`${id}-none`} className="ui-hint">No clients yet. Add one in Clients first.</p>}
       <FieldError id={`${id}-error`}>{error}</FieldError>
     </div>
@@ -204,9 +211,10 @@ export function focusFirstMissing(formElement) {
 
 /**
  * Client, service, day, time, length, notes: the order a booking is taken over
- * the phone. `only` leaves fields out; `focus` names the one to start in.
+ * the phone. `focus` names the one to start in; `untold` is said under the day
+ * and time.
  */
-export function BookingFields({ form, onChange, leads, errors = {}, timeZone, client = true, day = true, length = true, notes = true, moves = false, services = [], taken = [], focus = "" }) {
+export function BookingFields({ form, onChange, leads, errors = {}, timeZone, client = true, day = true, length = true, notes = true, moves = false, untold = "", services = [], taken = [], focus = "" }) {
   const id = useId().replace(/:/g, "");
   const minutes = Number(form.duration) || DEFAULT_LENGTH;
   const lengths = LENGTHS.includes(minutes) ? LENGTHS : [...LENGTHS, minutes].sort((a, b) => a - b);
@@ -234,6 +242,7 @@ export function BookingFields({ form, onChange, leads, errors = {}, timeZone, cl
           placeholder="What the visit is for"
           maxLength={160}
           autoComplete="off"
+          data-autofocus={focus === "service" ? "" : undefined}
           list={services.length ? `${id}-services` : undefined}
           aria-invalid={Boolean(errors.title)}
           aria-describedby={described("title")}
@@ -293,6 +302,7 @@ export function BookingFields({ form, onChange, leads, errors = {}, timeZone, cl
             ))}
           </p>
         ) : null}
+        {untold ? <p className="bk-untold">{untold}</p> : null}
       </div>
 
       {notes ? (
@@ -305,14 +315,20 @@ export function BookingFields({ form, onChange, leads, errors = {}, timeZone, cl
   );
 }
 
-/** What saving a new booking sends to the client, said before it happens. */
-export function ConfirmationHint({ lead }) {
-  const name = firstNameOf(lead?.name) || "This client";
+export const NO_ADDRESS = "No confirmation email goes out until you add your mailing address in Settings.";
+
+/**
+ * What saving a new booking sends to the client, said before it happens. A
+ * `mailingAddress` of "" is one that is not filled in; undefined is not known.
+ */
+export function ConfirmationHint({ lead, past = false, mailingAddress }) {
   return (
     <p className="ui-hint bk-email">
-      {!lead ? "This also sends a confirmation email, if the client has an address." : lead.email
-        ? `This also sends a confirmation email to ${lead.email}.`
-        : `${name} has no email address, so no confirmation is sent.`}
+      {past ? "This visit is in the past, so no email is sent."
+        : lead && !lead.email ? `${firstNameOf(lead.name) || "This client"} has no email address, so no confirmation is sent.`
+          : mailingAddress === "" ? NO_ADDRESS
+            : lead ? `This also sends a confirmation email to ${lead.email}.`
+              : "This also sends a confirmation email, if the client has an address."}
     </p>
   );
 }

@@ -6,6 +6,12 @@ test("a failed confirmation always warns even when the reason is missing", () =>
   expect(bookingConfirmationWarning({ confirmation_sent: true })).toBe("");
 });
 
+test("a visit entered after the fact is no reason to warn", () => {
+  expect(bookingConfirmationWarning({
+    confirmation_sent: false, confirmation_skipped: true, confirmation_reason: "visit_in_past", message: "Booking saved. The visit is in the past, so no email was sent.",
+  })).toBe("");
+});
+
 test.each(["cancelled", "canceled", "CANCELLED"])("%s is not a completion even when imported terminal flags are true", (status) => {
   expect(appointmentStatus({ status, done: true, is_done: true, completed: true })).toBe("cancelled");
 });
