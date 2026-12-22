@@ -22,6 +22,7 @@ import html
 from email.utils import parseaddr
 import stripe
 import billing_checkout_policy as checkout_policy
+import subscription_sync
 import dispatch_safety
 import automation_state
 import marketing_consent
@@ -4550,7 +4551,7 @@ def stripe_webhook():
                 user["billing_status"] = "active"
             user["billing_issue_at"] = ""
             user["cancel_at_period_end"] = False
-            send_welcome = not bool(user.get("welcome_email_sent_at"))
+            send_welcome = True
         elif event_type in {"invoice.paid", "invoice.payment_succeeded"}:
             if can_activate:
                 user["status"] = "active"
@@ -4584,42 +4585,7 @@ def stripe_webhook():
                 users[email] = user
                 save_users(users)
                 return "", 200
-            user["stripe_subscription_id"] = event_object.get("id")
-            user["billing_status"] = subscription_status
-            user.update(checkout_policy.subscription_period(event_object))
-            items = ((event_object.get("items") or {}).get("data") or [])
-            monthly_value = 0.0
-            currency = ""
-            for item in items:
-                price = (item or {}).get("price") or {}
-                unit_amount = price.get("unit_amount")
-                recurring = price.get("recurring") or {}
-                interval = str(recurring.get("interval") or "month")
-                interval_count = max(1, int(recurring.get("interval_count") or 1))
-                quantity = max(1, int((item or {}).get("quantity") or 1))
-                if unit_amount is None:
-                    continue
-                amount = (float(unit_amount) / 100.0) * quantity
-                if interval == "year":
-                    amount /= 12 * interval_count
-                elif interval == "week":
-                    amount *= 52 / (12 * interval_count)
-                elif interval == "day":
-                    amount *= 365 / (12 * interval_count)
-                else:
-                    amount /= interval_count
-                monthly_value += amount
-                currency = str(price.get("currency") or currency).upper()
-            user["subscription_mrr"] = round(monthly_value, 2)
-            user["subscription_currency"] = currency
-            if subscription_status in {"active", "trialing", "past_due"}:
-                if can_activate:
-                    user["status"] = "active"
-            elif (
-                subscription_status in {"unpaid", "incomplete_expired", "canceled"}
-                and can_activate
-            ):
-                user["status"] = "inactive"
+            subscription_sync.apply_subscription(user, event_object, can_activate, now_iso)
         elif event_type == "customer.subscription.deleted":
             deleted_subscription = str(event_object.get("id") or "")
             current_subscription = str(user.get("stripe_subscription_id") or "")
@@ -4635,16 +4601,7 @@ def stripe_webhook():
                 users[email] = user
                 save_users(users)
                 return "", 200
-            user["billing_status"] = "canceled"
-            if can_activate:
-                user["status"] = "inactive"
-            user["stripe_subscription_id"] = ""
-            user["cancel_at_period_end"] = False
-            user["current_period_end"] = 0
-            if deleted_subscription:
-                user["stripe_closed_subscription_ids"] = (
-                    [value for value in closed_subscriptions if value != deleted_subscription] + [deleted_subscription]
-                )[-20:]
+            subscription_sync.close_subscription(user, deleted_subscription, can_activate)
 
         user["stripe_event_type"] = event_type
         user["stripe_event_at"] = now_iso
@@ -4655,29 +4612,55 @@ def stripe_webhook():
         users[email] = user
         save_users(users)
         if trial_just_started:
-            try:
-                record_trial_start(email)
-            except Exception:
-                app.logger.exception("[TRIAL HISTORY] Could not record trial for %s", email)
+            _remember_trial_start(email)
         if send_welcome:
-            delivered = send_email_with_template(
-                to_email=email,
-                template_id=SG_TEMPLATE_WELCOME,
-                dynamic_data={
-                    "user_name": user.get("name") or "",
-                    "business_type": user.get("businessName") or user.get("business") or "",
-                },
-                from_email=platform_email_sender(),
-                subject="Welcome to RetainAI",
-            )
-            if delivered:
-                latest_users = load_users() or {}
-                latest_user = latest_users.get(email) if isinstance(latest_users, dict) else None
-                if isinstance(latest_user, dict):
-                    latest_user["welcome_email_sent_at"] = now_iso
-                    latest_users[email] = latest_user
-                    save_users(latest_users)
+            _send_welcome_email_once(email)
     return "", 200
+
+
+def _remember_trial_start(email: str) -> None:
+    """One free trial per address. Never block billing if the note cannot be kept."""
+    try:
+        record_trial_start(email)
+    except Exception:
+        app.logger.exception("[TRIAL HISTORY] Could not record trial for %s", email)
+
+
+def _send_welcome_email_once(email: str) -> None:
+    """Welcome a new customer, whichever of the webhook or the return page is first."""
+    with checkout_policy._locked(os.path.join(DATA_ROOT, "welcome_email")):
+        users = load_users() or {}
+        user = users.get(email) if isinstance(users, dict) else None
+        if not isinstance(user, dict) or user.get("welcome_email_sent_at"):
+            return
+        delivered = send_email_with_template(
+            to_email=email,
+            template_id=SG_TEMPLATE_WELCOME,
+            dynamic_data={
+                "user_name": user.get("name") or "",
+                "business_type": user.get("businessName") or user.get("business") or "",
+            },
+            from_email=platform_email_sender(),
+            subject="Welcome to RetainAI",
+        )
+        if delivered:
+            user["welcome_email_sent_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+            save_users(users)
+
+
+def sync_subscriptions_with_stripe() -> int:
+    """Scheduled safety net for missed or unconfigured Stripe webhooks."""
+    if not STRIPE_SECRET_KEY:
+        return 0
+    return subscription_sync.sync_all(
+        stripe=stripe,
+        load_users=load_users,
+        save_users=save_users,
+        administratively_blocked=_administratively_blocked,
+        record_trial_start=_remember_trial_start,
+        logger=app.logger,
+    )
+
 
 @app.route("/api/stripe/disconnect", methods=["POST"])
 def stripe_disconnect():
@@ -4729,6 +4712,8 @@ def _plan_summary(base: dict) -> dict:
         "trialDaysRemaining": trial["daysRemaining"],
         "trialEndsAt": trial["endsAt"],
         "cancelAtPeriodEnd": base.get("cancel_at_period_end") is True,
+        # Stripe is retrying a failed payment; the workspace closes if none succeeds.
+        "paymentProblem": base.get("billing_status") == "past_due",
         "hasBillingProfile": bool(
             base.get("stripe_customer_id") or base.get("stripe_subscription_id")
         ),
@@ -5181,6 +5166,8 @@ def _reconcile_paid_subscription(email: str, user: dict) -> bool:
             user["stripe_event_at"] = datetime.datetime.now(
                 datetime.timezone.utc
             ).isoformat().replace("+00:00", "Z")
+            if subscription_sync.start_trial(user, subscription, user["stripe_event_at"]):
+                _remember_trial_start(email)
             return True
     return False
 
@@ -5893,15 +5880,16 @@ def stripe_verify():
             payment_status in {"paid", "no_payment_required"}
             and sub_status in {"active", "trialing"}
         ):
-            if not _administratively_blocked(user):
-                user["status"] = "active"
-            user["billing_status"] = sub_status
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+            if str(subscription_id or "") in [str(value) for value in user.get("stripe_closed_subscription_ids") or []]:
+                return jsonify({"ok": False, "error": "payment_not_complete"}), 402
+            subscription_sync.apply_subscription(
+                user, sub, not _administratively_blocked(user) and not user.get("deletion_scheduled_for"), now_iso
+            )
+            trial_started = subscription_sync.start_trial(user, sub, now_iso)
             user["stripe_customer_id"] = str(customer_id or "")
-            user["stripe_subscription_id"] = str(subscription_id or "")
             user["stripe_event_type"] = "checkout.return_verified"
-            user["stripe_event_at"] = datetime.datetime.now(
-                datetime.timezone.utc
-            ).isoformat().replace("+00:00", "Z")
+            user["stripe_event_at"] = now_iso
         else:
             return jsonify({
                 "ok": False,
@@ -5912,12 +5900,20 @@ def stripe_verify():
 
         users[email] = user
         save_users(users)
+        if trial_started:
+            _remember_trial_start(email)
+        if not _administratively_blocked(user):
+            _send_welcome_email_once(email)
 
-        return jsonify({"ok": True, "user": _user_payload(email, user)}), 200
+        return jsonify({
+            "ok": True,
+            "trialing": sub_status == "trialing",
+            "user": _user_payload(email, user),
+        }), 200
 
     except Exception as e:
-        print("[STRIPE VERIFY ERROR]", e)
-        return jsonify({"ok": False, "error": str(e)}), 500
+        app.logger.warning("[STRIPE VERIFY] %s", e.__class__.__name__)
+        return jsonify({"ok": False, "error": "verification_unavailable"}), 502
 
 
 # ----------------------------
@@ -11233,6 +11229,15 @@ def _start_scheduler_once() -> bool:
                 func=send_post_appointment_update_prompts,
                 trigger="interval",
                 minutes=15,
+                replace_existing=True
+            )
+
+            scheduler.add_job(
+                id="subscription_sync",
+                func=sync_subscriptions_with_stripe,
+                trigger="interval",
+                minutes=60,
+                next_run_time=datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=2),
                 replace_existing=True
             )
 

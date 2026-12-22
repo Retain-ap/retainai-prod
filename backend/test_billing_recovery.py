@@ -227,6 +227,34 @@ class CheckoutWebhookTrialTests(unittest.TestCase):
         record.assert_not_called()
 
 
+class CheckoutReturnTests(unittest.TestCase):
+    def verify(self, user, checkout):
+        with patch.object(retainai.stripe.checkout.Session, "retrieve", **checkout), \
+                patch.object(retainai, "load_users", return_value={EMAIL: user}), patch.object(retainai, "save_users"):
+            return retainai.app.test_client().get("/api/stripe/verify?session_id=cs_1")
+
+    def session(self, **fields):
+        return {"return_value": {
+            "metadata": {"user_email": EMAIL}, "customer": "cus_1", "payment_status": "no_payment_required",
+            "customer_details": {"email": "bookkeeper@salon.test"}, "subscription": {"id": "sub_1", "status": "trialing"}, **fields,
+        }}
+
+    def test_the_return_page_knows_a_trial_started_and_that_the_email_is_unverified(self):
+        user = {"email": EMAIL, "status": "pending_payment", "email_verified": False}
+        body = self.verify(user, self.session()).get_json()
+        self.assertEqual((body["trialing"], body["user"]["email"], body["user"]["emailVerified"]), (True, EMAIL, False))
+        self.assertEqual(user["status"], "active")
+
+    def test_paying_does_not_reopen_an_account_the_platform_paused(self):
+        user = {"email": EMAIL, "status": "suspended", "access_status": "suspended"}
+        self.verify(user, self.session())
+        self.assertEqual(user["status"], "suspended")
+
+    def test_a_stripe_failure_never_shows_its_internal_text(self):
+        result = self.verify({"email": EMAIL}, {"side_effect": RuntimeError("secret detail")})
+        self.assertEqual((result.status_code, result.get_json()), (502, {"ok": False, "error": "verification_unavailable"}))
+
+
 class SubscriptionPeriodTests(unittest.TestCase):
     def deliver(self, user, kind, **subscription):
         users = {EMAIL: user}

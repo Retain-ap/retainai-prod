@@ -115,8 +115,12 @@ function normalizeUserForStorage(u = {}, fallbackEmail = "") {
     billingRequired: Boolean(u.billingRequired),
     hasBillingProfile: Boolean(u.hasBillingProfile),
     cancelAtPeriodEnd: Boolean(u.cancelAtPeriodEnd),
+    paymentProblem: Boolean(u.paymentProblem),
   };
 }
+
+const CHECKOUT_UNCONFIRMED =
+  "We couldn't confirm your checkout just now. Sign in to see your account.";
 
 const CHOOSE_PLAN = {
   title: "Your data is safe.",
@@ -200,7 +204,7 @@ export default function Login() {
 
     let active = true;
     setSubmitting(true);
-    setError("Confirming your secure payment…");
+    setError("Confirming your checkout…");
     fetch(`${API_BASE}/api/stripe/verify?session_id=${encodeURIComponent(sessionId)}`, {
       credentials: "include",
       cache: "no-store",
@@ -210,18 +214,27 @@ export default function Login() {
         if (!response.ok || !data.ok) {
           throw new Error(
             data.error === "payment_not_complete"
-              ? "Stripe has not completed the payment yet. Wait a moment and refresh this page."
-              : data.error || "Payment confirmation is temporarily delayed."
+              ? "Stripe has not completed the checkout yet. Wait a moment and refresh this page."
+              : CHECKOUT_UNCONFIRMED
           );
         }
         if (!active) return;
+        const account = data.user || {};
+        const started = data.trialing ? "Your free trial has started." : "Your plan is active.";
         setBillingState(null);
-        setError("Payment confirmed. Sign in to open your workspace.");
+        if (account.email) setEmail(account.email);
+        if (account.emailVerified === false) {
+          // Password sign-in stays closed until the address is confirmed.
+          setVerificationRequired(true);
+          setError(`${started} Open the verification link we sent to ${account.email}, then sign in here.`);
+        } else {
+          setError(`${started} Sign in to open your workspace.`);
+        }
         window.history.replaceState({}, "", "/login");
       })
       .catch((verifyError) => {
         if (!active) return;
-        setError(verifyError.message || "Payment confirmation is temporarily delayed.");
+        setError(verifyError instanceof TypeError ? CHECKOUT_UNCONFIRMED : verifyError.message);
       })
       .finally(() => {
         if (active) setSubmitting(false);
