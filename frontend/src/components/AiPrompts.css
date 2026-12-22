@@ -1,9 +1,9 @@
 /* AI Studio: choose one client, then a letter to them. */
 .studio { min-width: 0; container: studio / inline-size; }
 .studio .is-away { display: none; }
-.studio-empty { display: grid; justify-items: start; gap: 6px; padding-top: 20px; border-top: 1px solid var(--ui-line); }
-.studio-empty h2 { margin: 0; font-size: var(--ui-h2); }
-.studio-empty p { margin: 0 0 8px; color: var(--ui-ink-2); line-height: 1.5; }
+.studio-empty { padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
+.studio-empty h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.studio-empty p { max-width: 62ch; margin: 8px 0 6px; color: var(--ui-ink-2); line-height: 1.55; text-wrap: pretty; }
 
 /* ---------- who it is for ---------- */
 .studio-choose h2 { margin: 0 0 10px; font-size: var(--ui-h2); line-height: 1.25; }
@@ -78,8 +78,16 @@
 /* A date that would run off the left edge is left out: --n is the visit's
    day, --span how many days fit. */
 .letter-line .vl .vl-date { bottom: calc(50% + 16px); opacity: calc((var(--span) + var(--n) + 3) * 10); }
+/* The words beside a booking give its date. */
+.letter-line .vl-booked .vl-date { display: none; }
 /* However close the visit, its date ends clear of the Today rule. */
 .letter-line .vl-date.by-today { right: max(-2px, calc(50% + 6px + var(--n) * var(--d))); }
+/* A week ahead is further than the room beside Today: the words say it instead. */
+@container visits (min-width: 38.76rem) {
+  .letter-line .vl.is-ahead :is(.vl-ring, .vl-booked) { display: none; }
+  .letter-line .vl.is-ahead .vl-next { width: calc(var(--n) * -1 * var(--d) + 22px); }
+  .letter-line .vl.is-ahead .vl-label { left: var(--tx); margin-left: 28px; max-width: calc(var(--room) - 34px); }
+}
 .letter-line .is-long .vl-visit:not(:last-child) .vl-date { display: none; }
 .letter-line .is-long .vl-visit:last-child .vl-date { top: calc(50% + 14px); bottom: auto; }
 
@@ -134,7 +142,8 @@
 .letter-sheet[data-busy] textarea { color: var(--ui-ink-2); }
 .letter-sheet small { display: block; padding: 0 18px 10px; color: var(--ui-ink-2); font-size: var(--ui-text-s); text-align: right; }
 
-.letter-error { margin: 12px 0 0; color: var(--ui-bad); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.letter-error { margin: 12px 0 0; color: var(--ui-bad); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; scroll-margin-block: calc(var(--ui-top, 0px) + 12px) calc(var(--ui-bottom, 0px) + 12px); }
+.letter-tune + .letter-error { margin: 0 0 14px; }
 .letter-error .ui-link { display: inline-flex; align-items: center; }
 .letter-status { margin: 0; padding-left: 8px; color: var(--ui-action); font-weight: 600; line-height: 1.5; }
 .letter-status:empty { padding: 0; }
