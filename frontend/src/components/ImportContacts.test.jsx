@@ -167,7 +167,7 @@ test("reports contacts kept by undo and hides undo for older imports", async () 
 test("the review takes the keyboard when a file is read, and its result does when it is imported", async () => {
   mockApi();
   const review = await upload();
-  expect(review).toHaveFocus();
+  await waitFor(() => expect(review).toHaveFocus());
   within(review).getByRole("button", { name: "Import 1 contact" }).focus();
   fireEvent.click(within(review).getByRole("button", { name: "Import 1 contact" }));
   const finished = await screen.findByText(/Import finished/);
