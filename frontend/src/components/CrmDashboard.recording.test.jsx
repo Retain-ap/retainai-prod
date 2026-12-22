@@ -252,8 +252,12 @@ test("the browser asks before the page is closed for exactly as long as somethin
   expect((await screen.findAllByText("The changes for 2 clients are not saved yet. Check your connection, keep this page open and try again."))[0]).toBeInTheDocument();
   expect(leavingIsAsked()).toBe(true);
   server.on = null;
+  const sent = () => server.calls.filter((call) => call.method === "POST" && call.path === "leads").length;
+  const before = sent();
   fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
+  fireEvent.click(screen.getByRole("button", { name: "Saving" }));
   expect(await screen.findByText("The changes for 2 clients are saved.")).toBeInTheDocument();
+  expect(sent()).toBe(before + 1);
   expect(leavingIsAsked()).toBe(false);
   expect(storedNames()).toEqual(expect.arrayContaining(["Yan Tester", "Lily P"]));
 });
@@ -273,6 +277,23 @@ test("logging out with something unsaved is asked once, by the app", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   expect(ask).toHaveBeenCalledTimes(2);
   expect(leavingIsAsked()).toBe(false);
+  await waitFor(() => expect(server.calls.some((call) => call.path === "logout")).toBe(true));
+});
+
+test("logging out while a new client is on its way to the server is asked too", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  let store;
+  server.on = (path, method, body) => (path === "leads" && method === "POST" ? new Promise((resolve) => { store = () => resolve(json({ ok: true, count: 3, leads: body.leads, revision: "r2" })); }) : null);
+  addClient({ name: "Zed Tester", phone: "416 555 0119" });
+  await waitFor(() => expect(store).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(ask).toHaveBeenCalledWith("Zed Tester is not saved yet and will be lost. Log out anyway?");
+  await act(async () => { store(); });
+  expect(await screen.findByText("Zed Tester added.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(ask).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(server.calls.some((call) => call.path === "logout")).toBe(true));
 });
 
@@ -301,13 +322,22 @@ test("family who share a phone number are added with one press, with all that wa
   await mount();
   await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
   const updates = [{ id: "n1", text: "Lily's daughter" }];
+  // Opening Lily would drop what was typed, so that is asked first.
+  addClient({ name: "May Pham", phone: "416 555 0117" });
+  fireEvent.click(await screen.findByRole("button", { name: "Open client" }));
+  expect(ask).toHaveBeenLastCalledWith("Open Lily Pham without saving what you wrote?");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  addClient({ name: "Lily", phone: "+1 (416) 555-0117", updates });
+  fireEvent.click(await screen.findByRole("button", { name: "Open client" }));
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(drawer.props.lead).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
   addClient({ name: "May Pham", phone: "+1 (416) 555-0117", email: "may@example.test", updates });
   expect(await screen.findByText("Lily Pham already has this phone number.")).toBeInTheDocument();
-  // Opening Lily would drop the note, so that is asked first.
-  fireEvent.click(screen.getByRole("button", { name: "Open client" }));
-  expect(ask).toHaveBeenCalledWith("Open Lily Pham without saving what you wrote?");
-  expect(drawer.props.lead).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+  const add = screen.getByRole("button", { name: "Add anyway" });
+  fireEvent.click(add);
+  fireEvent.click(add);
   expect(await screen.findByText("May Pham added.")).toBeInTheDocument();
   expect(server.leads.find((lead) => lead.name === "May Pham")).toMatchObject({ phone: "+1 (416) 555-0117", updates });
   expect(screen.queryByRole("dialog")).toBeNull();

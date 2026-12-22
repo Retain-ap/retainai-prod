@@ -484,11 +484,11 @@ test("quick search says that it finds pages, not clients, and leads to Clients",
 });
 
 test("quick search finds clients without their accents, by number too, and opens one or the whole list", async () => {
-  const names = ["Zoé Bélanger", "Ana Belmont", "Bella One", "Bella Two", "Bella Three", "Isabel Dee"];
-  const leads = names.map((name, index) => ({ id: `c${index}`, name, phone: `416555010${index}` }));
+  const names = ["Zoé Bélanger", "Ana Belmont", "Bella One", "Bella Two", "Bella Three", "Isabel Dee", "Tom Oak"];
+  const leads = [...names.map((name, index) => ({ id: `c${index}`, name, phone: `416555010${index}` })), { id: "m", name: "Mai Lin", email: "mai@example.test" }, { id: "p", phone: "4165550109" }];
   global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ leads, revision: "r1", appointments: [], connected: false }) }));
   await mount("/app?section=dashboard");
-  await waitFor(() => expect(clientsPage.props.leads).toHaveLength(6));
+  await waitFor(() => expect(clientsPage.props.leads).toHaveLength(9));
   const lookFor = (value) => {
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
@@ -498,7 +498,16 @@ test("quick search finds clients without their accents, by number too, and opens
   expect(lookFor("bel")).toEqual(["Ana Belmont", "Bella One", "Bella Three", "Bella Two", "Zoé Bélanger", "All matching clients"]);
   fireEvent.click(screen.getByRole("button", { name: /All matching clients/ }));
   expect(clientsPage.props.startSearch).toBe("bel");
-  expect(lookFor("(416) 555-0105")).toEqual(["Isabel Dee"]);
+  expect(lookFor("+1 (416) 555-0105")).toEqual(["Isabel Dee"]);
+  fireEvent.keyDown(window, { key: "Escape" });
+  // A person comes before a page that only has the letters inside its words.
+  expect(lookFor("tom")).toEqual(["Tom Oak", "AutomationsMessages that go out on their own"]);
+  fireEvent.keyDown(window, { key: "Escape" });
+  // Without a phone number the email address is shown, and nothing is shown twice.
+  expect(lookFor("mai")).toEqual(["Mai Linmai@example.test"]);
+  fireEvent.keyDown(window, { key: "Escape" });
+  lookFor("0109");
+  expect(screen.getAllByText("(416) 555-0109")).toHaveLength(1);
   fireEvent.keyDown(window, { key: "Escape" });
   expect(lookFor("belanger")).toEqual(["Zoé Bélanger"]);
   fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });

@@ -575,10 +575,11 @@ function CrmDashboard({ authenticatedUser }) {
   // of reloads of the list, and are sent first with the next save or a retry.
   const unsavedChangesRef = useRef([]);
   const [notSaved, setNotSaved] = useState("");
+  const [retrying, setRetrying] = useState(false);
   const askBeforeLeaving = useLeaveGuard();
-  const sendingRef = useRef(false);
+  const sendingRef = useRef([]);
   const guardUnsaved = useCallback(
-    () => askBeforeLeaving(Boolean(sendingRef.current || pendingBaseRef.current || unsavedChangesRef.current.length)),
+    () => askBeforeLeaving(Boolean(sendingRef.current.length || pendingBaseRef.current || unsavedChangesRef.current.length)),
     [askBeforeLeaving]
   );
   // What to say once the changes on their way have been stored.
@@ -720,18 +721,18 @@ function CrmDashboard({ authenticatedUser }) {
       const earlier = unsavedChangesRef.current;
       const words = sayWhenSaved.current;
       sayWhenSaved.current = [];
-      sendingRef.current = true;
+      sendingRef.current = [...earlier, ...changeSets];
       guardUnsaved();
       try {
         const result = await saveLeadChanges({
           server: serverLeadsRef.current,
-          changeSets: [...earlier, ...changeSets],
+          changeSets: sendingRef.current,
           load: () => fetchServerLeads(email),
           send: createLeadsApi(email).send,
         });
         unsavedChangesRef.current = unsavedChangesRef.current.filter((set) => !earlier.includes(set));
         setNotSaved(notSavedWords(unsavedChangesRef.current));
-        if (!result.conflicts.length) sayStored(earlier.length ? [savedWords([...earlier, ...changeSets])] : words);
+        if (!result.conflicts.length) sayStored(earlier.length ? [savedWords(sendingRef.current)] : words);
         return result;
       } catch (error) {
         sayWhenSaved.current = [...words, ...sayWhenSaved.current];
@@ -741,7 +742,7 @@ function CrmDashboard({ authenticatedUser }) {
         setNotSaved(notSavedWords(unsavedChangesRef.current, error?.message));
         throw error;
       } finally {
-        sendingRef.current = false;
+        sendingRef.current = [];
         guardUnsaved();
       }
     },
@@ -825,8 +826,9 @@ function CrmDashboard({ authenticatedUser }) {
 
   const retryUnsavedLeads = useCallback(() => {
     const email = effectiveEmail;
-    if (!email || !unsavedChangesRef.current.length) return;
+    if (!email || retrying || !unsavedChangesRef.current.length) return;
     const shown = leadsRef.current;
+    setRetrying(true);
     const operation = leadSaveQueueRef.current.then(async () => {
       try {
         const result = await postLeadChanges(email, []);
@@ -834,10 +836,12 @@ function CrmDashboard({ authenticatedUser }) {
         tellNotSaved(conflictMessage(result.conflicts));
       } catch (error) {
         tellKept(error);
+      } finally {
+        setRetrying(false);
       }
     });
     leadSaveQueueRef.current = operation.catch(() => {});
-  }, [effectiveEmail, postLeadChanges, showSavedLeads, tellKept, tellNotSaved]);
+  }, [effectiveEmail, postLeadChanges, retrying, showSavedLeads, tellKept, tellNotSaved]);
 
   // Take the debounced save's pending edits out of the timer so an immediate
   // save sends them too (and keeps them if it fails).
@@ -1079,10 +1083,9 @@ function CrmDashboard({ authenticatedUser }) {
 
   const handleLogout = () => {
     const pending = pendingBaseRef.current ? [diffLeads(pendingBaseRef.current, leadsRef.current)] : [];
-    const unsaved = [...unsavedChangesRef.current, ...pending].filter(hasChanges);
+    const unsaved = [...sendingRef.current, ...unsavedChangesRef.current, ...pending].filter(hasChanges);
     if (unsaved.length && !window.confirm(lostOnLogoutWords(unsaved))) return;
     clearTimeout(saveTimerRef.current);
-    askBeforeLeaving(false);
     profileRequests.current?.abort();
     startSignOut();
     setUser(null);
@@ -1559,8 +1562,8 @@ function CrmDashboard({ authenticatedUser }) {
           <div className="ui-notice bad app-save-error">
             <span>{[leadPersistenceError, notSaved].filter(Boolean).join(" ")}</span>
             {notSaved && (
-              <button type="button" className="product-button" onClick={retryUnsavedLeads}>
-                Retry saving
+              <button type="button" className="product-button" aria-disabled={retrying || undefined} onClick={retryUnsavedLeads}>
+                {retrying ? "Saving" : "Retry saving"}
               </button>
             )}
           </div>

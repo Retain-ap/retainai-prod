@@ -58,3 +58,16 @@ test("the cross asks too, and Cancel means it", () => {
   expect(ask).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
 });
+
+test("Enter pressed twice saves once", () => {
+  const save = vi.fn();
+  const form = (open) => <LeadModal open={open} lead={client} tags={[]} onSave={save} onClose={vi.fn()} />;
+  const { rerender } = render(form(true));
+  const button = screen.getByRole("button", { name: "Save changes" });
+  fireEvent.click(button);
+  rerender(form(false));
+  // Still here: the form is on its way out.
+  expect(button).toBeInTheDocument();
+  fireEvent.click(button);
+  expect(save).toHaveBeenCalledTimes(1);
+});

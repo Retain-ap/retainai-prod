@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
-import { sameContact } from "./clientText";
+import { fold, sameContact } from "./clientText";
 import "./product-system.css";
 
 // Something in the form that the client who is already here does not have.
 const hasMore = (typed, client) => Boolean(
-  typed.updates?.length
+  !fold(client.name).includes(fold(typed.name).trim())
+  || typed.updates?.length
   || (typed.birthday && typed.birthday !== String(client.birthday || "").slice(0, 10))
   || typed.tags?.some((tag) => !client.tags?.includes(tag))
   || (typed.email?.trim() && !sameContact([client], { email: typed.email }))
@@ -24,7 +25,10 @@ export default function SameClientDialog({ match, onOpenClient, onAdd, onClose }
   if (match && match !== shown) setShown(match);
   const { client, has, typed } = shown || {};
   const name = client?.name || "Another client";
+  // Neither answers again while it leaves: Enter may be pressed twice.
+  const add = () => { if (match) onAdd(typed); };
   const open = () => {
+    if (!match) return;
     if (hasMore(typed, client) && !window.confirm(`Open ${client.name || "this client"} without saving what you wrote?`)) return;
     onOpenClient(client);
   };
@@ -40,7 +44,7 @@ export default function SameClientDialog({ match, onOpenClient, onAdd, onClose }
           <p>{name} already has this {has}.</p>
           <div className="ui-actions">
             <button type="button" className="product-button primary" data-autofocus onClick={open}>Open client</button>
-            <button type="button" className="product-button" onClick={() => onAdd(typed)}>Add anyway</button>
+            <button type="button" className="product-button" onClick={add}>Add anyway</button>
           </div>
         </DialogPanel>
       </div>

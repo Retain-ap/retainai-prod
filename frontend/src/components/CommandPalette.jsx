@@ -6,16 +6,20 @@ import {
 } from "react-icons/lu";
 import { fold, formatPhone } from "./clientText";
 import "./product-system.css";
+import "./CommandPalette.css";
 
 const CLIENTS_SHOWN = 5;
 const NO_CLIENTS = [];
 
+const hasWord = (text, start) => ` ${text}`.includes(` ${start}`);
+
 /** Clients with these words in their name or email, or these digits in their number. Names with a word that starts so come first. */
 function findClients(people, words) {
   if (!words) return [];
-  const number = words.replace(/[\s()+.-]/g, "");
+  // A caller's number may come with a 1 that was not saved.
+  const number = words.replace(/[\s()+.-]/g, "").replace(/^1(?=\d{10}$)/, "");
   const isNumber = /^\d{3,}$/.test(number);
-  const order = (person) => (` ${person.name}`.includes(` ${words}`) ? 0 : 1);
+  const order = (person) => (hasWord(person.name, words) ? 0 : 1);
   return people
     .filter((person) => person.text.includes(words) || (isNumber && person.digits.includes(number)))
     .sort((one, two) => order(one) - order(two) || one.name.localeCompare(two.name));
@@ -79,19 +83,22 @@ export default function CommandPalette({ setSection, clients = NO_CLIENTS, onOpe
   const words = fold(typed);
   const searchClients = () => (onSearchClients ? onSearchClients(typed) : setSection("dashboard"));
   const found = findClients(people, words);
+  const pages = actions.filter((item) => fold(`${item[1]} ${item[2]}`).includes(words))
+    .map(([section, label, detail, Icon]) => ({ key: section, label, detail, Icon, go: () => setSection(section) }));
+  const named = ({ label }) => hasWord(fold(label), words);
   const filtered = [
-    ...actions.filter((item) => fold(`${item[1]} ${item[2]}`).includes(words))
-      .map(([section, label, detail, Icon]) => ({ key: section, label, detail, Icon, go: () => setSection(section) })),
-    ...found.slice(0, CLIENTS_SHOWN).map(({ client }) => ({
-      key: `c-${client.id || client.email}`,
-      label: client.name || client.email || formatPhone(client.phone),
-      detail: formatPhone(client.phone) || (client.name && client.email) || "",
-      Icon: LuUser,
-      go: () => onOpenClient(client),
-    })),
+    ...pages.filter(named),
+    ...found.slice(0, CLIENTS_SHOWN).map(({ client }) => {
+      const phone = formatPhone(client.phone || client.whatsapp);
+      const label = client.name || client.email || phone;
+      const detail = [phone, client.email].find((item) => item && item !== label);
+      return { key: `c-${client.id || client.email}`, label, detail, Icon: LuUser, isClient: true, go: () => onOpenClient(client) };
+    }),
     ...(found.length > CLIENTS_SHOWN
       ? [{ key: "every-client", label: "All matching clients", detail: "Open in Clients", Icon: LuUsers, go: searchClients }]
       : []),
+    // "Tom" is a client before it is a part of Automations.
+    ...pages.filter((page) => !named(page)),
   ];
   const choose = (go) => {
     setOpen(false);
@@ -130,8 +137,8 @@ export default function CommandPalette({ setSection, clients = NO_CLIENTS, onOpe
         </p>
         {filtered.length ? (
           <div className="command-results">
-            {filtered.map(({ key, label, detail, Icon, go }, index) => (
-              <button type="button" className="command-result" key={key} aria-current={index === selected}
+            {filtered.map(({ key, label, detail, Icon, isClient, go }, index) => (
+              <button type="button" className={`command-result${isClient ? " is-client" : ""}`} key={key} aria-current={index === selected}
                 onFocus={() => setSelected(index)} onClick={() => choose(go)}>
                 <Icon aria-hidden="true" /><strong>{label}</strong><small>{detail}</small>
               </button>
