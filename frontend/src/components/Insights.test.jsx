@@ -33,10 +33,10 @@ test("each finding is a sentence with its numbers, and the names behind them ope
 
 test("the months can be read with the arrow keys and as a table", () => {
   render(<Insights {...feeds} leads={leads} events={events} />);
-  const june = screen.getByRole("tab", { name: "2 clients came back in June so far" });
+  const june = screen.getByRole("tab", { name: "Jun: 2 clients came back in June so far" });
   expect(june).toHaveAttribute("aria-selected", "true");
   fireEvent.keyDown(june, { key: "ArrowLeft" });
-  const may = screen.getByRole("tab", { name: "3 clients came back in May, 1 of them by May 10" });
+  const may = screen.getByRole("tab", { name: "May: 3 clients came back in May, 1 of them by May 10" });
   expect(may).toHaveFocus();
   expect(within(screen.getByRole("tabpanel")).getByText("Cy Diaz")).toBeInTheDocument();
   expect(screen.getByRole("row", { name: "May 1 3 0", hidden: true })).toBeInTheDocument();
@@ -98,4 +98,18 @@ test("with too few months it says when the comparison starts and draws no chart"
 test("nothing is counted while the calendar is loading", () => {
   render(<Insights {...feeds} appointmentFeed={{ loading: true }} leads={leads} events={[]} />);
   expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+});
+
+test("a month without returns says so, and what to do if clients have been in", () => {
+  render(<Insights {...feeds} leads={leads.slice(0, 1)} events={[visit("a", "2026-01-05"), visit("a", "2026-05-03")]} />);
+  expect(screen.getByRole("heading", { name: "No client has come back in June so far" })).toBeInTheDocument();
+  expect(screen.getByText(/mark their bookings complete in Calendar/)).toBeInTheDocument();
+  expect(screen.queryByText(/About as many/)).toBeNull();
+});
+
+test("regulars gone for months are not covered by an all clear", () => {
+  render(<Insights {...feeds} leads={leads.slice(0, 1)} events={[visit("a", "2025-09-01"), visit("a", "2025-10-01")]} />);
+  expect(screen.getByRole("heading", { name: "Ana Roy has gone quiet" })).toBeInTheDocument();
+  expect(screen.getByText(/Every other client with two or more completed visits is within their usual gap, booked, or was contacted in the last week\./)).toBeInTheDocument();
+  expect(screen.queryByText(/No regular is past their usual visit/)).toBeNull();
 });

@@ -69,8 +69,9 @@ function MonthChart({ report, today, onOpenClient }) {
     tabs.current?.querySelector(`[data-month="${target.month}"]`)?.focus();
   };
 
+  // Starts with the month as it is written under the bar, for people who say what they see.
   const said = (item) => {
-    const words = `${cameBack(item.total)} in ${monthName(item.month, today)}`;
+    const words = `${monthName(item.month, "", "short")}: ${cameBack(item.total)} in ${monthName(item.month, today)}`;
     if (item.current) return `${words} so far`;
     return soFar && item.early < item.total ? `${words}, ${item.early} of them by ${longDay(`${item.month}-${String(item.cut).padStart(2, "0")}`)}` : words;
   };
@@ -157,7 +158,9 @@ function Returning({ report, today, onOpenClient, onClients }) {
     title = "It is too early to compare months";
     words = `Completed visits are recorded here since ${day(since, today)}. From ${day(report.readyOn, today)}, this page compares how many clients came back with the month before.`;
   } else {
-    title = VERDICT[report.direction] || `${monthName(now.month)} may be busier than it looks`;
+    title = report.direction === "none"
+      ? `No client ${soFar ? `has come back in ${monthName(now.month)} so far` : `came back in ${monthName(now.month, today)}`}`
+      : VERDICT[report.direction] || `${monthName(now.month)} may be busier than it looks`;
     const name = whole(monthName(before.month, today));
     words = soFar
       ? `${cameBack(now.early)} between ${monthName(now.month)}\u00a01 and\u00a0${now.cut}. ${before.whole ? `In all of ${name}` : `In the same days of ${name}`} it was ${before.early}.`
@@ -168,6 +171,7 @@ function Returning({ report, today, onOpenClient, onClients }) {
       <div className="insights-says">
         <h2 id="insights-returning">{title}</h2>
         <p>{words}</p>
+        {report.direction === "none" ? <p>If clients have been in, mark their bookings complete in Calendar and they are counted here.</p> : null}
         {unmarked ? <p>{unmarkedWords(unmarked, monthName(now.month))}, so more clients may have come back.</p> : null}
         {ready ? (
           <p className="insights-basis">
@@ -231,7 +235,7 @@ function DriftChart({ items, today, onOpenClient }) {
 }
 
 function Drifting({ report, attention, known, today, onOpenClient, onOpenClients, onAttention }) {
-  const { regulars, once, pastDue, quiet } = report;
+  const { regulars, once, pastDue, quiet, quietRegulars } = report;
   const items = report.drifting.slice(0, DRIFTING_SHOWN);
   const away = items.filter((item) => -item.daysUntilDue >= DRIFT_DAYS);
   const lead = (away.length > 3 ? away.slice(0, 2) : away).map((item) => clientName(item.lead));
@@ -243,6 +247,9 @@ function Drifting({ report, attention, known, today, onOpenClient, onOpenClients
       : away.length === 1 ? `${lead[0]} is drifting away`
         : away.length > 3 ? `${inWords(lead)} have drifted furthest` : `${inWords(lead)} are drifting away`;
     words = `${items.length === 1 ? "They are past their own usual gap between visits." : "Each is past their own usual gap between visits, furthest first."} The ring is when they normally return, and the yellow runs from there to today.`;
+  } else if (quietRegulars.length) {
+    title = quietRegulars.length === 1 ? `${clientName(quietRegulars[0].lead)} has gone quiet` : `${quietRegulars.length} regulars have gone quiet`;
+    words = "They are late by more than two of their usual gaps, and by at least three months. Every other client with two or more completed visits is within their usual gap, booked, or was contacted in the last week.";
   } else if (regulars) {
     title = "No regular is past their usual visit";
     words = "Every client with two or more completed visits is within their usual gap, booked, or was contacted in the last week. Anyone who falls behind their own rhythm shows here.";
