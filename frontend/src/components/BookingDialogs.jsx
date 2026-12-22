@@ -111,7 +111,7 @@ export function BookingDialog({ open, booking, start, focus, leads, user, timeZo
           {booking ? (
             <div className="bk-other">
               {done ? <button type="button" className="product-button quiet" disabled={saving} onClick={() => onReopen(booking)}>Mark as not complete</button>
-                : <button type="button" className="product-button quiet" disabled={saving} onClick={() => onComplete(booking)}>Mark as complete</button>}
+                : started ? <button type="button" className="product-button quiet" disabled={saving} onClick={() => onComplete(booking)}>Mark as complete</button> : null}
               {started && !done ? <button type="button" className="product-button quiet" disabled={saving} onClick={() => onMissed(booking)}>Mark as no-show</button> : null}
               {canCancel && !done ? <button type="button" className="product-button quiet danger" disabled={saving} onClick={() => onCancelBooking(booking)}>Cancel booking</button> : null}
               <button type="button" className="product-button quiet danger" disabled={saving} onClick={() => onDelete(booking)}>Delete</button>

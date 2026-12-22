@@ -12,7 +12,7 @@ vi.mock("./SettingsContext", () => {
   const context = { settings: {}, setUser: vi.fn() };
   return { useSettings: () => context };
 });
-vi.mock("./Sidebar", () => ({ default: ({ setSection }) => <button onClick={() => setSection("overview")}>Overview page</button> }));
+vi.mock("./Sidebar", () => ({ default: ({ setSection, onLogout }) => <><button onClick={() => setSection("overview")}>Overview page</button><button onClick={onLogout}>Log out</button></> }));
 const drawer = vi.hoisted(() => ({ props: null }));
 const form = vi.hoisted(() => ({ props: null }));
 vi.mock("./ClientDrawer", () => ({ default: (props) => { drawer.props = props; return null; } }));
@@ -145,13 +145,15 @@ test("a note whose save fails after the client was closed is kept, said, and sav
   fireEvent.click(screen.getByRole("button", { name: "Overview page" }));
   await screen.findByRole("heading", { name: "Overview" });
   await act(async () => { fail(); await saving; });
-  const words = "Storage is busy. Your changes are kept on this device; retry to save them.";
+  const words = "The change for Lily Pham is not saved yet. Keep this page open and try again.";
   expect(screen.getAllByText(words).some((item) => item.getAttribute("aria-live") === "assertive")).toBe(true);
+  expect(screen.queryByText(/kept on this device/)).toBeNull();
   expect(drawer.props.leads.find((lead) => lead.id === "lily").updates).toEqual(notes);
   server.on = null;
   fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
   await waitFor(() => expect(server.leads.find((lead) => lead.id === "lily").updates).toEqual(notes));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry saving" })).toBeNull());
+  expect(screen.getAllByText("The change for Lily Pham is saved.")).toHaveLength(1);
 });
 
 test("a change that failed after its client was closed is sent by the save that waited behind it", async () => {
@@ -225,4 +227,121 @@ test("the tab names the page, and a page opened from a control that went with th
   act(() => window.RetainAI.openSection("overview"));
   expect(document.title).toBe("Overview | RetainAI");
   await waitFor(() => expect(screen.getByRole("heading", { name: "Overview" })).toHaveFocus());
+});
+
+const leavingIsAsked = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+const addClient = (client) => act(() => form.props.onSave({ updates: [], tags: [], ...client }));
+const storedNames = () => server.leads.map((lead) => lead.name);
+
+test("the browser asks before the page is closed for exactly as long as something is not saved", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  expect(leavingIsAsked()).toBe(false);
+  addClient({ name: "Zed Tester", phone: "416 555 0119" });
+  expect(leavingIsAsked()).toBe(true);
+  expect(await screen.findByText("Zed Tester added.")).toBeInTheDocument();
+  expect(leavingIsAsked()).toBe(false);
+
+  server.on = (path, method) => { if (path === "leads" && method === "POST") throw new TypeError("Failed to fetch"); return null; };
+  addClient({ name: "Yan Tester", phone: "416 555 0120" });
+  act(() => form.props.onSave({ ...lily, name: "Lily P" }));
+  expect((await screen.findAllByText("The changes for 2 clients are not saved yet. Check your connection, keep this page open and try again."))[0]).toBeInTheDocument();
+  expect(leavingIsAsked()).toBe(true);
+  server.on = null;
+  const sent = () => server.calls.filter((call) => call.method === "POST" && call.path === "leads").length;
+  const before = sent();
+  fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
+  fireEvent.click(screen.getByRole("button", { name: "Saving" }));
+  expect(await screen.findByText("The changes for 2 clients are saved.")).toBeInTheDocument();
+  expect(sent()).toBe(before + 1);
+  expect(leavingIsAsked()).toBe(false);
+  expect(storedNames()).toEqual(expect.arrayContaining(["Yan Tester", "Lily P"]));
+});
+
+test("logging out with something unsaved is asked once, by the app", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  server.on = (path, method) => (path === "leads" && method === "POST" ? json({ error: "[Errno 28] No space" }, 500) : null);
+  addClient({ name: "Zed Tester", phone: "416 555 0119" });
+  await screen.findByRole("button", { name: "Retry saving" });
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(ask).toHaveBeenCalledWith("Zed Tester is not saved yet and will be lost. Log out anyway?");
+  expect(leavingIsAsked()).toBe(true);
+  expect(server.calls.some((call) => call.path === "logout")).toBe(false);
+  ask.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(leavingIsAsked()).toBe(false);
+  await waitFor(() => expect(server.calls.some((call) => call.path === "logout")).toBe(true));
+});
+
+test("logging out while a new client is on its way to the server is asked too", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  let store;
+  server.on = (path, method, body) => (path === "leads" && method === "POST" ? new Promise((resolve) => { store = () => resolve(json({ ok: true, count: 3, leads: body.leads, revision: "r2" })); }) : null);
+  addClient({ name: "Zed Tester", phone: "416 555 0119" });
+  await waitFor(() => expect(store).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(ask).toHaveBeenCalledWith("Zed Tester is not saved yet and will be lost. Log out anyway?");
+  await act(async () => { store(); });
+  expect(await screen.findByText("Zed Tester added.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  expect(ask).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(server.calls.some((call) => call.path === "logout")).toBe(true));
+});
+
+test("a client who is already here is not added a second time without asking", async () => {
+  server.leads = [{ ...lily, email: "Lily@Example.test" }, theo];
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  addClient({ name: "Lily", email: " lily@example.TEST " });
+  const question = within(await screen.findByRole("dialog", { name: "Add a second client?" }));
+  expect(question.getByText("Lily Pham already has this email address.")).toBeInTheDocument();
+  expect(drawer.props.leads).toHaveLength(2);
+  // Back to the form, which was never closed.
+  fireEvent.click(question.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  addClient({ name: "Lily", email: "lily@example.test" });
+  fireEvent.click(await screen.findByRole("button", { name: "Open client" }));
+  expect(drawer.props.lead).toMatchObject({ id: "lily" });
+  expect(form.props.open).toBe(false);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(server.calls.some((call) => call.method === "POST" && call.path === "leads")).toBe(false);
+});
+
+test("family who share a phone number are added with one press, with all that was typed", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  const updates = [{ id: "n1", text: "Lily's daughter" }];
+  // Opening Lily would drop what was typed, so that is asked first.
+  addClient({ name: "May Pham", phone: "416 555 0117" });
+  fireEvent.click(await screen.findByRole("button", { name: "Open client" }));
+  expect(ask).toHaveBeenLastCalledWith("Open Lily Pham without saving what you wrote?");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  addClient({ name: "Lily", phone: "+1 (416) 555-0117", updates });
+  fireEvent.click(await screen.findByRole("button", { name: "Open client" }));
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(drawer.props.lead).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  addClient({ name: "May Pham", phone: "+1 (416) 555-0117", email: "may@example.test", updates });
+  expect(await screen.findByText("Lily Pham already has this phone number.")).toBeInTheDocument();
+  const add = screen.getByRole("button", { name: "Add anyway" });
+  fireEvent.click(add);
+  fireEvent.click(add);
+  expect(await screen.findByText("May Pham added.")).toBeInTheDocument();
+  expect(server.leads.find((lead) => lead.name === "May Pham")).toMatchObject({ phone: "+1 (416) 555-0117", updates });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // Editing someone is never asked about.
+  act(() => form.props.onSave({ ...server.leads.find((lead) => lead.name === "May Pham"), name: "May P" }));
+  expect(await screen.findByText("May P saved.")).toBeInTheDocument();
 });

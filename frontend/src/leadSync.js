@@ -9,6 +9,8 @@ import { workspaceRequest } from "./workspaceRequest";
 
 import { apiUrl } from "./apiBase";
 
+const UNREACHABLE = "RetainAI could not be reached. Check your connection.";
+
 export const leadKey = (lead) => String(lead?.id ?? lead?.email ?? "");
 
 function stable(value) {
@@ -216,7 +218,7 @@ export function createLeadsApi(email, fetchImpl = (...args) => fetch(...args)) {
         body: JSON.stringify(payload),
       }).catch(() => {
         // The browser's own words for this are "Failed to fetch".
-        throw new Error("RetainAI could not be reached. Check your connection.");
+        throw new Error(UNREACHABLE);
       });
       const data = await res.json().catch(() => ({}));
       return { status: res.status, data };
@@ -266,3 +268,30 @@ export function conflictMessage(conflicts = []) {
   if (restored.length) parts.push(`kept with your edits although they were deleted elsewhere: ${restored.join(", ")}`);
   return `Your changes were saved. Some contacts were changed at the same time and were ${parts.join("; ")}.`;
 }
+
+/** "The change for Samir Khan is", for one client or several, new ones included. */
+function changedIn(changeSets) {
+  const clients = new Map();
+  changeSets.filter(hasChanges).forEach(({ upserts, deletes }) => [...upserts, ...deletes].forEach(({ key, base, next }) => {
+    const { name, email, phone } = next || base;
+    clients.set(key, { name: name || email || phone || "one client", added: clients.get(key)?.added || !base });
+  }));
+  if (clients.size !== 1) return `The changes for ${clients.size} clients are`;
+  const [{ name, added }] = clients.values();
+  return added ? `${name} is` : `The change for ${name} is`;
+}
+
+/**
+ * Which changes only this page still has, and what to do. Empty when there are
+ * none. A reason is given when there is something to do about it: the server
+ * writes the others for programs.
+ */
+export function notSavedWords(changeSets, reason = "") {
+  if (!changeSets.some(hasChanges)) return "";
+  const keep = reason === UNREACHABLE ? "Check your connection, keep"
+    : reason === "authentication_required" ? "You are logged out. Log in again in another tab. Keep" : "Keep";
+  return `${changedIn(changeSets)} not saved yet. ${keep} this page open and try again.`;
+}
+
+export const savedWords = (changeSets) => `${changedIn(changeSets)} saved.`;
+export const lostOnLogoutWords = (changeSets) => `${changedIn(changeSets)} not saved yet and will be lost. Log out anyway?`;

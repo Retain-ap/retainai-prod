@@ -36,7 +36,8 @@ export default function LeadModal({ open = true, lead, tags, onClose, onSave }) 
             tags={tags}
             onDismiss={dismiss}
             onCancel={onClose}
-            onSave={onSave}
+            // Enter pressed twice reaches the form again while it leaves.
+            onSave={(next) => { if (open) onSave(next); }}
             changed={changed}
           />
         </DialogPanel>

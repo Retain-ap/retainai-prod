@@ -11,6 +11,8 @@ import QuickAddForm from "./QuickAddForm";
 import LeadsDashboard from "./LeadsDashboard";
 import { importSourcePath } from "./contactImportSources";
 import LeadModal from "./LeadModal";
+import SameClientDialog from "./SameClientDialog";
+import { sameContact } from "./clientText";
 import Calendar from "./Calendar";
 import Appointments from "./Appointments";
 import Messages from "./Messages";
@@ -25,7 +27,7 @@ import { useSettings } from "./SettingsContext";
 import Automations from "./Automations";
 import InviteTeamModal from "./InviteTeamModal";
 import { apiUrl } from "../apiBase";
-import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, leadKey, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
+import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, leadKey, lostOnLogoutWords, notSavedWords, rebaseOnReload, sameValue, savedWords, saveLeadChanges } from "../leadSync";
 import { LuRefreshCw, LuSearch, LuX } from "react-icons/lu";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
@@ -40,6 +42,7 @@ import TrialCommandBar from "./TrialCommandBar";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import useAppointmentFeed from "./useAppointmentFeed";
+import useLeaveGuard from "./useLeaveGuard";
 import { startSignOut } from "./SignOutGate";
 import { readLocal, writeLocal } from "../browserStorage";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
@@ -475,6 +478,11 @@ function CrmDashboard({ authenticatedUser }) {
 
   const [showLeadModal, setShowLeadModal] = useState(false);
   const [editLead, setEditLead] = useState(null);
+  // Someone who already has the email address or phone number of a client being added.
+  const [alreadyHere, setAlreadyHere] = useState(null);
+  // What was typed in quick search, for the search field in Clients to start with.
+  const [clientSearch, setClientSearch] = useState("");
+  const clearClientSearch = useCallback(() => setClientSearch(""), []);
   // A customer to open in AI Studio from the rebooking list (nothing is sent until reviewed).
   const [studioFocus, setStudioFocus] = useState(null);
   // Stable, so AI Studio's focus effect does not re-run on every dashboard render.
@@ -532,8 +540,8 @@ function CrmDashboard({ authenticatedUser }) {
     setMobileNavOpen(false);
     setBookedUnsent(null);
     setDrawerLead(null);
-    // With nothing left to retry, the message has done its job on the page it was about.
-    if (!unsavedChangesRef.current.length) setLeadPersistenceError("");
+    // This message has done its job on the page it was about. One with something to retry stays.
+    setLeadPersistenceError("");
   }, [section]);
 
   // Google Calendar bits
@@ -563,10 +571,17 @@ function CrmDashboard({ authenticatedUser }) {
   // The list the debounced save's pending edits are measured from. A reload
   // re-bases it on the fresh list so pending edits are re-applied, not lost.
   const pendingBaseRef = useRef(null);
-  // Change sets whose save failed. They stay on this device, are shown on top
-  // of reloads, and are sent first with the next save or a retry.
+  // Change sets whose save failed. Only this page has them. They are shown on top
+  // of reloads of the list, and are sent first with the next save or a retry.
   const unsavedChangesRef = useRef([]);
-  const [hasUnsavedLeads, setHasUnsavedLeads] = useState(false);
+  const [notSaved, setNotSaved] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const askBeforeLeaving = useLeaveGuard();
+  const sendingRef = useRef([]);
+  const guardUnsaved = useCallback(
+    () => askBeforeLeaving(Boolean(sendingRef.current.length || pendingBaseRef.current || unsavedChangesRef.current.length)),
+    [askBeforeLeaving]
+  );
   // What to say once the changes on their way have been stored.
   const sayWhenSaved = useRef([]);
   const sayStored = useCallback((words) => { if (words.length) notify(words.join(" ")); }, [notify]);
@@ -574,6 +589,12 @@ function CrmDashboard({ authenticatedUser }) {
   // behind a dialog, so it is also said where it can be seen.
   const tellNotSaved = useCallback((words) => {
     setLeadPersistenceError(words);
+    if (words) notify(words, { tone: "bad" });
+  }, [notify]);
+  // The same for changes that are kept to try again: their notice comes with a button.
+  const tellKept = useCallback((error) => {
+    setLeadPersistenceError("");
+    const words = notSavedWords(unsavedChangesRef.current, error?.message);
     if (words) notify(words, { tone: "bad" });
   }, [notify]);
   const [leadsReloadToken, setLeadsReloadToken] = useState(0);
@@ -600,10 +621,13 @@ function CrmDashboard({ authenticatedUser }) {
   // Load per-user local cache immediately when user changes
   useEffect(() => {
     serverLeadsRef.current = { email: effectiveEmail || "", revision: "", leads: [] };
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
     pendingBaseRef.current = null;
     unsavedChangesRef.current = [];
     sayWhenSaved.current = [];
-    setHasUnsavedLeads(false);
+    setNotSaved("");
+    guardUnsaved();
     if (!effectiveEmail) {
       setLeads([]);
       setUserTags([]);
@@ -622,7 +646,7 @@ function CrmDashboard({ authenticatedUser }) {
     setLeads(lsLeads);
     setUserTags(lsTags);
     setTags(extractTags(lsLeads, lsTags));
-  }, [effectiveEmail]);
+  }, [effectiveEmail, guardUnsaved]);
 
   const fetchServerLeads = useCallback((email) => createLeadsApi(email).load(), []);
 
@@ -688,7 +712,7 @@ function CrmDashboard({ authenticatedUser }) {
   }, [effectiveEmail, leadsReloadToken]);
 
   // Save the unsaved change sets plus `changeSets`. On failure the given sets
-  // (and earlier unsaved ones) stay queued on this device.
+  // (and earlier unsaved ones) stay queued in this page.
   const postLeadChanges = useCallback(
     async (email, changeSets, keepOnFailure = changeSets) => {
       if (serverLeadsRef.current.email !== email) {
@@ -697,27 +721,32 @@ function CrmDashboard({ authenticatedUser }) {
       const earlier = unsavedChangesRef.current;
       const words = sayWhenSaved.current;
       sayWhenSaved.current = [];
+      sendingRef.current = [...earlier, ...changeSets];
+      guardUnsaved();
       try {
         const result = await saveLeadChanges({
           server: serverLeadsRef.current,
-          changeSets: [...earlier, ...changeSets],
+          changeSets: sendingRef.current,
           load: () => fetchServerLeads(email),
           send: createLeadsApi(email).send,
         });
         unsavedChangesRef.current = unsavedChangesRef.current.filter((set) => !earlier.includes(set));
-        setHasUnsavedLeads(unsavedChangesRef.current.length > 0);
-        if (!result.conflicts.length) sayStored(words);
+        setNotSaved(notSavedWords(unsavedChangesRef.current));
+        if (!result.conflicts.length) sayStored(earlier.length ? [savedWords(sendingRef.current)] : words);
         return result;
       } catch (error) {
         sayWhenSaved.current = [...words, ...sayWhenSaved.current];
         // Decided here, before the next save in line starts, so that one sends them too.
         const keep = typeof keepOnFailure === "function" ? keepOnFailure() : keepOnFailure;
         unsavedChangesRef.current = [...earlier, ...keep].filter(hasChanges);
-        setHasUnsavedLeads(unsavedChangesRef.current.length > 0);
+        setNotSaved(notSavedWords(unsavedChangesRef.current, error?.message));
         throw error;
+      } finally {
+        sendingRef.current = [];
+        guardUnsaved();
       }
     },
-    [fetchServerLeads, sayStored]
+    [fetchServerLeads, guardUnsaved, sayStored]
   );
 
   // After a save, show the stored list (an import, another tab, a kept
@@ -740,9 +769,6 @@ function CrmDashboard({ authenticatedUser }) {
     },
     [userTags]
   );
-
-  const unsavedMessage = (error) =>
-    `${String(error?.message || "Could not save client changes").replace(/[.\s]*$/, "")}. Your changes are kept on this device; retry to save them.`;
 
   // Debounced backend save
   const saveLeadsToBackend = useCallback(
@@ -769,6 +795,7 @@ function CrmDashboard({ authenticatedUser }) {
       }
 
       if (!pendingBaseRef.current) pendingBaseRef.current = previousLeads;
+      guardUnsaved();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
 
       saveTimerRef.current = setTimeout(() => {
@@ -778,6 +805,7 @@ function CrmDashboard({ authenticatedUser }) {
         const changes = diffLeads(pendingBaseRef.current || previousLeads, shown);
         pendingBaseRef.current = null;
         if (!hasChanges(changes) && !unsavedChangesRef.current.length) {
+          guardUnsaved();
           sayStored(sayWhenSaved.current.splice(0));
           return;
         }
@@ -787,32 +815,33 @@ function CrmDashboard({ authenticatedUser }) {
             showSavedLeads(email, shown, result);
             tellNotSaved(conflictMessage(result.conflicts));
           } catch (error) {
-            tellNotSaved(unsavedMessage(error));
+            tellKept(error);
           }
         });
         leadSaveQueueRef.current = operation.catch(() => {});
       }, 450);
     },
-    // eslint-disable-next-line
-    [effectiveEmail, userTags, postLeadChanges, sayStored, showSavedLeads, tellNotSaved]
+    [effectiveEmail, guardUnsaved, userTags, postLeadChanges, sayStored, showSavedLeads, tellKept, tellNotSaved]
   );
 
   const retryUnsavedLeads = useCallback(() => {
     const email = effectiveEmail;
-    if (!email || !unsavedChangesRef.current.length) return;
+    if (!email || retrying || !unsavedChangesRef.current.length) return;
     const shown = leadsRef.current;
+    setRetrying(true);
     const operation = leadSaveQueueRef.current.then(async () => {
       try {
         const result = await postLeadChanges(email, []);
         showSavedLeads(email, shown, result);
         tellNotSaved(conflictMessage(result.conflicts));
       } catch (error) {
-        tellNotSaved(unsavedMessage(error));
+        tellKept(error);
+      } finally {
+        setRetrying(false);
       }
     });
     leadSaveQueueRef.current = operation.catch(() => {});
-    // eslint-disable-next-line
-  }, [effectiveEmail, postLeadChanges, showSavedLeads, tellNotSaved]);
+  }, [effectiveEmail, postLeadChanges, retrying, showSavedLeads, tellKept, tellNotSaved]);
 
   // Take the debounced save's pending edits out of the timer so an immediate
   // save sends them too (and keeps them if it fails).
@@ -919,7 +948,7 @@ function CrmDashboard({ authenticatedUser }) {
         return updated;
       } catch (error) {
         if (kept) {
-          tellNotSaved(unsavedMessage(error));
+          tellKept(error);
           throw Object.assign(new Error(error?.message), { kept: true });
         }
         if (leadsRef.current === next) {
@@ -933,7 +962,7 @@ function CrmDashboard({ authenticatedUser }) {
         throw error;
       }
     },
-    [effectiveEmail, persistLeadsImmediately, tellNotSaved]
+    [effectiveEmail, persistLeadsImmediately, tellKept, tellNotSaved]
   );
 
   const persistUserTags = useCallback(
@@ -950,7 +979,13 @@ function CrmDashboard({ authenticatedUser }) {
     [effectiveEmail, leads]
   );
 
-  const handleSaveLead = (lead) => {
+  // `anyway` adds a client although another one has the same email address or phone number.
+  const handleSaveLead = (lead, anyway = false) => {
+    const same = lead.id || anyway ? null : sameContact(leads, lead);
+    if (same) {
+      setAlreadyHere({ ...same, typed: lead });
+      return;
+    }
     let newLeads;
     const said = `${lead.name || lead.email || lead.phone || "Client"} ${lead.id ? "saved" : "added"}.`;
 
@@ -1047,6 +1082,10 @@ function CrmDashboard({ authenticatedUser }) {
   };
 
   const handleLogout = () => {
+    const pending = pendingBaseRef.current ? [diffLeads(pendingBaseRef.current, leadsRef.current)] : [];
+    const unsaved = [...sendingRef.current, ...unsavedChangesRef.current, ...pending].filter(hasChanges);
+    if (unsaved.length && !window.confirm(lostOnLogoutWords(unsaved))) return;
+    clearTimeout(saveTimerRef.current);
     profileRequests.current?.abort();
     startSignOut();
     setUser(null);
@@ -1460,6 +1499,12 @@ function CrmDashboard({ authenticatedUser }) {
       <a className="crm-skip" href="#main" onClick={(event) => { event.preventDefault(); focusRow(); }}>Skip to content</a>
       <CommandPalette
         setSection={openSection}
+        clients={leads}
+        onOpenClient={setDrawerLead}
+        onSearchClients={(words) => {
+          setClientSearch(words);
+          openSection("dashboard");
+        }}
         isOwner={sessionCapabilities.platformOwner}
         canManageBilling={sessionCapabilities.canManageBilling}
       />
@@ -1470,7 +1515,7 @@ function CrmDashboard({ authenticatedUser }) {
         <button
           type="button"
           onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
-          aria-label="Quick search: jump to a page"
+          aria-label="Quick search: find a page or a client"
         >
           <LuSearch aria-hidden="true" />
         </button>
@@ -1512,13 +1557,13 @@ function CrmDashboard({ authenticatedUser }) {
         {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
         <TrialCommandBar key={"trial-" + effectiveEmail} user={user} />
         {/* A client can be changed from any page, so a failed save is said on all of them.
-            Not an alert: tellNotSaved has announced it. */}
-        {leadPersistenceError && (
+            Not an alert: tellNotSaved or tellKept has announced it. */}
+        {(leadPersistenceError || notSaved) && (
           <div className="ui-notice bad app-save-error">
-            <span>{leadPersistenceError}</span>
-            {hasUnsavedLeads && (
-              <button type="button" className="product-button" onClick={retryUnsavedLeads}>
-                Retry saving
+            <span>{[leadPersistenceError, notSaved].filter(Boolean).join(" ")}</span>
+            {notSaved && (
+              <button type="button" className="product-button" aria-disabled={retrying || undefined} onClick={retryUnsavedLeads}>
+                {retrying ? "Saving" : "Retry saving"}
               </button>
             )}
           </div>
@@ -1588,6 +1633,8 @@ function CrmDashboard({ authenticatedUser }) {
               filter={new URLSearchParams(location.search).get("filter") || ""}
               onFilter={openClients}
               onShowAll={() => openSection("dashboard")}
+              startSearch={clientSearch}
+              onSearchStarted={clearClientSearch}
               leads={leads}
               clientFeed={clientFeed} appointmentFeed={appointmentFeed}
               user={user}
@@ -1804,7 +1851,21 @@ function CrmDashboard({ authenticatedUser }) {
           setShowLeadModal(false);
           setEditLead(null);
         }}
-        onSave={handleSaveLead}
+        onSave={(lead) => handleSaveLead(lead)}
+      />
+      <SameClientDialog
+        match={alreadyHere}
+        onClose={() => setAlreadyHere(null)}
+        onAdd={(typed) => {
+          setAlreadyHere(null);
+          handleSaveLead(typed, true);
+        }}
+        onOpenClient={(client) => {
+          setAlreadyHere(null);
+          setShowLeadModal(false);
+          setEditLead(null);
+          setDrawerLead(client);
+        }}
       />
 
       <InviteTeamModal open={showInviteModal} user={user} onClose={() => setShowInviteModal(false)} />

@@ -1,0 +1,6 @@
+/* A client's email address is longer than what is said about a page. It goes
+   under the name when they do not fit beside each other, and breaks if it must. */
+.command-result.is-client { flex-wrap: wrap; gap: 2px 12px; }
+.command-result.is-client > :is(strong, small) { min-width: 0; overflow-wrap: anywhere; }
+.command-result.is-client > strong { flex: 1 8rem; }
+.command-result.is-client > small { margin-left: 32px; }

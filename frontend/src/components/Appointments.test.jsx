@@ -5,7 +5,7 @@ import Appointments, { localAppointmentKey } from "./Appointments";
 import { NoticeProvider } from "./Notices";
 
 const user = { email: "owner@example.com" };
-const appointment = { _localKey: "appt-1", title: "Colour consult", date: "2099-01-15", time: "10:00", done: false };
+const appointment = { _localKey: "appt-1", title: "Colour consult", date: "2026-01-15", time: "10:00", done: false };
 const lead = { id: "lead-1", name: "Jamie", email: "jamie@example.com", appointments: [appointment] };
 const imported = { id: "imported", name: "Imported Cara", email: "cara@example.com", imported_at: "2026-11-06T00:00:00Z" };
 
@@ -42,7 +42,7 @@ const openBooking = async (name = "Jamie", index = 0) => {
   fireEvent.click((await screen.findAllByRole("button", { name }))[index]);
   await screen.findByRole("dialog");
 };
-/** A visit still to come is completed from its dialog; a past one has Complete in its row. */
+/** Completes a visit that has started from its dialog. Its row has a Complete button of its own. */
 const completeBooking = async (name, index) => {
   await openBooking(name, index);
   fireEvent.click(screen.getByRole("button", { name: "Mark as complete" }));
@@ -156,10 +156,10 @@ describe("appointments saved before keys were stored", () => {
   const ana = { id: "ana", name: "Ana", email: "ana@example.com", appointments: [first, second] };
   const ben = { id: "ben", name: "Ben", email: "ben@example.com", appointments: [other] };
 
-  async function showLegacyAppointments() {
-    mockServer([ana, ben]);
+  async function showLegacyAppointments(leads = [ana, ben]) {
+    mockServer(leads);
     const saveLeads = vi.fn(async (next) => ({ leads: next, conflicts: [] }));
-    render(<Appointments user={user} leads={[ana, ben]} setLeads={vi.fn()} saveLeads={saveLeads} />);
+    render(<Appointments user={user} leads={leads} setLeads={vi.fn()} saveLeads={saveLeads} />);
     expect(await screen.findAllByRole("article", { name: slot.title })).toHaveLength(3);
     return saveLeads;
   }
@@ -167,12 +167,15 @@ describe("appointments saved before keys were stored", () => {
   const savedList = (saveLeads) => saveLeads.mock.calls[0][0];
 
   test("Done changes only the clicked appointment, not its identical twin or the other contact's", async () => {
-    const saveLeads = await showLegacyAppointments();
-    await completeBooking("Ana", 1);
+    const past = (client) => ({ ...client, appointments: client.appointments.map((visit) => ({ ...visit, date: "2026-01-15" })) });
+    const saveLeads = await showLegacyAppointments([past(ana), past(ben)]);
+    // The newest is listed first, so the second of the twins is on top.
+    await completeBooking("Ana", 0);
     await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
+    const [one, two] = past(ana).appointments;
     expect(savedList(saveLeads)).toEqual([
-      { ...ana, appointments: [first, { ...second, done: true }] },
-      ben,
+      { ...ana, appointments: [one, { ...two, done: true }] },
+      past(ben),
     ]);
   });
 
@@ -289,7 +292,7 @@ test("saving a no-show note records the outcome on a local appointment", async (
 
 test("saving a no-show note sends the actual outcome to the server", async () => {
   localStorage.clear();
-  const stored = { id: "server-visit", title: "Provider visit", lead_id: lead.id, lead_email: lead.email, appointment_time: "2099-01-15T10:00:00", timezone: "America/Toronto", status: "scheduled", done: false };
+  const stored = { id: "server-visit", title: "Provider visit", lead_id: lead.id, lead_email: lead.email, appointment_time: "2026-01-15T10:00:00", timezone: "America/Toronto", status: "scheduled", done: false };
   const writes = [];
   global.fetch = vi.fn(async (url, options = {}) => {
     if (options.method === "PUT") {
@@ -310,6 +313,26 @@ test("saving a no-show note sends the actual outcome to the server", async () =>
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "History" }));
   expect(within(screen.getByRole("article", { name: "Provider visit" })).getByText("No-show")).toBeInTheDocument();
+});
+
+test("a booking can be marked complete or missed from its dialog only once it has started", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const row = { id: "v", lead_id: lead.id, title: "Cut", timezone: "America/Toronto", appointment_time: "2026-12-22T10:00:00-05:00", status: "scheduled" };
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ appointments: [row], timezone: "America/Toronto" }) }));
+    for (const [now, offered] of [["2026-12-22T14:59:00Z", false], ["2026-12-22T15:00:00Z", true]]) {
+      vi.setSystemTime(new Date(now));
+      const { unmount } = render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+      await openBooking();
+      const dialog = within(screen.getByRole("dialog"));
+      expect(Boolean(dialog.queryByRole("button", { name: "Mark as complete" }))).toBe(offered);
+      expect(Boolean(dialog.queryByRole("button", { name: "Mark as no-show" }))).toBe(offered);
+      expect(dialog.getByRole("button", { name: "Cancel booking" })).toBeInTheDocument();
+      unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("visits that have passed", () => {
