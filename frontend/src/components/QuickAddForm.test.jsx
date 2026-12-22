@@ -56,10 +56,12 @@ test("the client list works from the keyboard and Escape closes it before the di
   fireEvent.keyDown(client, { key: "Escape" });
   expect(client).toHaveAttribute("aria-expanded", "false");
   expect(onCancel).not.toHaveBeenCalled();
+  // The list is in alphabetical order, whatever order the clients were added in.
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
   fireEvent.keyDown(client, { key: "ArrowDown" });
   fireEvent.keyDown(client, { key: "ArrowDown" });
   fireEvent.keyDown(client, { key: "Enter" });
-  expect(client).toHaveValue("Mara Sharma");
+  expect(client).toHaveValue("Ben Fictional");
   expect(client).toHaveAttribute("aria-expanded", "false");
 });
 

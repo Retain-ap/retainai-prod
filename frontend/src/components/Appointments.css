@@ -1,5 +1,5 @@
 /* The appointment list: what to show, then the days. Rows are in BookingParts.css. */
-.appts-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.appts-bar { container: appts-bar / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .appts-views { display: inline-flex; }
 .appts-views button {
   min-height: var(--ui-target);
@@ -17,6 +17,8 @@
 .appts-search { position: relative; flex: 0 1 340px; min-width: 0; margin-left: auto; }
 .appts-search svg { position: absolute; top: calc(50% - 10px); left: 12px; width: 20px; height: 20px; color: var(--ui-ink-2); pointer-events: none; }
 .appts-search .product-input { padding-left: 40px; }
+/* The browser draws its clear mark in blue. */
+.appts-search input::-webkit-search-cancel-button { filter: grayscale(1) brightness(0.4); }
 .appts-bar + .ui-notice { margin-top: 14px; }
 .appts .ui-loading, .appts .bk-empty { padding-top: 26px; }
 .appts-zone { margin: 14px 0 0; color: var(--ui-ink-2); font-size: var(--ui-text-s); }
@@ -27,4 +29,9 @@
   .appts-views button { padding-inline: 11px; }
   .appts-search { flex: 1 0 100%; order: 1; }
   .appts .bk-head { padding-top: 20px; }
+}
+/* The narrowest phones, and large text: a line for each. */
+@container appts-bar (max-width: 20.4rem) {
+  .appts-views, .appts-bar .product-button.primary { flex: 1 0 100%; }
+  .appts-views button { flex: 1; }
 }

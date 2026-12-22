@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import { LuCheck, LuChevronDown } from "react-icons/lu";
 import { appointmentStatusLabel, appointmentTimezoneLabel } from "./appointmentStatus";
 import { addDaysToDateKey, formatDateKey, formatTimeKey } from "./appointmentDateTime";
@@ -78,6 +78,8 @@ function FieldError({ id, children }) {
   return children ? <p id={id} className="bk-error" role="alert">{children}</p> : null;
 }
 
+const nameOf = (lead) => lead.name || lead.email || lead.phone || "Unnamed client";
+
 /** Type a few letters, pick a client. Arrow keys, Enter and Escape work as in any list. */
 export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
   const [typed, setTyped] = useState("");
@@ -85,14 +87,14 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
   const [active, setActive] = useState(0);
   const list = useRef(null);
   const selected = leads.find((lead) => String(lead.id) === String(value)) || null;
-  const nameOf = (lead) => lead.name || lead.email || lead.phone || "Unnamed client";
+  const sorted = useMemo(() => [...leads].sort((a, b) => nameOf(a).localeCompare(nameOf(b))), [leads]);
   const query = typed.trim().toLowerCase();
   // Names that start with what was typed come first, then any other match.
   const starts = (lead) => (` ${nameOf(lead).toLowerCase()}`.includes(` ${query}`) ? 0 : 1);
   const found = query
-    ? leads.filter((lead) => `${lead.name || ""} ${lead.email || ""} ${lead.phone || ""}`.toLowerCase().includes(query))
+    ? sorted.filter((lead) => `${lead.name || ""} ${lead.email || ""} ${lead.phone || ""}`.toLowerCase().includes(query))
       .sort((a, b) => starts(a) - starts(b))
-    : leads;
+    : sorted;
   const shown = found.slice(0, MATCHES_SHOWN);
 
   const choose = (lead) => {
@@ -120,11 +122,11 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
         placeholder={leads.length ? "Type a name" : ""}
         data-autofocus={autoFocus ? "" : undefined}
         aria-autocomplete="list"
-        aria-expanded={open}
+        aria-expanded={open && leads.length > 0}
         aria-controls={`${id}-list`}
         aria-activedescendant={open && shown[active] ? `${id}-${active}` : undefined}
         aria-invalid={Boolean(error)}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={error ? `${id}-error` : leads.length ? undefined : `${id}-none`}
         value={selected ? nameOf(selected) : typed}
         onClick={() => setOpen(true)}
         onChange={(event) => {
@@ -156,7 +158,7 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
       />
       <LuChevronDown className="bk-picker-mark" aria-hidden="true" />
       {/* Pressing a name must not take the focus out of the field first. */}
-      <div className="bk-options" hidden={!open} onMouseDown={(event) => event.preventDefault()}>
+      <div className="bk-options" hidden={!open || !leads.length} onMouseDown={(event) => event.preventDefault()}>
         <ul id={`${id}-list`} ref={list} role="listbox" aria-label="Clients">
           {shown.map((lead, index) => {
             const contact = lead.name ? lead.email || lead.phone : "";
@@ -175,10 +177,11 @@ export function ClientPicker({ id, leads, value, onChange, error, autoFocus }) {
             );
           })}
         </ul>
-        {!leads.length ? <p>No clients yet. Add one in Clients first.</p>
+        {!leads.length ? null
           : !found.length ? <p>No client matches “{typed.trim()}”.</p>
             : found.length > shown.length ? <p>Keep typing to see the other {found.length - shown.length}.</p> : null}
       </div>
+      {leads.length ? null : <p id={`${id}-none`} className="ui-hint">No clients yet. Add one in Clients first.</p>}
       <FieldError id={`${id}-error`}>{error}</FieldError>
     </div>
   );
@@ -304,11 +307,10 @@ export function BookingFields({ form, onChange, leads, errors = {}, timeZone, cl
 
 /** What saving a new booking sends to the client, said before it happens. */
 export function ConfirmationHint({ lead }) {
-  if (!lead) return null;
-  const name = firstNameOf(lead.name) || "This client";
+  const name = firstNameOf(lead?.name) || "This client";
   return (
     <p className="ui-hint bk-email">
-      {lead.email
+      {!lead ? "This also sends a confirmation email, if the client has an address." : lead.email
         ? `This also sends a confirmation email to ${lead.email}.`
         : `${name} has no email address, so no confirmation is sent.`}
     </p>

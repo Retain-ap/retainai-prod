@@ -6,7 +6,8 @@
 .cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; }
 .cal-toolbar h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
 .cal-total { color: var(--ui-ink-2); font-variant-numeric: tabular-nums; }
-.cal-pager { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+/* The arrow itself, not the space around it, ends at the page's edge. */
+.cal-pager { display: flex; align-items: center; gap: 2px; margin: 0 -14px 0 auto; }
 .cal-pager .product-button { margin-right: 4px; }
 .cal-icon {
   display: grid;
@@ -26,19 +27,20 @@
 /* ---------- the month ---------- */
 .cal-weekdays, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .cal-weekdays { padding: 4px 0 6px; color: var(--ui-ink-2); font-size: var(--ui-text-s); font-weight: 500; }
-.cal-weekdays span { padding-left: 8px; }
 .cal-weekdays i { font-style: normal; }
 .cal-grid { border-top: 1px solid var(--ui-line); }
 .cal-week { border-bottom: 1px solid var(--ui-line); background: var(--ui-page); }
+/* The figures stand on the page's left edge; the open day's box hangs outside it. */
 .cal-date {
   position: relative;
+  left: -8px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   min-width: 0;
   min-height: 88px;
-  padding: 7px 4px 6px 8px;
+  padding: 7px 2px 6px 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -48,9 +50,9 @@
   text-align: left;
   touch-action: manipulation;
 }
-.cal-number { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-height: 26px; }
+.cal-number { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-height: 26px; }
 .cal-number b { font-size: 1rem; font-variant-numeric: tabular-nums; font-weight: 600; }
-.cal-number em { font-style: normal; font-weight: 700; }
+.cal-number em { font-stretch: 80%; font-style: normal; font-weight: 700; }
 .cal-weekday { display: none; }
 .cal-booked { color: var(--ui-action); font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .cal-booked b { font-weight: 700; }
@@ -58,9 +60,7 @@
 .cal-others > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-others svg { display: none; width: 16px; height: 16px; }
 
-.cal-date.is-past .cal-number b { font-weight: 500; }
 .cal-date.is-past .cal-booked { color: var(--ui-ink-2); }
-.cal-date.is-past .cal-booked b { font-weight: 600; }
 .cal-date.is-other { color: var(--ui-ink-2); }
 .cal-date.is-other .cal-number b { font-weight: 400; }
 /* Today wears ink, whichever day is open. */
@@ -88,12 +88,19 @@
 .cal-day-head h3 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
 .cal-day-head p { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 4px 0 0; color: var(--ui-ink-2); font-variant-numeric: tabular-nums; line-height: 1.4; }
 .cal-is-today { color: var(--ui-ink); font-weight: 650; }
-.cal-day-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.cal-day-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-right: -10px; }
 .cal .bk { --pad: 0px; }
+.cal .bk-list { --when: 5.5rem; }
 .cal .bk-now span { padding-right: 0; }
 .cal .bk-row.is-note .bk-name { white-space: pre-line; font-weight: 500; overflow-wrap: anywhere; }
 .cal .bk-row.is-note .bk-when b { font-weight: 500; }
-.cal .bk-row.is-note .bk-actions { margin-right: -12px; }
+/* Edit and delete stay beside the note's first line, however narrow the day is. */
+.cal .bk-row.is-note .bk-actions { grid-column: 3; grid-row: 1; align-self: start; justify-self: end; gap: 0; margin: -11px -12px -11px 0; }
+@container bookings (max-width: 21.5rem) {
+  .cal .bk-row.is-note .bk-actions { grid-column: 2; }
+  .cal .bk-row.is-note .bk-when { grid-column: 1; }
+  .cal .bk-row.is-note .bk-who { grid-column: 1 / -1; }
+}
 .cal-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 14px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
 .cal-hint .ui-link { display: inline-flex; align-items: center; min-height: 44px; }
 
@@ -101,6 +108,9 @@
   .cal-layout { grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 1fr); align-items: start; gap: 32px; }
   .cal-day { padding-left: 32px; border-left: 1px solid var(--ui-line); min-height: 100%; }
   .cal-day-head { display: block; }
+  /* On one line with the month's name. */
+  .cal-day-head h3 { display: flex; align-items: center; min-height: 44px; }
+  .cal-day-head p { margin-top: 0; }
   .cal-day-actions { margin-top: 12px; }
 }
 @container calendar (min-width: 62rem) {
@@ -113,8 +123,8 @@
   .cal-toolbar { gap: 4px 6px; }
   .cal-pager .product-button { padding-inline: 10px; }
   .cal-weekdays { padding: 2px 0 4px; }
-  .cal-weekdays span { padding: 0; text-align: center; }
-  .cal-date { align-items: center; gap: 1px; min-height: 56px; padding: 5px 2px 4px; }
+  .cal-weekdays span { text-align: center; }
+  .cal-date { left: 0; align-items: center; gap: 1px; min-height: 56px; padding: 5px 2px 4px; }
   .cal-number em, .cal-booked > span, .cal-others > span > span { display: none; }
   .cal-date.is-today .cal-number b { margin: 0; }
   .cal-others { flex-direction: row; justify-content: center; gap: 2px; }
@@ -149,6 +159,8 @@
   background: none;
   color: var(--ui-ink-2);
 }
+/* Google's events are only on the calendar, so the list need not mention them. */
+.crm-section-calendar .calendar-views + .ui-notice:has(+ .appts) { display: none; }
 .crm-section-calendar .calendar-views + .ui-notice > span { flex: 0 1 auto; }
 .crm-section-calendar .calendar-views + .ui-notice .product-button {
   padding-inline: 0;
@@ -158,18 +170,26 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.crm-section-calendar .calendar-views > .product-button { padding-inline: 0; }
 @media (min-width: 621px) {
-  /* It shares the line of the two tabs. */
+  /* The rule under the tabs runs on under Refresh. */
+  .crm-section-calendar .calendar-views:has(> .product-button) { gap: 0; }
+  .crm-section-calendar .calendar-views > .product-button { border: 0; border-bottom: 1px solid var(--ui-line); border-radius: 0; }
+}
+@media (min-width: 760px) {
+  /* It shares the line of the two tabs, unless Refresh is there. */
   .crm-section-calendar > div:has(> .calendar-views) { position: relative; }
-  .crm-section-calendar .calendar-views + .ui-notice { position: absolute; top: 0; right: 0; height: 44px; margin: 0; }
-  .crm-section-calendar .calendar-views:has(+ .ui-notice) .product-tabs { padding-right: 22rem; }
+  .crm-section-calendar .calendar-views:not(:has(> .product-button)) + .ui-notice { position: absolute; top: 0; right: 0; height: 44px; margin: 0; }
 }
 @media (max-width: 620px) {
   .crm-section-calendar .app-section-hero { margin-bottom: 10px; }
   .crm-section-calendar .app-section-hero p { display: none; }
-  .crm-section-calendar .calendar-views { margin-bottom: 8px; }
-  .crm-section-calendar .calendar-views:has(+ .ui-notice) { margin-bottom: 0; }
+  .crm-section-calendar .calendar-views { margin-bottom: 14px; }
+  .crm-section-calendar .calendar-views:has(+ .ui-notice + .cal) { margin-bottom: 0; }
   .crm-section-calendar .calendar-views + .ui-notice { margin-bottom: 4px; font-size: var(--ui-text-s); }
+}
+@media (max-width: 359px) {
+  .crm-section-calendar .calendar-views + .ui-notice { padding-top: 10px; }
 }
 
 /* 390px with text at 200% lays out like a 195px phone: days wrap, each with
