@@ -514,6 +514,22 @@ describe("the keyboard after Back", () => {
     expect(button("Open Ben")).toHaveFocus();
   });
 
+  test("finds that row at the same height on screen, however tall the rows above it are drawn this time", async () => {
+    let above = 1900;
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+      if (!this.matches('[data-flip="c-Ben"], [data-flip="c-Ben"] *')) return { top: 0 };
+      // Once scrolled to, the rows above get their real height after that frame.
+      if (above === 2100 && root.scrollTop === 1700) queueMicrotask(() => { above = 2700; });
+      return { top: above - root.scrollTop };
+    });
+    await leaveFrom("Open Ben");
+    above = 2100;
+    await goBack();
+    await waitFor(() => expect(button("Open Ben")).toHaveFocus());
+    expect(root.scrollTop).toBe(2300);
+    rects.mockRestore();
+  });
+
   test("waits for that row when the list is drawn late", async () => {
     await leaveFrom("Open Ben");
     clientRows.names = [];

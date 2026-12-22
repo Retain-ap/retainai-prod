@@ -27,7 +27,7 @@ export function focusRow(name) {
 export function onScreen(item) {
   const top = document.querySelector(".crm-mobile-header")?.offsetHeight || 0;
   const at = item.getBoundingClientRect();
-  return at.top >= top && at.top < window.innerHeight;
+  return item.isConnected && at.top >= top && at.top < window.innerHeight;
 }
 
 /**

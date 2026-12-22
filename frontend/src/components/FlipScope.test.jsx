@@ -3,7 +3,7 @@
 import { vi } from "vitest";
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import FlipScope, { focusPlaceLeft } from "./FlipScope";
+import FlipScope, { focusPlaceLeft, onScreen } from "./FlipScope";
 import { MOTION } from "../motion";
 
 const HEIGHT = 60;
@@ -116,6 +116,15 @@ describe("the place that was left", () => {
     screen.getByRole("heading", { name: "Past due" }).getBoundingClientRect = () => ({ top: -10 });
     focusPlaceLeft();
     expect(screen.getByRole("button", { name: "ava" })).toHaveFocus();
+  });
+
+  test("is not a control that has gone with its page", () => {
+    page();
+    const ava = screen.getByRole("button", { name: "ava" });
+    ava.getBoundingClientRect = () => ({ top: 0 });
+    expect(onScreen(ava)).toBe(true);
+    ava.remove();
+    expect(onScreen(ava)).toBe(false);
   });
 
   test("is another control when no title or row is in view", () => {

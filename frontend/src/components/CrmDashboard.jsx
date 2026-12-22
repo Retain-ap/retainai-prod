@@ -327,7 +327,8 @@ function CrmDashboard({ authenticatedUser }) {
     const remember = () => {
       if (!onThisPage() || wantedPlace.current !== null) return;
       const at = lastFocus.current;
-      places.current.set(pageKey.current, { top: scroller.scrollTop, row: at && onScreen(at) ? at.closest("[data-flip]")?.dataset.flip : "" });
+      const row = at && onScreen(at) ? at.closest("[data-flip]") : null;
+      places.current.set(pageKey.current, { top: scroller.scrollTop, row: row?.dataset.flip, y: row?.getBoundingClientRect().top });
     };
     // A drawer or dialog lies over the page: its row is still the one that was left.
     const rememberRow = ({ target }) => {
@@ -363,13 +364,19 @@ function CrmDashboard({ authenticatedUser }) {
     if (wantedPlace.current === null) return undefined;
     scroller.scrollTop = wantedPlace.current;
     const until = performance.now() + 1500;
-    const row = goingBack.current ? places.current.get(location.key)?.row : "";
+    const { row, y } = (goingBack.current && places.current.get(location.key)) || {};
     let frame;
+    let last;
     const settle = () => {
       if (wantedPlace.current === null) return;
-      scroller.scrollTop = wantedPlace.current;
-      const long = scroller.scrollHeight - scroller.clientHeight >= wantedPlace.current;
-      if (!(long && (!row || rowNamed(row))) && performance.now() < until) {
+      // A long list only guesses the height of rows it has not drawn, so the
+      // row goes back to where it was on screen, until it no longer moves.
+      const left = rowNamed(row);
+      const now = left?.getBoundingClientRect().top;
+      scroller.scrollTop = left ? scroller.scrollTop + now - y : wantedPlace.current;
+      const there = left ? now === last : !row && scroller.scrollHeight - scroller.clientHeight >= wantedPlace.current;
+      last = left?.getBoundingClientRect().top;
+      if (!there && performance.now() < until) {
         frame = requestAnimationFrame(settle);
         return;
       }
