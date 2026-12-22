@@ -31,6 +31,7 @@ import {
   FaExternalLinkAlt,
   FaFileImport,
 } from "react-icons/fa";
+import "./settings-shell.css";
 import "./settings.css";
 
 import { apiUrl } from "../apiBase";

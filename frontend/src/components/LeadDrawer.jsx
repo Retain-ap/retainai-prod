@@ -9,6 +9,7 @@ import { readLocal } from "../browserStorage";
 
 
 import { contactUpdates } from "./contactUpdates";
+import "./LeadDrawer.css";
 
 function formatDateTime(v) {
   if (!v) return "—";

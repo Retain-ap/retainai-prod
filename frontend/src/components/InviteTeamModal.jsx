@@ -1,7 +1,29 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { LuX } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
+import "./product-system.css";
 
-export default function InviteTeamModal({ user, onClose }) {
+/** Invite someone to the workspace. Keep it mounted with `open`, so it can leave the way it came. */
+export default function InviteTeamModal({ user, onClose, open = true }) {
+  return (
+    <Dialog open={open} onClose={onClose} className="ui-dialog">
+      <DialogBackdrop transition className="ui-dialog-scrim" />
+      <div className="ui-dialog-layout">
+        <DialogPanel transition className="ui-dialog-panel">
+          <div className="ui-dialog-head">
+            <DialogTitle as="h2">Invite a teammate</DialogTitle>
+            <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
+          </div>
+          <Invite user={user} onClose={onClose} />
+        </DialogPanel>
+      </div>
+    </Dialog>
+  );
+}
+
+// Mounted with each opening, so every invitation starts from a blank form.
+function Invite({ user, onClose }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
   const [loading, setLoading] = useState(false);
@@ -46,7 +68,7 @@ export default function InviteTeamModal({ user, onClose }) {
       await navigator.clipboard.writeText(result.accept_url);
       setCopyStatus("Invite link copied.");
     } catch {
-      setCopyStatus("Could not copy automatically. Select the link below.");
+      setCopyStatus("Could not copy automatically. Select the link above.");
     }
   }
 
@@ -55,156 +77,57 @@ export default function InviteTeamModal({ user, onClose }) {
     `Hey,\n\nYou've been invited to join our RetainAI workspace.\nClick to accept: ${result?.accept_url}\n\nThanks!`
   );
 
-  // ESC to close
-  useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose?.();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  if (!result) {
+    return (
+      <form onSubmit={createInvite}>
+        <div className="ui-field">
+          <label htmlFor="invite-email">Email</label>
+          <input
+            id="invite-email"
+            className="product-input"
+            type="email"
+            placeholder="teammate@company.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            data-autofocus
+            required
+          />
+        </div>
+        <div className="ui-field">
+          <label htmlFor="invite-role">Role</label>
+          <select id="invite-role" className="product-input" value={role} onChange={(e) => setRole(e.target.value)}>
+            <option value="member">Member</option>
+            <option value="manager">Manager</option>
+          </select>
+        </div>
+        {error && <div role="alert" className="ui-notice bad">{error}</div>}
+        <div className="ui-actions">
+          <button type="submit" className="product-button primary" disabled={loading}>
+            {loading ? "Creating…" : "Create invite"}
+          </button>
+          <button type="button" className="product-button" onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
 
   return (
-    <div style={styles.backdrop} onClick={onClose}>
-      <div style={styles.card} onClick={(e) => e.stopPropagation()}>
-        <div style={styles.header}>
-          <h3 style={styles.title}>Invite a teammate</h3>
-          <button style={styles.close} onClick={onClose} aria-label="Close">×</button>
-        </div>
-
-        {!result && (
-          <form onSubmit={createInvite}>
-            <div style={styles.field}>
-              <label style={styles.label}>Email</label>
-              <input
-                style={styles.input}
-                type="email"
-                placeholder="teammate@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-
-            <div style={styles.field}>
-              <label style={styles.label}>Role</label>
-              <select
-                style={styles.select}
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-              >
-                <option value="member">Member</option>
-                <option value="manager">Manager</option>
-              </select>
-            </div>
-
-            {error && <div style={styles.error}>{error}</div>}
-
-            <button type="submit" style={styles.primary} disabled={loading}>
-              {loading ? "Creating..." : "Create Invite"}
-            </button>
-          </form>
-        )}
-
-        {result && (
-          <div>
-            <div style={styles.successBox}>
-              <div style={{ color: "#f7cb53", fontWeight: 800, marginBottom: 6 }}>
-                Invite created
-              </div>
-              <div style={{ color: "#ddd", fontSize: "0.98em" }}>
-                Share this link with your teammate:
-              </div>
-              <div style={styles.linkRow}>
-                <code style={styles.linkCode}>{result.accept_url}</code>
-                <button style={styles.secondary} onClick={copyLink}>Copy</button>
-              </div>
-              {copyStatus ? <div style={{ color: "#9fd8b9", marginTop: 8 }}>{copyStatus}</div> : null}
-            </div>
-
-            <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
-              <a
-                href={`mailto:?subject=${subject}&body=${body}`}
-                style={styles.outline}
-              >
-                Send via Email
-              </a>
-              <a
-                href={`https://wa.me/?text=${encodeURIComponent(
-                  `Join our RetainAI workspace: ${result.accept_url}`
-                )}`}
-                target="_blank" rel="noreferrer"
-                style={styles.outline}
-              >
-                Send via WhatsApp
-              </a>
-            </div>
-
-            <div style={{ marginTop: 18, display: "flex", justifyContent: "flex-end" }}>
-              <button style={styles.primary} onClick={onClose}>Done</button>
-            </div>
-          </div>
-        )}
+    <div>
+      <p role="status">Invite created. Share this link with your teammate:</p>
+      <p className="invite-link">{result.accept_url}</p>
+      <div className="ui-actions">
+        <button type="button" className="product-button primary" onClick={copyLink}>Copy link</button>
+        <a className="product-button" href={`mailto:?subject=${subject}&body=${body}`}>Send by email</a>
+        <a
+          className="product-button"
+          href={`https://wa.me/?text=${encodeURIComponent(`Join our RetainAI workspace: ${result.accept_url}`)}`}
+          target="_blank" rel="noreferrer"
+        >
+          Send by WhatsApp
+        </a>
+        <button type="button" className="product-button quiet" onClick={onClose}>Done</button>
       </div>
+      <p role="status" className="ui-hint">{copyStatus}</p>
     </div>
   );
 }
-
-const styles = {
-  backdrop: {
-    position: "fixed", inset: 0, background: "#0008",
-    display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999
-  },
-  card: {
-    width: "100%", maxWidth: 520, background: "#232323",
-    borderRadius: 16, padding: "22px 22px 20px 22px",
-    border: "1.8px solid #2b2b2b", boxShadow: "0 12px 40px #000a"
-  },
-  header: { display: "flex", alignItems: "center", justifyContent: "space-between" },
-  title: { margin: 0, color: "#f7cb53", fontWeight: 900, fontSize: "1.22em" },
-  close: {
-    background: "transparent", color: "#fff", border: "none",
-    fontSize: 28, lineHeight: 1, cursor: "pointer"
-  },
-  field: { marginBottom: 14 },
-  label: { display: "block", color: "#e9edef", fontWeight: 700, marginBottom: 6 },
-  input: {
-    width: "100%", padding: "12px 13px", borderRadius: 9, outline: "none",
-    border: "1.5px solid #3a3a3a", background: "#181a1b", color: "#fff",
-    fontWeight: 700
-  },
-  select: {
-    width: "100%", padding: "12px 13px", borderRadius: 9, outline: "none",
-    border: "1.5px solid #3a3a3a", background: "#181a1b", color: "#fff",
-    fontWeight: 700
-  },
-  primary: {
-    width: "100%", background: "#f7cb53", color: "#232323",
-    border: "none", borderRadius: 9, padding: "13px 18px",
-    fontWeight: 900, cursor: "pointer", fontSize: "1.05em"
-  },
-  secondary: {
-    background: "#2a2a2a", color: "#fff", border: "1px solid #3a3a3a",
-    borderRadius: 8, padding: "8px 12px", fontWeight: 800, cursor: "pointer"
-  },
-  outline: {
-    textDecoration: "none", background: "#232323", color: "#fff",
-    border: "1.4px solid #f7cb53", borderRadius: 9, padding: "10px 14px",
-    fontWeight: 800, display: "inline-block"
-  },
-  successBox: {
-    background: "#1d1e20", borderRadius: 12, padding: 14,
-    border: "1.5px solid #333", marginTop: 4
-  },
-  linkRow: {
-    display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap"
-  },
-  linkCode: {
-    flex: 1, minWidth: 280, background: "#141516", color: "#e6e6e6",
-    borderRadius: 8, padding: "10px 12px", border: "1px solid #2a2a2a",
-    wordBreak: "break-all"
-  },
-  error: {
-    background: "#3a1717", color: "#ffd1d1",
-    border: "1px solid #5a1f1f", borderRadius: 8, padding: "8px 10px",
-    marginBottom: 10, fontWeight: 700
-  }
-};

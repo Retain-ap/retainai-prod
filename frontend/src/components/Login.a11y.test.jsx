@@ -151,7 +151,7 @@ describe("returning from a finished checkout", () => {
 
 test("Remember me stays together with a touch-sized label", () => {
   const style = document.createElement("style");
-  style.textContent = fs.readFileSync("src/retainai-ui.css", "utf8");
+  style.textContent = fs.readFileSync("src/components/auth.css", "utf8");
   document.head.appendChild(style);
   try {
     render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);

@@ -41,7 +41,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => { global.fetch = originalFetch; delete window.matchMedia; delete window.RetainAI; localStorage.clear(); vi.restoreAllMocks(); });
-const dashboard = (user = member, path = "/app") => <MemoryRouter initialEntries={[path]}><CrmDashboard authenticatedUser={user} /></MemoryRouter>;
+const dashboard = (user = member, path = "/app?section=overview") => <MemoryRouter initialEntries={[path]}><CrmDashboard authenticatedUser={user} /></MemoryRouter>;
 const changed = () => act(() => window.dispatchEvent(new Event("appointments:changed")));
 async function mount() { const view = render(dashboard()); await waitFor(() => expect(reads).toHaveLength(1)); return view; }
 

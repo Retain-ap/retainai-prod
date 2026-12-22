@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FocusTrap } from "@headlessui/react";
-import { FaSearch } from "react-icons/fa";
+import {
+  LuBell, LuCalendarDays, LuChartNoAxesColumn, LuFileText, LuLayoutDashboard, LuMessageSquare,
+  LuPenLine, LuRepeat, LuSearch, LuSettings, LuSun, LuUsers, LuWorkflow,
+} from "react-icons/lu";
 import "./product-system.css";
 
 export default function CommandPalette({ setSection, isOwner, canManageBilling = false }) {
@@ -28,16 +31,18 @@ export default function CommandPalette({ setSection, isOwner, canManageBilling =
   }, []);
   const actions = useMemo(
     () => [
-      ["overview", "Open retention briefing", "Overview"],
-      ["dashboard", "Open clients", "Clients"],
-      ["messages", "Open messages", "Communication"],
-      ["ai-prompts", "Open AI prompts and message studio", "Communication"],
-      ["calendar", "Open calendar", "Scheduling"],
-      ["automations", "Open automation playbooks", "Growth"],
-      ["analytics", "Open analytics", "Insights"],
-      ...(canManageBilling ? [["invoices", "Open invoices", "Billing"]] : []),
-      ["settings", "Open settings", "Account"],
-      ...(isOwner ? [["owner", "Open owner command centre", "Platform"]] : []),
+      ["myday", "Today", "Bookings and who is past due", LuSun],
+      ["dashboard", "Clients", "Everyone you look after", LuUsers],
+      ["calendar", "Calendar", "Bookings by month and as a list", LuCalendarDays],
+      ["messages", "Messages", "WhatsApp conversations", LuMessageSquare],
+      ["overview", "Overview", "Retention briefing", LuRepeat],
+      ["analytics", "Insights", "Analytics and trends", LuChartNoAxesColumn],
+      ...(canManageBilling ? [["invoices", "Invoices", "Billing", LuFileText]] : []),
+      ["ai-prompts", "AI Studio", "Draft a message with AI", LuPenLine],
+      ["automations", "Automations", "Playbooks that run for you", LuWorkflow],
+      ["notifications", "Notifications", "Activity and reminders", LuBell],
+      ["settings", "Settings", "Account, team and connections", LuSettings],
+      ...(isOwner ? [["owner", "Owner Console", "Platform", LuLayoutDashboard]] : []),
     ],
     [canManageBilling, isOwner]
   );
@@ -61,16 +66,16 @@ export default function CommandPalette({ setSection, isOwner, canManageBilling =
   return (
     <div className="command-overlay" onMouseDown={() => setOpen(false)}>
       <FocusTrap as="div" role="dialog" aria-modal="true" aria-label="Command palette" initialFocus={search} onKeyDown={navigate} className="command-panel" onMouseDown={(event) => event.stopPropagation()}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <FaSearch style={{ color: "var(--ra-gold)" }} />
-          <input ref={search} type="search" aria-label="Search pages" className="product-input" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} placeholder="Search RetainAI or jump to a page…" />
+        <div className="command-search">
+          <LuSearch aria-hidden="true" />
+          <input ref={search} type="search" aria-label="Search pages" className="product-input" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} placeholder="Jump to a page" />
         </div>
         <div className="command-results">
-          {!filtered.length && <button className="product-button" onClick={reset}>Clear search</button>}
-          {filtered.map(([section, label, group], index) => (
-            <button className="command-result" key={section} aria-current={index === selected}
+          {!filtered.length && <button type="button" className="product-button" onClick={reset}>Clear search</button>}
+          {filtered.map(([section, label, group, Icon], index) => (
+            <button type="button" className="command-result" key={section} aria-current={index === selected}
               onFocus={() => setSelected(index)} onClick={() => choose(section)}>
-              <strong>{label}</strong><small>{group}</small>
+              <Icon aria-hidden="true" /><strong>{label}</strong><small>{group}</small>
             </button>
           ))}
         </div>

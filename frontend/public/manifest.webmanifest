@@ -10,8 +10,8 @@
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0f1115",
-  "theme_color": "#0f1115",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -28,9 +28,9 @@
   ],
   "shortcuts": [
     {
-      "name": "My day",
-      "short_name": "My day",
-      "description": "Today's bookings, new requests and money owed",
+      "name": "Today",
+      "short_name": "Today",
+      "description": "Today's bookings, clients past their usual visit and new requests",
       "url": "/app?section=myday&source=pwa",
       "icons": [
         {

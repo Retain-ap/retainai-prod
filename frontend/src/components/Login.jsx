@@ -6,6 +6,7 @@ import logo from "../assets/logo.png";
 import defaultAvatar from "../assets/default-avatar.svg";
 import { API_BASE, apiUrl } from "../apiBase";
 import { removeLocal, writeLocal } from "../browserStorage";
+import "./auth.css";
 
 // ---- Theme ----
 const BG = {

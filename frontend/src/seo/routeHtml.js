@@ -44,12 +44,12 @@ function fallbackContent(meta, path) {
   const title = escapeHtml(page?.heading || meta.title);
   const description = escapeHtml(page?.intro || meta.description);
   const action = path === "/signup"
-    ? '<a href="/signup" style="color:#f5d87e">Start a 14-day trial</a>'
-    : '<a href="/" style="color:#f5d87e">RetainAI home</a>';
+    ? '<a href="/signup" style="color:#17573f">Start a 14-day trial</a>'
+    : '<a href="/" style="color:#17573f">RetainAI home</a>';
   return (
-    '<main style="min-height:100vh;background:#0b0c0e;color:#fff;padding:64px 7%;font-family:Arial,sans-serif">' +
+    '<main style="min-height:100vh;background:#fff;color:#12211b;padding:64px 7%;font-family:system-ui,sans-serif">' +
     `<h1 style="font-size:40px;line-height:1.1">${title}</h1>` +
-    `<p style="font-size:19px;line-height:1.6;color:#c8cad0;max-width:760px">${description}</p>` +
+    `<p style="font-size:19px;line-height:1.6;color:#4c5c54;max-width:760px">${description}</p>` +
     (page ? page.sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2><p>${escapeHtml(section.copy)}</p></section>`).join("") : "") +
     (path === "/about" ? '<p>Mateo Zufic — Owner, RetainAI. <a href="mailto:owner@retainai.ca">Contact Mateo</a>.</p>' : "") +
     (path === "/pricing" ? faqFallback() : "") +

@@ -68,17 +68,7 @@ export class WorkspaceBoundary extends React.Component {
 
 function WorkspaceLoading() {
   return (
-    <div
-      role="status"
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        placeItems: "center",
-        background: "#0f1115",
-        color: "#d7d3ca",
-        fontWeight: 700,
-      }}
-    >
+    <div role="status" className="auth-gate">
       Loading your workspace…
     </div>
   );

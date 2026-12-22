@@ -1,0 +1,46 @@
+.lead-drawer-tabs {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lead-drawer-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.lead-drawer-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .lead-drawer-tabs {
+    scroll-snap-type: x proximity;
+  }
+
+  .lead-drawer-tab {
+    scroll-snap-align: start;
+  }
+
+  .lead-drawer {
+    width: min(430px, 100vw) !important;
+    min-width: 0 !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+  }
+}
+
+@media (max-width: 620px) {
+
+  .lead-drawer-tabs {
+    gap: 5px !important;
+    padding: 10px 12px 8px !important;
+  }
+
+  .lead-drawer-tab {
+    min-height: 40px;
+    padding: 8px 12px !important;
+  }
+}

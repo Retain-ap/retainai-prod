@@ -40,7 +40,7 @@ vi.mock("./Insights", () => ({ default: () => null }));
 vi.mock("./Invoices", () => ({ default: () => null }));
 vi.mock("./Automations", () => ({ default: () => <div>Automation playbooks</div> }));
 vi.mock("./InviteTeamModal", () => ({ default: () => null }));
-vi.mock("./RetentionCommandCenter", () => ({ default: ({ onSettings, onOpenMessages, onOpenAppointments, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
+vi.mock("./RetentionCommandCenter", () => ({ default: ({ leads, onSettings, onOpenMessages, onOpenAppointments, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<output data-testid="outreach">{(leads || []).map((lead) => lead.last_outreach_at).join()}</output><button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
 vi.mock("./OwnerConsole", () => ({ default: () => <div>Platform owner console</div> }));
 vi.mock("./TrialCommandBar", () => ({ default: () => null }));
 
@@ -66,7 +66,7 @@ beforeEach(() => {
 afterEach(() => { global.fetch = originalFetch; localStorage.clear(); delete window.RetainAI; delete window.matchMedia; });
 
 test("browser back restores the initial overview and forward restores contacts", async () => {
-  await mount();
+  await mount("/app?section=overview");
   expect(screen.getByText("Retention overview")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "dashboard", exact: true }));
   expect(screen.getByText("Contact records")).toBeInTheDocument();
@@ -134,7 +134,7 @@ test("the dashboard loads and signs out when localStorage is blocked from the st
   });
   try {
     render(
-      <MemoryRouter initialEntries={["/app"]}>
+      <MemoryRouter initialEntries={["/app?section=overview"]}>
         <Routes>
           <Route path="/app" element={<CrmDashboard authenticatedUser={member} />} />
           <Route path="/login" element={<Login />} />
@@ -165,7 +165,7 @@ test("a regular Calendar visit resets a previous appointments deep link", async 
 test("command palette changes the URL and history restores Settings", async () => {
   await mount("/app?tab=profile");
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-  fireEvent.click(screen.getByRole("button", { name: /Open clients/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Everyone you look after/ }));
   expect(screen.getByText("Contact records")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/app?section=dashboard");
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
@@ -173,7 +173,7 @@ test("command palette changes the URL and history restores Settings", async () =
 });
 
 test("an overview shortcut and team shortcut keep their destinations in the URL", async () => {
-  await mount();
+  await mount("/app?section=overview");
   fireEvent.click(screen.getByRole("button", { name: "Overview messages shortcut" }));
   expect(screen.getByText("Message inbox")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("section=messages");
@@ -216,11 +216,11 @@ test("onboarding shortcuts preserve their destination when leaving an import dee
 
 test("navigation events cannot open a privileged page for a standard team member", async () => {
   await mount("/app?section=owner", { ...member, role: "member" });
-  expect(screen.getByText("Retention overview")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
   for (const section of ["owner", "invoices", "__proto__"]) {
     act(() => window.RetainAI.openSection(section));
     act(() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: section })));
-    expect(screen.getByText("Retention overview")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
     expect(screen.queryByText("Platform owner console")).not.toBeInTheDocument();
   }
 });
@@ -258,7 +258,7 @@ test("the chosen contact source survives navigation and unknown values use the g
 });
 
 test("the setup checklist's Add appointment opens the appointment list; contact import stays separate", async () => {
-  await mount();
+  await mount("/app?section=overview");
   fireEvent.click(screen.getByRole("button", { name: "Setup add appointment" }));
   expect(await screen.findByText("Appointment list")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\?section=calendar&view=appointments$/);
@@ -282,7 +282,7 @@ test.each([
 });
 
 test("Draft follow-up opens AI Studio on that customer with its context; nothing is sent", async () => {
-  await mount("/app");
+  await mount("/app?section=overview");
   fireEvent.click(screen.getByRole("button", { name: "Rebook draft" }));
   expect(screen.getByTestId("location")).toHaveTextContent("/app?section=ai-prompts");
   expect(screen.getByTestId("studio-focus")).toHaveTextContent("lead-1|followup|Due to rebook: last completed visit Oct 1; usually every 30 days.");
@@ -290,7 +290,7 @@ test("Draft follow-up opens AI Studio on that customer with its context; nothing
 });
 
 test("Mark contacted records the contact on the server for that one customer and reloads contacts", async () => {
-  await mount("/app");
+  await mount("/app?section=overview");
   global.fetch.mockClear();
   global.fetch.mockImplementation(async (url) => String(url).includes("leads/contacted")
     ? { ok: true, status: 200, json: async () => ({ ok: true, lead: { id: "lead-1" } }) }
@@ -309,12 +309,38 @@ test("Mark contacted records the contact on the server for that one customer and
 });
 
 test("a refused mark-contacted reports a clear error", async () => {
-  await mount("/app");
+  await mount("/app?section=overview");
   global.fetch.mockImplementation(async (url) => String(url).includes("leads/contacted")
     ? { ok: false, status: 404, json: async () => ({ ok: false, error: "lead_not_found" }) }
     : { ok: true, json: async () => ({ leads: [], appointments: [], connected: false }) });
   fireEvent.click(screen.getByRole("button", { name: "Rebook mark contacted" }));
   await waitFor(() => expect(global.__marked).toBe("This client is no longer in your client list. Reload and try again."));
+  delete global.__marked;
+});
+
+test("the workspace opens on Today, and Overview keeps its own address", async () => {
+  await mount();
+  expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "overview", exact: true }));
+  expect(screen.getByText("Retention overview")).toBeInTheDocument();
+  expect(screen.getByTestId("location")).toHaveTextContent("/app?section=overview");
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
+});
+
+test("a contact the owner marks stays marked while the list reloads", async () => {
+  const reloaded = [];
+  global.fetch = vi.fn(async (url, options = {}) => {
+    if (String(url).includes("leads/contacted")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, lead: { id: "lead-1", last_outreach_at: "2026-12-22T14:00:00Z" } }) };
+    }
+    if (/\/leads$/.test(String(url)) && options.method !== "POST" && reloaded.push(url) > 1) return new Promise(() => {});
+    return { ok: true, json: async () => ({ leads: [{ id: "lead-1", name: "Ava" }], revision: "r1", appointments: [], connected: false }) };
+  });
+  await mount("/app?section=overview");
+  await waitFor(() => expect(localStorage.getItem("retainai_leads_reviewer@example.test")).toContain("Ava"));
+  fireEvent.click(screen.getByRole("button", { name: "Rebook mark contacted" }));
+  await waitFor(() => expect(screen.getByTestId("outreach")).toHaveTextContent("2026-12-22T14:00:00Z"));
   delete global.__marked;
 });
 
@@ -374,8 +400,8 @@ test("palette keeps keyboard focus, selects with arrows and Enter, and restores 
   const input = screen.getByRole("searchbox",{name:"Search pages"});
   await waitFor(() => expect(input).toHaveFocus());
   fireEvent.keyDown(input,{key:"ArrowDown"});
-  expect(screen.getByRole("button",{name:/Open clients/})).toHaveFocus();
-  fireEvent.keyDown(screen.getByRole("button",{name:/Open clients/}),{key:"Enter"});
+  expect(screen.getByRole("button",{name:/Everyone you look after/})).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("button",{name:/Everyone you look after/}),{key:"Enter"});
   expect(screen.getByText("Contact records")).toBeInTheDocument();
   expect(dialog).not.toBeInTheDocument();
   await waitFor(() => expect(opener).toHaveFocus());

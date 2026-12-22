@@ -5,6 +5,7 @@ import { jwtDecode } from "jwt-decode";
 import logo from "../assets/logo.png";
 import { API_BASE } from "../apiBase";
 import { cad, forgetScanRecap, scanRecapFromSearch, signupPathWithoutTotals } from "../scanHandoff";
+import "./auth.css";
 import "./signup.css";
 
 const EMAIL_STEPS = ["email", "password", "name", "review"];

@@ -3,8 +3,11 @@ import { workspaceRequest } from "../workspaceRequest";
 import { withoutPlaceholder } from "./contactEmail";
 import { bookingConfirmationWarning } from "./appointmentStatus";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import Sidebar from "./Sidebar";
+import BottomBar from "./BottomBar";
+import { Wordmark } from "./BrandMark";
+import TabMarker from "./TabMarker";
+import QuickAddForm from "./QuickAddForm";
 import LeadsDashboard from "./LeadsDashboard";
 import { importSourcePath } from "./contactImportSources";
 import LeadModal from "./LeadModal";
@@ -15,16 +18,15 @@ import NotificationsCenter from "./NotificationsCenter";
 import Notifications from "./Notifications";
 import AiPromptsDashboard from "./AiPromptsDashboard";
 import Settings from "./Settings";
-import logo from "../assets/logo.png";
 import Insights from "./Insights";
 import Invoices from "./Invoices";
-import { useNavigate, useLocation } from "react-router";
+import { useNavigate, useLocation, useNavigationType } from "react-router";
 import { useSettings } from "./SettingsContext";
 import Automations from "./Automations";
 import InviteTeamModal from "./InviteTeamModal";
 import { apiUrl } from "../apiBase";
 import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
-import { FaBars } from "react-icons/fa";
+import { LuRefreshCw, LuSearch } from "react-icons/lu";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
 import OwnerConsole from "./OwnerConsole";
@@ -48,7 +50,7 @@ import {
 
 const SECTION_LABELS = {
   overview: "Overview",
-  myday: "My day",
+  myday: "Today",
   dashboard: "Clients",
   analytics: "Insights",
   calendar: "Calendar",
@@ -62,16 +64,22 @@ const SECTION_LABELS = {
   owner: "Owner Console",
 };
 
+// The title and one line at the top of a section. Today, Overview, Insights,
+// Settings and the owner console write their own.
 const SECTION_META = {
-  dashboard: ["Client workspace", "Clients", "Search, organize, and act on every client relationship."],
-  calendar: ["Schedule", "Calendar", "Keep appointments, availability, and client follow-ups aligned."],
-  messages: ["Conversations", "Messages", "Manage WhatsApp conversations and thoughtful AI-assisted replies."],
-  notifications: ["Activity centre", "Notifications", "Review client activity, reminders, and workflow updates."],
-  "notification-send": ["Client outreach", "Send notification", "Send a clear, targeted update to the right clients."],
-  "ai-prompts": ["Message intelligence", "AI Studio", "Create thoughtful client outreach using relationship context and your brand voice."],
-  invoices: ["Revenue", "Invoices", "Create invoices, track payment status, and follow up without losing context."],
-  automations: ["Playbooks", "Automations", "Build reliable client journeys with visible triggers and outcomes."],
+  dashboard: ["Clients", "Everyone you look after, and when each one was last in."],
+  calendar: ["Calendar", "Your bookings by month, and the list you can edit."],
+  messages: ["Messages", "Your WhatsApp conversations. AI can suggest a reply; you decide what is sent."],
+  notifications: ["Notifications", "Client activity, reminders and automation results."],
+  "notification-send": ["Send a notification", "Write one message to one client and check it before it goes."],
+  "ai-prompts": ["AI Studio", "Draft a message to one client from what you know about them, then edit it before it goes."],
+  invoices: ["Invoices", "Create invoices, see what has been paid and follow up on the rest."],
+  automations: ["Automations", "Messages and tasks that run when something happens, with every step in view."],
 };
+
+const SIDEBAR_KEY = "retainai:sidebar-collapsed";
+// Where someone lands: today's work, or the console for the platform owner.
+const homeSection = (capabilities) => (capabilities.platformOwner ? "owner" : "myday");
 
 const DEFAULT_TAGS = [
   "VIP",
@@ -209,9 +217,8 @@ function CrmDashboard({ authenticatedUser }) {
 
   // When routed to /app/import, auto-open Settings → Imports
   const [settingsTab, setSettingsTab] = useState(null);
-  const [section, setSection] = useState(
-    authenticatedUser?.platformOwner ? "owner" : "overview"
-  );
+  const home = homeSection(sessionCapabilities);
+  const [section, setSection] = useState(home);
   const [calendarView, setCalendarView] = useState("calendar");
 
   // Every entry point uses the same URL so reload and browser history match
@@ -221,7 +228,7 @@ function CrmDashboard({ authenticatedUser }) {
       if (!Object.prototype.hasOwnProperty.call(SECTION_LABELS, nextSection) || !canOpenSection(nextSection)) return;
       const href = nextSection === "settings"
         ? "/app?tab=profile"
-        : nextSection === "overview" && !sessionCapabilities.platformOwner
+        : nextSection === home
           ? "/app"
           : `/app?section=${encodeURIComponent(nextSection)}`;
       setSettingsTab(nextSection === "settings" ? "profile" : null);
@@ -229,7 +236,7 @@ function CrmDashboard({ authenticatedUser }) {
       if (nextSection === "calendar") setCalendarView("calendar");
       if (`${location.pathname}${location.search}` !== href) navigate(href);
     },
-    [canOpenSection, location.pathname, location.search, navigate, sessionCapabilities.platformOwner]
+    [canOpenSection, home, location.pathname, location.search, navigate]
   );
 
   useEffect(() => {
@@ -259,8 +266,28 @@ function CrmDashboard({ authenticatedUser }) {
       return;
     }
     setSettingsTab(null);
-    setSection(sessionCapabilities.platformOwner ? "owner" : "overview");
-  }, [canOpenSection, location.pathname, location.search, sessionCapabilities.platformOwner]);
+    setSection(home);
+  }, [canOpenSection, home, location.pathname, location.search]);
+
+  // #root is the page's scroller. A new section starts at its top; Back returns
+  // to where that page was left.
+  const navigationType = useNavigationType();
+  const scrollPlaces = useRef(new Map());
+  const pageKey = useRef(location.key);
+  useEffect(() => {
+    const scroller = document.getElementById("root");
+    if (!scroller) return undefined;
+    const remember = () => scrollPlaces.current.set(pageKey.current, scroller.scrollTop);
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => scroller.removeEventListener("scroll", remember);
+  }, []);
+  useLayoutEffect(() => {
+    if (pageKey.current === location.key) return;
+    pageKey.current = location.key;
+    const scroller = document.getElementById("root");
+    if (!scroller || navigationType === "REPLACE") return;
+    scroller.scrollTop = navigationType === "POP" ? scrollPlaces.current.get(location.key) || 0 : 0;
+  }, [location.key, navigationType]);
 
   useEffect(() => {
     const handleNavigate = (event) => {
@@ -277,8 +304,8 @@ function CrmDashboard({ authenticatedUser }) {
   }, [canOpenSection, openSection]);
 
   useEffect(() => {
-    if (!canOpenSection(section)) setSection("overview");
-  }, [canOpenSection, section]);
+    if (!canOpenSection(section)) setSection(home);
+  }, [canOpenSection, home, section]);
 
   // user state (single source of truth)
   const [user, setUserState] = useState(() => {
@@ -369,7 +396,11 @@ function CrmDashboard({ authenticatedUser }) {
   const [loadState, setLoadState] = useState({ loading: true });
   const [leadPersistenceError, setLeadPersistenceError] = useState("");
   const [deletingLeadId, setDeletingLeadId] = useState(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readLocal(SIDEBAR_KEY) === "1");
+  const collapseSidebar = (collapsed) => {
+    setSidebarCollapsed(collapsed);
+    writeLocal(SIDEBAR_KEY, collapsed ? "1" : "");
+  };
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 900 : false
   );
@@ -916,7 +947,7 @@ function CrmDashboard({ authenticatedUser }) {
     startSignOut();
     setUser(null);
     setUserState(null);
-    setSection("overview");
+    setSection("myday");
     navigate("/login", { replace: true });
   };
 
@@ -999,6 +1030,17 @@ function CrmDashboard({ authenticatedUser }) {
           : `The contact could not be recorded (HTTP ${response.status}).`
       );
     }
+    // Show what the server recorded at once. Waiting for the reload below put
+    // the client back in the list they had just left, for a moment.
+    const recorded = {};
+    ["last_outreach_at", "last_contacted", "last_activity_at", "updated_at", "status"].forEach((field) => {
+      if (data.lead && field in data.lead) recorded[field] = data.lead[field];
+    });
+    const apply = (list) =>
+      list.map((item) => (String(item?.id) === String(lead?.id) ? { ...item, ...recorded } : item));
+    if (pendingBaseRef.current) pendingBaseRef.current = apply(pendingBaseRef.current);
+    leadsRef.current = apply(leadsRef.current);
+    setLeads(leadsRef.current);
     window.dispatchEvent(new Event("leads:changed"));
     return data.lead;
   }, []);
@@ -1061,7 +1103,6 @@ function CrmDashboard({ authenticatedUser }) {
     );
     return [...backend, ...unmatchedLegacy];
   }, [backendAppointments, leads]);
-  const SIDEBAR_WIDTH = isMobile ? 0 : sidebarCollapsed ? 60 : 245;
 
   // Google connection
   const checkGoogleConnection = useCallback(async () => {
@@ -1222,7 +1263,6 @@ function CrmDashboard({ authenticatedUser }) {
       const warning = bookingConfirmationWarning(payload);
       if (warning) alert(warning);
       setShowQuickAdd(false);
-      setQuickAddDate(null);
     } catch (error) {
       if (stillCurrent()) alert(error?.message || "Could not create the appointment. Please try again.");
     }
@@ -1242,57 +1282,40 @@ function CrmDashboard({ authenticatedUser }) {
   if (!user) return null;
 
   return (
-    <div
-      className="crm-root"
-      style={{
-        minHeight: "100vh",
-        width: "100%",
-        overflowX: "hidden",
-        background: "#181a1b",
-      }}
-    >
+    <div className="crm-root">
       <CommandPalette
         setSection={openSection}
         isOwner={sessionCapabilities.platformOwner}
         canManageBilling={sessionCapabilities.canManageBilling}
       />
       <header className="crm-mobile-header">
+        <button type="button" className="crm-mobile-brand" onClick={() => openSection("myday")} aria-label="RetainAI, go to Today">
+          <Wordmark size={20} />
+        </button>
         <button
           type="button"
-          className="crm-mobile-menu-btn"
-          ref={mobileMenuButton}
-          onClick={() => setMobileNavOpen(true)}
-          aria-label="Open navigation"
-          aria-expanded={mobileNavOpen}
-          aria-controls="workspace-sidebar"
+          onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
+          aria-label="Search or jump to a page"
         >
-          <FaBars />
+          <LuSearch aria-hidden="true" />
         </button>
-        <img src={logo} alt="RetainAI" className="crm-mobile-logo" />
-        <div className="crm-mobile-title">
-          <strong>RetainAI</strong>
-          <span>{SECTION_LABELS[section] || "CRM"}</span>
-        </div>
       </header>
 
-      {mobileNavOpen && (
-        <button
-          type="button"
-          className="crm-sidebar-overlay"
-          tabIndex={-1}
-          onClick={dismissMobileNavigation}
-          aria-label="Close navigation"
-        />
-      )}
+      {/* Always here, so it can fade with the drawer. Escape and the drawer's
+          own close button do the same job for keyboards and screen readers. */}
+      <div
+        className={`crm-sidebar-overlay${mobileNavOpen ? " is-open" : ""}`}
+        aria-hidden="true"
+        onClick={dismissMobileNavigation}
+      />
 
       <Sidebar
-        logo={logo}
         onLogout={handleLogout}
         user={user}
         setSection={openSection}
         section={section}
         collapsed={isMobile ? false : sidebarCollapsed}
-        setCollapsed={setSidebarCollapsed}
+        setCollapsed={collapseSidebar}
         isMobile={isMobile}
         mobileOpen={mobileNavOpen}
         onMobileClose={dismissMobileNavigation}
@@ -1300,33 +1323,24 @@ function CrmDashboard({ authenticatedUser }) {
         onImportLeads={openImports}
       />
 
-      <div
-        className={`crm-main-content crm-section-${section}`}
-        style={{
-          minHeight: "100vh",
-          marginLeft: SIDEBAR_WIDTH,
-          transition: "margin-left 0.25s cubic-bezier(.77,.2,.2,1)",
-          display: "flex",
-          flexDirection: "column",
-          width: `calc(100vw - ${SIDEBAR_WIDTH}px)`,
-          padding: isMobile
-            ? section === "settings"
-              ? "64px 0 0"
-              : "76px 14px 24px"
-            : section === "settings"
-            ? "0"
-            : "24px",
-          boxSizing: "border-box",
-        }}
-      >
+      {isMobile && (
+        <BottomBar
+          section={section}
+          setSection={openSection}
+          moreRef={mobileMenuButton}
+          menuOpen={mobileNavOpen}
+          onMore={() => setMobileNavOpen(true)}
+        />
+      )}
+
+      <div className={`crm-main-content crm-section-${section}${sidebarCollapsed ? " is-wide" : ""}`}>
         {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
         <TrialCommandBar key={"trial-" + effectiveEmail} user={user} />
         {SECTION_META[section] && (
           <header className="app-section-hero">
             <div>
-              <span className="app-section-eyebrow">{SECTION_META[section][0]}</span>
-              <h1>{SECTION_META[section][1]}</h1>
-              <p>{SECTION_META[section][2]}</p>
+              <h1>{SECTION_META[section][0]}</h1>
+              <p>{SECTION_META[section][1]}</p>
             </div>
           </header>
         )}
@@ -1371,33 +1385,10 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "dashboard" && (
           <>
             {leadPersistenceError && (
-              <div
-                role="alert"
-                style={{
-                  marginBottom: 12,
-                  padding: "11px 13px",
-                  border: "1px solid rgba(230,101,101,.55)",
-                  borderRadius: 10,
-                  background: "rgba(230,101,101,.08)",
-                  color: "#ff9b9b",
-                  fontSize: 13,
-                }}
-              >
-                {leadPersistenceError}
+              <div role="alert" className="ui-notice bad">
+                <span>{leadPersistenceError}</span>
                 {hasUnsavedLeads && (
-                  <button
-                    type="button"
-                    onClick={retryUnsavedLeads}
-                    style={{
-                      marginLeft: 10,
-                      padding: "4px 10px",
-                      borderRadius: 8,
-                      border: "1px solid rgba(255,155,155,.6)",
-                      background: "transparent",
-                      color: "#ffd0d0",
-                      cursor: "pointer",
-                    }}
-                  >
+                  <button type="button" className="product-button" onClick={retryUnsavedLeads}>
                     Retry saving
                   </button>
                 )}
@@ -1445,80 +1436,51 @@ function CrmDashboard({ authenticatedUser }) {
 
         {section === "calendar" && (
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-              <button
-                style={{
-                  background: calendarView === "calendar" ? "#191919" : "#141414",
-                  color: "#f7cb53",
-                  border: "1px solid #222",
-                  borderRight: "none",
-                  borderRadius: "10px 0 0 10px",
-                  padding: "10px 18px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-                onClick={() => openSection("calendar")}
-              >
-                Calendar
-              </button>
-              <button
-                style={{
-                  background: calendarView === "appointments" ? "#191919" : "#141414",
-                  color: "#f7cb53",
-                  border: "1px solid #222",
-                  borderRadius: "0 10px 10px 0",
-                  padding: "10px 18px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-                onClick={() => {
-                  if (calendarView !== "appointments") navigate("/app?section=calendar&view=appointments");
-                }}
-              >
-                Appointments
-              </button>
+            <div className="calendar-views">
+              <div className="product-tabs" role="group" aria-label="Calendar view">
+                <TabMarker active={calendarView} />
+                <button
+                  type="button"
+                  className={`product-tab${calendarView === "calendar" ? " active" : ""}`}
+                  aria-pressed={calendarView === "calendar"}
+                  onClick={() => openSection("calendar")}
+                >
+                  Calendar
+                </button>
+                <button
+                  type="button"
+                  className={`product-tab${calendarView === "appointments" ? " active" : ""}`}
+                  aria-pressed={calendarView === "appointments"}
+                  onClick={() => {
+                    if (calendarView !== "appointments") navigate("/app?section=calendar&view=appointments");
+                  }}
+                >
+                  Appointments
+                </button>
+              </div>
 
-              {gcalConnected && gcalStatus !== "unauthorized" && <button
-                style={{
-                  marginLeft: 10,
-                  background: "#1f6ae0",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 8,
-                  padding: "10px 16px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-                onClick={async () => {
-                  const connected = await checkGoogleConnection();
-                  if (connected) {
-                    await getGoogleEvents();
-                  } else {
-                    setGcalStatus("disconnected");
-                    setGoogleEvents([]);
-                    openCalendarSettings();
-                  }
-                }}
-              >
-                Refresh Google events
-              </button>}
+              {gcalConnected && gcalStatus !== "unauthorized" && (
+                <button
+                  type="button"
+                  className="product-button quiet"
+                  onClick={async () => {
+                    const connected = await checkGoogleConnection();
+                    if (connected) {
+                      await getGoogleEvents();
+                    } else {
+                      setGcalStatus("disconnected");
+                      setGoogleEvents([]);
+                      openCalendarSettings();
+                    }
+                  }}
+                >
+                  <LuRefreshCw aria-hidden="true" /> Refresh Google events
+                </button>
+              )}
             </div>
 
             {gcalStatus && gcalStatus !== "ok" && (
-              <div
-                style={{
-                  marginBottom: 12,
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  border: "1px solid #444",
-                  background: "#232323",
-                  color: "#ddd",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
+              <div className="ui-notice">
                 <span>
                   Google Calendar:{" "}
                   {gcalStatus === "disconnected" && "not connected"}
@@ -1526,18 +1488,7 @@ function CrmDashboard({ authenticatedUser }) {
                   {gcalStatus.startsWith("error:") && gcalStatus}
                   {gcalStatus === "unavailable" && "service unavailable"}
                 </span>
-                <button
-                  onClick={openCalendarSettings}
-                  style={{
-                    background: "#f7cb53",
-                    color: "#232323",
-                    border: "none",
-                    borderRadius: 8,
-                    padding: "8px 12px",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
+                <button type="button" className="product-button" onClick={openCalendarSettings}>
                   Connect Calendar
                 </button>
               </div>
@@ -1566,18 +1517,14 @@ function CrmDashboard({ authenticatedUser }) {
               />
             )}
 
-            {showQuickAdd && (
-              <QuickAddForm
-                day={quickAddDate}
-                leads={leads}
-                timeZone={appointmentsTimezone || getBrowserTimeZone()}
-                onSave={handleQuickAddSave}
-                onCancel={() => {
-                  setShowQuickAdd(false);
-                  setQuickAddDate(null);
-                }}
-              />
-            )}
+            <QuickAddForm
+              open={showQuickAdd}
+              day={quickAddDate}
+              leads={leads}
+              timeZone={appointmentsTimezone || getBrowserTimeZone()}
+              onSave={handleQuickAddSave}
+              onCancel={() => setShowQuickAdd(false)}
+            />
           </div>
         )}
 
@@ -1588,7 +1535,6 @@ function CrmDashboard({ authenticatedUser }) {
             gcalStatus={gcalStatus}
             setGcalStatus={setGcalStatus}
             user={user}
-            sidebarCollapsed={sidebarCollapsed}
             refreshUser={handleRefreshUser}
             initialTab={settingsTab}
           />
@@ -1639,150 +1585,8 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "owner" && user?.platformOwner && <OwnerConsole />}
       </div>
 
-      {showInviteModal && <InviteTeamModal user={user} onClose={() => setShowInviteModal(false)} />}
+      <InviteTeamModal open={showInviteModal} user={user} onClose={() => setShowInviteModal(false)} />
     </div>
-  );
-}
-
-// Quick Add Appointment form
-function QuickAddForm({ day, leads, onSave, onCancel, timeZone }) {
-  const [leadId, setLeadId] = useState("");
-  const [title, setTitle] = useState("");
-  const [time, setTime] = useState(() => {
-    const next = new Date(Date.now() + 30 * 60 * 1000);
-    next.setMinutes(Math.ceil(next.getMinutes() / 15) * 15, 0, 0);
-    return timeKeyFromParts(appointmentDateTimeParts(next, timeZone)) || "09:00";
-  });
-  const [saving, setSaving] = useState(false);
-
-  return (
-    <Dialog open className="calendar-appointment-dialog" onClose={() => { if (!saving) onCancel(); }}>
-      <DialogBackdrop className="calendar-appointment-backdrop" />
-      <div className="calendar-appointment-layout">
-        <DialogPanel className="calendar-appointment-panel">
-          <DialogTitle as="h3" style={{ color: "#f7cb53", fontSize: "1.05rem", margin: "0 0 12px" }}>
-            Add Appointment ({day?.toLocaleDateString()})
-          </DialogTitle>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (saving) return;
-              setSaving(true);
-              try {
-                await onSave({ leadId, title, time });
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            <div style={{ marginBottom: 14 }}>
-              <label htmlFor="quick-appointment-lead" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Client
-              </label>
-              <select id="quick-appointment-lead" data-autofocus
-                value={leadId}
-                onChange={(e) => setLeadId(e.target.value)}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#181a1b",
-                  color: "#fff",
-                  border: "1px solid #444",
-                  width: "100%",
-                }}
-                required
-              >
-                <option value="">Select client</option>
-                {leads.map((lead) => (
-                  <option value={lead.id} key={lead.id}>
-                    {lead.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div style={{ marginBottom: 14 }}>
-              <label htmlFor="quick-appointment-title" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Title
-              </label>
-              <input
-                id="quick-appointment-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Appointment title"
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#181a1b",
-                  color: "#fff",
-                  border: "1px solid #444",
-                  width: "100%",
-                }}
-                required
-              />
-            </div>
-
-            <div style={{ marginBottom: 14 }}>
-              <label htmlFor="quick-appointment-time" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Time
-              </label>
-              <input
-                id="quick-appointment-time"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "#181a1b",
-                  color: "#fff",
-                  border: "1px solid #444",
-                  width: "100%",
-                }}
-                required
-              />
-              <div style={{ color: "#9aa3ab", fontSize: 12, marginTop: 6 }}>
-                Saved in {String(timeZone || "UTC").replace(/_/g, " ")}.
-              </div>
-            </div>
-
-            <div className="calendar-appointment-actions">
-              <button
-                type="submit"
-                disabled={saving}
-                style={{
-                  background: "#f7cb53",
-                  color: "#232323",
-                  fontWeight: 800,
-                  border: "none",
-                  borderRadius: 8,
-                  padding: "11px 0",
-                  cursor: "pointer",
-                }}
-              >
-                {saving ? "Adding…" : "Add"}
-              </button>
-              <button
-                type="button"
-                onClick={onCancel}
-                disabled={saving}
-                style={{
-                  background: "#232323",
-                  color: "#fff",
-                  fontWeight: 800,
-                  border: "1px solid #444",
-                  borderRadius: 8,
-                  padding: "11px 0",
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </DialogPanel>
-      </div>
-    </Dialog>
   );
 }
 

@@ -70,15 +70,13 @@ export function SettingsProvider({ children }) {
     }
   }, [settings.user]);
 
-  // Persist to localStorage & update CSS variables
+  // Persist to localStorage. Colours come from tokens.css, not from here.
   useEffect(() => {
     try {
       localStorage.setItem("appSettings", JSON.stringify(settings));
     } catch {
       // Sign-out and theme updates still work when preferences cannot be saved.
     }
-    document.body.dataset.theme = settings.theme;
-    document.body.style.setProperty("--accent", settings.accent);
   }, [settings]);
 
   // --- Theme helpers ---
