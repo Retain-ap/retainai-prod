@@ -195,6 +195,25 @@ test("the owner is asked for the date order only when the file does not settle i
   expect(readDateOrder([{ First: "25/01/2026", Last: "03/10/2026" }], { firstVisit: "First", lastVisit: "Last" })).toEqual({ open: false, order: "dmy" });
 });
 
+test("only visits that count and real dates decide how dates are read", () => {
+  const visits = "Client,Date,Status,Price\nAna,05/01/2026,Completed,80\nAna,05/02/2026,Completed,80\nAna,05/03/2026,Completed,80\n";
+  const read = (rest, columns = {}) => {
+    const { headers, rows } = parseCsv(visits + rest);
+    const all = { ...detectColumns(headers), ...columns };
+    return { ...readDateOrder(rows, all), risk: runScan({ rows, columns: all, today: "2026-12-22", businessType: "Hair salon" }).yearlyAtRisk };
+  };
+  // April 31 is in no calendar, cancelled or not.
+  for (const row of ["Ana,04/31/2026,Cancelled,80\n", "Ben,04/31/2026,Completed,80\n", "Ben,31/04/2026,Completed,80\n"]) {
+    expect(read(row)).toEqual({ open: true, order: "mdy", risk: 0 });
+    expect(read(row, { dateOrder: "dmy" })).toMatchObject({ open: true, order: "dmy" });
+    expect(read(row, { dateOrder: "dmy" }).risk).toBeGreaterThan(0);
+  }
+  // A cancelled row is a hint for the first answer, not the end of the question.
+  expect(read("Ana,25/03/2026,Cancelled,80\n")).toMatchObject({ open: true, order: "dmy" });
+  expect(read("Ana,25/03/2026,Cancelled,80\n", { dateOrder: "mdy" })).toMatchObject({ open: true, order: "mdy" });
+  expect(read("Ana,25/03/2026,Completed,80\n", { dateOrder: "mdy" })).toMatchObject({ open: false, order: "dmy" });
+});
+
 test("international phone numbers survive the win-back CSV", () => {
   const result = scanCsv("Client,Phone,Date\nLars,+45 1234 5678,2026-01-01\nLars,+45 1234 5678,2026-02-01\nLars,+45 1234 5678,2026-03-01\n");
   expect(winBackCsv(result).split("\r\n")[1]).toMatch(/^Lars,,\+45 1234 5678,/);
