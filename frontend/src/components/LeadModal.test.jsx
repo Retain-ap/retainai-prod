@@ -15,7 +15,7 @@ test("a new client is saved with the note and tags that were entered", () => {
   fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: "416 555 0100" } });
   fireEvent.change(screen.getByLabelText("Add a note (optional)"), { target: { value: " Met at the market " } });
   fireEvent.click(screen.getByRole("button", { name: "VIP" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add client" }));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({
     name: "Kim Example", phone: "416 555 0100", tags: ["VIP"], createdAt: expect.any(String),
     updates: [expect.objectContaining({ type: "note", text: "Met at the market" })],
@@ -26,7 +26,7 @@ test("saving an edit without a note keeps the earlier notes as they were", () =>
   const save = vi.fn();
   render(<LeadModal lead={client} tags={[]} onSave={save} onClose={vi.fn()} />);
   expect(screen.getByRole("dialog", { name: "Edit client" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: "c1", tags: ["VIP"], updates: client.updates }));
   expect(save.mock.calls[0][0]).not.toHaveProperty("createdAt");
 });
