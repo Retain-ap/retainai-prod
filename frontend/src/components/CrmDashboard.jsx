@@ -69,7 +69,7 @@ const SECTION_LABELS = {
 // Settings and the owner console write their own.
 const SECTION_META = {
   dashboard: ["Clients", "Everyone you look after, and when each one was last in."],
-  calendar: ["Calendar", "Your bookings by month, and the list you can edit."],
+  calendar: ["Calendar", "Your bookings by month, or as a list."],
   messages: ["Messages", "Your WhatsApp conversations. AI can suggest a reply; you decide what is sent."],
   notifications: ["Notifications", "Client activity, reminders and automation results."],
   "notification-send": ["Notifications", "Client replies, reminders and what your automations did."],
@@ -1285,7 +1285,7 @@ function CrmDashboard({ authenticatedUser }) {
     const stillCurrent = () => appointmentsMounted.current && lifetime === appointmentsLifetime.current;
     try {
       const appointmentTime = buildAppointmentTimestamp(date, time);
-      if (!appointmentTime) throw new Error("Choose a valid appointment date and time.");
+      if (!appointmentTime) throw new Error("Choose a valid day and time.");
       const response = await fetch(
         apiUrl(`appointments/${encodeURIComponent(appointmentWorkspace)}`),
         {
@@ -1303,7 +1303,7 @@ function CrmDashboard({ authenticatedUser }) {
         }
       );
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload?.error || "Could not create the appointment.");
+      if (!response.ok) throw new Error(payload?.error || "The booking could not be saved. Please try again.");
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
       const warning = bookingConfirmationWarning(payload);
@@ -1533,7 +1533,7 @@ function CrmDashboard({ authenticatedUser }) {
                   Google Calendar:{" "}
                   {gcalStatus === "disconnected" && "not connected"}
                   {gcalStatus === "unauthorized" && "please reconnect"}
-                  {gcalStatus.startsWith("error:") && gcalStatus}
+                  {gcalStatus.startsWith("error:") && "events could not be loaded"}
                   {gcalStatus === "unavailable" && "service unavailable"}
                 </span>
                 <button type="button" className="product-button" onClick={openCalendarSettings}>
@@ -1548,6 +1548,8 @@ function CrmDashboard({ authenticatedUser }) {
                 clientFeed={clientFeed}
                 user={user}
                 leads={leads}
+                setLeads={setLeads}
+                saveLeads={saveLeadList}
                 appointmentFeed={appointmentFeed}
                 googleEvents={googleEvents}
                 selectedDate={selectedDate}

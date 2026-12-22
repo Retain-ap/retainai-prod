@@ -171,7 +171,6 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 .bk-save { min-width: 9rem; }
 .bk-error { margin: 0; color: var(--ui-bad); font-weight: 600; line-height: 1.4; }
 .bk-body > .bk-error { margin-bottom: 14px; }
-.bk-panel .product-input[aria-invalid="true"] { border-color: var(--ui-bad); box-shadow: inset 0 0 0 1px var(--ui-bad); }
 .bk-panel textarea.product-input { resize: vertical; line-height: 1.45; }
 
 .bk-slot { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 0 12px; margin-bottom: 16px; }
