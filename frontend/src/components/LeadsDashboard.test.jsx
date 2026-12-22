@@ -212,6 +212,19 @@ describe("the list of clients", () => {
     expect(await screen.findByRole("button", { name: "Waiting to book 1" })).toBeInTheDocument();
   });
 
+  test("waits for the first bookings, so names don't change places as they arrive", () => {
+    const { rerender } = render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ loading: true }} user={{ timezone: zone }} />);
+    expect(screen.getByText("Loading appointments…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Zed" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    rerender(<LeadsDashboard leads={leads} appointments={appointments} appointmentFeed={{ updated: Date.now() }} user={{ timezone: zone }} />);
+    expect(names()[0]).toBe("Zed");
+    // Trying again after a failure keeps the names that are already there.
+    rerender(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ error: true }} user={{ timezone: zone }} />);
+    rerender(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ loading: true }} user={{ timezone: zone }} />);
+    expect(screen.getByRole("button", { name: "Zed" })).toBeInTheDocument();
+  });
+
   test("without the bookings, nothing is claimed about anyone's visits", () => {
     render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ error: true, reload: vi.fn() }} user={{ timezone: zone }} />);
     expect(names()).toHaveLength(8);

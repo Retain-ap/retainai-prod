@@ -103,9 +103,13 @@ export default function LeadsDashboard({
 
   const zone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
   const today = dayKeyNow(zone);
-  const waitingForClients = Boolean(loading || unavailable(clientFeed));
   // Without the bookings no one's line is known, so nothing is said about it.
   const visitsKnown = !unavailable(appointmentFeed);
+  // The first time, wait for them too: names drawn before their lines would
+  // all change places a moment later. If they fail, the names come alone.
+  const [bookingsFailed, setBookingsFailed] = useState(false);
+  if (appointmentFeed?.error && !bookingsFailed) setBookingsFailed(true);
+  const waiting = Boolean(loading || unavailable(clientFeed) || (!visitsKnown && !bookingsFailed));
 
   // Pressing "Mark as contacted" moves the row at once. Each entry lives only
   // until the dashboard's own data says the same, or says it failed.
@@ -245,7 +249,7 @@ export default function LeadsDashboard({
     const chosen = strip?.querySelector('[aria-pressed="true"]');
     if (!chosen || strip.scrollWidth <= strip.clientWidth) return;
     strip.scrollLeft = chosen.offsetLeft - (strip.clientWidth - chosen.offsetWidth) / 2;
-  }, [current]);
+  }, [current, waiting]);
 
   const handleImportSource = (source) => {
     setChoosingImportSource(false);
@@ -267,7 +271,7 @@ export default function LeadsDashboard({
     setTag("");
   };
 
-  const empty = !waitingForClients && leads.length === 0;
+  const empty = !waiting && leads.length === 0;
   const importButton = (
     <button
       type="button"
@@ -327,7 +331,7 @@ export default function LeadsDashboard({
             <div className="clients-actions">{importButton}{addButton}</div>
           </div>
 
-          {!waitingForClients ? (
+          {!waiting ? (
             <div className="clients-filters">
               {visitsKnown ? (
                 <div className="product-tabs" role="group" aria-label="Show" ref={tabs}>
@@ -362,7 +366,7 @@ export default function LeadsDashboard({
             </div>
           ) : null}
 
-          {!waitingForClients && attentionOnly && listed.length ? (
+          {!waiting && attentionOnly && listed.length ? (
             <p className="clients-why">
               {plural(listed.length, "client")} with no contact or completed visit in the last 7 days, whatever their usual gap is.
             </p>
@@ -372,7 +376,7 @@ export default function LeadsDashboard({
 
       {loading ? <p role="status" className="ui-loading">Loading clients…</p> : null}
 
-      {!waitingForClients && !empty ? (
+      {!waiting && !empty ? (
         <div ref={list} tabIndex={-1} className="clients-list" role="region" aria-label="Client list">
           {listed.length ? (
             <FlipScope dep={order}>
