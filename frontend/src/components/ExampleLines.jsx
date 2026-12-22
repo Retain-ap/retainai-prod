@@ -83,7 +83,7 @@ export function ExampleList({ large = true }) {
 }
 
 /** The large client's line again, with the days between the visits written on it. */
-export function RhythmLine() {
+export function RhythmLine({ label = false }) {
   const visits = LILY.visitDates.map((date) => daysFromToday(date, TODAY));
   return (
     <div className="lp-rhythm-line">
@@ -92,7 +92,7 @@ export function RhythmLine() {
           <span key={day} style={{ "--n": visits[index], "--w": day - visits[index] }}>{day - visits[index]} days</span>
         ))}
       </span>
-      <VisitLine item={LILY} today={TODAY} label={false} />
+      <VisitLine item={LILY} today={TODAY} label={label} />
     </div>
   );
 }
@@ -104,7 +104,7 @@ export function RhythmFigure() {
       <VisitAxis className="lp-rhythm" today={TODAY} ruler={false}>
         <div className="lp-rhythm-top">
           <span className="lp-today" aria-hidden="true"><b>Today</b></span>
-          <RhythmLine />
+          <RhythmLine label />
         </div>
         <figcaption>Example data. Lily Pham’s visits come about every 28 days. She was expected on November 29, and today is December 22.</figcaption>
       </VisitAxis>

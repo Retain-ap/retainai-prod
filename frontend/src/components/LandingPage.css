@@ -9,6 +9,7 @@
   --lp-head: 65px;
   --lp-h2: clamp(1.875rem, 1.25rem + 2.1vw, 3rem);
   --ui-gutter: var(--lp-m);
+  --lp-late: 206px;               /* kept to the right of Today for the words */
   min-height: 100%;
   overflow-x: clip;               /* not hidden: that would stop the header from sticking */
   background: var(--ui-page);
@@ -115,13 +116,12 @@
 .lp-hero-actions > div { display: flex; flex-wrap: wrap; gap: 12px; }
 .lp-hero-actions > p { margin-top: 12px; color: var(--ui-ink-2); font-size: 0.9375rem; }
 
-/* The hero's lines: the product's own list, with room for one drawn large.
-   --late is the space kept to the right of Today for the words. */
+/* The hero's lines: the product's own list, with room for one drawn large. */
 .lp-example { margin: 0; padding-inline: var(--lp-m); }
 .lp-example figcaption { padding: 12px 0 18px; color: var(--ui-ink-2); font-size: 0.9375rem; }
 .va.lp-lines,
 .va.lp-rhythm {
-  --late: 206px;
+  --late: var(--lp-late);
   --who: 270px;
   --tx: calc(100cqw - var(--pad) - var(--late));
   --d: calc((var(--tx) - var(--pad)) / 260);
@@ -185,7 +185,16 @@
 
 @container visits (min-width: 901px) {
   .lp-lines .va-row { grid-template-columns: var(--who) minmax(0, 1fr); min-height: 46px; }
+  /* Room for the first date that a hover shows; one that would be cut is left out. */
+  .lp-lines .va-row > .vl { clip-path: inset(0 -400px 0 calc(var(--from) - 16px)); }
+  .lp-lines .va-row > .vl :is(.vl-ring:not(.is-late), .vl-booked) .vl-date { display: none; } /* the words beside it say it */
+  .lp-lines .va-row > .vl .vl-date { clip-path: inset(0 0 0 max(0px, (var(--from) + 4px - var(--tx) - var(--n) * var(--d)) * 99)); }
   .lp-lines .va-row:not(.lp-large) .va-who { display: flex; align-items: baseline; gap: 10px; padding: 0; }
+}
+/* The Today rule runs on past the caption, into the next section. */
+@media (min-width: 901px) {
+  .lp-hero .lp-example:last-child figcaption { position: relative; }
+  .lp-hero .lp-example:last-child figcaption::after { content: ""; position: absolute; inset: 0 calc(var(--lp-late) - 0.75px) 0 auto; width: 1.5px; background: var(--ui-ink); }
 }
 
 /* ---------- how the rhythm is worked out ---------- */
@@ -207,19 +216,18 @@
 .lp-rhythm-line .vl-ring { border-width: 3px; }
 /* The Today rule comes down from the list above and ends in the bar. */
 .lp-today { position: absolute; top: -88px; bottom: 64px; left: calc(var(--tx) - var(--pad)); width: 1.5px; margin-left: -0.75px; background: var(--ui-ink); }
-.lp-today b { display: none; }
+.lp-today b { position: absolute; bottom: calc(100% + 4px); left: 50%; display: none; transform: translateX(-50%); font-size: 0.9375rem; font-stretch: 84%; font-weight: 700; line-height: 1; }
 .lp-gaps > span {
   position: absolute;
   top: calc(50% - 46px);
-  left: calc(var(--tx) + var(--n) * var(--d) + 1px);
+  left: calc(var(--tx) + var(--n) * var(--d) + 0.75px);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  width: calc(var(--w) * var(--d) - 2px);
+  width: calc(var(--w) * var(--d));
   height: 20px;
-  border: solid var(--ui-ink);
-  border-width: 0 1.5px;
+  border-right: 1.5px solid var(--ui-ink); /* one tick over each visit */
   font-size: 0.9375rem;
   font-stretch: 80%;
   font-variant-numeric: tabular-nums;
@@ -346,6 +354,7 @@
 .lp-rhythm-figure + .lp-articles { padding-top: 56px; }
 .lp-rhythm-figure { margin: 0; padding: 0 var(--lp-m) 28px; }
 .lp-rhythm-figure .lp-today { top: 40px; }
+.lp-rhythm-figure .lp-today b { display: block; }
 .lp-rhythm-figure figcaption { max-width: 62ch; color: var(--ui-ink-2); font-size: 0.9375rem; }
 .lp-callout { padding-block: 64px; }
 .lp-callout p { max-width: 58ch; margin: 14px 0 24px; font-size: 1.125rem; }
@@ -422,8 +431,9 @@
   /* The whole rhythm fits: nothing has to be written beside Today here. */
   .va.lp-rhythm { --late: 8px; --d: calc((var(--tx) - var(--pad)) / 232); }
   .lp-rhythm-line { height: 132px; margin-top: 28px; }
-  .lp-today { top: auto; bottom: 44px; height: 74px; }
-  .lp-today b { position: absolute; bottom: calc(100% + 4px); right: -8px; display: block; font-size: 0.9375rem; font-stretch: 84%; font-weight: 700; line-height: 1; }
+  .lp-rhythm-top .lp-today { top: auto; bottom: 44px; height: 74px; }
+  .lp-today b { right: -8px; left: auto; display: block; transform: none; }
+  .lp-rhythm-line .vl-label { display: none; }
   .lp-how-steps { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
 }
 
@@ -431,6 +441,7 @@
 @media (max-width: 700px) {
   .lp-split,
   .lp-index { grid-template-columns: minmax(0, 1fr); }
+  .lp-articles .lp-row { row-gap: 12px; }
   .lp-foot { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); column-gap: 24px; }
 }
 @media (max-width: 620px) {
