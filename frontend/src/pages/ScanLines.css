@@ -1,0 +1,88 @@
+/* The scan's list of lapsed clients, on the shared visit line. A scan looks
+   further back than Today does, so the scale is set by the list: --fit is the
+   number of days it needs. */
+.va.scan-lines {
+  --who: 312px;
+  --act: 122px;
+  --span: var(--fit);
+}
+.va.scan-lines.no-worth { --act: 0px; }
+.scan-lines .va-who { background: inherit; }
+.scan-lines .va-name,
+.scan-lines .va-detail { width: fit-content; max-width: 100%; background: inherit; }
+.scan-lines .va-detail { overflow: visible; white-space: normal; }
+.scan-lines .va-actions { justify-self: end; }
+.scan-rhythm { white-space: nowrap; }
+.scan-worth { font-stretch: 84%; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scan-worth b { font-weight: 650; }
+.scan-visits-aside { display: none; }
+.scan-lines.with-dates .vl-date { opacity: 1; }
+/* A month or a date that would be cut by the start of the scale, or a month
+   that would run into Today, is left out whole. */
+.scan-lines .va-month {
+  opacity: calc(var(--n) + var(--span) + 1);
+  clip-path: inset(0 0 0 max(0px, (2.1rem + var(--n) * var(--d)) * 99));
+}
+.scan-lines .vl-date { clip-path: inset(0 0 0 max(0px, (var(--from) + 1.2rem - var(--tx) - var(--n) * var(--d)) * 99)); }
+
+/* Expected before the scale begins: the bar is broken, as an axis is, so its
+   length isn't read as the wait. Further down it runs off the page instead. */
+@container visits (min-width: 901px) {
+  .scan-lines .is-beyond > .vl::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    top: calc(50% - var(--bar) / 2 - 4px);
+    left: calc(var(--from) + 14px);
+    width: 7px;
+    height: calc(var(--bar) + 8px);
+    border: solid var(--ui-ink);
+    border-width: 0 1.5px;
+    background: var(--ui-page);
+    transform: skewX(-18deg);
+  }
+}
+
+@container visits (max-width: 900px) {
+  .va.scan-lines { --act: 0px; }
+  .scan-lines .va-who { background: none; }
+  .scan-lines .va-row { padding-top: 12px; }
+  .scan-lines .va-actions { align-self: start; margin-right: 0; }
+  /* Today stands above the months: a long scale brings the two close together. */
+  .scan-lines .va-ruler { height: 2.5rem; }
+  .scan-lines .va-now { bottom: 1.3rem; }
+  .scan-lines .va-ruler::after { display: block; }
+  .scan-lines.with-dates .va-row > .vl { height: 52px; }
+  .scan-lines.with-dates .va-row > .vl:not(.has-dates) .vl-date { display: block; }
+}
+@container visits (max-width: 620px) {
+  .va.scan-lines { --span: min(var(--fit), 210); }
+  .va.scan-lines.with-dates { --span: min(var(--fit), 152); }   /* room for a date over each mark */
+  /* The words stop short of the Today rule and the value stands past it. */
+  .scan-lines .va-row { grid-template-columns: calc(var(--tx) - var(--pad) - 6px) minmax(0, 1fr); }
+  .scan-lines .va-actions { flex-direction: column; grid-column: 2; grid-row: 1; align-items: flex-end; gap: 0; margin: 0; }
+  .scan-lines .va-name { white-space: normal; }
+  .scan-visits { display: none; }
+  .scan-visits-aside { display: block; color: var(--ui-ink-2); font-size: var(--ui-text-s); font-stretch: 84%; line-height: 1.4; }
+}
+@container visits (max-width: 350px) {
+  .va.scan-lines { --span: min(var(--fit), 160); }
+  .va.scan-lines.with-dates { --span: min(var(--fit), 122); }
+}
+/* Text enlarged on a phone: the words take whole lines and the marks keep one. */
+@container visits (max-width: 18rem) {
+  .va.scan-lines { --room: 6.7rem; --span: min(var(--fit), 100); }
+  .va.scan-lines.with-dates { --span: min(var(--fit), 100); }
+  .scan-lines .va-row { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding-block: 0 8px; }
+  /* The words cover the Today rule from edge to edge, so no piece of it is left between them. */
+  .scan-lines :is(.va-who, .va-actions) { justify-self: stretch; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); background: inherit; }
+  .scan-lines .va-who { padding-top: 12px; }
+  .scan-lines .va-actions { flex-flow: row wrap; grid-column: 1; grid-row: 2; align-items: baseline; gap: 0 14px; padding-bottom: 4px; }
+  .scan-lines .va-row > .vl,
+  .scan-lines.with-dates .va-row > .vl { grid-row: 3; height: 2.5rem; }
+  .scan-lines.with-dates .va-row > .vl:not(.has-dates) .vl-date { display: none; }
+}
+
+/* The page is still scrolling to the result when these start. */
+.va.scan-lines.is-drawing .va-row .vl-bar { animation-delay: calc(360ms + var(--row) * 45ms); }
+.va.scan-lines.is-drawing .va-row .vl-label { animation-delay: calc(560ms + var(--row) * 45ms); }

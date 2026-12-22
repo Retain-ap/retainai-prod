@@ -290,6 +290,7 @@ function bookingClients({ rows, columns, today, businessType }) {
       name: client.name, email: client.email, phone: client.phone,
       visits: item.completedVisits,
       lastVisit: item.lastVisit,
+      visitDates: item.visitDates,
       intervalDays: item.intervalDays,
       rhythmFromOwnVisits: item.basis === "personal" || item.basis === "personal_single",
       booked: Boolean(item.bookedFor),
@@ -343,6 +344,8 @@ function customerClients({ rows, columns, today, businessType }) {
   if (!priced) parsed.forEach((client) => { client.ticket = null; });
   const clients = parsed.map((client) => ({
     name: client.name, email: client.email, phone: client.phone, visits: client.visits, lastVisit: client.lastVisit,
+    // A customer list only names its last visit, so that is the only one drawn.
+    visitDates: [client.lastVisit],
     intervalDays: client.ownInterval ? clamp(client.ownInterval) : typical,
     rhythmFromOwnVisits: Boolean(client.ownInterval), booked: false, ticket: client.ticket,
   }));
@@ -417,11 +420,12 @@ const verb = (n, one, many) => (n === 1 ? one : many);
 /** The plain-language facts under the scan totals, with singular and plural wording. */
 export function scanFacts(result) {
   const onRhythm = `${scanCount(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm`;
+  const booked = result.booked > 0 ? ` and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked` : "";
   const facts = [result.mode === "customers"
-    ? `${onRhythm}. Check upcoming bookings before following up with anyone on this list.`
-    : `${onRhythm} and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
+    ? `${onRhythm}.${result.lapsedRegulars?.length === 0 ? "" : " Check upcoming bookings before following up with anyone on this list."}`
+    : `${onRhythm}${booked}.`];
   if (result.oneTimers > 0) facts.push(result.mode === "customers"
-    ? `${scanCount(result.oneTimers, "overdue client")} ${verb(result.oneTimers, "has", "have")} only one recorded visit (excluded from the totals).`
+    ? `${scanCount(result.oneTimers, "client")} past due ${verb(result.oneTimers, "has", "have")} only one recorded visit (excluded from the totals).`
     : `${scanCount(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);
   if (result.longGone > 0) facts.push(`${scanCount(result.longGone, "client")} ${verb(result.longGone, "hasn’t", "haven’t")} visited in over 2 years (not counted above).`);
   return facts;
@@ -433,6 +437,18 @@ export function clientTotal(n) { return scanCount(n, "client"); }
 /** The skipped-rows note, or "" when nothing was skipped. */
 export function skippedRowsFact(n) {
   return n > 0 ? `${scanCount(n, "row")} had no readable client or date and ${verb(n, "was", "were")} skipped.` : "";
+}
+
+/** A lapsed client in the shape the visit line draws, from the dates the scan already worked out. */
+export function visitLineItem(client) {
+  return {
+    visitDates: client.visitDates,
+    completedVisits: client.visits,
+    intervalDays: client.intervalDays,
+    dueDate: new Date(dayStart(client.lastVisit) + client.intervalDays * DAY).toISOString().slice(0, 10),
+    daysUntilDue: -client.overdueDays,
+    bookedFor: "",
+  };
 }
 
 /** Today's calendar day in the browser's zone, as YYYY-MM-DD. */
@@ -487,4 +503,10 @@ export function sampleBookingsCsv(today) {
     lines.push([name, `${name.toLowerCase().replace(" ", ".")}@example.com`, "Cut & style", day, "Completed", "65.00"].join(","));
   });
   return lines.join("\n");
+}
+
+/** The sample export, scanned: the example the public pages show. */
+export function sampleScan(today) {
+  const { headers, rows } = parseCsv(sampleBookingsCsv(today));
+  return runScan({ rows, columns: detectColumns(headers), today, businessType: "Hair salon" });
 }
