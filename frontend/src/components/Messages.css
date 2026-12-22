@@ -25,7 +25,7 @@
     min-width: 0;
   }
   .msg-clients { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--ui-line); }
-  .msg-clients-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .msg-clients-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 }
 
 /* ---------- the clients ---------- */

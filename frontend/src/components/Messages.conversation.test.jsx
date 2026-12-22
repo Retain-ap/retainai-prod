@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -419,6 +420,15 @@ test("a client without a number or email says what is missing", async () => {
   expect(await screen.findByRole("heading", { name: "No WhatsApp number for this client" })).toBeVisible();
   expect(screen.getByText(/There is no phone number or email for Cy yet/)).toBeVisible();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("the count of clients found is heard, and does not make the page longer than the window", async () => {
+  render(<Messages user={owner} leads={[ada, ben]} />);
+  fireEvent.change(await screen.findByLabelText("Search clients"), { target: { value: "ada" } });
+  expect(screen.getByText("1 client found.")).toHaveAttribute("role", "status");
+  // It is hidden by position, so the list that scrolls has to be what it is placed in.
+  const styles = fs.readFileSync("src/components/Messages.css", "utf8");
+  expect(styles).toMatch(/\.msg-clients-scroll \{(?=[^}]*position: relative)[^}]*overflow-y: auto/);
 });
 
 test("the client's name opens their details only when the page can", async () => {
