@@ -244,7 +244,7 @@ describe("when Messages is left", () => {
     if (first) leave();
     await answer(true);
     if (!first) leave();
-    if (first) expect(screen.getByText("We couldn’t confirm the message to Ada. Check WhatsApp before trying again. Your words are still in Messages.")).toBeInTheDocument();
+    expect(screen.queryAllByText("We couldn’t confirm the message to Ada. Check WhatsApp before trying again. Your words are still in Messages.")).toHaveLength(first ? 1 : 0);
     expect(await back()).toHaveValue("Running late");
     expect(screen.getByText("We couldn’t confirm the send. Check WhatsApp before trying again.")).toBeInTheDocument();
   });
