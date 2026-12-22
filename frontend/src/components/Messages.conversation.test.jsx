@@ -100,6 +100,50 @@ test("a send whose outcome is unknown is never offered as a plain retry", async 
   expect(await box()).toHaveValue("Yes, noon.");
 });
 
+test.each([
+  ["a server that timed out", { httpStatus: 502, ok: false, error: "Network error: read timed out" }, /couldn’t confirm the send/, false],
+  ["a connection WhatsApp no longer accepts", { httpStatus: 403, ok: false, mode: "free_text", code: 10 }, /Reconnect WhatsApp in Settings/, true],
+  ["a client who may not be written to", { httpStatus: 403, ok: false, error: "This client opted out of WhatsApp messages." }, /This client can’t receive WhatsApp messages/, false],
+  ["a sign-in that ended", { httpStatus: 401, error: "session_revoked" }, /Sign in again/, true],
+  ["no connection at all", { httpStatus: 409, ok: false, error: "Connect WhatsApp in Settings before sending." }, /isn’t connected/, true],
+])("%s is told apart, and only a sure refusal offers a retry", async (_case, answer, reason, retry) => {
+  server.answer = () => answer;
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.change(await box(), { target: { value: "Yes, noon." } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(reason)).toBeVisible();
+  expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(retry);
+});
+
+test("words refused after the 24 hours can be edited, not sent the same way again", async () => {
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.change(await box(), { target: { value: "Yes, noon." } });
+  server.answer = () => {
+    server.chats.ada = [];
+    return { httpStatus: 422, ok: false, code: "TEMPLATE_REQUIRED_OUTSIDE_24H" };
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("region", { name: "Approved template" });
+  expect(screen.getByText(/The 24 hours to reply are over/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Yes, noon.");
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+});
+
+test("a message WhatsApp couldn't deliver is offered again once", async () => {
+  server.chats.ada = [row("a1", "inbound", "Are you open on Friday?", 3), row("a2", "outbound", "Yes, from 10.", 2, "failed")];
+  server.answer = () => {
+    server.chats.ada.push(row("wamid-9", "outbound", "Yes, from 10.", 0, "sent_request"));
+    return { ok: true, saved: true, message_id: "wamid-9" };
+  };
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Send it again" }));
+  await waitFor(() => expect(server.sends).toHaveLength(1));
+  expect(server.sends[0].message).toBe("Yes, from 10.");
+  expect(screen.queryByRole("button", { name: "Send it again" })).toBeNull();
+});
+
 test("what was written to one client stays with that client", async () => {
   server.chats.ben = [row("b1", "inbound", "Hello", 1)];
   render(<Messages user={owner} leads={[ada, ben]} />);
