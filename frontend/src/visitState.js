@@ -78,6 +78,14 @@ export function rhythmWords(item) {
   }
 }
 
+/** When a client was last in, and how often they come: "last in Nov 1, every 28 days". */
+export function lastInWords(item, today) {
+  const often = ["personal", "override"].includes(item.basis)
+    ? `every ${plural(item.intervalDays, "day")}`
+    : `${plural(item.completedVisits, "visit")} so far`;
+  return `last in ${shortDay(item.lastVisit, today)}, ${often}`;
+}
+
 /** The drawing said aloud. */
 export function visitSentence(item, today) {
   if (!item) return "No completed visits recorded.";

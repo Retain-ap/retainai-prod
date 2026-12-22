@@ -94,6 +94,9 @@
   .clients-actions > * { padding-inline: 11px; }
   .clients-head .clients-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .clients-tag { flex-basis: 8rem; }
+  /* Everyone is a list to find someone in: the same buttons are in each client's
+     panel, on Today, and in the shorter lists here. */
+  .clients-list.is-everyone .va-actions { display: none; }
 }
 @media (max-width: 389px) {
   .clients-head { gap: 10px 8px; }

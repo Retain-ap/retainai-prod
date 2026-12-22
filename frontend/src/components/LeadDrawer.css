@@ -77,17 +77,20 @@
   line-height: 1.2;
 }
 .client-line .vl { position: absolute; inset: calc(2px + 1.125rem) 0 0; overflow: clip; }
-.client-line .vl-label { --label-gap: 12px; font-size: 1.1875rem; }
-.client-line .vl-label.after-ring { --label-gap: 17px; }
-/* Dates share one line above the bar. One that would run off the left edge is
+/* Late is drawn as Today draws its first person (is-lead): the days, large. */
+.client-line .va.is-lead { --dot: 13px; --ring: 20px; --bar: 32px; --edge: 2px; }
+.client-line .va:not(.is-lead) .vl-label { --label-gap: 12px; font-size: 1.1875rem; text-wrap: balance; }
+.client-line .va:not(.is-lead) .vl-label.after-ring { --label-gap: 17px; }
+/* Each visit's date is under its mark. One that would run off the left edge is
    left out: --n is the visit's day, --span how many days fit. */
-.client-line .vl .vl-date { bottom: calc(50% + 16px); opacity: calc((var(--span) + var(--n) + 3) * 10); }
+.client-line .vl-visit > .vl-date { top: calc(100% + 7px); bottom: auto; color: var(--ui-ink-2); opacity: calc((var(--span) + var(--n) + 3) * 10); }
 /* One just before Today moves over a little, clear of the rule. */
-.client-line :is(.vl-visit, .vl-ring.is-late) .vl-date:not(.by-today) { margin-left: min(0px, calc(-1 * var(--n) * var(--d) - 20px)); }
-/* Away for so long that the dates would run together: the newest one is
-   written under its mark and the expected one over its own. */
+.client-line .vl-visit > .vl-date:not(.by-today) { margin-left: min(0px, calc(-1 * var(--n) * var(--d) - 20px)); }
+/* The words beside the line and the facts below it already give these. */
+.client-line .vl-visit > .by-today,
+.client-line .va:not(.is-lead) :is(.vl-ring, .vl-booked) > .vl-date { display: none; }
+/* Away for so long that the dates would run together: only the newest is written. */
 .client-line .is-long .vl-visit:not(:last-child) .vl-date { display: none; }
-.client-line .is-long .vl-visit:last-child .vl-date { top: calc(50% + 14px); bottom: auto; }
 
 .client-facts { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 4px clamp(14px, 9cqw, 40px); margin: 6px 0 0; }
 .client-facts dt { color: var(--ui-ink-2); font-size: 0.9375rem; line-height: 1.35; }
@@ -97,11 +100,9 @@
 .client-first strong { display: block; color: var(--ui-ink); font-size: 1.125rem; font-weight: 650; }
 .client-off { max-width: 56ch; margin: 14px 0 -4px; font-weight: 600; line-height: 1.5; text-wrap: pretty; }
 
-/* The narrowest phones: too little room for several dates in one row, so the
-   last visit is written under its mark and the earlier ones are left out. */
+/* The narrowest phones have no room for several dates in one row. */
 @container client (max-width: 21rem) {
   .client-line .vl-visit:not(:last-child) .vl-date { display: none; }
-  .client-line .vl-visit:last-child .vl-date { top: calc(50% + 14px); bottom: auto; }
 }
 /* Large text: the words go under the line, and the dates are read in the list below it. */
 @container client (max-width: 17.9rem) {
@@ -214,5 +215,5 @@
 @media (max-width: 620px) {
   .client-drawer { --ui-gutter: 16px; }
   .client-line .va { --room: 146px; --from: 22px; }
-  .client-line .vl-label { font-size: 1.125rem; }
+  .client-line .va:not(.is-lead) .vl-label { font-size: 1.125rem; }
 }

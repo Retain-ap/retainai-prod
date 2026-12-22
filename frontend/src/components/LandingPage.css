@@ -123,6 +123,10 @@
 
 /* The hero's lines: the product's own list, with room for one drawn large. */
 .lp-example { margin: 0; padding-inline: var(--lp-m); }
+/* Before the app starts, the room its example lines will take. */
+.lp-example-space { height: 32.5rem; }
+@media (max-width: 940px) { .lp-example-space { height: 39rem; } }
+@media (max-width: 660px) { .lp-example-space { height: 37rem; } }
 .lp-example figcaption { padding: 12px 0 18px; color: var(--ui-ink-2); font-size: 0.9375rem; }
 .va.lp-lines,
 .va.lp-rhythm {
@@ -141,11 +145,11 @@
 .lp-large-line {
   --dot: 24px;
   --ring: 32px;
-  --bar: 84px;
+  --bar: 48px;
   --edge: 2px;
   --fits: calc((var(--late) + var(--pad) - 22px) / 3.3); /* the largest "23 days" that ends on the page */
   position: relative;
-  height: calc(var(--bar) + 3.25rem); /* the date under the ring grows with the text */
+  height: calc(var(--bar) + 5rem); /* the dates over and under the marks grow with the text */
   margin-inline: calc(var(--pad) * -1);
 }
 .lp-large-line .vl { position: absolute; inset: 0; }
@@ -162,7 +166,8 @@
   clip-path: inset(0 0 0 max(0px, (24px - var(--tx) - var(--n) * var(--d)) * 99));
 }
 .lp-large-line .vl-ring .vl-date {
-  top: calc(50% + var(--bar) / 2 + 7px);
+  top: auto;
+  bottom: calc(50% + var(--bar) / 2 + 7px);
   right: calc(50% + var(--n) * var(--d) + 8px);
   left: auto;
   transform: none;
@@ -451,13 +456,12 @@
   /* The words stop before the Today rule, on two rows if they have to. */
   :is(.lp-lines, .lp-try) .va-who { max-width: calc(var(--tx) - var(--pad) - 6px); }
   .lp-lines .va-row:not(.lp-large) .va-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
-  :is(.lp-lines, .lp-try) :is(.va-name, .va-detail) { overflow: visible; white-space: normal; }
   .lp-lines .va-month { font-size: min(var(--ui-text-s), 4cqw); }
   .lp-lines .va-ruler { height: 32px; }
   .lp-lines .va-now { bottom: 6px; font-size: min(0.9375rem, 4.2cqw); }
   .lp-large-line .vl-date { font-size: min(0.9375rem, 4.6cqw); }
   .lp-lines .va-row > .vl { height: 30px; }
-  .lp-large-line { --dot: 22px; --ring: 30px; --bar: 76px; }
+  .lp-large-line { --dot: 22px; --ring: 30px; --bar: 46px; }
   .lp-large-line > p { font-size: min(2.75rem, 5.6cqw, var(--fits)); }
   :is(.lp-lines, .lp-try) .va-row > .vl .vl-label { font-size: min(1rem, 4.4cqw); }
 
@@ -517,7 +521,7 @@
   .lp-large .va-who { padding-top: 12px; }
   .lp-lines .va-row:not(.lp-large) .lp-usually,
   .lp-lines .lp-time { display: none; } /* so each row's words stay on one line */
-  .lp-large-line { --dot: 18px; --ring: 26px; --bar: 52px; height: calc(var(--bar) + 3rem); }
+  .lp-large-line { --dot: 18px; --ring: 26px; --bar: 38px; height: calc(var(--bar) + 3.75rem); }
   .lp-large-line > p { left: calc(var(--tx) + 11px); font-size: min(2.125rem, 8.6cqw, var(--fits)); }
   .va.lp-rhythm { --room: 7.625rem; --d: calc((var(--tx) - var(--pad)) / 172); }
   .lp-gaps > span { font-size: min(0.875rem, 3.8cqw); font-stretch: 78%; }

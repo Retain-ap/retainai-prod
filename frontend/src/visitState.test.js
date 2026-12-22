@@ -1,5 +1,5 @@
 import { rebookingSuggestions } from "./rebooking";
-import { daysFromToday, longGone, rhythmWords, shortDay, visitSentence, visitState, visitWords } from "./visitState";
+import { daysFromToday, lastInWords, longGone, rhythmWords, shortDay, visitSentence, visitState, visitWords } from "./visitState";
 
 const TODAY = "2026-12-22";
 const item = (over = {}) => ({
@@ -34,6 +34,16 @@ test.each([
 ])("%j is %s and says %s", (over, state, words) => {
   expect(visitState(item(over))).toBe(state);
   expect(visitWords(item(over), TODAY)).toBe(words);
+});
+
+test.each([
+  [{ basis: "personal" }, "last in Nov 1, every 31 days"],
+  [{ basis: "override" }, "last in Nov 1, every 31 days"],
+  // Too few visits to call it their habit.
+  [{ basis: "personal_single" }, "last in Nov 1, 2 visits so far"],
+  [{ basis: "workspace", completedVisits: 1 }, "last in Nov 1, 1 visit so far"],
+])("%j reads %s in the list of clients", (over, words) => {
+  expect(lastInWords(item({ lastVisit: "2026-11-01", ...over }), TODAY)).toBe(words);
 });
 
 test("someone without visits is never called late", () => {

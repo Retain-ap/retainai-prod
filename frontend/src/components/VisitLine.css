@@ -220,10 +220,9 @@
   font-weight: 600;
   letter-spacing: -0.005em;
   line-height: 1.3;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 .crm-main-content button.va-name { min-height: 0; }
 /* The whole row opens the client; the buttons in it sit above this. */
@@ -232,13 +231,11 @@ button.va-name:focus-visible { outline: none; }
 button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outline-offset: -3px; border-radius: 4px; }
 .va-detail {
   display: block;
-  overflow: hidden;
   color: var(--ui-ink-2);
   font-size: 0.9375rem;
   font-stretch: 84%;
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .va-detail::first-letter { text-transform: uppercase; }
 /* An email address keeps its own small letters. */
@@ -291,7 +288,8 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   font-stretch: 100%;
   font-variant-numeric: normal;
   font-weight: 700;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.03em;
+  word-spacing: 0.06em;
   line-height: 0.95;
 }
 
@@ -332,7 +330,6 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   }
   .is-list .va-row { grid-template-columns: var(--who) minmax(0, 1fr) var(--act); padding-block: 0; }
   .is-list .va-who { padding: 8px 0; }
-  .is-list .va-detail { white-space: normal; }
   .is-list .va-row > .vl { position: absolute; inset: 0; grid-area: auto; height: auto; margin: 0; clip-path: inset(0 -400px 0 calc(var(--from) - 6px)); }
   .is-list .va-actions { grid-column: 3; margin-right: 0; }
   .is-list .va-actions .product-button { padding-inline: 12px; }
@@ -352,7 +349,6 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   .va-row { grid-template-columns: minmax(0, 1fr); padding-block: 11px; }
   .va-actions { flex-wrap: wrap; grid-column: 1; grid-row: 3; margin: 2px 0 0; }
   .va-row > .vl { height: max(36px, 2.25rem); }
-  .va-name, .va-detail { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
   /* Here the words can reach the Today rule, so they break it. */
   .va-who > * { width: fit-content; max-width: 100%; background: var(--row-bg); }
   .va-actions .product-button.quiet { padding-inline: 6px; }

@@ -117,7 +117,6 @@
   .ov-people .ov-health { display: block; flex: none; align-self: flex-start; font-size: inherit; text-align: right; }
   .ov-people .ov-next { flex: 1 1 auto; order: 1; }
   .ov-people .ov-do { flex: none; order: 2; max-width: 100%; justify-content: flex-start; }
-  .ov-people .va-name { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
 }
 /* Large text on a phone: every button starts its own line, words at the edge. */
 @container panel (max-width: 15rem) {
@@ -130,7 +129,6 @@
 .due { margin-top: 10px; }
 .due-note { position: relative; margin: -6px 0 0; padding: 0 var(--pad) 12px; color: var(--ui-ink-2); }
 .due-note span { padding-right: 8px; background: var(--ui-page); }
-.due .va-detail { white-space: normal; }
 /* A row that takes the keyboard stays clear of the phone's header and bar. */
 .due :is(.va-name, h2) { scroll-margin-block: calc(var(--ui-top, 0px) + 16px) calc(var(--ui-bottom, 0px) + 16px); }
 .due-reach { display: block; }

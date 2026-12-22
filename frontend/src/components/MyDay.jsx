@@ -491,7 +491,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
         <FlipScope dep={order} onClickCapture={once}>
           <VisitAxis today={today} ruler={hasRows} className={`is-list is-day${hasRows ? "" : " is-empty"}${drawing ? " is-drawing" : ""}`}>
             <section className="va-section" aria-labelledby="myday-today">
-              <div className="va-head">
+              <div className="va-head" data-flip="head-today">
                 <h2 id="myday-today" tabIndex={-1}>Today's bookings</h2>
                 {!unavailable(appointmentFeed) && bookings.today.length ? <span className="va-count">{bookings.today.length}</span> : null}
               </div>
@@ -509,7 +509,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
             {showVisits ? (
               <section className="va-section" aria-labelledby="myday-late">
-                <div className="va-head">
+                <div className="va-head" data-flip="head-late">
                   <h2 id="myday-late" tabIndex={-1}>Past due</h2>
                   {late.length ? <span className="va-count">{late.length}</span> : null}
                 </div>
@@ -529,7 +529,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
             {showVisits && soon.length ? (
               <section className="va-section" aria-labelledby="myday-soon">
-                <div className="va-head">
+                <div className="va-head" data-flip="head-soon">
                   <h2 id="myday-soon">Due this week</h2>
                   <span className="va-count">{soon.length}</span>
                 </div>
@@ -540,7 +540,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
             {showVisits && waiting.length ? (
               <section className="va-section" aria-labelledby="myday-waiting">
-                <div className="va-head">
+                <div className="va-head" data-flip="head-waiting">
                   <h2 id="myday-waiting">Contacted, waiting to book</h2>
                   <span className="va-count">{waiting.length}</span>
                 </div>

@@ -117,6 +117,7 @@
 /* The narrowest cells beside the day: "1 birthday" and "1 booked" still fit whole. */
 @container calendar (min-width: 53rem) and (max-width: 61.99rem) {
   .cal-booked, .cal-others { font-stretch: 80%; }
+  .cal-booked { font-stretch: 76%; letter-spacing: -0.01em; }
 }
 @container calendar (min-width: 62rem) {
   .cal-date { min-height: 96px; }

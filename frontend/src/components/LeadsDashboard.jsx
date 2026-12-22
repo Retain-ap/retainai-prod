@@ -1,6 +1,6 @@
 import React, { memo, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LuDownload, LuPlus, LuSearch } from "react-icons/lu";
-import { plural, rhythmWords } from "../visitState";
+import { plural, lastInWords } from "../visitState";
 import { dayKeyNow, getBrowserTimeZone } from "./appointmentDateTime";
 import { clientActivity } from "./clientActivity";
 import { onSchedule } from "./clientHealth";
@@ -142,7 +142,7 @@ export default function LeadsDashboard({
         group: clientGroup(item),
         name: nameOf(lead),
         which: which(lead),
-        detail: item ? (item.completedVisits ? rhythmWords(item) : "First visit")
+        detail: item ? (item.completedVisits ? lastInWords(item, today) : "First visit")
           : which(lead) ? "" : lead.email || formatPhone(lead.phone) || "",
         words: item || !visitsKnown ? "" : "No completed visits",
         contact: contactWords(reached),
@@ -411,13 +411,13 @@ export default function LeadsDashboard({
       {loading ? <p role="status" className="ui-loading">Loading clients…</p> : null}
 
       {!waiting && !empty ? (
-        <div ref={list} tabIndex={-1} className="clients-list" role="region" aria-label="Client list">
+        <div ref={list} tabIndex={-1} className={`clients-list${current ? "" : " is-everyone"}`} role="region" aria-label="Client list">
           {listed.length ? (
             <FlipScope dep={order} onClickCapture={once}>
               <VisitAxis today={today} ruler={visitsKnown} className={`is-list${visitsKnown ? "" : " is-plain"}`}>
                 {visible.map((section) => (
                   <section key={section.key} className="va-section" aria-labelledby={`clients-${section.key}`}>
-                    <div className={section.quiet ? "ui-sr" : "va-head"}>
+                    <div className={section.quiet ? "ui-sr" : "va-head"} data-flip={`head-${section.key}`}>
                       <h2 id={`clients-${section.key}`}>{section.title}</h2>
                       {section.quiet ? null : <span className="va-count">{section.count}</span>}
                     </div>

@@ -10,7 +10,6 @@
 .scan-lines .va-who { background: inherit; }
 .scan-lines .va-name,
 .scan-lines .va-detail { width: fit-content; max-width: 100%; background: inherit; }
-.scan-lines .va-detail { overflow: visible; white-space: normal; }
 .scan-lines .va-actions { justify-self: end; }
 .scan-rhythm { white-space: nowrap; }
 .scan-worth { font-stretch: 84%; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -61,7 +60,6 @@
   /* The words stop short of the Today rule and the value stands past it. */
   .scan-lines .va-row { grid-template-columns: calc(var(--tx) - var(--pad) - 6px) minmax(0, 1fr); }
   .scan-lines .va-actions { flex-direction: column; grid-column: 2; grid-row: 1; align-items: flex-end; gap: 0; margin: 0; }
-  .scan-lines .va-name { white-space: normal; }
   .scan-visits { display: none; }
   .scan-visits-aside { display: block; color: var(--ui-ink-2); font-size: var(--ui-text-s); font-stretch: 84%; line-height: 1.4; }
 }

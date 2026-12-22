@@ -51,7 +51,7 @@ function ClientLine({ item, today }) {
   const span = Math.max(last + 12, Math.min(200, Math.max(60, recent + 8)));
   return (
     <div className="letter-line va-scale">
-      <div className={`va${span > 200 ? " is-long" : ""}`} style={{ "--span": span }}>
+      <div className={`va${span > 200 ? " is-long" : ""}${visitState(item) === "late" ? " is-lead" : ""}`} style={{ "--span": span }}>
         <span className="letter-today" aria-hidden="true">Today</span>
         <VisitLine item={item} today={today} dates="always" />
       </div>

@@ -134,6 +134,7 @@ function Section({ title, note, children }) {
 /**
  * The visits on their own scale, dates written under them. The scale fits the
  * last few visits, so the dates stay apart; an old last visit stretches it.
+ * Someone late is drawn the way Today draws the first person to write to.
  */
 function ClientLine({ item, today }) {
   const days = item.visitDates.map((day) => -daysFromToday(day, today));
@@ -142,7 +143,7 @@ function ClientLine({ item, today }) {
   const span = Math.max(last + 12, Math.min(136, Math.max(60, recent + 8)));
   return (
     <div className="client-line va-scale">
-      <div className={`va${span > 136 ? " is-long" : ""}`} style={{ "--span": span }}>
+      <div className={`va${span > 136 ? " is-long" : ""}${visitState(item) === "late" ? " is-lead" : ""}`} style={{ "--span": span }}>
         <span className="client-today" aria-hidden="true">Today</span>
         <VisitLine item={item} today={today} dates="always" />
       </div>

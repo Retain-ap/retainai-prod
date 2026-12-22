@@ -37,6 +37,7 @@ h4 {
   font-family: var(--ui-font-head);
   font-weight: 650;
   letter-spacing: -0.012em;
+  word-spacing: 0.06em;
   text-wrap: balance;
 }
 

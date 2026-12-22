@@ -237,6 +237,14 @@ describe("the list of clients", () => {
     expect(said).toBeInTheDocument();
   });
 
+  test("a heading travels with the rows under it when one of them leaves", () => {
+    render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} />);
+    const headings = within(screen.getByRole("region", { name: "Client list" })).getAllByRole("heading", { level: 2 });
+    expect(headings.length).toBeGreaterThan(1);
+    // eslint-disable-next-line testing-library/no-node-access -- FlipScope matches by data-flip, which no role exposes
+    expect(new Set(headings.map((heading) => heading.closest("[data-flip]")?.dataset.flip)).size).toBe(headings.length);
+  });
+
   test("two clients with one name are told apart by email or phone number", () => {
     const same = leads.map((lead) => ({
       Zed: { ...lead, name: "Lily Pham" }, Sol: { ...lead, name: "lily pham ", email: "", phone: "4165550123" }, New: { ...lead, name: "Lily Pham" },
@@ -244,9 +252,9 @@ describe("the list of clients", () => {
     render(<LeadsDashboard leads={same} appointments={appointments} user={{ timezone: zone }} />);
     const rows = screen.getAllByRole("listitem");
     expect(names().slice(0, 3)).toEqual(["Lily Pham", "Quinn", "lily pham "]);
-    expect(rows[0]).toHaveTextContent("zed@example.test, usually every 28 days");
+    expect(rows[0]).toHaveTextContent("zed@example.test, last in Nov 12, every 28 days");
     expect(rows[1]).not.toHaveTextContent("@");
-    expect(rows[2]).toHaveTextContent("(416) 555-0123, usually every 28 days");
+    expect(rows[2]).toHaveTextContent("(416) 555-0123, last in Nov 27, every 28 days");
     expect(screen.getAllByText("new@example.test")).toHaveLength(1);
   });
 
