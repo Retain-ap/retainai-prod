@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AiPromptsDashboard from "./AiPromptsDashboard";
 import sendAiEmail from "./aiEmail";
 import { NoticeProvider } from "./Notices";
@@ -115,9 +115,9 @@ describe("business name required before customer messages", () => {
     error: "Add your business name in Settings before creating or sending client messages.",
   };
   const owner = { email: "owner@example.com" };
-  const ownerScope = () => heldDraftScope("ai-studio", owner);
+  const ownerScope = () => heldDraftScope("ai-studio", owner, "lead-1");
   const draftBox = () => screen.getByPlaceholderText("Your generated message will appear here. You can also write your own.");
-  const holdFor = (user, fields = {}) => holdDraft(heldDraftScope("ai-studio", user), {
+  const holdFor = (user, fields = {}) => holdDraft(heldDraftScope("ai-studio", user, "lead-1"), {
     leadId: "lead-1", playbook: "reengage", tone: "Concise", length: "Short", context: "Visited in May.", draft: "Held words.", ...fields,
   });
 
@@ -671,6 +671,171 @@ describe("a letter and the screens around it", () => {
       clock.mockReturnValue(start + 13 * 60 * 60 * 1000);
       expect(await send({ message: "Words 20" })).not.toBe(keys[20]);
       expect(sessionStorage).toHaveLength(1);
+    });
+  });
+
+  describe("when a client's address changes elsewhere", () => {
+    const moved = { ...lead, email: "jordan.new@example.com" };
+    const words = "Jordan’s email address is now jordan.new@example.com. Check it, then send.";
+    const press = () => fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    const bodies = () => global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
+    const expectTo = (address) => expect(within(screen.getByRole("region", { name: /Writing for/ })).getByText(address)).toBeInTheDocument();
+    const changed = { ok: false, status: 409, json: async () => ({ ok: false, sent: false, code: "client_email_changed", error: words }) };
+    const accepted = { ok: true, status: 200, json: async () => ({ ok: true, sent: true }) };
+
+    test("the refused email keeps its words, the clients are read again, and it can go to the address now on screen", async () => {
+      global.fetch = vi.fn().mockResolvedValueOnce(changed).mockResolvedValue(accepted);
+      const reload = vi.fn();
+      window.addEventListener("leads:changed", reload);
+      const { rerender } = render(studio());
+      write(/Jordan/, "Hello.");
+      press();
+      expect(await screen.findByRole("alert")).toHaveTextContent(words);
+      expect(reload).toHaveBeenCalledTimes(1);
+      window.removeEventListener("leads:changed", reload);
+      rerender(studio({ leads: [moved, dana] }));
+      expectTo("jordan.new@example.com");
+      expect(screen.getByRole("alert")).toHaveTextContent(words);
+      expect(box()).toHaveValue("Hello.");
+      press();
+      await screen.findByRole("button", { name: "Email sent" });
+      const [first, second] = bodies();
+      expect([first.leadEmail, second.leadEmail]).toEqual(["jordan@example.com", "jordan.new@example.com"]);
+      expect(second.idempotency_key).not.toBe(first.idempotency_key);
+    });
+
+    test("it is said before anything is sent, also for words kept from before", () => {
+      const { rerender } = render(studio());
+      write(/Jordan/, "Hello.");
+      rerender(studio({ leads: [moved, dana] }));
+      expect(screen.getByRole("alert")).toHaveTextContent(words);
+      expectTo("jordan.new@example.com");
+      rerender(elsewhere);
+      rerender(studio());
+      expect(box()).toHaveValue("Hello.");
+      expect(screen.getByRole("alert")).toHaveTextContent("Jordan’s email address is now jordan@example.com.");
+      rerender(studio({ leads: [{ ...lead, email: "" }, dana] }));
+      expect(screen.getByRole("alert")).toHaveTextContent("Jordan no longer has an email address. Add one, then send.");
+    });
+
+    test("a send that may have arrived is settled at the old address first", async () => {
+      global.fetch = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(accepted);
+      const { rerender } = render(studio());
+      write(/Jordan/, "Hello.");
+      press();
+      expect(await screen.findByText(/^We could not confirm/)).toBeInTheDocument();
+      rerender(studio({ leads: [moved, dana] }));
+      expect(screen.getByRole("alert")).toHaveTextContent(/^We could not confirm/);
+      expectTo("jordan@example.com");
+      press();
+      await screen.findByRole("button", { name: "Email sent" });
+      const [first, second] = bodies();
+      expect(second).toEqual(first);
+      // What was sent still shows where it went; the next words go to the new address.
+      expectTo("jordan@example.com");
+      fireEvent.change(box(), { target: { value: "One more thing." } });
+      expectTo("jordan.new@example.com");
+      expect(screen.getByRole("alert")).toHaveTextContent(words);
+    });
+  });
+
+  describe("each client's unsent words", () => {
+    const choose = (name) => {
+      fireEvent.click(screen.getByRole("button", { name: "Choose another client" }));
+      fireEvent.click(screen.getByRole("button", { name }));
+    };
+    const undo = () => fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    // Opened from the client's own panel.
+    const openFor = (id) => studio({ initialFocus: { leadId: id, playbook: "followup", context: "" } });
+
+    test("are kept when another client's are written in another visit", () => {
+      const { rerender } = render(studio());
+      write(/Jordan/, "For Jordan.");
+      rerender(elsewhere);
+      rerender(openFor("lead-2"));
+      fireEvent.change(box(), { target: { value: "For Dana." } });
+      rerender(elsewhere);
+      rerender(studio());
+      expect(box()).toHaveValue("For Dana.");
+      choose(/Jordan/);
+      expect(box()).toHaveValue("For Jordan.");
+    });
+
+    test("come back after Undo has brought another client's back", async () => {
+      const { rerender } = render(studio());
+      write(/Jordan/, "For Jordan.");
+      rerender(elsewhere);
+      rerender(openFor("lead-2"));
+      rerender(studio());
+      fireEvent.change(box(), { target: { value: "For Dana." } });
+      choose(/Jordan/);
+      expect(box()).toHaveValue("For Jordan.");
+      undo();
+      await waitFor(() => expect(box()).toHaveValue("For Dana."));
+      expect(screen.getByRole("heading", { name: "Writing for Dana" })).toBeInTheDocument();
+      choose(/Jordan/);
+      expect(box()).toHaveValue("For Jordan.");
+    });
+
+    test("typed since are not lost to Undo either", async () => {
+      render(studio());
+      write(/Dana/, "For Dana.");
+      choose(/Jordan/);
+      fireEvent.change(box(), { target: { value: "Typed for Jordan since." } });
+      undo();
+      await waitFor(() => expect(box()).toHaveValue("For Dana."));
+      choose(/Jordan/);
+      expect(box()).toHaveValue("Typed for Jordan since.");
+    });
+
+    test("are kept by Undo pressed on another screen", async () => {
+      const { rerender } = render(studio());
+      write(/Dana/, "For Dana.");
+      choose(/Jordan/);
+      rerender(elsewhere);
+      undo();
+      await said("What you wrote for Dana is kept in AI Studio.");
+      rerender(studio());
+      expect(screen.getByRole("heading", { name: "Writing for Dana" })).toBeInTheDocument();
+      expect(box()).toHaveValue("For Dana.");
+    });
+
+    test("written over by a new version come back from another screen too", async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ prompt: "A new version." }) });
+      const { rerender } = render(studio());
+      write(/Dana/, "First words.");
+      fireEvent.click(screen.getByRole("button", { name: "Generate another version" }));
+      await waitFor(() => expect(box()).toHaveValue("A new version."));
+      rerender(elsewhere);
+      undo();
+      await said("What you wrote for Dana is kept in AI Studio.");
+      rerender(studio());
+      expect(box()).toHaveValue("First words.");
+    });
+
+    test("kept after a failed send stay kept through Undo", async () => {
+      let finish;
+      const send = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+      const { rerender } = render(studio({ onSendAIPromptEmail: send }));
+      write(/Jordan/, "For Jordan.");
+      fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+      rerender(elsewhere);
+      rerender(studio());
+      write(/Dana/, "For Dana.");
+      await act(async () => finish(false));
+      choose(/Jordan/);
+      expect(box()).toHaveValue("For Jordan.");
+      undo();
+      await waitFor(() => expect(box()).toHaveValue("For Dana."));
+      choose(/Jordan/);
+      expect(box()).toHaveValue("For Jordan.");
+    });
+
+    test("held by an earlier version of this page still come back", () => {
+      holdDraft(heldDraftScope("ai-studio", { email: "owner@example.com" }), { leadId: "lead-1", playbook: "followup", draft: "From before." });
+      render(studio());
+      expect(box()).toHaveValue("From before.");
+      expect(sessionStorage).toHaveLength(0);
     });
   });
 

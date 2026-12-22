@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
 import { daysFromToday, plural, visitState, visitWords } from "../visitState";
-import sendAiEmail from "./aiEmail";
+import sendAiEmail, { isUnsettled, sameAddress } from "./aiEmail";
 import { dayKeyNow, formatDateKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { fold } from "./clientText";
 import { clientVisits } from "./clientVisits";
@@ -13,7 +13,7 @@ import { followUpContext } from "./followUpContext";
 import { useNotify } from "./Notices";
 import plainFailure from "./plainFailure";
 import VisitLine from "./VisitLine";
-import { BUSINESS_SETTINGS_PATH, HELD_DRAFT_MAX_CHARS, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
+import { BUSINESS_SETTINGS_PATH, HELD_DRAFT_MAX_CHARS, consumeHeldDraft, heldDraftPart, heldDraftScope, heldDraftsUnder, holdDraft, isBusinessProfileRequired } from "../businessProfile";
 import "./product-system.css";
 import "./AiPrompts.css";
 
@@ -44,6 +44,10 @@ const SUBJECTS = {
   apology: () => "Following up on your experience",
   upsell: () => "An option you may find helpful",
 };
+
+// Unsent words are kept for each client on their own, one letter each.
+const keepWords = (scope, words) => holdDraft(heldDraftPart(scope, words.leadId), words);
+const keptWords = (scope, leadId) => heldDraftsUnder(scope).find((held) => String(held.leadId) === String(leadId));
 
 /** One client's line, as wide as the page. */
 function ClientLine({ item, today }) {
@@ -116,6 +120,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const errorRef = useRef(null);
   const letterNow = useRef(0); // changes when another letter takes this one's place
   const leaving = useRef(null); // what to keep if the owner leaves now
+  const here = useRef(true); // false once this screen has closed
   const copied = status === "Copied to clipboard.";
 
   useEffect(() => {
@@ -128,7 +133,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
 
-  // One held draft per workspace and signed-in person; "" (nothing held) when unknown.
+  // Held drafts belong to one workspace and signed-in person; "" (nothing held) when unknown.
   const heldScope = heldDraftScope("ai-studio", user);
 
   const zone = timeZone || user?.timezone || getBrowserTimeZone();
@@ -171,22 +176,23 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const chosenRef = useRef(false);
 
   const putBack = useCallback((held, lead) => {
-    setFocusedLead(lead);
+    // With the address it was written for: a change since then has to be said.
+    setFocusedLead(held.email ? { ...lead, email: held.email } : lead);
     if (PLAYBOOKS.some((playbook) => playbook.key === held.playbook)) setActivePlaybook(held.playbook);
     if (TONES.includes(held.tone)) setTone(held.tone);
     if (LENGTHS.includes(held.length)) setLength(held.length);
     setContext(String(held.context || ""));
     setDraft(String(held.draft || ""));
-    consumeHeldDraft(heldScope, held);
-  }, [heldScope]);
+    consumeHeldDraft(held.scope, held);
+  }, []);
 
   useEffect(() => {
     // A client the owner chose wins; a held draft stays stored until they choose its client.
     if (initialFocus || chosenRef.current) return;
-    const held = peekHeldDraft(heldScope);
+    const clientOf = (held) => leads.find((item) => String(item.id) === String(held.leadId));
+    const held = heldDraftsUnder(heldScope).find(clientOf);
     if (!held) return;
-    const lead = leads.find((item) => String(item.id) === String(held.leadId));
-    if (!lead) return;
+    const lead = clientOf(held);
     chosenRef.current = true;
     putBack(held, lead);
     notify(`What you wrote for ${lead.name || "this client"} is still here.`);
@@ -199,7 +205,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     // Any explicit request, even for a client who no longer exists, keeps an
     // unrelated held draft from appearing in its place.
     chosenRef.current = true;
-    if (leaving.current) holdDraft(heldScope, leaving.current);
+    if (leaving.current) keepWords(heldScope, leaving.current);
     letterNow.current += 1;
     setPendingAction("");
     const lead = leads.find((item) => String(item.id) === String(initialFocus.leadId));
@@ -229,26 +235,26 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     setError(plainFailure(err, fallback));
   };
 
-  const currentRecipient = focusedLead && leads.find((item) =>
-    item.email === focusedLead.email && (
-      focusedLead.id == null ? item === focusedLead || (item.id == null && Boolean(item.email))
-        : item.id != null && String(item.id) === String(focusedLead.id)
-    )
-  );
+  const currentRecipient = focusedLead && leads.find((item) => (focusedLead.id == null
+    ? item === focusedLead || (item.id == null && Boolean(item.email) && item.email === focusedLead.email)
+    : item.id != null && String(item.id) === String(focusedLead.id)));
   const record = currentRecipient || focusedLead;
   const visit = record ? visits.get(record) : null;
 
   // What the owner wrote and has not sent stays in this tab, through another
   // screen, Settings or a reload.
-  const written = { leadId: String(focusedLead?.id ?? ""), playbook: activePlaybook, tone, length, context, draft };
+  const written = { leadId: String(focusedLead?.id ?? ""), email: String(focusedLead?.email || ""), playbook: activePlaybook, tone, length, context, draft };
   const unsent = written.leadId && pendingAction !== "send" && (
     (draft.trim() && draft !== sentDraft) || (!draft.trim() && context.trim() && context !== visitFacts(visit))
   );
   useEffect(() => { leaving.current = unsent ? written : null; });
   useEffect(() => {
-    const hold = () => { if (leaving.current) holdDraft(heldScope, leaving.current); };
+    const hold = () => { if (leaving.current) keepWords(heldScope, leaving.current); };
     // A page the browser kept whole still has the letter on it.
-    const back = (event) => { if (event.persisted && leaving.current) consumeHeldDraft(heldScope, peekHeldDraft(heldScope)); };
+    const back = (event) => {
+      const held = event.persisted && leaving.current && keptWords(heldScope, leaving.current.leadId);
+      if (held) consumeHeldDraft(held.scope, held);
+    };
     window.addEventListener("pagehide", hold);
     window.addEventListener("pageshow", back);
     return () => {
@@ -257,10 +263,32 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       hold();
     };
   }, [heldScope]);
-  useEffect(() => () => { letterNow.current += 1; }, []);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      letterNow.current += 1;
+    };
+  }, []);
+
+  // The same words go out once; editing them makes it a new message.
+  const alreadySent = Boolean(sentDraft) && draft === sentDraft && pendingAction !== "send";
+  // A letter goes to the address on screen, so an address changed elsewhere is
+  // shown and said before it is used. A send that may have reached the old one
+  // is settled there first.
+  if (currentRecipient && !sameAddress(currentRecipient.email, focusedLead.email) && !alreadySent && pendingAction !== "send"
+    && !isUnsettled(user, { leadId: focusedLead.id, leadEmail: focusedLead.email, message: draft.trim() })) {
+    const name = currentRecipient.name || "This client";
+    setFocusedLead(currentRecipient);
+    setFailed("send");
+    setNeedsBusinessName(false);
+    setError(currentRecipient.email
+      ? `${name}’s email address is now ${currentRecipient.email}. Check it, then send.`
+      : `${name} no longer has an email address. Add one, then send.`);
+  }
 
   const openBusinessSettings = (event) => {
-    if (written.leadId) holdDraft(heldScope, written);
+    if (written.leadId) keepWords(heldScope, written);
     if (typeof onOpenBusinessSettings === "function") {
       event.preventDefault();
       onOpenBusinessSettings();
@@ -270,17 +298,20 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   // Words that were on screen can be brought back.
   const offerUndo = (text) => {
     if (!draft.trim() || draft === sentDraft) return;
-    const before = { focusedLead, activePlaybook, context, draft };
+    const name = focusedLead?.name || "this client";
     notify(text, {
       undo: () => {
+        if (!here.current) {
+          if (!keepWords(heldScope, written)) throw new Error("That can no longer be undone.");
+          return `What you wrote for ${name} is kept in AI Studio.`;
+        }
+        // Words for the client on screen now wait until that client is chosen again.
+        if (leaving.current && leaving.current.leadId !== written.leadId) keepWords(heldScope, leaving.current);
         letterNow.current += 1;
         setPendingAction("");
         clearMessages();
         setSentDraft("");
-        setFocusedLead(before.focusedLead);
-        setActivePlaybook(before.activePlaybook);
-        setContext(before.context);
-        setDraft(before.draft);
+        putBack(written, focusedLead);
         setChoosing(false);
         // The Undo button leaves with its notice.
         requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
@@ -315,8 +346,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     setDraft("");
     setSentDraft("");
     setContext(startFrom(visits.get(lead), activePlaybook));
-    const held = peekHeldDraft(heldScope);
-    if (held && String(held.leadId) === String(lead.id)) putBack(held, lead);
+    const held = keptWords(heldScope, lead.id);
+    if (held) putBack(held, lead);
     clearMessages();
     showLetter();
   };
@@ -402,8 +433,6 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       ? "Record marketing email permission in the client's contact details before sending."
       : "";
 
-  // The same words go out once; editing them makes it a new message.
-  const alreadySent = Boolean(sentDraft) && draft === sentDraft && pendingAction !== "send";
   const sendDraft = async () => {
     if (loading || alreadySent) return;
     if (permissionMessage) return showError({ message: permissionMessage });
@@ -438,7 +467,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     } catch (err) {
       if (asked === letterNow.current) showError(err, "Message could not be sent.");
       else {
-        const kept = holdDraft(heldScope, written);
+        const kept = keepWords(heldScope, written);
         const outcome = err?.unconfirmed
           ? `We could not confirm that the message to ${to} was sent. Check Notifications before you send it again.`
           : `The message to ${to} was not sent.`;
