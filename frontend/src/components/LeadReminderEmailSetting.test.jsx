@@ -12,15 +12,15 @@ test("owner enables and disables customer birthday mail without editing the remi
   fetch.mockResolvedValueOnce(response(true)).mockResolvedValueOnce(response(true, true, true))
     .mockResolvedValueOnce(response(true));
   render(<WorkspaceEmailSettings ownerEmail={ownerEmail} />);
-  const birthdays = screen.getByRole("checkbox", { name: "Allow birthday emails to customers" });
+  const birthdays = screen.getByRole("checkbox", { name: "Allow birthday emails to clients" });
   await waitFor(() => expect(birthdays).not.toBeDisabled());
   expect(birthdays).not.toBeChecked();
   expect(birthdays).toHaveAccessibleDescription(/Birthday playbook/);
   fireEvent.click(birthdays);
-  expect(await screen.findByText("Customer birthday emails turned on.")).toBeInTheDocument();
+  expect(await screen.findByText("Client birthday emails turned on.")).toBeInTheDocument();
   expect(birthdays).toBeChecked();
   fireEvent.click(birthdays);
-  expect(await screen.findByText("Customer birthday emails turned off.")).toBeInTheDocument();
+  expect(await screen.findByText("Client birthday emails turned off.")).toBeInTheDocument();
   expect(birthdays).not.toBeChecked();
   expect(leadCheckbox()).toBeChecked();
   expect(fetch.mock.calls.slice(1).map(([, options]) => JSON.parse(options.body))).toEqual([

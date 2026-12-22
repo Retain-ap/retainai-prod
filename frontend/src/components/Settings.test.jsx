@@ -434,6 +434,42 @@ test("a draft survives a look at another section, and can be discarded", async (
   expect(await screen.findByDisplayValue("Acme Draft")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
   expect(screen.getByDisplayValue("Acme")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toHaveFocus();
+});
+
+test("a field the server refuses is marked, described and given the keyboard", async () => {
+  renderRouted("/app?tab=profile");
+  fireEvent.change(await screen.findByLabelText("Team size"), { target: { value: "0" } });
+  global.fetch.mockResolvedValue(response({ error: "Team size must be between 1 and 1,000." }, 400));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("between 1 and 1,000");
+  const size = screen.getByLabelText("Team size");
+  expect(size).toHaveFocus();
+  expect(size).toHaveAttribute("aria-invalid", "true");
+  expect(size).toHaveAccessibleDescription(/between 1 and 1,000/);
+  fireEvent.change(size, { target: { value: "4" } });
+  expect(size).not.toHaveAttribute("aria-invalid");
+});
+
+test("the trial is one line, and a workspace without a plan is offered one", async () => {
+  global.fetch = vi.fn(async url => response(url.includes("billing/usage")
+    ? { plan: "Standard", trial_ends_at: "2030-01-01T12:00:00Z" } : { ...user, trialActive: true, trialDaysRemaining: 1 }));
+  render(<MemoryRouter initialEntries={["/app?tab=billing"]}>
+    <RoutedSettings profile={{ ...user, trialActive: true, trialDaysRemaining: 1 }} />
+  </MemoryRouter>);
+  expect(await screen.findByText(/^1 day remains in your trial\. It ends on /)).toBeInTheDocument();
+  expect(screen.queryByText("Trial ends")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Data & account" }));
+  expect(await screen.findByRole("button", { name: "Choose a plan" })).toBeInTheDocument();
+  expect(screen.queryByText(/cancel your plan/)).toBeNull();
+});
+
+test("closing a paid workspace says to cancel the plan first", async () => {
+  renderRouted("/app?tab=account", { ...user, hasBillingProfile: true });
+  expect(await screen.findByText(/cancel your plan first/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open billing portal" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Schedule deletion" }));
+  expect(within(await screen.findByRole("dialog")).getByText(/can still renew/)).toBeInTheDocument();
 });
 
 describe("on phones and iPad portrait", () => {

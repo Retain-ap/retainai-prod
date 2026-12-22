@@ -29,10 +29,37 @@ export function Fact({ label, tone = "", children }) {
   );
 }
 
+/** The next thing to use when the control that had the keyboard has gone: its row, or the section. */
+export function focusRow(row) {
+  const next = (row?.isConnected && (row.querySelector("button, select, a[href]") || row.querySelector("h2, h3")))
+    || document.querySelector(".set-panel h1");
+  if (!next) return;
+  if (/^H/.test(next.tagName)) next.tabIndex = -1;
+  next.focus();
+}
+
+// The buttons of a row change with its state: Connect goes when it has worked.
+// If the one that went had the keyboard's place, the next one in the row takes it.
+function useRowFocus() {
+  const row = useRef(null);
+  const held = useRef(null);
+  useEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    if (document.activeElement === document.body) focusRow(row.current);
+  });
+  return {
+    ref: row,
+    onFocus: (event) => { held.current = event.target; },
+    onBlur: () => { held.current = null; },
+  };
+}
+
 /** One thing you can do here: what it is, what it means, and its button. */
-export function Task({ title, as: Title = "h2", children, action, below, ref }) {
+export function Task({ title, as: Title = "h2", children, action, below }) {
+  const row = useRowFocus();
   return (
-    <section className="set-task" ref={ref}>
+    <section className="set-task" {...row}>
       <div>
         <Title>{title}</Title>
         {children}
@@ -43,14 +70,20 @@ export function Task({ title, as: Title = "h2", children, action, below, ref }) 
   );
 }
 
-/** A connected service: its mark, its state in words, and one action. */
-export function AppRow({ mark, name, state, tone = "", children, action, more }) {
+/** A connected service: its mark, its state in words, the account, and one action. */
+export function AppRow({ mark, name, state, tone = "", account, children, action, more }) {
+  const row = useRowFocus();
   return (
-    <section className="set-app">
+    <section className="set-app" {...row}>
       <span className="set-app-mark" aria-hidden="true">{mark}</span>
       <div className="set-app-copy">
         <h2>{name}</h2>
-        {state ? <p className={`set-state ${tone}`}>{state}</p> : null}
+        {state ? (
+          <p className="set-account">
+            <span className={`set-state ${tone}`}>{state}</span>
+            {account ? <> <span>{account}</span></> : null}
+          </p>
+        ) : null}
         {children}
       </div>
       {action ? <div className="set-task-action">{action}</div> : null}
@@ -60,12 +93,15 @@ export function AppRow({ mark, name, state, tone = "", children, action, more })
 }
 
 /** What happened, beside the control that did it. */
-export function Said({ text, error = false }) {
+export function Said({ text, error = false, id }) {
   if (!text) return null;
   return error
-    ? <p role="alert" className="ui-notice bad">{text}</p>
-    : <p role="status" className="ui-notice">{text}</p>;
+    ? <p id={id} role="alert" className="ui-notice bad">{text}</p>
+    : <p id={id} role="status" className="ui-notice">{text}</p>;
 }
+
+/** What happened, for people who hear it. Everyone else sees it: the row has changed. */
+export const Heard = ({ text }) => <span role="status" className="ui-sr">{text || ""}</span>;
 
 /**
  * How a press is going: "idle", "busy", then "done" for a moment.
@@ -170,15 +206,6 @@ export function ConfirmDialog({ ask, onClose }) {
   );
 }
 
-/** The next thing to use when the button that was pressed has gone: its row, or the section. */
-export function focusRow(row) {
-  const next = (row?.isConnected && (row.querySelector("button, a[href]") || row.querySelector("h2, h3")))
-    || document.querySelector(".set-panel h1");
-  if (!next) return;
-  if (/^H/.test(next.tagName)) next.tabIndex = -1;
-  next.focus();
-}
-
 function Question({ ask, pressed, busy, setBusy, onClose }) {
   const id = useId();
   const keep = useRef(null);
@@ -224,7 +251,7 @@ function Question({ ask, pressed, busy, setBusy, onClose }) {
   };
 
   return (
-    <form onSubmit={answer} noValidate>
+    <form className="set-dialog" onSubmit={answer} noValidate>
       <p className="set-ask">{final ? ask.last : ask.text}</p>
       {ask.phrase && !final ? (
         <div className="ui-field">

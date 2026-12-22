@@ -196,7 +196,8 @@
   min-height: 4rem;
   padding: 0 var(--pad);
   border-bottom: 1px solid var(--ui-line);
-  background: var(--ui-page);
+  --row-bg: var(--ui-page);
+  background: var(--row-bg);
   isolation: isolate;
 }
 .va-rule { position: absolute; z-index: -1; top: 0; bottom: 0; left: var(--tx); width: 1.5px; margin-left: -0.75px; background: var(--ui-ink); }
@@ -242,7 +243,7 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 .va-actions .product-button.quiet { background: inherit; }
 .va-row:focus-within .vl-date { opacity: 1; }
 @media (hover: hover) {
-  .va-row:hover { background: var(--ui-field); }
+  .va-row:hover { --row-bg: var(--ui-field); }
   .va-row:hover .vl-date { opacity: 1; }
 }
 
@@ -267,15 +268,15 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   .va-ruler::after { display: none; }
 }
 @container visits (max-width: 38.75rem) {
-  .va { --room: 7.625rem; --span: 72; }
+  /* "Contacted Dec 20" has to fit after today. */
+  .va { --room: max(7.625rem, min(9.25rem, 46cqw)); --span: 72; }
   .va-head { padding-block: 16px 8px; }
   .va-row { grid-template-columns: minmax(0, 1fr); padding-block: 11px; }
   .va-actions { flex-wrap: wrap; grid-column: 1; grid-row: 3; margin: 2px 0 0; }
   .va-row > .vl { height: max(36px, 2.25rem); }
   .va-name, .va-detail { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
   /* Here the words can reach the Today rule, so they break it. */
-  .va-who, .va-who > * { background: inherit; }
-  .va-who > * { width: fit-content; max-width: 100%; }
+  .va-who > * { width: fit-content; max-width: 100%; background: var(--row-bg); }
   .va-actions .product-button.quiet { padding-inline: 6px; }
   .vl.is-ahead :is(.vl-ring, .vl-booked) { display: none; }
   .vl.is-ahead .vl-next { width: calc(var(--n) * -1 * var(--d) + 12px); }

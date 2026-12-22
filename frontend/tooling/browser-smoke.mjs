@@ -231,10 +231,10 @@ try {
         await toggle.click();
         await page.getByText('Follow-up reminder emails turned off.', { exact: true }).waitFor();
         assert.equal(await toggle.isChecked(), false);
-        const birthdays = page.getByRole('checkbox', { name: 'Allow birthday emails to customers', exact: true });
+        const birthdays = page.getByRole('checkbox', { name: 'Allow birthday emails to clients', exact: true });
         assert.equal(await birthdays.isChecked(), false);
         await birthdays.click();
-        await page.getByText('Customer birthday emails turned on.', { exact: true }).waitFor();
+        await page.getByText('Client birthday emails turned on.', { exact: true }).waitFor();
         await navigate('notification preference reload', () => page.reload());
         await toggle.waitFor();
         await page.waitForFunction(() => Array.from(document.querySelectorAll('label')).some(label => label.textContent.includes('Email me when clients need attention') && label.control?.disabled === false));
@@ -242,7 +242,7 @@ try {
         await withinViewport(page);
         assert.equal(await birthdays.isChecked(), true);
         await birthdays.click();
-        await page.getByText('Customer birthday emails turned off.', { exact: true }).waitFor();
+        await page.getByText('Client birthday emails turned off.', { exact: true }).waitFor();
         assert.equal(await birthdays.isChecked(), false);
         row.checks.push('owner reminder and customer birthday preferences save independently and survive reload');
         await navigate('automations route', () => page.goto(origin + '/app?section=automations'));

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { SiWhatsapp } from "react-icons/si";
 import { apiUrl } from "../apiBase";
 import { AppRow, ConfirmDialog, Fact, Facts, Said, StateButton, useAnswer } from "./SettingsParts";
@@ -39,21 +39,24 @@ export default function WhatsAppHealthCard({ user }) {
   const id = useId();
   const [health, setHealth] = useState(null);
   const [inbound, setInbound] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [asked, setAsked] = useState(false); // the first answer is in, good or bad
   const [error, setError] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [said, setSaid] = useState("");
   const [connection, setConnection] = useState(null);
   const [approvedTemplates, setApprovedTemplates] = useState(0);
   const [form, setForm] = useState(EMPTY);
   const [opened, setOpened] = useState(null); // null until someone chooses
   const [editing, setEditing] = useState(false);
   const [ask, setAsk] = useState(null);
+  const [checking, answerCheck] = useAnswer();
   const [saving, answerSave] = useAnswer();
+  const formRef = useRef(null);
+  const change = useRef(null);
+  const wasEditing = useRef(false);
   const canManage = user?.role === "owner" || user?.canEditBusiness || user?.platformOwner;
 
   const refresh = useCallback(async () => {
-    setLoading(true);
-    setError("");
     try {
       const [healthData, inboundData, connectionData, templatesData] = await Promise.all([
         read("whatsapp/health", { required: true }),
@@ -63,6 +66,7 @@ export default function WhatsAppHealthCard({ user }) {
         read("integrations/whatsapp"),
         read("whatsapp/templates"),
       ]);
+      setError("");
       setHealth(healthData);
       setInbound(inboundData);
       if (connectionData) {
@@ -81,13 +85,21 @@ export default function WhatsAppHealthCard({ user }) {
       setInbound(null);
       setError(err?.message || "WhatsApp could not be checked. Please try again.");
     } finally {
-      setLoading(false);
+      setAsked(true);
     }
   }, [userEmail]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  // The keyboard goes into the form when it opens, and back to the button that
+  // opened it when it closes.
+  useEffect(() => {
+    if (editing) formRef.current?.querySelector("input")?.focus();
+    else if (wasEditing.current) change.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
 
   const connected = useMemo(
     () => Boolean(health?.has_token && health?.has_phone_id && health?.has_waba_id && health?.graph_ok === true),
@@ -100,16 +112,21 @@ export default function WhatsAppHealthCard({ user }) {
   const ready = connected && approvedTemplates > 0 && webhookSeen && unmatchedCount === 0;
   const started = Boolean(health?.has_token || health?.has_phone_id || health?.has_waba_id);
 
-  const first = loading && !health && !error;
-  const state = first ? "Checking" : !health ? "Could not check" : ready ? "Connected" : started ? "Check setup" : "Not connected";
+  const state = !asked ? "Checking" : !health ? "Could not check" : ready ? "Connected" : started ? "Check setup" : "Not connected";
   // Something to fix is shown at once. The rest waits to be asked for.
   const open = opened ?? (started && !ready);
   const showForm = canManage && (editing || !started);
+  const again = () => {
+    setSaid("");
+    setError("");
+    answerCheck(refresh);
+  };
 
   const saveConnection = async (event) => {
     event.preventDefault();
     if (saving === "busy") return;
     setSaveError("");
+    setSaid("");
     try {
       await answerSave(async () => {
         await write("POST", form, "WhatsApp could not be connected. Please try again.");
@@ -118,6 +135,7 @@ export default function WhatsAppHealthCard({ user }) {
       setForm((current) => ({ ...current, access_token: "" }));
       setEditing(false);
       setOpened(true);
+      setSaid("Your WhatsApp details are saved.");
     } catch (err) {
       setSaveError(err?.message || "WhatsApp could not be connected. Please try again.");
     }
@@ -125,6 +143,7 @@ export default function WhatsAppHealthCard({ user }) {
 
   const disconnect = async () => {
     await write("DELETE", null, "WhatsApp could not be disconnected. Please try again.");
+    setSaid("");
     setEditing(false);
     setOpened(false);
     setForm(EMPTY);
@@ -159,12 +178,13 @@ export default function WhatsAppHealthCard({ user }) {
 
   const details = (
     <>
+      <Said text={said} />
       {health?.graph_ok !== true && health?.graph_error ? (
         <p role="alert" className="ui-notice bad">Meta could not validate this connection: {health.graph_error}</p>
       ) : null}
       {unmatchedCount > 0 ? (
         <p role="alert" className="ui-notice bad">
-          {unmatchedCount === 1 ? "1 reply came in" : `${unmatchedCount} replies came in`} from a number that matches no client. Check that your clients' phone numbers include the country code.
+          {unmatchedCount === 1 ? "1 reply came from a number that matches" : `${unmatchedCount} replies came from numbers that match`} no client. Check that your clients' phone numbers include the country code.
         </p>
       ) : null}
       {started ? (
@@ -184,7 +204,7 @@ export default function WhatsAppHealthCard({ user }) {
         </>
       ) : null}
       {showForm ? (
-        <form onSubmit={saveConnection} className="set-form">
+        <form ref={formRef} onSubmit={saveConnection} className="set-form">
           <p className="ui-hint">You'll find these in Meta for Developers, under WhatsApp, API Setup.</p>
           {field("access_token", "Meta access token", connection?.has_workspace_token ? "Leave blank to keep the saved token." : "Use a permanent system user token.", { type: "password", autoComplete: "new-password" })}
           {field("phone_id", "Phone number ID", "", { required: true })}
@@ -197,12 +217,12 @@ export default function WhatsAppHealthCard({ user }) {
           </div>
         </form>
       ) : (
-        <div className="set-actions">
-          <StateButton state={loading ? "busy" : "idle"} words={["Check again", "Checking"]} about="with WhatsApp" onClick={refresh} />
-          {canManage ? <button type="button" className="product-button" onClick={() => setEditing(true)}>Change details</button> : null}
-          <button type="button" className="product-button" onClick={() => window.RetainAI?.openSection?.("messages")}>Send a test message</button>
+        <div className="set-actions set-foot">
+          <StateButton className="quiet" state={checking} words={["Check again", "Checking", "Checked"]} about="with WhatsApp" onClick={again} />
+          {canManage ? <button type="button" ref={change} className="product-button quiet" onClick={() => { setSaid(""); setEditing(true); }}>Change details</button> : null}
+          <button type="button" className="product-button quiet" onClick={() => window.RetainAI?.openSection?.("messages")}>Send a test message</button>
           {canManage && connection?.source === "workspace" ? (
-            <button type="button" className="product-button danger" onClick={() => setAsk({
+            <button type="button" className="product-button quiet set-red" onClick={() => setAsk({
               title: "Disconnect WhatsApp?",
               text: "RetainAI stops sending and receiving WhatsApp messages for this workspace, and its saved token is removed. Earlier conversations stay.",
               act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
@@ -220,19 +240,17 @@ export default function WhatsAppHealthCard({ user }) {
         name="WhatsApp Business"
         state={state}
         tone={ready ? "good" : error || (health && started) ? "bad" : ""}
-        action={first ? null : !health
-          ? <StateButton state={loading ? "busy" : "idle"} words={["Try again", "Checking"]} about="with WhatsApp" onClick={refresh} />
+        account={started ? connection?.business_number : ""}
+        action={!asked ? null : !health
+          ? <StateButton state={checking} words={["Try again", "Checking"]} about="with WhatsApp" onClick={again} />
           : started || canManage ? (
-            <button type="button" className="product-button" aria-expanded={open} onClick={() => { setOpened(!open); setEditing(false); }}>
+            <button type="button" className="product-button" aria-expanded={open} onClick={() => { setOpened(!open); setEditing(false); setSaid(""); }}>
               {!started ? "Connect" : open ? "Hide details" : "Manage"} <span className="ui-sr">WhatsApp</span>
             </button>
           ) : null}
         more={error ? <Said text={error} error /> : health && open ? details : null}
       >
-        <p>
-          {ready && connection?.business_number ? `Sending as ${connection.business_number}. ` : ""}
-          Send approved templates and answer client replies from Messages.
-        </p>
+        <p>Send approved templates and answer client replies from Messages.</p>
       </AppRow>
       <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
     </>

@@ -8953,7 +8953,7 @@ def send_ai_message():
             reply_to_addr = make_inbound_reply_address(owner_email, to_email)
             if not enabled:
                 return jsonify({"ok": False, "code": "birthday_greetings_disabled",
-                                "error": "Customer birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
+                                "error": "Client birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
             if email_suppressions.lookup(DATA_ROOT, to_email):
                 return jsonify({"ok": False, "error": "Email isn’t reaching this client. Check the address."}), 409
             ok = send_email_with_template(

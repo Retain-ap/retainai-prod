@@ -133,7 +133,7 @@
 }
 .lp-lines .va-ruler { height: 2.5rem; clip-path: none; }
 .lp-lines .va-now { bottom: 1.3125rem; }
-.lp-lines .va-row:hover { background: var(--ui-page); }
+.lp-lines .va-row:hover { --row-bg: var(--ui-page); }
 .lp-lines .va-row.lp-large { display: block; }
 .lp-large .va-who { padding: 18px 0 0; }
 .lp-large .va-name { font-family: var(--ui-font-head); font-size: 1.375rem; font-weight: 650; letter-spacing: -0.02em; }
@@ -285,7 +285,7 @@
 .lp-try .va { --room: calc(var(--lp-late) + var(--pad)); }
 .lp-try ul { margin: 0; padding: 0; list-style: none; }
 .lp-try .va-row { border: 0; }
-.lp-try .va-row:hover { background: var(--ui-page); }
+.lp-try .va-row:hover { --row-bg: var(--ui-page); }
 .lp-try .va-detail b { font-weight: 650; }
 .lp-done { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; min-height: var(--ui-target); background: var(--ui-page); color: var(--ui-action); font-stretch: 88%; font-weight: 600; white-space: nowrap; }
 .lp-done svg { flex: none; width: 20px; height: 20px; }
@@ -512,13 +512,13 @@
   .lp-trial { margin-top: 36px; }
 }
 @container visits (max-width: 38.75rem) {
-  .va.lp-lines { --d: calc(var(--tx) / 72); }
+  .va.lp-lines { --room: 7.625rem; --d: calc(var(--tx) / 72); }
   .lp-large .va-who { padding-top: 12px; }
   .lp-lines .va-row:not(.lp-large) .lp-usually,
   .lp-lines .lp-time { display: none; } /* so each row's words stay on one line */
   .lp-large-line { --dot: 20px; --ring: 28px; --bar: 64px; height: 112px; }
   .lp-large-line > p { left: calc(var(--tx) + 11px); font-size: min(2.125rem, 8.6cqw); }
-  .va.lp-rhythm { --d: calc((var(--tx) - var(--pad)) / 172); }
+  .va.lp-rhythm { --room: 7.625rem; --d: calc((var(--tx) - var(--pad)) / 172); }
   .lp-gaps > span { font-size: min(0.875rem, 3.8cqw); font-stretch: 78%; }
   .lp-gaps > span::before,
   .lp-gaps > span::after { display: none; }

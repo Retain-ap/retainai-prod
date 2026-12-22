@@ -27,7 +27,7 @@ function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead })
           <button type="button" className="product-button quiet" onClick={() => onOpenLead(notif.leadId)}>Open client</button>
         ) : null}
         {notif.read ? null : (
-          <button type="button" className="product-button quiet" onClick={() => onMarkRead(notif.id)}>Mark as read</button>
+          <button type="button" className="product-button quiet" onClick={(event) => onMarkRead(notif.id, event)}>Mark as read</button>
         )}
       </div>
       {failed ? <p className="news-error" role="alert">This was not marked as read. Please try again.</p> : null}
@@ -62,8 +62,14 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
 
   const setRead = (id, read) => setNotifs((prev) => prev.map((n) => n.id === id ? { ...n, read } : n));
 
-  // The row changes at once and changes back only if it could not be saved.
-  function markAsRead(id) {
+  // The row changes at once and changes back only if it could not be saved. The
+  // button goes, so the keyboard moves on to the next one.
+  function markAsRead(id, event) {
+    const button = event.currentTarget;
+    const page = button.closest(".news");
+    const buttons = [...page.querySelectorAll(".news-row.is-unread .news-actions > :last-child")];
+    const at = buttons.indexOf(button);
+    (buttons[at + 1] || buttons[at - 1] || page.querySelector(".product-tab.active"))?.focus({ preventScroll: event.detail > 0 });
     setFailedId(null);
     setRead(id, true);
     fetch(apiUrl(`notifications/${encodeURIComponent(userEmail)}/read`), {

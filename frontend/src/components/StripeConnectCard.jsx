@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { SiStripe } from "react-icons/si";
 import { apiUrl } from "../apiBase";
-import { AppRow, ConfirmDialog, Facts, Fact, Said, StateButton } from "./SettingsParts";
+import { AppRow, ConfirmDialog, Said, StateButton } from "./SettingsParts";
 import { fetchJson } from "./settingsRequest";
 
 /** Where the Stripe account stands, in words, for every place that shows it. */
@@ -74,7 +74,9 @@ export default function StripeConnectCard({ user, refreshUser, message }) {
   const opener = (path, name, className = "") => (
     <StateButton state={busy === path ? "busy" : "idle"} words={[name, "Opening"]} className={className} onClick={() => { if (!busy) open(path); }} />
   );
-  const checker = <StateButton state={busy === "check" ? "busy" : "idle"} words={["Check again", "Checking"]} about="with Stripe" onClick={() => { if (!busy) check(); }} />;
+  const checker = (className) => (
+    <StateButton className={className} state={busy === "check" ? "busy" : "idle"} words={["Check again", "Checking"]} about="with Stripe" onClick={() => { if (!busy) check(); }} />
+  );
   const note = error ? { text: error, error: true } : message;
 
   return (
@@ -84,9 +86,10 @@ export default function StripeConnectCard({ user, refreshUser, message }) {
         name="Stripe"
         state={word}
         tone={tone}
+        account={user?.stripe_account_id}
         action={key === "ready" ? opener("stripe/dashboard-link", "Open Stripe")
           : key === "pending" ? opener("stripe/connect-url", "Resume setup")
-          : key === "unknown" ? checker
+          : key === "unknown" ? checker()
           : (
             <button type="button" className="product-button" aria-expanded={choosing} onClick={() => setChoosing((value) => !value)}>
               Connect <span className="ui-sr">Stripe</span>
@@ -96,8 +99,8 @@ export default function StripeConnectCard({ user, refreshUser, message }) {
           <>
             <Said {...note} />
             {key === "none" && choosing ? (
-              <div>
-                <p className="ui-hint">Stripe opens in this tab and brings you back here.</p>
+              <div className="set-form">
+                <p>Stripe opens in this tab and brings you back here.</p>
                 <div className="set-actions">
                   {opener("stripe/oauth/connect", "Link existing account")}
                   {opener("stripe/connect-url", "Create account")}
@@ -105,19 +108,16 @@ export default function StripeConnectCard({ user, refreshUser, message }) {
               </div>
             ) : null}
             {key !== "none" ? (
-              <>
-                {user?.stripe_account_id ? <Facts><Fact label="Stripe account">{user.stripe_account_id}</Fact></Facts> : null}
-                <div className="set-actions">
-                  {key === "unknown" ? null : checker}
-                  {user?.stripe_account_id ? (
-                    <button type="button" className="product-button danger" onClick={() => setAsk({
-                      title: "Disconnect Stripe?",
-                      text: "You won't be able to send invoices from RetainAI until you connect again. Your Stripe account, its payments and its payouts stay as they are.",
-                      act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
-                    })}>Disconnect <span className="ui-sr">Stripe</span></button>
-                  ) : null}
-                </div>
-              </>
+              <div className="set-actions set-foot">
+                {key === "unknown" ? null : checker("quiet")}
+                {user?.stripe_account_id ? (
+                  <button type="button" className="product-button quiet set-red" onClick={() => setAsk({
+                    title: "Disconnect Stripe?",
+                    text: "You won't be able to send invoices from RetainAI until you connect again. Your Stripe account, its payments and its payouts stay as they are.",
+                    act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
+                  })}>Disconnect <span className="ui-sr">Stripe</span></button>
+                ) : null}
+              </div>
             ) : null}
           </>
         ) : null}

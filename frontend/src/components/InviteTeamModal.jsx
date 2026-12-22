@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { fetchJson, serverError, teamProblem } from "./settingsRequest";
-import { SettingsDialog, StateButton, useAnswer } from "./SettingsParts";
+import { Said, SettingsDialog, StateButton, useAnswer } from "./SettingsParts";
 import { apiUrl } from "../apiBase";
 import "./product-system.css";
 import "./settings.css";
@@ -33,13 +33,19 @@ function Invite({ user, onClose }) {
   // The form, and the keyboard's place in it, give way to the link.
   const copyButton = useRef(null);
   useEffect(() => { if (invite) copyButton.current?.focus(); }, [invite]);
+  const field = useRef(null);
+
+  const refuse = (text) => {
+    setError(text);
+    field.current?.focus();
+  };
 
   const send = async (event) => {
     event.preventDefault();
     if (sending === "busy") return;
     setError("");
     if (!email.trim()) {
-      setError("Enter their email address first.");
+      refuse("Enter their email address first.");
       return;
     }
     try {
@@ -53,7 +59,7 @@ function Invite({ user, onClose }) {
       setInvite({ email: email.trim(), ...made });
       window.dispatchEvent(new Event(TEAM_CHANGED));
     } catch (failure) {
-      setError(teamProblem(serverError(failure)));
+      refuse(teamProblem(serverError(failure)));
     }
   };
 
@@ -92,17 +98,19 @@ function Invite({ user, onClose }) {
   }
 
   return (
-    <form onSubmit={send} noValidate>
+    <form className="set-dialog" onSubmit={send} noValidate>
       <div className="ui-field">
         <label htmlFor="invite-email">Email address</label>
         <input
           id="invite-email"
+          ref={field}
           className="product-input"
           type="email"
           autoComplete="off"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "invite-problem" : undefined}
           data-autofocus
         />
       </div>
@@ -116,7 +124,7 @@ function Invite({ user, onClose }) {
           </label>
         ))}
       </fieldset>
-      {error ? <p role="alert" className="ui-notice bad">{error}</p> : null}
+      <Said id="invite-problem" text={error} error />
       <div className="ui-actions">
         <StateButton type="submit" className="primary" state={sending} words={["Send invitation", "Sending"]} />
         <button type="button" className="product-button" onClick={onClose}>Cancel</button>

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import GoogleCalendarEvents from "./GoogleCalendarEvents";
 
 const user = { email: "owner@example.test" };
@@ -45,4 +45,31 @@ test("a blocked sign-in window says what to do", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Allow pop-ups for RetainAI");
   expect(await screen.findByRole("button", { name: "Connect Google Calendar" })).toBeInTheDocument();
   open.mockRestore();
+});
+
+test("checking again keeps the row and the keyboard's place, and a failure can be tried again", async () => {
+  const good = global.fetch;
+  render(<GoogleCalendarEvents user={user} />);
+  const check = await screen.findByRole("button", { name: "Check again with Google Calendar" });
+  check.focus();
+  fireEvent.click(check);
+  expect(screen.getByText("Connected")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Checked with Google Calendar" })).toHaveFocus();
+
+  global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
+  fireEvent.click(check);
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not check Google Calendar");
+  const retry = screen.getByRole("button", { name: "Try again with Google Calendar" });
+  await waitFor(() => expect(retry).toHaveFocus());
+
+  global.fetch = good;
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByLabelText("Calendar used by RetainAI")).toHaveFocus());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("the row names the Google account it is connected to", async () => {
+  status = { connected: true, calendars: [{ id: "riley@example.test", summary: "Riley", primary: true }] };
+  render(<GoogleCalendarEvents user={user} />);
+  expect(await screen.findByText("riley@example.test")).toBeInTheDocument();
 });

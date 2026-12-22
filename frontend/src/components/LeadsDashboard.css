@@ -73,12 +73,6 @@
   .clients-list .va-row > .vl[data-state="none"] { height: auto; min-height: 26px; padding-inline: var(--pad); }
 }
 
-/* On a phone the longest words ("Contacted Dec 20") need more room after
-   today than the line gives them, or they wrap and run to the edge. */
-@container visits (max-width: 38.75rem) {
-  .clients-list .va { --room: max(7.625rem, min(9.25rem, 46cqw)); }
-}
-
 @media (max-width: 860px) {
   .clients-filters { flex-direction: column; align-items: stretch; margin-inline: calc(var(--ui-gutter) * -1); border: 0; }
   .clients-filters .product-tabs { margin: 0; padding-inline: calc(var(--ui-gutter) - 14px); border-bottom: 1px solid var(--ui-line); }

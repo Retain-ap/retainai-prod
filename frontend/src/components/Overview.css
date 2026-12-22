@@ -137,7 +137,7 @@
 .due-toggle svg { width: 1.25rem; height: 1.25rem; transition: transform var(--t-fast) var(--e-out); }
 .due-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .due-back { margin: 0; color: var(--ui-ink-2); font-size: 0.9375rem; font-stretch: 88%; line-height: 1.35; }
-.va-row.is-open { border-bottom-color: transparent; background: var(--ui-field); }
+.va-row.is-open { --row-bg: var(--ui-field); border-bottom-color: transparent; }
 .due-more { position: relative; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px 40px; padding: 6px var(--pad) 18px; border-bottom: 1px solid var(--ui-line); background: var(--ui-field); animation: ov-fade var(--t-fast) linear; }
 .due-more h3 { margin: 0 0 4px; font-family: inherit; font-size: 1rem; font-weight: 600; letter-spacing: 0; line-height: 1.4; }
 .due-more p { margin: 0; color: var(--ui-ink-2); line-height: 1.45; }

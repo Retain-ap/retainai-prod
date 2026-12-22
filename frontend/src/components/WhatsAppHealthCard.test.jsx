@@ -78,3 +78,34 @@ test("disconnecting WhatsApp asks first", async () => {
   expect(deletes()).toHaveLength(1);
   expect(await screen.findByText("Connected")).toBeInTheDocument();
 });
+
+test("changing the details takes the keyboard to the form and back, and says when they are saved", async () => {
+  installWhatsAppResponses({ graphOk: true });
+  render(<WhatsAppHealthCard user={{ email: "owner@example.com", role: "owner" }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Manage WhatsApp" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change details" }));
+  expect(screen.getByLabelText("Meta access token")).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Change details" })).toHaveFocus();
+
+  fireEvent.click(screen.getByRole("button", { name: "Change details" }));
+  fireEvent.change(screen.getByLabelText("Phone number ID"), { target: { value: "phone-2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check and save" }));
+  expect(await screen.findByText("Your WhatsApp details are saved.")).toHaveAttribute("role", "status");
+  expect(screen.getByRole("button", { name: "Change details" })).toHaveFocus();
+  const [, options] = global.fetch.mock.calls.find(([, call]) => call?.method === "POST");
+  expect(JSON.parse(options.body)).toMatchObject({ phone_id: "phone-2", waba_id: "waba" });
+});
+
+test("a check that failed can be tried again without losing the keyboard's place", async () => {
+  global.fetch = vi.fn().mockRejectedValue(new Error("WhatsApp could not be reached."));
+  render(<WhatsAppHealthCard user={{ email: "owner@example.com", role: "owner" }} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be reached");
+  installWhatsAppResponses({ graphOk: true });
+  const retry = screen.getByRole("button", { name: "Try again with WhatsApp" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(retry).toHaveFocus();
+  expect(await screen.findByText("Connected")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Manage WhatsApp" })).toHaveFocus();
+});

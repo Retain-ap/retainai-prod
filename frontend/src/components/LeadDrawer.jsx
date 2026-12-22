@@ -146,7 +146,7 @@ function ClientLine({ item, today }) {
 // The record of what was agreed. These words are the record: don't reword them.
 const PERMISSION = {
   unknown: "Permission not recorded",
-  confirmed: "Customer gave permission for marketing emails",
+  confirmed: "Client gave permission for marketing emails",
   withdrawn: "Do not send follow-up emails",
 };
 
@@ -236,7 +236,7 @@ function Client({
 
       if (typeof onUpdateLead === "function") {
         const result = await onUpdateLead(mergedLead, patch);
-        if (result === false) throw new Error("Failed to save customer changes");
+        if (result === false) throw new Error("Your changes could not be saved");
         return mergedLead;
       }
 
@@ -249,7 +249,7 @@ function Client({
         throw new Error("Someone else changed this client. Review their changes and try again.");
       }
       if (result.conflicts.some((item) => item.reason === "missing")) {
-        throw new Error("This customer was deleted elsewhere. Reload to see the current list.");
+        throw new Error("This client was deleted elsewhere. Reload to see the current list.");
       }
       return result.leads.find((item) => leadKey(item) === leadKey(lead)) || mergedLead;
     },
@@ -363,7 +363,7 @@ function Client({
         customerUnsubscribed &&
         nextStatus !== "withdrawn" &&
         !window.confirm(
-          "This customer unsubscribed using the link in your email. Only continue if they have given you new permission to email them."
+          "This client unsubscribed using the link in your email. Only continue if they have given you new permission to email them."
         )
       ) {
         return;
@@ -602,7 +602,7 @@ function Client({
             </div>
             {customerUnsubscribed ? (
               <p role="status" className="client-unsubscribed">
-                This customer unsubscribed using the email link
+                This client unsubscribed using the email link
                 {permission.email_consent_updated_at ? ` on ${formatDateTime(permission.email_consent_updated_at)}` : ""}.
                 Get new permission before emailing them again.
               </p>

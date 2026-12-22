@@ -1,7 +1,7 @@
 // File: frontend/src/components/Settings.jsx
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { LuChevronLeft, LuChevronRight, LuImport } from "react-icons/lu";
+import { LuChevronLeft, LuChevronRight, LuImport, LuMail } from "react-icons/lu";
 import { readLocal, writeLocal } from "../browserStorage";
 import GoogleCalendarEvents from "./GoogleCalendarEvents";
 import StripeConnectCard, { stripeState } from "./StripeConnectCard";
@@ -11,7 +11,7 @@ import WorkspaceEmailSettings from "./WorkspaceEmailSettings";
 import ImportContacts from "./ImportContacts";
 import TeamSettings from "./TeamSettings";
 import TabMarker from "./TabMarker";
-import { AppRow, ConfirmDialog, Fact, Facts, focusRow, Said, SectionHead, StateButton, Task, useAnswer } from "./SettingsParts";
+import { AppRow, ConfirmDialog, Fact, Facts, Heard, Said, SectionHead, StateButton, Task, useAnswer } from "./SettingsParts";
 import { fetchJson, postJson, serverError } from "./settingsRequest";
 import "./settings.css";
 
@@ -102,6 +102,17 @@ function normalizeUser(u) {
   };
 }
 
+// How the server's complaint about a field starts, and the field it means.
+const COMPLAINTS = [
+  ["Name", "name"],
+  ["Business name", "business"],
+  ["Business type", "type"],
+  ["Location", "location"],
+  ["Mailing address", "mailingAddress"],
+  ["Business contact", "businessContact"],
+  ["Team size", "teamSize"],
+];
+
 /** The saved profile as the form shows it. */
 const savedForm = (profile) => ({
   name: profile?.name || "",
@@ -121,6 +132,12 @@ function stateWord(value) {
 }
 
 const longDate = (value) => new Date(value).toLocaleDateString([], { dateStyle: "long" });
+/** "10 days remain in your trial. It ends on January 1, 2027." */
+function trialLine(days, endsAt) {
+  const left = Number(days) || 0;
+  const count = `${left} ${left === 1 ? "day remains" : "days remain"} in your trial.`;
+  return endsAt ? `${count} It ends on ${longDate(endsAt).replace(/ /g, "\u00a0")}.` : count;
+}
 const dateAndTime = (value) => new Date(value).toLocaleString([], { dateStyle: "long", timeStyle: "short" });
 
 function useNarrow() {
@@ -179,6 +196,7 @@ export default function Settings({
   const refreshUserRef = useRef(refreshUser);
   const appliedInitialTabRef = useRef(null);
   const [saving, answerSave] = useAnswer();
+  const [refused, setRefused] = useState(""); // the field the server would not save
   // What happened, by the control it happened to: { stripe: { text, error } }.
   const [messages, setMessages] = useState({});
   const say = useCallback((place, text, error = false) => {
@@ -409,6 +427,7 @@ export default function Settings({
     event.preventDefault();
     if (saving === "busy") return;
     say("profile", "");
+    setRefused("");
     // Nothing has changed: what is on the page is already what is saved.
     if (!dirty) {
       answerSave(async () => {});
@@ -447,6 +466,11 @@ export default function Settings({
           ? (/\s/.test(said) ? said : "RetainAI could not save these changes. Review the fields and try again.")
           : "RetainAI could not reach the server. Your changes are still here. Check your connection and try again.",
         true);
+      const wrong = COMPLAINTS.find(([start]) => said.startsWith(start))?.[1];
+      if (wrong) {
+        setRefused(wrong);
+        document.getElementById(`profile-${wrong}`)?.focus();
+      }
       return;
     }
 
@@ -510,7 +534,7 @@ export default function Settings({
 
   const askCancelPlan = () => setAsk({
     title: "Cancel your plan?",
-    text: "You cancel in Stripe, which opens next. You keep your workspace until the end of the period you have paid for, and nothing is charged after that.",
+    text: "You cancel in Stripe, which opens next. You keep your workspace until the end of the period you have paid for, or of your trial, and nothing is charged after that.",
     act: "Go to Stripe", acting: "Opening", keep: "Keep my plan",
     run: () => goToBilling().catch(() => { throw new Error("Billing is unavailable."); }),
   });
@@ -537,15 +561,8 @@ export default function Settings({
     }
   };
 
-  // Scheduling and cancelling swap the button in this row, so the keyboard's
-  // place moves to whichever one is there now.
-  const deletionRow = useRef(null);
-  const lastDeletion = useRef(deletionDate);
-  useEffect(() => {
-    const changed = lastDeletion.current !== deletionDate;
-    lastDeletion.current = deletionDate;
-    if (changed && document.activeElement === document.body) focusRow(deletionRow.current);
-  }, [deletionDate]);
+  // A plan goes on renewing while a scheduled deletion waits.
+  const renews = profile?.hasBillingProfile && !profile?.cancelAtPeriodEnd;
 
   const setDeletion = (date) => {
     setDeletionDate(date);
@@ -556,7 +573,8 @@ export default function Settings({
     say("deletion", "");
     setAsk({
       title: "Schedule deletion in 14 days?",
-      text: "Everything keeps working until then, and you can change your mind at any time before that day.",
+      text: `Everything keeps working until then, and you can change your mind at any time before that day.${
+        renews ? " Your plan can still renew in the meantime, so cancel it first if you don't want another charge." : ""}`,
       phrase: profile.email,
       mismatch: "Enter your account email to confirm deletion.",
       act: "Schedule deletion", acting: "Scheduling", keep: "Keep my workspace",
@@ -568,13 +586,14 @@ export default function Settings({
           throw new Error("Could not schedule account deletion.");
         }
         setDeletion(data.deletion_scheduled_for);
-        say("deletion", `Deletion scheduled for ${dateAndTime(data.deletion_scheduled_for)}.`);
+        say("scheduled", `Deletion scheduled for ${dateAndTime(data.deletion_scheduled_for)}.`);
       },
     });
   };
 
   const cancelAccountDeletion = async () => {
     say("deletion", "");
+    say("scheduled", "");
     try {
       await answerCancel(() => postJson("account/deletion", { action: "cancel" }));
       setDeletion("");
@@ -618,6 +637,7 @@ export default function Settings({
   }
 
   const stripe = stripeState(profile);
+  const hintOf = (name, hint) => [hint && `profile-${name}-hint`, refused === name && "profile-problem"].filter(Boolean).join(" ") || undefined;
 
   const field = (name, label, hint, props = {}) => (
     <div className="set-row">
@@ -628,8 +648,12 @@ export default function Settings({
           className="product-input"
           type="text"
           value={form[name]}
-          onChange={(e) => setDraft((current) => ({ ...current, [name]: e.target.value }))}
-          aria-describedby={hint ? `profile-${name}-hint` : undefined}
+          onChange={(e) => {
+            setDraft((current) => ({ ...current, [name]: e.target.value }));
+            if (refused === name) setRefused("");
+          }}
+          aria-invalid={refused === name || undefined}
+          aria-describedby={hintOf(name, hint)}
           {...props}
         />
         {hint ? <p id={`profile-${name}-hint`} className="ui-hint">{hint}</p> : null}
@@ -690,30 +714,34 @@ export default function Settings({
                 {field("teamSize", "Team size", "", { inputMode: "numeric", className: "product-input set-short" })}
                 <div className="set-row">
                   <label htmlFor="setup-preset">Setup preset</label>
-                  <select
-                    id="setup-preset"
-                    className="product-input"
-                    value={form.preset}
-                    onChange={(e) => setDraft((current) => ({ ...current, preset: e.target.value }))}
-                  >
-                    <option value="general">{PRESETS.general}</option>
-                    <option value="salon_barber">{PRESETS.salon_barber}</option>
-                  </select>
+                  <div>
+                    <select
+                      id="setup-preset"
+                      className="product-input"
+                      value={form.preset}
+                      onChange={(e) => setDraft((current) => ({ ...current, preset: e.target.value }))}
+                      aria-describedby="setup-preset-hint"
+                    >
+                      <option value="general">{PRESETS.general}</option>
+                      <option value="salon_barber">{PRESETS.salon_barber}</option>
+                    </select>
+                    <p id="setup-preset-hint" className="ui-hint">Sets the follow-up messages you start with and the usual time between visits.</p>
+                  </div>
                 </div>
               </div>
             </section>
             <section className="set-group">
               <h2>Shown in emails to clients</h2>
               <div className="set-fields">
-                {field("mailingAddress", "Mailing address", "Canadian law asks for one, so emails to clients can't be sent without it.", { autoComplete: "street-address" })}
+                {field("mailingAddress", "Mailing address", "Canada's anti-spam law requires one, so emails to clients can't be sent without it.", { autoComplete: "street-address" })}
                 {field("businessContact", "How clients reach you", `A phone number, email or website. Left blank, emails show ${profile.orgOwnerEmail || profile.email}.`)}
               </div>
             </section>
             <div className={`set-save${dirty ? " is-dirty" : ""}`}>
-              <Said {...messages.profile} />
+              <Said id="profile-problem" {...messages.profile} />
               <StateButton type="submit" className="primary" state={saving} words={["Save", "Saving", "Saved"]} />
               {dirty && saving !== "busy" ? (
-                <button type="button" className="product-button quiet" onClick={() => { setDraft({}); say("profile", ""); }}>Discard changes</button>
+                <button type="button" className="product-button quiet" onClick={(e) => { e.currentTarget.form.querySelector("[type=submit]").focus(); setDraft({}); setRefused(""); say("profile", ""); }}>Discard changes</button>
               ) : null}
             </div>
           </form>
@@ -752,7 +780,7 @@ export default function Settings({
           name="Square, Calendly and Google Contacts"
           action={<button type="button" className="product-button" onClick={() => openTab("imports")}>Import</button>}
         >
-          <p>These bring clients and bookings in, so they live with Import contacts.</p>
+          <p>Bring clients and bookings in from these under Import contacts.</p>
         </AppRow>
         <p className="set-note">RetainAI never shows the passwords or tokens of a connected account on this page.</p>
       </>
@@ -775,19 +803,19 @@ export default function Settings({
               {profile.paymentProblem ? "Payment didn't go through" : stateWord(profile.status)}
             </Fact>
             <Fact label="Current plan">{reading || usage.plan || "Standard"}</Fact>
-            {profile.trialActive ? <Fact label="Trial">{profile.trialDaysRemaining || 0} days remain in your trial.</Fact> : null}
-            {usage.trial_ends_at ? <Fact label="Trial ends">{longDate(usage.trial_ends_at)}</Fact> : null}
+            {profile.trialActive ? <Fact label="Trial">{trialLine(profile.trialDaysRemaining, usage.trial_ends_at)}</Fact>
+              : usage.trial_ends_at ? <Fact label={new Date(usage.trial_ends_at) < new Date() ? "Trial ended" : "Trial ends"}>{longDate(usage.trial_ends_at)}</Fact> : null}
             <Fact label={ending ? "Plan ends" : "Next payment"}>
               {reading || (ending ? `${next || "At the end of this period"}. It won't renew.` : next || (profile.hasBillingProfile ? "Shown in Stripe" : "None"))}
             </Fact>
           </Facts>
           <div className="set-save">
             <StateButton className="primary" state={openingBilling ? "busy" : "idle"} words={[profile.hasBillingProfile ? "Manage subscription" : "Choose a plan", "Opening"]} onClick={openSubscriptionBilling} />
+            <a className="product-button quiet" href={supportTopicMailto("billing and subscription")}>Contact billing support</a>
             <Said {...messages.billing} />
           </div>
-          <p className="set-after">A question about your plan? <a className="ui-link" href={supportTopicMailto("billing and subscription")}>Contact billing support</a></p>
 
-          <section className="set-group">
+          <section className="set-group set-usage">
             <h2>Used so far</h2>
             {billingUsage === false ? (
               <div role="alert" className="ui-notice bad">
@@ -822,7 +850,7 @@ export default function Settings({
                 title="Cancel your plan"
                 action={<button type="button" className="product-button danger" onClick={askCancelPlan}>Cancel plan</button>}
               >
-                <p>You keep your workspace until the end of the period you have paid for.</p>
+                <p>You keep your workspace until the end of the period you have paid for, or of your trial.</p>
               </Task>
             </section>
           ) : null}
@@ -841,14 +869,14 @@ export default function Settings({
 
     security: () => (
       <>
-        <SectionHead title="Security">How you sign in, and how to keep it yours.</SectionHead>
+        <SectionHead title="Security">How you sign in to RetainAI.</SectionHead>
         <Facts>
           <Fact label="Signed in as">{profile.email}</Fact>
           <Fact label="Workspace role">{stateWord(profile.role || "owner")}</Fact>
         </Facts>
         <section className="set-group">
           <TwoFactorSettings />
-          <Task title="Password" action={<a className="product-button" href={supportTopicMailto("password reset")}>Request reset</a>}>
+          <Task title="Password" action={<a className="product-button" href={supportTopicMailto("password reset")}>Email us <span className="ui-sr">for a password reset</span></a>}>
             <p>To change it yourself, log out and choose Forgot password on the sign-in page. If that email doesn't reach you, ask us for a reset.</p>
           </Task>
         </section>
@@ -874,17 +902,16 @@ export default function Settings({
           </Task>
           <Task
             title="Subscription and invoices"
-            action={<StateButton state={openingBilling ? "busy" : "idle"} words={["Open billing portal", "Opening"]} onClick={openSubscriptionBilling} />}
+            action={<StateButton state={openingBilling ? "busy" : "idle"} words={[profile.hasBillingProfile ? "Open billing portal" : "Choose a plan", "Opening"]} onClick={openSubscriptionBilling} />}
             below={<Said {...messages.billing} />}
           >
-            <p>Update your card, read past invoices or cancel your plan in Stripe.</p>
+            <p>{profile.hasBillingProfile ? "Update your card, read past invoices or cancel your plan in Stripe." : "Billing isn't set up for this workspace yet. Choosing a plan opens Stripe."}</p>
           </Task>
         </section>
         <section className="set-group set-danger">
           <h2>Close the workspace</h2>
           <Task
             as="h3"
-            ref={deletionRow}
             title={scheduled ? "Workspace deletion scheduled" : "Delete in 14 days"}
             action={scheduled
               ? <StateButton state={cancelling} words={["Cancel deletion", "Cancelling"]} onClick={cancelAccountDeletion} />
@@ -894,8 +921,9 @@ export default function Settings({
             <p>
               {scheduled
                 ? `Your workspace is deleted on ${dateAndTime(scheduled)}. Until then you can change your mind.`
-                : "Everything keeps working for 14 days, and you can change your mind. Download your data first."}
+                : `Everything keeps working for 14 days, and you can change your mind. Download your data ${renews ? "and cancel your plan " : ""}first.`}
             </p>
+            <Heard text={messages.scheduled?.text} />
           </Task>
           <Task
             as="h3"
@@ -950,13 +978,13 @@ export default function Settings({
             <li>
               <a href={supportTopicMailto("Billing and invoices")}>
                 <strong>Billing & invoices</strong> <small>Subscriptions, payments, invoices, or payouts. Starts an email.</small>
-                <LuChevronRight aria-hidden="true" />
+                <LuMail aria-hidden="true" />
               </a>
             </li>
             <li>
               <a href={supportTopicMailto("Automations and messaging")}>
                 <strong>Automations & messages</strong> <small>Flow errors, templates, WhatsApp, and email sends. Starts an email.</small>
-                <LuChevronRight aria-hidden="true" />
+                <LuMail aria-hidden="true" />
               </a>
             </li>
           </ul>

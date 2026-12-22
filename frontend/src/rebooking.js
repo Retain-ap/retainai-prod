@@ -98,9 +98,9 @@ function personalIntervals(completed) {
   return gaps.filter((gap) => gap >= MIN_INTERVAL_DAYS && gap <= MAX_INTERVAL_DAYS);
 }
 
-function formatDay(ms) {
-  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-}
+// Made once: a formatter per client is most of the work with hundreds of them.
+const longDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const formatDay = (ms) => longDay.format(ms);
 
 /**
  * Suggestions for every contact with at least one completed visit.

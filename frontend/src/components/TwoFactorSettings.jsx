@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { apiUrl } from "../apiBase";
-import { focusRow, Said, StateButton, Task, useAnswer } from "./SettingsParts";
+import { Heard, Said, StateButton, Task, useAnswer } from "./SettingsParts";
 
 async function request(path, options = {}) {
   const response = await fetch(apiUrl(`auth/2fa/${path}`), {
@@ -21,22 +21,22 @@ export default function TwoFactorSettings() {
   const [turningOff, setTurningOff] = useState(false);
   const [code, setCode] = useState("");
   const [backupCodes, setBackupCodes] = useState([]);
-  const [message, setMessage] = useState(null); // { text, error }
+  const [problem, setProblem] = useState("");
+  const [heard, setHeard] = useState(""); // what the row already shows, said aloud
   const [unread, setUnread] = useState(false);
+  const [checking, answerCheck] = useAnswer();
   const [starting, answerStart] = useAnswer();
   const [sending, answerSend] = useAnswer();
   const [copied, answerCopy] = useAnswer();
   const field = useRef(null);
-  const row = useRef(null);
   const codes = useRef(null);
-  const step = useRef("");
 
-  const fail = (error) => setMessage({ text: error.message, error: true });
+  const fail = (error) => setProblem(error.message);
 
   const refresh = useCallback(async () => {
-    setUnread(false);
     try {
       setStatus(await request("status"));
+      setUnread(false);
     } catch {
       setUnread(true);
     }
@@ -46,26 +46,25 @@ export default function TwoFactorSettings() {
     refresh();
   }, [refresh]);
 
-  // The keyboard follows the steps: the code field, the recovery codes, then
-  // back to the button in the row.
+  // The keyboard follows the steps: the code field, then the recovery codes.
+  // After the last one the row takes it back.
   const now = setup || turningOff ? "code" : backupCodes.length > 0 ? "saving" : "";
   useEffect(() => {
-    if (now === step.current) return;
-    step.current = now;
     if (now === "code") field.current?.focus();
     else if (now === "saving") codes.current?.focus();
-    else focusRow(row.current);
   }, [now]);
 
   const leave = () => {
     setSetup(null);
     setTurningOff(false);
     setCode("");
-    setMessage(null);
+    setProblem("");
+    setHeard("");
   };
 
   const begin = async () => {
-    setMessage(null);
+    setProblem("");
+    setHeard("");
     try {
       setSetup(await answerStart(() => request("setup", { method: "POST", body: "{}" })));
     } catch (error) {
@@ -77,19 +76,19 @@ export default function TwoFactorSettings() {
     event.preventDefault();
     if (sending === "busy") return;
     if (!code.trim()) {
-      setMessage({ text: "Enter the code first.", error: true });
+      setProblem("Enter the code first.");
       field.current?.focus();
       return;
     }
     const path = setup ? "confirm" : "disable";
-    setMessage(null);
+    setProblem("");
     try {
       const data = await answerSend(() => request(path, { method: "POST", body: JSON.stringify({ code }) }));
       leave();
       const codesNow = data.backupCodes || [];
       setBackupCodes(codesNow);
       setStatus((current) => ({ ...current, enabled: path === "confirm", backupCodesRemaining: codesNow.length }));
-      setMessage({ text: path === "confirm" ? "Two-step sign-in is on." : "Two-step sign-in is off." });
+      setHeard(path === "confirm" ? "Two-step sign-in is on." : "Two-step sign-in is off.");
       await refresh();
     } catch (error) {
       fail(error);
@@ -98,25 +97,24 @@ export default function TwoFactorSettings() {
   };
 
   const copyCodes = () => answerCopy(() => navigator.clipboard.writeText(backupCodes.join("\n")))
-    .catch(() => setMessage({ text: "The codes could not be copied. Select them and copy by hand.", error: true }));
+    .catch(() => setProblem("The codes could not be copied. Select them and copy by hand."));
 
   const enabled = Boolean(status?.enabled);
   const left = status?.backupCodesRemaining;
   const asking = setup || turningOff;
 
   const action = !status
-    ? unread ? <button type="button" className="product-button" onClick={refresh}>Try again</button> : null
+    ? unread ? <StateButton state={checking} words={["Try again", "Checking"]} about="with two-step sign-in" onClick={() => answerCheck(refresh)} /> : null
     : asking ? null
     : !enabled ? <StateButton state={starting} words={["Set up", "Setting up"]} about="two-step sign-in" onClick={begin} />
     : status.required ? null
-    : <button type="button" className="product-button danger" onClick={() => { setMessage(null); setBackupCodes([]); setTurningOff(true); }}>Turn off <span className="ui-sr">two-step sign-in</span></button>;
+    : <button type="button" className="product-button danger" onClick={() => { leave(); setBackupCodes([]); setTurningOff(true); }}>Turn off <span className="ui-sr">two-step sign-in</span></button>;
 
   return (
     <Task
-      ref={row}
       title="Two-step sign-in"
       action={action}
-      below={asking || backupCodes.length > 0 || message ? (
+      below={asking || backupCodes.length > 0 || problem ? (
         <div className="set-form">
           {asking ? (
             <form className="set-form" onSubmit={send} noValidate>
@@ -140,10 +138,11 @@ export default function TwoFactorSettings() {
                   onChange={(event) => setCode(event.target.value)}
                   autoComplete="one-time-code"
                   inputMode={setup ? "numeric" : undefined}
-                  aria-invalid={message?.error ? true : undefined}
+                  aria-invalid={problem ? true : undefined}
+                  aria-describedby={problem ? `${id}-problem` : undefined}
                 />
               </div>
-              <Said {...message} />
+              <Said id={`${id}-problem`} text={problem} error />
               <div className="set-actions">
                 {setup
                   ? <StateButton type="submit" className="primary" state={sending} words={["Turn on", "Checking"]} />
@@ -151,7 +150,7 @@ export default function TwoFactorSettings() {
                 <button type="button" className="product-button quiet" onClick={leave}>Cancel</button>
               </div>
             </form>
-          ) : <Said {...message} />}
+          ) : <Said text={problem} error />}
           {backupCodes.length > 0 ? (
             <div className="backup-code-panel" ref={codes} tabIndex={-1} role="group" aria-label="Recovery codes">
               <strong>Save these recovery codes now</strong>
@@ -173,7 +172,8 @@ export default function TwoFactorSettings() {
           : enabled ? `On, with ${left} recovery ${left === 1 ? "code" : "codes"} left`
           : status.required ? "Off. Required for platform owners." : "Off"}
       </p>
-      <p>Ask for a code from an app on your phone as well as your password. Google Authenticator, Microsoft Authenticator, 1Password and Authy all work.</p>
+      <p>RetainAI asks for a code from an app on your phone as well as your password. Google Authenticator, Microsoft Authenticator, 1Password and Authy all work.</p>
+      <Heard text={heard} />
     </Task>
   );
 }

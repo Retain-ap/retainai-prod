@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
+import { Heard } from "./SettingsParts";
 
 async function readPreferences(response) {
   if (!response.ok) throw new Error("Preference request failed");
@@ -21,9 +22,9 @@ const emailSettings = [
   },
   {
     key: "birthday_greeting_emails",
-    title: "Customer birthday emails",
-    label: "Allow birthday emails to customers",
-    description: "Allow scheduled greetings and sends from the Birthday playbook for customers who have agreed to email. You can still receive birthday reminders for yourself when this is off.",
+    title: "Client birthday emails",
+    label: "Allow birthday emails to clients",
+    description: "Allow scheduled greetings and sends from the Birthday playbook for clients who have agreed to email. You can still receive birthday reminders for yourself when this is off.",
   },
 ];
 
@@ -82,6 +83,11 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
   }, [load, cancelPendingRequest]);
 
   const ready = phase === "ready";
+  // A box loses the keyboard's place while it is disabled.
+  const changed = change?.key;
+  useEffect(() => {
+    if (ready && changed && document.activeElement === document.body) boxes.current[changed]?.focus({ preventScroll: true });
+  }, [ready, changed]);
   useEffect(() => {
     const box = ready ? boxes.current[target] : null;
     if (!box) return;
@@ -92,7 +98,6 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
   async function save(setting, value) {
     if (!normalizedOwnerEmail || pending.current || !ready) return;
     pending.current = true;
-    const box = boxes.current[setting.key];
     setChange({ key: setting.key, value });
     const id = ++requestId.current;
     controller.current = new AbortController();
@@ -108,8 +113,6 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
       setPreferences(confirmed);
       setPhase("ready");
       setMessage(`${setting.title} turned ${confirmed[setting.key] ? "on" : "off"}.`);
-      // A box loses the keyboard's place while it is disabled.
-      requestAnimationFrame(() => { if (document.activeElement === document.body) box?.focus({ preventScroll: true }); });
     } catch {
       if (id !== requestId.current) return;
       setPreferences(null);
@@ -139,9 +142,10 @@ export default function WorkspaceEmailSettings({ ownerEmail }) {
                 onChange={(event) => save(setting, event.target.checked)}
               />
               <label htmlFor={`email-${key}`}>{setting.label}</label>
+              <span className="set-said" aria-hidden="true">{mine && saving ? "Saving" : mine && ready ? "Saved" : ""}</span>
               <p id={`description-${key}`}>{setting.description}</p>
               {setting.detail && <p>{setting.detail}</p>}
-              <p role="status" className="set-said">{mine && saving ? "Saving" : mine && ready ? message : ""}</p>
+              <Heard text={mine && ready ? message : ""} />
             </li>
           );
         })}
