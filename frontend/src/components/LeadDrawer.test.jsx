@@ -450,14 +450,14 @@ describe("what can be done for one client", () => {
     vi.unstubAllGlobals();
   });
 
-  test("a phone saved as a number can be read, called and edited", () => {
+  test("a phone saved as a number can be read, called and edited, and so can a name or email", () => {
     const client = { id: "n", name: "Nia", phone: 4165550117 };
     const { unmount } = render(<LeadDrawer lead={client} visits={late} today={today} />);
     expect(screen.getByText("(416) 555-0117")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Text" })).toHaveAttribute("href", "sms:4165550117");
     unmount();
-    render(<LeadModal lead={client} tags={[]} onSave={vi.fn()} />);
-    expect(screen.getByLabelText("Phone number")).toHaveValue("4165550117");
+    render(<LeadModal lead={{ ...client, name: 1001, email: 77 }} tags={[]} onSave={vi.fn()} />);
+    expect(["Name", "Email", "Phone number"].map((label) => screen.getByLabelText(label).value)).toEqual(["1001", "77", "4165550117"]);
   });
 
   test("Book opens a booking for this client, or the list where there is no form", () => {

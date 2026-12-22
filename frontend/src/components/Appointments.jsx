@@ -270,7 +270,10 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     return newestRead.current.done;
   };
 
-  const announce = () => window.dispatchEvent(new CustomEvent("appointments:changed", { detail: { from: "appointments" } }));
+  // Not read again here for its own changes. A list that has been left can still
+  // take one back, and the one that is open now has to hear of it.
+  const self = useRef({});
+  const announce = () => window.dispatchEvent(new CustomEvent("appointments:changed", { detail: { from: self.current } }));
 
   const slots = useRef({});
   useEffect(() => {
@@ -286,7 +289,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     if (onlyDialogs) return undefined;
     fetchBackend();
     const onChanged = (event) => {
-      if (event.detail?.from !== "appointments") fetchBackend();
+      if (event.detail?.from !== self.current) fetchBackend();
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") fetchBackend();

@@ -263,6 +263,18 @@ test("an outcome taken back from Today is taken back on the bookings page too, o
   expect(screen.getAllByText("Theo Park's booking is open again.")).toHaveLength(1);
 });
 
+test("an outcome taken back after the bookings page was left and opened again shows there too", async () => {
+  await mount();
+  await openBookings();
+  fireEvent.click(await screen.findByRole("button", { name: /^No-show/ }));
+  expect(await screen.findByText("Theo Park marked as a no-show.")).toBeInTheDocument();
+  await open("dashboard");
+  await openBookings();
+  expect(screen.queryByRole("button", { name: /^No-show/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: /^No-show/ })).toBeInTheDocument();
+});
+
 test("a client can be deleted after the bookings page was open", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   await mount();
