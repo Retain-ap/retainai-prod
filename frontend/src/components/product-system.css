@@ -641,3 +641,20 @@ section.owner-locked p { margin: 8px 0 18px; }
   .retention-overview .product-tab { min-height: 44px; padding-inline: 10px; }
   .retention-overview .product-tab-label { display: inline; }
 }
+
+/* Contrast themes. What is drawn with a background would vanish, so it keeps
+   its shape in the theme's own colours. Only the drawings: on anything that
+   holds text these colours would put a box behind the words. */
+@media (forced-colors: active) {
+  .vl, .va-rule, .va-section::before, .va-ruler::after, .ui-marker, .rl-mark {
+    --ui-ink: CanvasText;
+    --ui-ink-2: CanvasText;
+    --ui-page: Canvas;
+    --ui-action: Highlight;
+    --ui-on-action: HighlightText;
+  }
+  .va-ruler::after, .ui-marker, .rl-mark { forced-color-adjust: none; }
+  svg { forced-color-adjust: auto; }
+  .cal-date[aria-pressed="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .ui-toast, .ui-dialog-panel, .command-panel, .client-drawer { border: 1px solid; }
+}

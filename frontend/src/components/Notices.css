@@ -30,7 +30,7 @@
 .ui-toast > span:empty { position: absolute; }
 .ui-toast button {
   flex: none;
-  min-width: 64px;
+  min-width: calc(4.1rem + 24px); /* as wide as "Undoing", so the words beside it stay put */
   min-height: 44px;
   margin-right: -12px;
   padding: 0 12px;
@@ -48,3 +48,15 @@
 @media (max-width: 900px) {
   .ui-toast { right: 16px; bottom: calc(16px + var(--ui-bottom)); left: 16px; max-width: none; justify-content: space-between; }
 }
+/* A dialog in the middle of a wide window ends in the buttons this would
+   cover, so it moves to the space on the dialog's left (520px wide). */
+@media (min-width: 901px) {
+  body:has(.ui-dialog-panel:not([data-closed])) .ui-toast {
+    top: auto;
+    bottom: 16px;
+    left: 16px;
+    max-width: max(240px, calc(50vw - 292px));
+    animation: ui-toast-in var(--t-fast) linear;
+  }
+}
+@keyframes ui-toast-in { from { opacity: 0; } }
