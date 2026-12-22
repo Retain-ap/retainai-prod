@@ -3,6 +3,7 @@ import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import ImportSourceChooser from "./ImportSourceChooser";
 import { SOURCES } from "./contactImportSources";
+import pressBack from "./pressBack";
 
 test("offers every source with what it needs, and says importing sends and records nothing", () => {
   const select = vi.fn();
@@ -30,4 +31,11 @@ test("every source explains how to get its file in sentences", () => {
     expect(source.ways.length).toBeGreaterThan(0);
     for (const way of source.ways) expect(way.steps).toMatch(/\.$/);
   }
+});
+
+test("closes with Back", async () => {
+  const close = vi.fn();
+  render(<ImportSourceChooser open onClose={close} onSelect={vi.fn()} />);
+  await pressBack();
+  expect(close).toHaveBeenCalled();
 });

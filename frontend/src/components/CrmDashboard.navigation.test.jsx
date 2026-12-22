@@ -5,6 +5,7 @@ import { BrowserRouter, MemoryRouter, Route, Routes, useLocation, useNavigate } 
 import CrmDashboard from "./CrmDashboard";
 import ProtectedRoute from "./ProtectedRoute";
 import Login from "./Login";
+import pressBack from "./pressBack";
 
 vi.mock("@react-oauth/google", () => ({ GoogleOAuthProvider: ({ children }) => children, GoogleLogin: () => null }));
 
@@ -485,4 +486,16 @@ test("the first stop for the keyboard goes past the navigation to the page's tit
   fireEvent.click(screen.getByRole("link", { name: "Skip to content" }));
   expect(title).toHaveFocus();
   expect(screen.getByTestId("location")).toHaveTextContent("/app?section=dashboard");
+});
+
+test("Back closes More and stays on the page", async () => {
+  window.matchMedia = (query) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} });
+  await mount("/app?section=overview");
+  const more = screen.getByRole("button", { name: "More: Open navigation" });
+  fireEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  await pressBack();
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(more).toHaveFocus();
+  expect(screen.getByText("Retention overview")).toBeInTheDocument();
 });

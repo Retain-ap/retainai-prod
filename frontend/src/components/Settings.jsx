@@ -13,6 +13,7 @@ import TeamSettings from "./TeamSettings";
 import TabMarker from "./TabMarker";
 import { AppRow, ConfirmDialog, Fact, Facts, Heard, Said, SectionHead, StateButton, Task, useAnswer } from "./SettingsParts";
 import { fetchJson, postJson, serverError } from "./settingsRequest";
+import { leavingPage } from "./useBackToClose";
 import "./settings.css";
 
 import { apiUrl } from "../apiBase";
@@ -517,6 +518,7 @@ export default function Settings({
     const endpoint = profile?.hasBillingProfile ? "billing/portal" : "billing/checkout";
     const data = await postJson(endpoint, {});
     if (!data?.url) throw new Error("No address to open");
+    leavingPage();
     window.location.assign(data.url);
   };
 
@@ -621,6 +623,7 @@ export default function Settings({
             : "The workspace could not be deleted.");
         }
         localStorage.clear();
+        leavingPage();
         window.location.assign("/login?account=deleted");
       },
     });

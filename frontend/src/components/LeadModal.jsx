@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { isPlaceholder, withoutPlaceholder } from "./contactEmail";
 import { contactUpdates } from "./contactUpdates";
 import Tags from "./Tags";
-import "./product-system.css";
 import "./LeadModal.css";
 
 /**
@@ -26,22 +26,17 @@ export default function LeadModal({ open = true, lead, tags, onClose, onSave }) 
   };
 
   return (
-    <Dialog open={open} className="ui-dialog" onClose={dismiss}>
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel client-form-panel">
-          <ClientForm
-            key={`${shown.visit}-${shown.lead?.id || shown.lead?.email || ""}`}
-            contact={shown.lead}
-            tags={tags}
-            onDismiss={dismiss}
-            onCancel={onClose}
-            onSave={onSave}
-            changed={changed}
-          />
-        </DialogPanel>
-      </div>
-    </Dialog>
+    <AppDialog open={open} onClose={dismiss} className="client-form-panel">
+      <ClientForm
+        key={`${shown.visit}-${shown.lead?.id || shown.lead?.email || ""}`}
+        contact={shown.lead}
+        tags={tags}
+        onDismiss={dismiss}
+        onCancel={onClose}
+        onSave={onSave}
+        changed={changed}
+      />
+    </AppDialog>
   );
 }
 

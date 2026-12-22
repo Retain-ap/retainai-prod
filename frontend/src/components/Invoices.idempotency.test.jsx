@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Invoices from "./Invoices";
+import pressBack from "./pressBack";
 
 const user = { email: "owner@example.com", role: "owner", stripe_connected: true, canManageBilling: true };
 
@@ -194,4 +195,13 @@ test("a client is found without typing the accent", async () => {
   fireEvent.change(await screen.findByRole("combobox", { name: "Client name" }), { target: { value: "belanger" } });
   expect(await screen.findByRole("option", { name: /Chlo\u00e9 B\u00e9langer/ })).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: /Ana Lopes/ })).toBeNull();
+});
+
+test("Back closes a new invoice without sending it", async () => {
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  fill();
+  await pressBack();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(posts).toHaveLength(0);
 });

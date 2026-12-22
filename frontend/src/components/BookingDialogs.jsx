@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { addDaysToDateKey, dayKeyNow, formatDateKey } from "./appointmentDateTime";
 import {
   BookingFields, BookingState, ConfirmationHint, clockTime, firstNameOf, focusFirstMissing, isAhead, lengthWords, missingFields, noEmailTo,
@@ -10,21 +11,16 @@ import {
 
 function Shell({ open, onClose, title, line, children }) {
   return (
-    <Dialog open={open} className="ui-dialog" onClose={onClose}>
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel bk-panel">
-          <div className="ui-dialog-head">
-            <div>
-              <DialogTitle as="h2">{title}</DialogTitle>
-              {line ? <p>{line}</p> : null}
-            </div>
-            <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
-          </div>
-          {children}
-        </DialogPanel>
+    <AppDialog open={open} onClose={onClose} className="bk-panel">
+      <div className="ui-dialog-head">
+        <div>
+          <DialogTitle as="h2">{title}</DialogTitle>
+          {line ? <p>{line}</p> : null}
+        </div>
+        <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
-    </Dialog>
+      {children}
+    </AppDialog>
   );
 }
 

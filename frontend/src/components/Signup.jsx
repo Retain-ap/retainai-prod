@@ -8,9 +8,12 @@ import "./signup.css";
 
 const EMAIL_STEPS = ["email", "password", "name", "review"];
 const GOOGLE_STEPS = ["email", "name", "review"];
+const STEP_ENTRY = "signupStep"; // in history.state: how many steps in this entry is
 const STEP_NAMES = { email: "your email", password: "your password", name: "your name", review: "review your trial" };
 const BILLING_PATH = "Settings\u00a0→\u00a0Billing"; // kept on one row
 const PASSWORD_HELP = "Use 12 or more characters with uppercase and lowercase letters, a number, and a symbol.";
+
+const entryStep = () => window.history.state?.[STEP_ENTRY] || 0;
 
 function validPassword(value) {
   return value.length >= 12 && value.length <= 256 && /[a-z]/.test(value)
@@ -38,6 +41,7 @@ export default function Signup() {
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
   const [googleCredential, setGoogleCredential] = useState("");
+  const chosenGoogle = useRef(""); // for Forward, after Back to the email step
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState("");
   const [wrong, setWrong] = useState(""); // the step whose field the error is about
@@ -47,6 +51,7 @@ export default function Signup() {
   const steps = googleCredential ? GOOGLE_STEPS : EMAIL_STEPS;
   const position = steps.indexOf(step);
   const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) && email.trim().length <= 320;
+  const validName = Boolean(name.trim()) && name.trim().length <= 120;
   const noteFor = (field, helpId) => fieldNote(wrong === field, "signup-error", helpId);
   useKeepPlace(submitting);
 
@@ -62,9 +67,57 @@ export default function Signup() {
     previousStep.current = step;
   }, [step]);
 
+  // Every step has its own history entry, so the browser's Back and Forward
+  // move between them. What was typed is kept here, never in the entry.
+  const ownStep = useRef(false);
+  function moved() {
+    const wanted = entryStep();
+    const own = ownStep.current;
+    ownStep.current = false;
+    if (own || wanted === position) return;
+    if (pending.current) {
+      window.history.go(position - wanted);
+      return;
+    }
+    const google = googleCredential || chosenGoogle.current;
+    const filled = { email: validEmail, password: validPassword(password), name: validName };
+    const flow = google ? GOOGLE_STEPS : EMAIL_STEPS;
+    const furthest = flow.findIndex((at) => !filled[at]);
+    if (wanted > furthest) {
+      window.history.go(furthest - wanted);
+      return;
+    }
+    setGoogleCredential(wanted ? google : "");
+    changeStep(flow[wanted]);
+  }
+  useEffect(() => {
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  });
+  // Reloaded, or opened again: nothing is filled in, so it starts at the first step's entry.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (!arrived.current && entryStep()) window.history.go(-entryStep());
+    arrived.current = true;
+  }, []);
+
+  function goOn(next) {
+    changeStep(next);
+    window.history.pushState({ ...window.history.state, [STEP_ENTRY]: position + 1 }, "");
+  }
+
+  /** The page is at an earlier step already; the browser's history follows. */
+  function followBackTo(at) {
+    const by = entryStep() - steps.indexOf(at);
+    if (by <= 0) return;
+    ownStep.current = true;
+    window.history.go(-by);
+  }
+
   /** Say what is wrong and put the person at the field that needs it. */
   function fail(at, text) {
     setStep(at);
+    followBackTo(at);
     setError(text);
     setWrong(at);
     document.getElementById(at === "review" ? "signup-agree" : `signup-${at}`)?.focus();
@@ -84,10 +137,11 @@ export default function Signup() {
       // This is a form preview. The server verifies the signed token, audience,
       // issuer and verified email before it creates any account.
       setGoogleCredential(credential);
+      chosenGoogle.current = credential;
       setEmail(preview.email);
       setName(preview.name || "");
       setPassword("");
-      changeStep("name");
+      goOn("name");
     } catch {
       setError("Google sign-up did not finish. Try again or use your email.");
     }
@@ -97,6 +151,7 @@ export default function Signup() {
     const previous = steps[position - 1];
     if (previous === "email") setGoogleCredential("");
     changeStep(previous);
+    followBackTo(previous);
   }
 
   async function handleSubmit(event) {
@@ -105,11 +160,14 @@ export default function Signup() {
     setError("");
     setWrong("");
     if (!validEmail) return fail("email", "Enter a valid email address.");
-    if (step === "email") return changeStep("password");
+    if (step === "email") {
+      chosenGoogle.current = "";
+      return goOn("password");
+    }
     if (!googleCredential && !validPassword(password)) return fail("password", PASSWORD_HELP);
-    if (step === "password") return changeStep("name");
-    if (!name.trim() || name.trim().length > 120) return fail("name", "Enter your name (120 characters or fewer).");
-    if (step === "name") return changeStep("review");
+    if (step === "password") return goOn("name");
+    if (!validName) return fail("name", "Enter your name (120 characters or fewer).");
+    if (step === "name") return goOn("review");
     if (!agree) return fail("review", "Please agree to the Terms and Privacy Policy.");
 
     pending.current = true;
@@ -132,7 +190,9 @@ export default function Signup() {
       if (!response.ok) {
         if (data.code === "google_token_invalid") {
           setGoogleCredential("");
+          chosenGoogle.current = "";
           setStep("email");
+          followBackTo("email");
         }
         setError(data.error || "We could not create your account. Please try again.");
         return;
@@ -179,7 +239,7 @@ export default function Signup() {
               <p className="auth-divider">or use your email</p>
               <div className="auth-field">
                 <label htmlFor="signup-email">Email address</label>
-                <input id="signup-email" className="product-input" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck="false" required maxLength={320} value={email} onChange={(event) => { setEmail(event.target.value); setGoogleCredential(""); }} placeholder="you@business.com" {...noteFor("email", "signup-email-help")} />
+                <input id="signup-email" className="product-input" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck="false" required maxLength={320} value={email} onChange={(event) => { setEmail(event.target.value); setGoogleCredential(""); chosenGoogle.current = ""; }} placeholder="you@business.com" {...noteFor("email", "signup-email-help")} />
                 <p id="signup-email-help" className="auth-hint">Use the email you want to sign in with.</p>
               </div>
             </>}

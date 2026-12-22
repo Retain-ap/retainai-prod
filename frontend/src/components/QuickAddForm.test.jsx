@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import QuickAddForm from "./QuickAddForm";
+import pressBack from "./pressBack";
 
 const leads = [
   { id: "mara", name: "Mara Sharma", email: "mara@example.com" },
@@ -78,4 +79,11 @@ test("says what is missing and why a save failed, and keeps what was written", a
   expect(await screen.findByRole("alert")).toHaveTextContent("That time is not valid.");
   expect(screen.getByLabelText("Service")).toHaveValue("Cut");
   expect(screen.getByRole("button", { name: "Add booking" })).toBeEnabled();
+});
+
+test("Back closes it and nothing is booked", async () => {
+  const { onSave, onCancel } = open();
+  await pressBack();
+  expect(onCancel).toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
 });

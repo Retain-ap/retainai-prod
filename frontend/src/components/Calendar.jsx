@@ -2,7 +2,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuCake, LuChevronDown, LuChevronLeft, LuChevronRight, LuPencil, LuPlus, LuStickyNote, LuTrash2, LuX } from "react-icons/lu";
 import { FcGoogle } from "react-icons/fc";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
+import AppDialog from "./AppDialog";
 import Appointments, { localAppointmentKey } from "./Appointments";
 import useAppointmentFeed from "./useAppointmentFeed";
 import useNow from "./useNow";
@@ -522,21 +523,16 @@ function CalendarView({
 
 function NoteDialog({ open, note, day, onSave, onClose }) {
   return (
-    <Dialog open={open} className="ui-dialog" onClose={onClose}>
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel bk-panel">
-          <div className="ui-dialog-head">
-            <div>
-              <DialogTitle as="h2">{note ? "Edit note" : "Add note"}</DialogTitle>
-              <p>{formatDateKey(day, { weekday: "long", month: "long", day: "numeric" })}</p>
-            </div>
-            <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
-          </div>
-          <NoteForm note={note} onSave={onSave} onClose={onClose} />
-        </DialogPanel>
+    <AppDialog open={open} onClose={onClose} className="bk-panel">
+      <div className="ui-dialog-head">
+        <div>
+          <DialogTitle as="h2">{note ? "Edit note" : "Add note"}</DialogTitle>
+          <p>{formatDateKey(day, { weekday: "long", month: "long", day: "numeric" })}</p>
+        </div>
+        <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
-    </Dialog>
+      <NoteForm note={note} onSave={onSave} onClose={onClose} />
+    </AppDialog>
   );
 }
 

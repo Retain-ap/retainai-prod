@@ -3,7 +3,8 @@ import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/re
 import { LuX } from "react-icons/lu";
 import { inWords } from "../insights";
 import { plural } from "../visitState";
-import "./product-system.css";
+import AppDialog from "./AppDialog";
+import useBackToClose from "./useBackToClose";
 
 // One RetainAI customer account, for the platform owner: the facts, a private
 // note and everything that can be done to it. The console owns the requests.
@@ -231,6 +232,7 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
 
 /** Keep it mounted with `open`, so it leaves the way it came. */
 export function AccountPanel({ open, account, ...rest }) {
+  useBackToClose(open, rest.onClose);
   return (
     <Dialog open={open} onClose={rest.onClose} className="ui-dialog">
       <DialogBackdrop transition className="ui-dialog-scrim" />
@@ -289,11 +291,8 @@ function NewAccount({ busy, error, onCreate, onClose }) {
 
 export function NewAccountDialog({ open, onClose, ...rest }) {
   return (
-    <Dialog open={open} onClose={onClose} className="ui-dialog">
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel"><NewAccount onClose={onClose} {...rest} /></DialogPanel>
-      </div>
-    </Dialog>
+    <AppDialog open={open} onClose={onClose}>
+      <NewAccount onClose={onClose} {...rest} />
+    </AppDialog>
   );
 }

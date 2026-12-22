@@ -5,6 +5,7 @@ import ClientDrawer from "./ClientDrawer";
 import LeadDrawer from "./LeadDrawer";
 import LeadModal from "./LeadModal";
 import { NoticeProvider } from "./Notices";
+import pressBack from "./pressBack";
 
 test("retired recordings keep real text in the editor and drawer without demo transcripts", () => {
   const lead = { id: "1", name: "Jamie", phone: "4165551111", updates: [
@@ -277,6 +278,24 @@ describe("what can be done for one client", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(ask).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    ask.mockRestore();
+  });
+
+  test("Back asks the same as the cross, and again each time the answer is to stay", async () => {
+    const close = vi.fn();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { rerender } = render(<LeadDrawer lead={lily} visits={late} today={today} onClose={close} onEdit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to" } });
+    await pressBack();
+    await pressBack();
+    expect(ask.mock.calls).toEqual([["Close without saving what you wrote?"], ["Close without saving what you wrote?"]]);
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Allergic to");
+    ask.mockReturnValue(true);
+    close.mockImplementation(() => rerender(<LeadDrawer lead={null} onClose={close} />));
+    await pressBack();
     expect(close).toHaveBeenCalledTimes(1);
     ask.mockRestore();
   });

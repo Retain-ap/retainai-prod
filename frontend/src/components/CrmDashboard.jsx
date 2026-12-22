@@ -37,6 +37,7 @@ import { clockTime, noAddressWords, savedBookingWords } from "./BookingParts";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
+import useBackToClose from "./useBackToClose";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import useAppointmentFeed from "./useAppointmentFeed";
@@ -496,6 +497,7 @@ function CrmDashboard({ authenticatedUser }) {
     setMobileNavOpen(false);
     mobileMenuButton.current?.focus({ preventScroll: true });
   }
+  useBackToClose(mobileNavOpen, dismissMobileNavigation);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");

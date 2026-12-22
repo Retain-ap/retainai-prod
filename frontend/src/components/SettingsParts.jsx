@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 
 // The few pieces every settings section is made of.
 
@@ -171,18 +172,13 @@ export function StateButton({ state = "idle", words, about, className = "", type
 /** The dialog frame. Keep it mounted and tell it `open`, so it can leave the way it came. */
 export function SettingsDialog({ open, onClose, title, children }) {
   return (
-    <Dialog open={open} onClose={onClose} className="ui-dialog">
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel">
-          <div className="ui-dialog-head">
-            <DialogTitle as="h2">{title}</DialogTitle>
-            <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
-          </div>
-          {children}
-        </DialogPanel>
+    <AppDialog open={open} onClose={onClose}>
+      <div className="ui-dialog-head">
+        <DialogTitle as="h2">{title}</DialogTitle>
+        <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
-    </Dialog>
+      {children}
+    </AppDialog>
   );
 }
 

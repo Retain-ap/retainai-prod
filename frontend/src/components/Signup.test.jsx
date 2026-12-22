@@ -3,6 +3,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import Signup from "./Signup";
+import pressBack from "./pressBack";
 
 vi.mock("@react-oauth/google", () => ({
   GoogleOAuthProvider: ({ children }) => children,
@@ -172,4 +173,53 @@ test("distinguishes sample bookings from the visitor’s own customers even if a
   expect(screen.getByRole("note")).toHaveTextContent("You tried the sample salon");
   expect(screen.getByRole("note")).not.toHaveTextContent("11,440");
   sessionStorage.clear();
+});
+
+describe("the browser's Back and Forward", () => {
+  beforeEach(() => window.history.pushState({}, "", "/signup"));
+
+  test("move one step at a time, and everything typed is still there", async () => {
+    openSignup();
+    emailReview();
+    fireEvent.click(screen.getByRole("checkbox"));
+    await pressBack();
+    expect(screen.getByLabelText("Your name")).toHaveValue("Sample Owner");
+    await pressBack();
+    expect(screen.getByLabelText("Create a password")).toHaveValue("Safe example 123!");
+    await pressBack();
+    expect(screen.getByLabelText("Email address")).toHaveValue("member@example.com");
+    await pressBack(1);
+    expect(screen.getByText(/Step 2 of 4/)).toBeInTheDocument();
+    await pressBack(2);
+    expect(screen.getByText(/Step 4 of 4/)).toBeInTheDocument();
+    expect(JSON.stringify(window.history.state)).not.toMatch(/member@|Safe example|Sample/);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test("agree with the page's own Back button", async () => {
+    openSignup();
+    emailReview();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await pressBack();
+    expect(screen.getByLabelText("Create a password")).toBeInTheDocument();
+  });
+
+  test("bring back the Google account that was chosen, which still skips the password", async () => {
+    openSignup();
+    fireEvent.click(screen.getByRole("button", { name: "Sign up with Google" }));
+    await pressBack();
+    expect(screen.getByRole("button", { name: "Sign up with Google" })).toBeInTheDocument();
+    await pressBack(1);
+    expect(screen.getByText(/Step 2 of 3/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Your name")).toHaveValue("Google Sample");
+  });
+
+  test("Forward never goes past a step that is no longer filled in", async () => {
+    openSignup();
+    emailReview();
+    await pressBack(-2);
+    fireEvent.change(screen.getByLabelText("Create a password"), { target: { value: "short" } });
+    await pressBack(2);
+    expect(screen.getByLabelText("Create a password")).toHaveValue("short");
+  });
 });

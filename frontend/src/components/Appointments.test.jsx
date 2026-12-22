@@ -3,6 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Appointments, { localAppointmentKey } from "./Appointments";
 import { NoticeProvider } from "./Notices";
+import pressBack from "./pressBack";
 
 const user = { email: "owner@example.com" };
 const appointment = { _localKey: "appt-1", title: "Colour consult", date: "2099-01-15", time: "10:00", done: false };
@@ -187,6 +188,20 @@ describe("appointments saved before keys were stored", () => {
     const [savedAna, savedBen] = savedList(saveLeads);
     expect(savedBen).toEqual(ben);
     expect(savedAna.appointments).toEqual([second, { ...first, date: "2099-01-22", _localKey: expect.stringMatching(/^ana\|local\|/) }]);
+  });
+
+  test("Back closes Reschedule, and the question about cancelling, with nothing changed", async () => {
+    const saveLeads = await showLegacyAppointments();
+    fireEvent.click(screen.getAllByRole("button", { name: "Reschedule" })[0]);
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Ana" })).getByRole("button", { name: "1 week later" }));
+    await pressBack();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openBooking("Ben");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await screen.findByRole("dialog", { name: "Delete this booking?" });
+    await pressBack();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(saveLeads).not.toHaveBeenCalled();
   });
 
   test("delete removes only the clicked appointment", async () => {

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import WhatsAppHealthCard from "./WhatsAppHealthCard";
 
 function response(body, status = 200) {
@@ -92,7 +92,7 @@ test("changing the details takes the keyboard to the form and back, and says whe
   fireEvent.change(screen.getByLabelText("Phone number ID"), { target: { value: "phone-2" } });
   fireEvent.click(screen.getByRole("button", { name: "Check and save" }));
   expect(await screen.findByText("Your WhatsApp details are saved.")).toHaveAttribute("role", "status");
-  expect(screen.getByRole("button", { name: "Change details" })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Change details" })).toHaveFocus());
   const [, options] = global.fetch.mock.calls.find(([, call]) => call?.method === "POST");
   expect(JSON.parse(options.body)).toMatchObject({ phone_id: "phone-2", waba_id: "waba" });
 });
@@ -107,5 +107,5 @@ test("a check that failed can be tried again without losing the keyboard's place
   fireEvent.click(retry);
   expect(retry).toHaveFocus();
   expect(await screen.findByText("Connected")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Manage WhatsApp" })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Manage WhatsApp" })).toHaveFocus());
 });
