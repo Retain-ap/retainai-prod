@@ -19,6 +19,7 @@ account_bp = Blueprint("account_bp", __name__)
 _last_deletion_sweep = 0
 _WORKSPACE_JSON_FILES = (
     "notifications.json",
+    "email_replies.json",
     "lead_reminder_state.json",
     "email_preferences.json",
     "appointments.json",

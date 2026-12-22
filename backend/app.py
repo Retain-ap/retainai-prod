@@ -8,7 +8,7 @@ import base64
 import hmac
 import hashlib
 import datetime
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import secrets
 import struct
@@ -27,6 +27,8 @@ import dispatch_safety
 import stripe_readiness
 import invoice_usage
 import value_receipt
+import wa_delivery
+import email_suppressions
 import automation_state
 import marketing_consent
 from email_text import email_text_from_html
@@ -963,17 +965,7 @@ def save_chats(data):
 
 def append_chat_message(user_email: str, lead_id: str, row: dict):
     """Cross-worker atomic append for the webhook/send hot path."""
-    lock_path = CHAT_FILE + ".lock"
-    lock_fd = None
-    for _ in range(200):
-        try:
-            lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            time.sleep(0.01)
-    if lock_fd is None:
-        raise RuntimeError("WhatsApp chat store is busy")
-    try:
+    with dispatch_safety.exclusive(CHAT_FILE, blocking=True):
         chats = load_chats() or {}
         user_chats = chats.get(user_email, {}) or {}
         thread = user_chats.get(str(lead_id), []) or []
@@ -988,12 +980,6 @@ def append_chat_message(user_email: str, lead_id: str, row: dict):
         chats[user_email] = user_chats
         save_chats(chats)
         return thread
-    finally:
-        os.close(lock_fd)
-        try:
-            os.remove(lock_path)
-        except FileNotFoundError:
-            pass
 
 def load_statuses():
     return _legacy_load_json(STATUS_FILE)
@@ -1017,7 +1003,7 @@ def load_wa_unmatched():
 
 
 def save_wa_unmatched(data):
-    _legacy_save_json(WA_UNMATCHED_FILE, data if isinstance(data, list) else [])
+    dispatch_safety.write_state(WA_UNMATCHED_FILE, data)
 
 
 # ----------------------------
@@ -1179,6 +1165,10 @@ def add_notification(
         user_notes = []
 
     # Check inside the write lock so simultaneous webhook retries agree.
+    if channel == "email" and extra and extra.get("reply_id"):
+        for prior in user_notes:
+            if isinstance(prior, dict) and prior.get("reply_id") == extra["reply_id"]:
+                return prior
     event_id = extra.get("stripe_event_id") if isinstance(extra, dict) else None
     if channel == "invoice" and event_id:
         for prior in user_notes:
@@ -2026,6 +2016,10 @@ def send_email_with_template(
 
     try:
         sg = SendGridAPIClient(SENDGRID_API_KEY)
+        account_templates = {SG_TEMPLATE_FOLLOWUP_USER, SG_TEMPLATE_POST_APPT_UPDATE,
+                             SG_TEMPLATE_BDAY_REMINDER_USER, SG_TEMPLATE_TRIAL_ENDING, SG_TEMPLATE_WELCOME}
+        if template_id not in account_templates and email_suppressions.lookup(DATA_ROOT, to_email):
+            return False
         response = sg.send(message)
         print(f"[SENDGRID] status={response.status_code} event={uuid4().hex}")
         return response.status_code == 202
@@ -2482,6 +2476,9 @@ def _dispatch_birthday_email(user_email, lead, occurrence, *, owner_reminder=Fal
         if owner_reminder:
             return dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
         with _marketing_address_lock(owner, original_email), _birthday_greeting_permission(owner) as enabled:
+            from email_suppressions import before_claim
+            if before_claim(FILE_EMAIL_DISPATCH, original_email):
+                return False
             return enabled and dispatch_safety.dispatch_once(FILE_EMAIL_DISPATCH, identity, deliver, is_eligible=eligible)
     except dispatch_safety.DeliveryHeld:
         app.logger.warning("[BIRTHDAY] Automatic email held for review; no resend attempted.")
@@ -2786,7 +2783,7 @@ def api_get_leads():
         return jsonify({
             "ok": True,
             "email": email,
-            "leads": normalized,
+            "leads": email_suppressions.with_warnings(DATA_ROOT, normalized),
             "revision": revision,
         }), 200
 
@@ -2834,6 +2831,9 @@ def update_email_permission():
         if data.get("previous") != expected:
             return jsonify({"error": "Email permission changed. Review its current status before saving.",
                             "permission": {key: current[key] for key in marketing_consent.FIELDS if key in current}}), 409
+        warning = email_suppressions.lookup(DATA_ROOT, address)
+        if warning and warning["kind"] == "spam_reports" and status != "withdrawn":
+            return jsonify({"error": "This address reported email as spam. Use a corrected address."}), 409
         # A customer withdrawal may only be superseded by an explicit new grant.
         if current.get("email_opt_out") and status == "unknown":
             return jsonify({"error": "This address is unsubscribed. Record new permission to resume follow-ups."}), 409
@@ -2884,8 +2884,19 @@ def api_save_leads():
                     "error": "leads_changed",
                     "message": "Contacts changed since this page loaded them.",
                     "revision": current_revision,
-                    "leads": current,
+                    "leads": email_suppressions.with_warnings(DATA_ROOT, current),
                 }), 409
+            for item in leads:
+                if isinstance(item, dict):
+                    item.pop("email_delivery", None)
+            # Preserve pre-ledger opt-outs even if a client is removed or replaced.
+            for item in current:
+                if item.get("wa_opt_out"):
+                    for phone in _lead_phone_values(item):
+                        number = wa_norm_number(phone)
+                        path = wa_delivery.permission_path(DATA_ROOT, email, number)
+                        if number and wa_delivery.flagged(item, number) and not os.path.exists(path):
+                            wa_delivery.command(DATA_ROOT, email, number, "STOP", "", None)
             save_user_leads(email, [clean_contact(row) for row in leads])
             # Return exactly what was stored (customer unsubscribes may have
             # been kept) together with its revision.
@@ -2893,7 +2904,7 @@ def api_save_leads():
             revision = leads_revision(saved)
 
         return jsonify({
-            "ok": True, "email": email, "count": len(leads), "revision": revision, "leads": saved,
+            "ok": True, "email": email, "count": len(leads), "revision": revision, "leads": email_suppressions.with_warnings(DATA_ROOT, saved),
         }), 200
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)[:300]}), 500
@@ -3143,6 +3154,17 @@ def email_unsubscribe():
         "This business will no longer send follow-up or promotional emails to this address.",
     )
 
+@app.get("/api/email/replies/<reply_id>")
+def get_email_reply(reply_id):
+    replies = dispatch_safety.read_state(os.path.join(DATA_ROOT, "email_replies.json"))
+    reply = replies.get(_session_org_email(), {}).get(reply_id)
+    if not reply:
+        return jsonify({"error": "Reply not found."}), 404
+    response = jsonify(reply)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @app.route("/api/email/inbound", methods=["POST"])
 def inbound_email_webhook():
     try:
@@ -3214,76 +3236,54 @@ def inbound_email_webhook():
         if sender_email != routed_lead_email:
             return jsonify({"ok": False, "error": "sender does not match reply route"}), 403
 
-        lead = _find_lead_by_email_for_owner(owner_email, routed_lead_email)
+        headers = BytesParser(policy=policy.default).parsebytes(
+            (form.get("headers") or raw_email).encode("utf-8"), headersonly=True)
+        message_id = str(headers.get("Message-ID") or form.get("message_id")
+                         or form.get("message-id") or form.get("Message-ID") or "").strip()
+        clean_text = _trim_email_reply_text(text_body or _strip_html_to_text(html_body)) or "(no body)"
+        identity = message_id or json.dumps([sender_email, subject, str(headers.get("Date")), clean_text])
+        reply_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        path = os.path.join(DATA_ROOT, "email_replies.json")
 
-        if not lead:
-            add_notification(
-                user_email=owner_email,
-                subject="Email received (unmatched)",
-                message=f"Received an email reply from {sender_email}, but no matching lead was found.",
-                channel="email",
-                lead_email=sender_email,
-                extra={
-                    "type": "inbound",
-                    "email_subject": subject,
-                },
-            )
-            return jsonify({"ok": True, "matched": False}), 200
+        with leads_lock():
+            if owner_email not in (load_users() or {}):
+                return jsonify({"ok": True, "matched": False}), 200
+            lead = _find_lead_by_email_for_owner(owner_email, routed_lead_email) or {}
+            lead_id = str(lead.get("id") or "")
+            with dispatch_safety.exclusive(path, blocking=True):
+                store = dispatch_safety.read_state(path)
+                replies = store.setdefault(owner_email, {})
+                if reply_id not in replies:
+                    replies[reply_id] = {
+                        "message_id": message_id, "subject": subject, "sender": sender_email,
+                        "text": clean_text, "lead_id": lead_id, "received_at": now_utc().isoformat(),
+                    }
+                    dispatch_safety.write_state(path, store)
+                reply = replies[reply_id]
 
-        lead_id = str(lead.get("id") or "")
-        lead_name = lead.get("name") or lead.get("first_name") or ""
-
-        clean_text = _trim_email_reply_text(
-            (
-                text_body
-                or _strip_html_to_text(html_body)
-                or "(no body)"
-            ).strip()
-        )
-
-        # IMPORTANT:
-        # Do NOT save email replies into WhatsApp chat storage.
-        # Notifications handle email activity separately.
-
-        try:
-            with leads_lock():
-                leads_by_user = load_leads() or {}
-                arr = (leads_by_user.get(owner_email, []) or [])
-                for i, ld in enumerate(arr):
-                    if str(ld.get("id") or "") == lead_id:
-                        arr[i]["last_inbound_at"] = datetime.datetime.utcnow().isoformat()
-                        arr[i]["last_activity_at"] = datetime.datetime.utcnow().isoformat()
+            if lead_id and reply["lead_id"] == lead_id:
+                arr = (load_leads() or {}).get(owner_email, [])
+                for item in arr:
+                    if str(item.get("id") or "") == lead_id:
+                        for field in ("last_inbound_at", "last_activity_at"):
+                            if str(item.get(field) or "") < reply["received_at"]:
+                                item[field] = reply["received_at"]
                         break
                 save_user_leads(owner_email, arr)
-        except Exception:
-            pass
 
-        preview_text = clean_text[:180].strip()
-        if len(clean_text) > 180:
-            preview_text += "..."
+            # A retry after an interrupted notification write repairs the link.
+            text = reply["text"]
+            add_notification(
+                user_email=owner_email, subject="Email received",
+                message=text[:180].strip() + ("..." if len(text) > 180 else ""),
+                channel="email", lead_email=reply["sender"],
+                extra={"lead_name": lead.get("name") or lead.get("first_name") or "",
+                       "type": "inbound", "email_subject": reply["subject"], "reply_id": reply_id,
+                       "spam_score": spam_score, "spam_report": spam_report},
+            )
 
-        add_notification(
-            user_email=owner_email,
-            subject="Email received",
-            message=preview_text or "(no body)",
-            channel="email",
-            lead_email=sender_email,
-            extra={
-                "lead_name": lead_name,
-                "type": "inbound",
-                "email_subject": subject,
-                "spam_score": spam_score,
-                "spam_report": spam_report,
-            },
-        )
-
-        return jsonify({
-            "ok": True,
-            "matched": True,
-            "owner_email": owner_email,
-            "lead_email": sender_email,
-            "lead_id": lead_id,
-        }), 200
+        return jsonify({"ok": True, "matched": bool(lead), "owner_email": owner_email,
+                        "lead_email": sender_email, "lead_id": lead_id}), 200
 
     except Exception as e:
         try:
@@ -4192,6 +4192,9 @@ def create_stripe_invoice():
     if unavailable:
         return unavailable
 
+    if email_suppressions.lookup(DATA_ROOT, customer_email):
+        return jsonify({"error": "Email isn’t reaching this client. Check the address before sending an invoice."}), 409
+
     def step_key(step: str) -> dict:
         # A retry of the same submission (same key) replays Stripe's stored
         # result for each step instead of creating a second invoice.
@@ -4243,6 +4246,9 @@ def create_stripe_invoice():
         # collection_method=send_invoice does not email the customer merely by
         # finalizing. Explicitly send it so the UI's "Send Invoice" promise is
         # true and the first invoice does not silently remain only in Stripe.
+        if email_suppressions.lookup(DATA_ROOT, customer_email):
+            return jsonify({"error": "Invoice created but email was blocked. Check the client’s address.",
+                            "invoice_id": inv.id, "email_sent": False}), 409
         inv = stripe.Invoice.send_invoice(inv.id, stripe_account=acct_id, **step_key("send"))
 
         latest, cursor = invoice_usage.page(acct_id)
@@ -4364,6 +4370,8 @@ def resend_invoice_email():
             plain_text_content=email_text_from_html(html_content),
         )
         _apply_email_unsubscribe(msg, unsubscribe)
+        if email_suppressions.lookup(DATA_ROOT, customer_email):
+            return jsonify({"error": "Email isn’t reaching this client. Check the address."}), 409
         # Older clients have no submission ID. Collapse their immediate retries.
         key = str(data.get("idempotency_key") or int(time.time() // 60))
 
@@ -6528,59 +6536,14 @@ def lead_matches_wa(lead: dict, wa_digits: str) -> bool:
 
 
 def resolve_whatsapp_lead(wa_id: str, workspace_email: str = ""):
-    """Return one atomic owner/lead match so owner and lead can never come from different records."""
-    wa = wa_norm_number(wa_id)
-    if not wa:
+    if not workspace_email or not wa_norm_number(wa_id):
         return None, None, None
-
-    leads_by_user = load_leads() or {}
-    workspace = _norm_email(workspace_email)
-    if workspace:
-        leads_by_user = {workspace: leads_by_user.get(workspace, [])}
-
-    candidates = []
-    for user_email, leads in (leads_by_user.items() if isinstance(leads_by_user, dict) else []):
-        for lead in (leads or []):
-            if lead_matches_wa(lead, wa):
-                lead_id = str(lead.get("id") or "").strip()
-                if lead_id:
-                    candidates.append((
-                        str(user_email or "").strip().lower(),
-                        lead_id,
-                        lead,
-                    ))
-
-    if not candidates:
-        return None, None, None
-    if len(candidates) == 1:
-        return candidates[0]
-
-    # A platform-default number can serve more than one workspace during
-    # migration. Route a reply to the workspace/lead that most recently sent
-    # to this exact customer number rather than choosing an arbitrary duplicate.
-    candidate_keys = {(email, lead_id) for email, lead_id, _ in candidates}
-    recent_routes = []
-    statuses = load_statuses() or {}
-    for status in (statuses.values() if isinstance(statuses, dict) else []):
-        if not isinstance(status, dict) or not _wa_numbers_equal(status.get("to") or "", wa):
-            continue
-        key = (
-            _norm_email(status.get("user_email") or ""),
-            str(status.get("lead_id") or "").strip(),
-        )
-        if key in candidate_keys:
-            recent_routes.append((
-                str(status.get("updated_at") or status.get("time") or ""),
-                key,
-            ))
-
-    if recent_routes:
-        _, selected_key = max(recent_routes, key=lambda item: item[0])
-        for candidate in candidates:
-            if (candidate[0], candidate[1]) == selected_key:
-                return candidate
-
-    return candidates[0]
+    matches = [lead for lead in (load_leads() or {}).get(workspace_email, [])
+               if lead.get("id") and any(wa_norm_number(phone) == wa_norm_number(wa_id)
+                                         for phone in _lead_phone_values(lead))]
+    if len(matches) == 1:
+        return workspace_email, str(matches[0]["id"]), matches[0]
+    return None, None, None
 
 
 def find_user_by_whatsapp(wa_id: str) -> Optional[str]:
@@ -6596,16 +6559,17 @@ def find_lead_by_whatsapp(wa_id: str) -> Optional[str]:
 def _wa_event(kind: str, **data):
     """Keep a small durable webhook trail for production diagnostics."""
     try:
-        events = load_wa_webhook_events()
-        event = {
-            "id": f"waevt_{uuid4().hex[:12]}",
-            "kind": str(kind or "event"),
-            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
-        }
-        event.update(_json_sanitize(data or {}))
-        events.insert(0, event)
-        save_wa_webhook_events(events[:250])
-        return event
+        with dispatch_safety.exclusive(WA_WEBHOOK_EVENTS_FILE, blocking=True):
+            events = load_wa_webhook_events()
+            event = {
+                "id": f"waevt_{uuid4().hex[:12]}",
+                "kind": str(kind or "event"),
+                "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+            }
+            event.update(_json_sanitize(data or {}))
+            events.insert(0, event)
+            save_wa_webhook_events(events[:250])
+            return event
     except Exception:
         return None
 
@@ -6719,7 +6683,7 @@ def _normalize_stored_chat_row(value: Any) -> dict:
     }
 
 
-def _wa_store_unmatched(sender_waid: str, message: dict, text_value: str, phone_number_id: str = "", profile_name: str = ""):
+def _wa_store_unmatched(sender_waid: str, message: dict, text_value: str, phone_number_id: str = "", profile_name: str = "", workspace=""):
     unmatched = load_wa_unmatched()
     message_id = str((message or {}).get("id") or "").strip()
     if message_id and any(str(row.get("message_id") or "") == message_id for row in unmatched):
@@ -6732,12 +6696,14 @@ def _wa_store_unmatched(sender_waid: str, message: dict, text_value: str, phone_
         "profile_name": str(profile_name or "").strip()[:120],
         "phone_number_id": str(phone_number_id or ""),
         "type": str((message or {}).get("type") or "unknown"),
-        "text": str(text_value or "")[:500],
+        "text": str(text_value or ""),
+        "user_email": workspace,
+        "timestamp": message.get("timestamp"),
         "received_at": datetime.datetime.utcnow().isoformat() + "Z",
     })
     # A failed durable write is retryable. Let it propagate to the webhook so
     # Meta retries instead of permanently dropping the customer message.
-    save_wa_unmatched(unmatched[:100])
+    save_wa_unmatched(unmatched)
 
 
 def _wa_append_inbound(user_email: str, lead_id: str, lead: dict, sender_waid: str, message: dict, text_value: str):
@@ -6798,6 +6764,8 @@ def _wa_append_inbound(user_email: str, lead_id: str, lead: dict, sender_waid: s
                 item["wa_last_inbound_id"] = row["id"]
                 if "wa_opt_out" in lead:
                     item["wa_opt_out"] = bool(lead.get("wa_opt_out"))
+                    if "wa_opt_out_number" in lead:
+                        item["wa_opt_out_number"] = lead["wa_opt_out_number"]
                 break
         save_user_leads(user_email, owner_leads)
 
@@ -6820,27 +6788,51 @@ def _wa_workspace_record(workspace_email: str = "") -> dict:
     return record if isinstance(record, dict) else {}
 
 
+def _wa_routing_statuses():
+    # Older receipts did not store the sending phone ID. Only a signed status
+    # callback for that very message can establish the missing connection.
+    statuses = load_statuses() or {}
+    if any(row.get("user_email") and not row.get("phone_number_id") for row in statuses.values()):
+        evidence = {event.get("message_id"): event.get("phone_number_id")
+                    for event in load_wa_webhook_events() if event.get("kind") == "status"}
+        if evidence:
+            with dispatch_safety.exclusive(STATUS_FILE, blocking=True):
+                statuses = load_statuses() or {}
+                changed = False
+                for mid, row in statuses.items():
+                    if not row.get("phone_number_id") and evidence.get(mid):
+                        row["phone_number_id"] = evidence[mid]
+                        changed = True
+                if changed:
+                    save_statuses(statuses)
+    return statuses
+
+
 def wa_credentials(workspace_email: str = "") -> dict:
     record = _wa_workspace_record(workspace_email)
     encrypted = str(record.get("wa_access_token_encrypted") or "")
     workspace_token = _decrypt_mfa_secret(encrypted) if encrypted else ""
+    workspace = _wa_workspace_email(workspace_email)
+    phone_id = str(record.get("wa_phone_id") or "").strip()
+    dedicated = bool(workspace_token and phone_id and phone_id != WHATSAPP_PHONE_ID)
+    shared = bool(record and not phone_id and not encrypted and not record.get("wa_disconnected")
+                  and WHATSAPP_TOKEN and WHATSAPP_PHONE_ID and any(
+                      row.get("user_email") == workspace and row.get("phone_number_id") == WHATSAPP_PHONE_ID
+                      and row.get("to") and row.get("time") and row.get("status") != "failed"
+                      for row in _wa_routing_statuses().values()))
     return {
-        "workspace_email": _wa_workspace_email(workspace_email),
-        "token": workspace_token or WHATSAPP_TOKEN or "",
-        "phone_id": str(record.get("wa_phone_id") or WHATSAPP_PHONE_ID or ""),
-        "waba_id": str(record.get("wa_waba_id") or WHATSAPP_WABA_ID or ""),
+        "workspace_email": workspace,
+        "token": workspace_token if dedicated else WHATSAPP_TOKEN if shared else "",
+        "phone_id": phone_id if dedicated else WHATSAPP_PHONE_ID if shared else "",
+        "waba_id": str(record.get("wa_waba_id") or "") if dedicated else (WHATSAPP_WABA_ID or "") if shared else "",
         "business_number": str(record.get("wa_business_number") or record.get("whatsapp") or ""),
-        "source": "workspace" if workspace_token and record.get("wa_phone_id") else "platform_default",
+        "source": "workspace" if dedicated else "platform_default" if shared else "disconnected",
     }
 
 
-def _wa_workspace_for_phone_id(phone_id: str) -> str:
-    target = str(phone_id or "").strip()
-    users = load_users() or {}
-    for email, record in (users.items() if isinstance(users, dict) else []):
-        if target and isinstance(record, dict) and str(record.get("wa_phone_id") or "").strip() == target:
-            return _norm_email(email)
-    return ""
+def _wa_workspace_for_phone_id(phone_id, sender="", timestamp=None):
+    return wa_delivery.receiver(str(phone_id or "").strip(), load_users() or {},
+                                WHATSAPP_PHONE_ID, sender, timestamp, _wa_routing_statuses, wa_norm_number)
 
 
 def wa_env(workspace_email: str = "") -> Tuple[str, str]:
@@ -6848,7 +6840,7 @@ def wa_env(workspace_email: str = "") -> Tuple[str, str]:
     token = config["token"]
     phone_id = config["phone_id"]
     if not token or not phone_id:
-        raise RuntimeError("WhatsApp credentials missing (WHATSAPP_TOKEN / WHATSAPP_PHONE_ID)")
+        raise RuntimeError("Connect WhatsApp in Settings before sending.")
     return token, phone_id
 
 
@@ -7044,6 +7036,37 @@ def generate_message():
         return jsonify({"error": "RetainAI could not create a reply right now. Please try again."}), 502
     return jsonify({"reply": _clean_ai_text(reply, 1200)}), 200
         
+def _wa_deliver(workspace, number, phone_id, mode, send):
+    # Writers acquire the contact lock first too. Only the number lock stays
+    # held across the network request, so unrelated CRM writes can continue.
+    number = wa_norm_number(number)
+    path = wa_delivery.permission_path(DATA_ROOT, workspace, number)
+    with ExitStack() as locks:
+        with leads_lock():
+            contacts = [item for item in (load_leads() or {}).get(workspace, [])
+                        if any(wa_norm_number(phone) == number for phone in _lead_phone_values(item))]
+            locks.enter_context(dispatch_safety.exclusive(path, blocking=True))
+            if (not contacts or any(wa_delivery.flagged(item, number) for item in contacts)
+                    or dispatch_safety.read_state(path).get("blocked")):
+                raise wa_delivery.Blocked("This client can’t receive WhatsApp messages.")
+        response = send()
+        if 200 <= response.status_code < 300:
+            try:
+                mid = response.json()["messages"][0]["id"]
+                with dispatch_safety.exclusive(STATUS_FILE, blocking=True):
+                    statuses = load_statuses() or {}
+                    statuses[mid] = {
+                        "status": "sent_request", **(statuses.get(mid) or {}),
+                        "user_email": workspace, "phone_number_id": phone_id,
+                        "lead_id": str(contacts[0].get("id")) if len(contacts) == 1 else "",
+                        "to": number, "mode": mode, "time": now_utc().isoformat(),
+                    }
+                    save_statuses(statuses)
+            except Exception:
+                app.logger.warning("WhatsApp delivery receipt could not be saved")
+        return response
+
+
 def wa_send_text(to_number: str, body: str, workspace_email: str = ""):
     to = wa_norm_number(to_number)
     token, phone_id = wa_env(workspace_email)
@@ -7056,7 +7079,8 @@ def wa_send_text(to_number: str, body: str, workspace_email: str = ""):
         "type": "text",
         "text": {"body": body}
     }
-    resp = pyrequests.post(url, headers=headers, json=payload, timeout=30)
+    resp = _wa_deliver(_wa_workspace_email(workspace_email), to, phone_id, "free_text",
+                       lambda: pyrequests.post(url, headers=headers, json=payload, timeout=30))
     if resp.status_code >= 400:
         try:
             app.logger.error("[WA SEND ERROR] %s %s", resp.status_code, resp.text)
@@ -7207,7 +7231,8 @@ def wa_send_template(
         }
     }
 
-    resp = pyrequests.post(url, headers=headers, json=payload, timeout=30)
+    resp = _wa_deliver(_wa_workspace_email(workspace_email), to, phone_id, "template",
+                       lambda: pyrequests.post(url, headers=headers, json=payload, timeout=30))
     if resp.status_code >= 400:
         try:
             app.logger.error("[WA TEMPLATE ERROR] %s %s", resp.status_code, resp.text)
@@ -7221,21 +7246,8 @@ def whatsapp_health():
     config = wa_credentials()
     events = load_wa_webhook_events()
     workspace = _session_org_email()
-    phone_id = str(config.get("phone_id") or "")
-    can_view_default_diagnostics = (
-        config.get("source") == "workspace"
-        or _is_platform_owner(_session_email())
-    )
-    workspace_events = [
-        event for event in events
-        if event.get("user_email") == workspace
-        or (phone_id and str(event.get("phone_number_id") or "") == phone_id)
-    ]
-    unmatched = [
-        row for row in load_wa_unmatched()
-        if can_view_default_diagnostics
-        and (not phone_id or str(row.get("phone_number_id") or "") == phone_id)
-    ]
+    workspace_events = [event for event in events if event.get("user_email") == workspace
+                        and event.get("kind") != "inbound_unmatched"]
     last_webhook = workspace_events[0].get("created_at") if workspace_events else None
     last_inbound = next((event.get("created_at") for event in workspace_events if event.get("kind") == "inbound_matched"), None)
     last_rejected = next((event.get("created_at") for event in events if event.get("kind") == "signature_rejected"), None)
@@ -7283,7 +7295,7 @@ def whatsapp_health():
         "webhook_last_seen_at": last_webhook,
         "last_matched_inbound_at": last_inbound,
         "last_signature_rejected_at": last_rejected,
-        "unmatched_inbound_count": len(unmatched),
+        "unmatched_inbound_count": 0,
     }), 200
 
 
@@ -7317,34 +7329,27 @@ def workspace_whatsapp_integration():
             "wa_business_number", "wa_connected_at",
         ):
             record.pop(key, None)
+        record["wa_disconnected"] = True
         users[workspace] = record
         save_users(users)
         _WABA_RES.clear()
-        return jsonify({"ok": True, "source": "platform_default"}), 200
+        return jsonify({"ok": True, "source": "disconnected"}), 200
 
     data = request.get_json(silent=True) or {}
-    previous_record = dict(record)
     access_token = str(data.get("access_token") or "").strip()
     phone_id = str(data.get("phone_id") or "").strip()
     waba_id = str(data.get("waba_id") or "").strip()
     business_number = str(data.get("business_number") or "").strip()
+    if phone_id and phone_id == WHATSAPP_PHONE_ID:
+        return jsonify({"ok": False, "error": "Please connect your own WhatsApp number."}), 400
     if not phone_id or not waba_id or (not access_token and not record.get("wa_access_token_encrypted")):
         return jsonify({
             "ok": False,
             "error": "Access token, phone number ID, and WhatsApp business account ID are required.",
         }), 400
-    if access_token:
-        record["wa_access_token_encrypted"] = _encrypt_mfa_secret(access_token)
-    record["wa_phone_id"] = phone_id
-    record["wa_waba_id"] = waba_id
-    record["wa_business_number"] = business_number
-    record["wa_connected_at"] = datetime.datetime.utcnow().isoformat() + "Z"
-    users[workspace] = record
-    save_users(users)
-    _WABA_RES.clear()
-
-    # Validate before reporting success; never return the secret.
-    config = wa_credentials(workspace)
+    # Never expose an unverified receiving number to either worker.
+    config = {"phone_id": phone_id, "waba_id": waba_id,
+              "token": access_token or _decrypt_mfa_secret(record["wa_access_token_encrypted"])}
     try:
         version = os.getenv("WHATSAPP_API_VERSION", "v24.0")
         check = pyrequests.get(
@@ -7354,9 +7359,7 @@ def workspace_whatsapp_integration():
             timeout=12,
         )
         body = check.json() if check.content else {}
-        if not check.ok or not body.get("id"):
-            users[workspace] = previous_record
-            save_users(users)
+        if not check.ok or str(body.get("id") or "") != phone_id:
             error = (body.get("error") or {}).get("message") or "Meta rejected these credentials."
             return jsonify({"ok": False, "error": str(error)[:240]}), 422
 
@@ -7368,14 +7371,21 @@ def workspace_whatsapp_integration():
         )
         waba_body = waba_check.json() if waba_check.content else {}
         if not waba_check.ok or str(waba_body.get("id") or "") != config["waba_id"]:
-            users[workspace] = previous_record
-            save_users(users)
             error = (waba_body.get("error") or {}).get("message") or "Meta could not validate this WhatsApp business account ID."
             return jsonify({"ok": False, "error": str(error)[:240]}), 422
 
+        users = load_users() or {}
+        record = users.get(workspace)
+        if not isinstance(record, dict):
+            return jsonify({"ok": False, "error": "Workspace not found"}), 404
+        record["wa_access_token_encrypted"] = _encrypt_mfa_secret(config["token"])
+        record["wa_phone_id"] = phone_id
+        record["wa_waba_id"] = waba_id
+        record["wa_connected_at"] = datetime.datetime.utcnow().isoformat() + "Z"
         record["wa_business_number"] = body.get("display_phone_number") or business_number
         users[workspace] = record
         save_users(users)
+        _WABA_RES.clear()
         return jsonify({
             "ok": True,
             "connected": True,
@@ -7386,8 +7396,6 @@ def workspace_whatsapp_integration():
             "verified_name": body.get("verified_name") or "",
         }), 200
     except Exception as exc:
-        users[workspace] = previous_record
-        save_users(users)
         return jsonify({"ok": False, "error": f"Could not validate with Meta: {exc}"}), 502
 
 
@@ -7622,23 +7630,10 @@ def get_whatsapp_conversations():
             ),
             "status": (statuses.get(message_id) or {}).get("status") if message_id else None,
         }
-    phone_id = str(wa_credentials(user_email).get("phone_id") or "")
-    config = wa_credentials(user_email)
-    can_view_default_diagnostics = (
-        config.get("source") == "workspace"
-        or _is_platform_owner(_session_email())
-    )
-    unmatched_count = sum(
-        1 for row in (load_wa_unmatched() or [])
-        if can_view_default_diagnostics
-        and (not phone_id or str((row or {}).get("phone_number_id") or "") == phone_id)
-    )
     return jsonify({
         "ok": True,
         "conversations": summaries,
-        # Count only: useful diagnostics without exposing another workspace's
-        # sender number, profile, or message contents.
-        "unmatched_count": unmatched_count,
+        "unmatched_count": 0,
         "server_time": datetime.datetime.utcnow().isoformat() + "Z",
     }), 200
 
@@ -7659,16 +7654,20 @@ def reconcile_whatsapp_replies():
     if not isinstance(lead, dict):
         return jsonify({"ok": False, "error": "Contact not found in this workspace"}), 404
 
-    phone_id = str(wa_credentials(user_email).get("phone_id") or "")
+    with dispatch_safety.exclusive(WA_UNMATCHED_FILE, blocking=True):
+        return _wa_reconcile_owned(user_email, owner_leads, lead, lead_id)
+
+
+def _wa_reconcile_owned(user_email, owner_leads, lead, lead_id):
     unmatched = load_wa_unmatched() or []
     matched = []
     remaining = []
     for item in unmatched:
-        belongs_to_workspace = (
-            not phone_id
-            or str((item or {}).get("phone_number_id") or "") == phone_id
-        )
-        if belongs_to_workspace and lead_matches_wa(lead, str((item or {}).get("sender") or "")):
+        sender = item.get("sender") or ""
+        receiver = _wa_workspace_for_phone_id(item.get("phone_number_id"), sender,
+                                              item.get("timestamp") or item.get("received_at"))
+        if (receiver == user_email and item.get("user_email", receiver) == receiver
+                and resolve_whatsapp_lead(sender, receiver)[1] == lead_id):
             matched.append(item)
         else:
             remaining.append(item)
@@ -7686,10 +7685,14 @@ def reconcile_whatsapp_replies():
             "time": item.get("received_at") or datetime.datetime.utcnow().isoformat() + "Z",
             "reconciled": True,
         }
+        blocked = wa_delivery.command(DATA_ROOT, user_email, row["phone"], row["text"],
+                                      row["id"], item.get("timestamp") or row["time"])
+        if blocked is not None:
+            lead["wa_opt_out"] = blocked
+            lead["wa_opt_out_number"] = row["phone"]
         append_chat_message(user_email, lead_id, row)
 
     if matched:
-        save_wa_unmatched(remaining)
         newest = matched[0]
         for item in owner_leads:
             if str((item or {}).get("id") or "") == lead_id:
@@ -7699,6 +7702,7 @@ def reconcile_whatsapp_replies():
                 item["last_message_direction"] = "inbound"
                 break
         save_user_leads(user_email, owner_leads)
+        save_wa_unmatched(remaining)
         _MSG_CACHE.pop((user_email, lead_id), None)
 
     return jsonify({"ok": True, "matched_count": len(matched)}), 200
@@ -7739,7 +7743,12 @@ def set_optout():
     found = False
     for ld in arr:
         if str(ld.get("id")) == str(lead_id):
-            ld["wa_opt_out"] = bool(opt_out)
+            if not opt_out:
+                return jsonify({"error": "Ask the client to reply START to resume WhatsApp messages."}), 403
+            for phone in _lead_phone_values(ld):
+                wa_delivery.command(DATA_ROOT, user_email, wa_norm_number(phone), "STOP", "", None)
+            ld["wa_opt_out"] = True
+            ld.pop("wa_opt_out_number", None)
             found = True
     if not found:
         return jsonify({"error": "Contact not found in this workspace"}), 404
@@ -7790,9 +7799,11 @@ def send_whatsapp_message():
         return jsonify({"ok": False, "error": "Recipient does not match the selected contact"}), 403
 
     # Opt-out check
-    if bool(lead.get("wa_opt_out")):
-        return jsonify({"ok": False, "error": "Lead has opted out of WhatsApp messages"}), 403
+    if wa_delivery.flagged(lead, wa_norm_number(to_number)):
+        return jsonify({"ok": False, "error": "This client opted out of WhatsApp messages."}), 403
 
+    if not wa_credentials(user_email)["token"]:
+        return jsonify({"ok": False, "error": "Connect WhatsApp in Settings before sending."}), 409
     inside24 = within_24h(user_email, lead_id) if (user_email and lead_id) else False
     requested = wa_normalize_lang(language_code)
     primary = wa_primary_lang(requested)
@@ -7981,12 +7992,10 @@ def send_whatsapp_message():
             if isinstance(arr, list) and arr:
                 msg_id = arr[0].get("id")
 
+        saved = False
         # Persist chat + warm cache
         try:
             if user_email and lead_id:
-                chats = load_chats()
-                user_chats = (chats.get(user_email, {}) or {})
-                thread = (user_chats.get(str(lead_id), []) or [])
                 outbound_row = {
                     "id": msg_id or f"waout_{uuid4().hex[:16]}",
                     "message_id": msg_id,
@@ -7997,18 +8006,7 @@ def send_whatsapp_message():
                     "status": "sent_request",
                 }
                 thread = append_chat_message(user_email, str(lead_id), outbound_row)
-
-                if msg_id:
-                    statuses = load_statuses()
-                    statuses[msg_id] = {
-                        "status": "sent_request",
-                        "user_email": user_email,
-                        "lead_id": str(lead_id),
-                        "to": to_number,
-                        "mode": mode,
-                        "time": datetime.datetime.utcnow().isoformat() + "Z"
-                    }
-                    save_statuses(statuses)
+                saved = True
 
                 _MSG_CACHE[(str(user_email or ""), str(lead_id or ""))] = {
                     "at": datetime.datetime.utcnow(),
@@ -8024,6 +8022,8 @@ def send_whatsapp_message():
             "ok": True,
             "mode": mode,
             "status": resp.status_code,
+            "saved": saved,
+            "warning": "" if saved else "Message sent but not saved. Please don’t send it again.",
             "message_id": msg_id,
             "requestedLanguage": requested,
             "usedLanguage": used_lang,
@@ -8047,22 +8047,27 @@ def send_whatsapp_message():
             except Exception:
                 pass
 
-            add_notification(
-                user_email=user_email,
-                subject="WhatsApp sent",
-                message=f"Sent WhatsApp message to {lead_name or to_number}.",
-                channel="whatsapp",
-                lead_email="",
-                extra={
-                    "lead_name": lead_name,
-                    "mode": mode,
-                    "message_id": msg_id,
-                    "used_language": used_lang,
-                },
-            )
+            try:
+                add_notification(
+                    user_email=user_email,
+                    subject="WhatsApp sent" if saved else "WhatsApp message sent but not saved",
+                    message=f"Sent WhatsApp message to {lead_name or to_number}.",
+                    channel="whatsapp",
+                    lead_email="",
+                    extra={
+                        "lead_name": lead_name,
+                        "mode": mode,
+                        "message_id": msg_id,
+                        "used_language": used_lang,
+                    },
+                )
+            except Exception:
+                app.logger.warning("Could not save the WhatsApp send notification")
 
         return jsonify(out), resp.status_code
 
+    except wa_delivery.Blocked as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 403
     except RuntimeError as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     except pyrequests.RequestException as e:
@@ -8136,20 +8141,8 @@ def _valid_whatsapp_webhook_payload(payload: Any) -> bool:
 @app.get("/api/whatsapp/inbound-health")
 def whatsapp_inbound_health():
     user_email = _session_org_email()
-    config = wa_credentials(user_email)
-    phone_id = str(config.get("phone_id") or "")
-    can_view_default_diagnostics = (
-        config.get("source") == "workspace"
-        or _is_platform_owner(_session_email())
-    )
-
-    events = load_wa_webhook_events()
-    unmatched = [
-        row for row in load_wa_unmatched()
-        if can_view_default_diagnostics
-        and (not phone_id or str((row or {}).get("phone_number_id") or "") == phone_id)
-    ]
-
+    events = [event for event in load_wa_webhook_events()
+              if event.get("user_email") == user_email and event.get("kind") != "inbound_unmatched"]
     matched_events = [event for event in events if event.get("kind") == "inbound_matched"]
     user_events = [event for event in matched_events if not user_email or event.get("user_email") == user_email]
     return jsonify({
@@ -8157,16 +8150,8 @@ def whatsapp_inbound_health():
         "webhook_last_seen_at": events[0].get("created_at") if events else None,
         "last_matched_inbound_at": user_events[0].get("created_at") if user_events else None,
         "recent_matched": user_events[:10],
-        "recent_unmatched": [
-            {
-                "id": row.get("id"),
-                "sender_masked": row.get("sender_masked"),
-                "type": row.get("type"),
-                "received_at": row.get("received_at"),
-            }
-            for row in unmatched[:10]
-        ],
-        "unmatched_count": len(unmatched),
+        "recent_unmatched": [],
+        "unmatched_count": 0,
     }), 200
 
 
@@ -8216,30 +8201,32 @@ def whatsapp_webhook():
                 # Delivery/read/failure updates.
                 status_rows = value.get("statuses", []) or []
                 if status_rows:
-                    statuses = load_statuses() or {}
-                    for status in status_rows:
-                        status_id = str(status.get("id") or "unknown")
-                        # Preserve the thread metadata recorded when the message
-                        # was sent; Meta's status callback does not repeat it.
-                        statuses[status_id] = {
-                            **(statuses.get(status_id) or {}),
-                            "status": status.get("status"),
-                            "timestamp": status.get("timestamp"),
-                            "recipient": status.get("recipient_id"),
-                            "conversation": _json_sanitize(status.get("conversation") or {}),
-                            "pricing": _json_sanitize(status.get("pricing") or {}),
-                            "errors": _json_sanitize(status.get("errors") or []),
-                            "updated_at": datetime.datetime.utcnow().isoformat() + "Z",
-                        }
-                        _wa_event(
-                            "status",
-                            message_id=status_id,
-                            status=status.get("status"),
-                            phone_number_id=phone_number_id,
-                            user_email=workspace_email,
-                            recipient_masked=_wa_mask_number(status.get("recipient_id") or ""),
-                        )
-                    save_statuses(statuses)
+                    with dispatch_safety.exclusive(STATUS_FILE, blocking=True):
+                        statuses = load_statuses() or {}
+                        for status in status_rows:
+                            status_id = str(status.get("id") or "unknown")
+                            # Preserve the thread metadata recorded when the message
+                            # was sent; Meta's status callback does not repeat it.
+                            statuses[status_id] = {
+                                **(statuses.get(status_id) or {}),
+                                "status": status.get("status"),
+                                "timestamp": status.get("timestamp"),
+                                "phone_number_id": phone_number_id,
+                                "recipient": status.get("recipient_id"),
+                                "conversation": _json_sanitize(status.get("conversation") or {}),
+                                "pricing": _json_sanitize(status.get("pricing") or {}),
+                                "errors": _json_sanitize(status.get("errors") or []),
+                                "updated_at": datetime.datetime.utcnow().isoformat() + "Z",
+                            }
+                            _wa_event(
+                                "status",
+                                message_id=status_id,
+                                status=status.get("status"),
+                                phone_number_id=phone_number_id,
+                                user_email=workspace_email,
+                                recipient_masked=_wa_mask_number(status.get("recipient_id") or ""),
+                            )
+                        save_statuses(statuses)
 
                 contacts = value.get("contacts", []) or []
                 contact_waid = str((contacts[0] or {}).get("wa_id") or "") if contacts else ""
@@ -8250,49 +8237,39 @@ def whatsapp_webhook():
                     message_id = str(message.get("id") or "").strip()
                     text_value = _wa_message_text(message)
 
-                    if not sender_waid:
-                        _wa_event("inbound_invalid", message_id=message_id, reason="missing_sender")
-                        continue
+                    with leads_lock():
+                        workspace = _wa_workspace_for_phone_id(phone_number_id, sender_waid, message.get("timestamp"))
+                        user_email, lead_id, lead = resolve_whatsapp_lead(sender_waid, workspace)
+                        if message_id and any(r.get("message_id") == message_id for r in load_wa_unmatched()):
+                            continue
+                        prior = next((
+                            (owner, str(key)) for owner, threads in (load_chats() or {}).items()
+                            for key, rows in threads.items() if isinstance(rows, list)
+                            for r in rows if isinstance(r, dict) and message_id
+                            and (r.get("id") or r.get("message_id")) == message_id
+                        ), None)
+                        if prior and prior != (user_email, lead_id):
+                            continue
+                        blocked = wa_delivery.command(DATA_ROOT, workspace, wa_norm_number(sender_waid),
+                                                      text_value, message_id, message.get("timestamp"),
+                                                      replay=bool(prior))
+                        if not lead:
+                            with dispatch_safety.exclusive(WA_UNMATCHED_FILE, blocking=True):
+                                _wa_store_unmatched(sender_waid, message, text_value, phone_number_id, contact_name, workspace)
+                            continue
 
-                    user_email, lead_id, lead = resolve_whatsapp_lead(sender_waid, workspace_email)
-                    if not user_email or not lead_id or not lead:
-                        _wa_store_unmatched(sender_waid, message, text_value, phone_number_id, contact_name)
-                        _wa_event(
-                            "inbound_unmatched",
-                            message_id=message_id,
-                            phone_number_id=phone_number_id,
-                            user_email=workspace_email,
-                            sender_masked=_wa_mask_number(sender_waid),
-                            message_type=message.get("type"),
-                            text=str(text_value or "")[:180],
+                        if blocked is not None:
+                            lead["wa_opt_out"] = blocked
+                            lead["wa_opt_out_number"] = wa_norm_number(sender_waid)
+
+                        thread, inserted = _wa_append_inbound(
+                            user_email=user_email,
+                            lead_id=lead_id,
+                            lead=lead,
+                            sender_waid=sender_waid,
+                            message=message,
+                            text_value=text_value,
                         )
-                        try:
-                            app.logger.warning(
-                                "[WA WEBHOOK] unmatched inbound sender=%s message_id=%s type=%s text=%s",
-                                _wa_mask_number(sender_waid),
-                                message_id,
-                                message.get("type"),
-                                str(text_value or "")[:180],
-                            )
-                        except Exception:
-                            pass
-                        continue
-
-                    # STOP/START compliance is handled after resolving the exact lead.
-                    normalized_command = str(text_value or "").strip().upper()
-                    if normalized_command in ("STOP", "UNSUBSCRIBE", "STOP ALL", "CANCEL"):
-                        lead["wa_opt_out"] = True
-                    elif normalized_command in ("START", "UNSTOP", "SUBSCRIBE"):
-                        lead["wa_opt_out"] = False
-
-                    thread, inserted = _wa_append_inbound(
-                        user_email=user_email,
-                        lead_id=lead_id,
-                        lead=lead,
-                        sender_waid=sender_waid,
-                        message=message,
-                        text_value=text_value,
-                    )
 
                     if not inserted:
                         _wa_event(
@@ -8355,18 +8332,6 @@ def whatsapp_webhook():
                                 app.logger.warning("[WA AUTO APPOINTMENT] inbound processing failed: %s", exc)
                             except Exception:
                                 pass
-
-                    # Compliance confirmation messages only.
-                    if normalized_command in ("STOP", "UNSUBSCRIBE", "STOP ALL", "CANCEL"):
-                        try:
-                            wa_send_text(sender_waid, "You have been unsubscribed. Reply START to opt back in.", user_email)
-                        except Exception:
-                            pass
-                    elif normalized_command in ("START", "UNSTOP", "SUBSCRIBE"):
-                        try:
-                            wa_send_text(sender_waid, "You are now opted back in. Reply STOP anytime to opt out.", user_email)
-                        except Exception:
-                            pass
 
     except Exception as exc:
         _wa_event("webhook_processing_failed", error=type(exc).__name__)
@@ -8795,6 +8760,8 @@ def send_ai_message():
             if not enabled:
                 return jsonify({"ok": False, "code": "birthday_greetings_disabled",
                                 "error": "Customer birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
+            if email_suppressions.lookup(DATA_ROOT, to_email):
+                return jsonify({"ok": False, "error": "Email isn’t reaching this client. Check the address."}), 409
             ok = send_email_with_template(
                 to_email=to_email,
                 template_id=template_id,
@@ -9287,7 +9254,10 @@ def append_automation_chat_message(user_email: str, lead_id: str, text: str):
             "data": arr,
         }
     except Exception as e:
-        print("[Automations] append_chat_message error:", e)
+        app.logger.warning("WhatsApp automation chat save failed: %s", type(e).__name__)
+        add_notification(user_email=user_email, subject="WhatsApp message sent but not saved",
+                         message="Check the conversation in WhatsApp before sending again.",
+                         channel="automation", extra={"lead_id": lead_id})
 
 def can_send(run: Dict[str, Any], channel: str, per_hours: int) -> bool:
     last = (run.get("last_sent") or {}).get(channel)
@@ -9319,7 +9289,7 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile) -> bool:
     if not to:
         _record_automation_action(run, "send_whatsapp", "skipped", {"reason": "Customer has no WhatsApp number."})
         return True
-    if bool(lead.get("wa_opt_out")):
+    if wa_delivery.flagged(lead, wa_norm_number(to)):
         _record_automation_action(run, "send_whatsapp", "skipped", {"reason": "Customer opted out of WhatsApp messages."})
         return True
 
@@ -9341,6 +9311,9 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile) -> bool:
         try:
             resp = wa_send_text(to, body, user_email)
             ok = getattr(resp, "status_code", 500) < 400
+        except wa_delivery.Blocked as exc:
+            _record_automation_action(run, "send_whatsapp", "skipped", {"reason": str(exc)})
+            return True
         except Exception as e:
             print("[Automations] WA free-text send error:", e)
             ok = False
@@ -9419,6 +9392,9 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile) -> bool:
             workspace_email=user_email,
         )
         ok = getattr(resp, "status_code", 500) < 400
+    except wa_delivery.Blocked as exc:
+        _record_automation_action(run, "send_whatsapp", "skipped", {"reason": str(exc)})
+        return True
     except Exception as e:
         try:
             app.logger.error(
@@ -9532,6 +9508,8 @@ def send_email_sendgrid_auto(
             msg.reply_to = Email(make_inbound_reply_address(owner_email, to_email))
         _apply_email_unsubscribe(msg, unsubscribe_url)
 
+        if email_suppressions.lookup(DATA_ROOT, to_email):
+            return False
         resp = sg.send(msg)
         print("[Automations] SendGrid status:", resp.status_code)
         return 200 <= resp.status_code < 300
@@ -9744,6 +9722,13 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
                        else _find_lead_by_email_for_owner(owner_email, email))
             if not marketing_consent.confirmed(current) or marketing_consent.address(current.get("email")) != marketing_consent.address(email):
                 _record_automation_action(run, "send_email", "skipped", {"reason": "Customer address or email permission changed."})
+                return True
+            from email_suppressions import before_claim
+            warning = before_claim(FILE_EMAIL_DISPATCH, email)
+            if warning:
+                if warning["kind"] == "blocks":
+                    return False
+                _record_automation_action(run, "send_email", "skipped", {"reason": warning["reason"]})
                 return True
             if delivery_key is not None:
                 sent_now = dispatch_safety.dispatch_once(
@@ -11223,6 +11208,21 @@ def create_daily_platform_backup():
     print(f"[BACKUP] Created {path} with {len(manifest.get('files') or [])} files")
 
 
+def _withdraw_complaints(pending):
+    for workspace, rows in (load_leads() or {}).items():
+        addresses = {marketing_consent.address(item.get("email")) for item in rows}
+        for address in addresses.intersection(pending):
+            with _marketing_address_lock(workspace, address), leads_lock():
+                if workspace in (load_users() or {}):
+                    stamp = datetime.datetime.fromtimestamp(pending[address], datetime.timezone.utc)
+                    decision = marketing_consent.fields("withdrawn", "spam_report", stamp.isoformat())
+                    set_marketing_permission(workspace, address, decision)
+
+
+def sync_email_suppressions():
+    email_suppressions.poll(DATA_ROOT, SENDGRID_API_KEY, _withdraw_complaints)
+
+
 def _start_scheduler_once() -> bool:
     with _SCHEDULER_BOOTSTRAP_LOCK:
         if scheduler.running:
@@ -11242,6 +11242,14 @@ def _start_scheduler_once() -> bool:
                 func=engine_tick,
                 trigger="interval",
                 minutes=10,
+                replace_existing=True,
+            )
+
+            scheduler.add_job(
+                id="email_suppressions",
+                func=sync_email_suppressions,
+                trigger="interval",
+                minutes=15,
                 replace_existing=True,
             )
 

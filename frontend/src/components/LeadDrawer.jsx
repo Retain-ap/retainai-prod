@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
 import { QRCodeSVG } from "qrcode.react";
 import { apiUrl } from "../apiBase";
+import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { readLocal } from "../browserStorage";
 
 
@@ -96,6 +97,7 @@ export default function LeadDrawer({
   onDelete,
   onUpdateLead,
   onEmailPermissionChange,
+  user,
 }) {
   const lead = useMemo(() => withoutPlaceholder(contact), [contact]);
   const [activeTab, setActiveTab] = useState("Details");
@@ -289,7 +291,7 @@ export default function LeadDrawer({
   if (!lead) return null;
 
   const phone = lead.phone || lead.whatsapp || "";
-  const canEmail = !!lead.email && emailConsentStatus === "confirmed";
+  const canEmail = !!lead.email && !lead.email_delivery && emailConsentStatus === "confirmed";
   const canCall = !!phone;
 
   return (
@@ -476,6 +478,20 @@ export default function LeadDrawer({
               <DetailRow label="Birthday" value={lead.birthday ? formatDateOnly(lead.birthday) : "—"} />
               <DetailRow label="Owner" value={lead.owner || userEmail || "—"} />
             </SectionCard>
+
+            {lead.email && lead.email_delivery && (
+              <div role="status" style={{ padding: 14, marginTop: 12, color: "#ffdb95", background: "#382d20", borderRadius: 10 }}>
+                <strong>Email isn't reaching this client</strong>
+                <p>{lead.email_delivery.reason}</p>
+                {lead.email_delivery.date && <p>{formatDateTime(lead.email_delivery.date)}</p>}
+                {getWorkspaceCapabilities(user).isWorkspaceOwner && (
+                  <button type="button" onClick={onEdit}
+                    style={{ minHeight: 44, padding: "8px 14px", borderRadius: 8, cursor: "pointer" }}>
+                    Correct email address
+                  </button>
+                )}
+              </div>
+            )}
 
             {lead.email && (
               <SectionCard title="Email Permission">

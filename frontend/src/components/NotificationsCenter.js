@@ -73,6 +73,7 @@ function labelForNotification(notif) {
 }
 
 function actionForNotification(notif) {
+  if (notif.channel === "email" && notif.reply_id) return { label: "Read full reply", category: "Email reply" };
   if (notif.kind === "website_request") return { label: "Open My day", section: "myday", category: "Website request" };
   if (notif.channel === "invoice") return { label: "Open invoices", section: "invoices", category: "Invoice or payment" };
   const text = `${notif.subject || ""} ${notif.message || ""} ${notif.channel || ""}`.toLowerCase();
@@ -179,7 +180,28 @@ function Section({ title, items, children, defaultOpen = true }) {
   );
 }
 
-function NotificationRow({ notif, onMarkAsRead }) {
+function NotificationRow({ notif, onMarkAsRead, api }) {
+  const [reply, setReply] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const toggleReply = async () => {
+    if (reply) {
+      setReply(null);
+      return;
+    }
+    setBusy(true);
+    setFailed(false);
+    try {
+      const res = await fetch(`${api}/api/email/replies/${encodeURIComponent(notif.reply_id)}`,
+        { credentials: "include", cache: "no-store" });
+      if (!res.ok) throw new Error();
+      setReply(await res.json());
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const action = actionForNotification(notif);
   return (
     <li className={`notif-item ${notif.read ? "read" : "unread"}`}>
@@ -193,12 +215,18 @@ function NotificationRow({ notif, onMarkAsRead }) {
           <span className="notif-channel-pill">{labelForNotification(notif)}</span>
         </div>
 
-        {notif.message ? <div className="notif-message">{notif.message}</div> : null}
+        {reply ? (
+          <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {reply.subject && <strong>{reply.subject}{"\n"}</strong>}
+            {reply.text}
+          </div>
+        ) : notif.message ? <div className="notif-message">{notif.message}</div> : null}
+        {failed && <div role="alert">We couldn’t open this reply. Please try again.</div>}
 
         <div className="notif-meta">
           {notif.lead_name || notif.lead_email ? (
             <span className="notif-lead">
-              Lead: <b>{notif.lead_name || notif.lead_email}</b>
+              Client <b>{notif.lead_name || notif.lead_email}</b>
             </span>
           ) : null}
           <span className="notif-time">{notif.displayTime}</span>
@@ -210,7 +238,14 @@ function NotificationRow({ notif, onMarkAsRead }) {
           Mark as Read
         </button>
       ) : null}
-      <button className="notif-mark-read" onClick={() => window.RetainAI?.openSection?.(action.section)} type="button">{action.label}</button>
+      {notif.reply_id && notif.channel === "email" ? (
+        <button className="notif-mark-read" style={{ minHeight: 44, minWidth: 44 }}
+          type="button" disabled={busy} aria-expanded={Boolean(reply)} onClick={toggleReply}>
+          {busy ? "Opening…" : reply ? "Hide full reply" : action.label}
+        </button>
+      ) : (
+        <button className="notif-mark-read" onClick={() => window.RetainAI?.openSection?.(action.section)} type="button">{action.label}</button>
+      )}
     </li>
   );
 }
@@ -422,19 +457,19 @@ export default function NotificationsCenter({ user }) {
         <>
           <Section title="Today" items={grouped.today}>
             {grouped.today.map((notif) => (
-              <NotificationRow key={notif._id} notif={notif} onMarkAsRead={markAsRead} />
+              <NotificationRow api={API} key={workspaceEmail + notif._id} notif={notif} onMarkAsRead={markAsRead} />
             ))}
           </Section>
 
           <Section title="Earlier This Week" items={grouped.week}>
             {grouped.week.map((notif) => (
-              <NotificationRow key={notif._id} notif={notif} onMarkAsRead={markAsRead} />
+              <NotificationRow api={API} key={workspaceEmail + notif._id} notif={notif} onMarkAsRead={markAsRead} />
             ))}
           </Section>
 
           <Section title="Older" items={grouped.older} defaultOpen={false}>
             {grouped.older.map((notif) => (
-              <NotificationRow key={notif._id} notif={notif} onMarkAsRead={markAsRead} />
+              <NotificationRow api={API} key={workspaceEmail + notif._id} notif={notif} onMarkAsRead={markAsRead} />
             ))}
           </Section>
 

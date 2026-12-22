@@ -71,3 +71,16 @@ test("booking alerts route to My day regardless of the service text", async () =
     window.RetainAI = original;
   }
 });
+
+test("opens the full email reply inline even if the preview mentions an appointment", async () => {
+  global.fetch = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ notifications: [{
+      id: "n", timestamp: new Date().toISOString(), channel: "email", reply_id: "r1",
+      subject: "Email received", message: "About my appointment...",
+    }] }))
+    .mockResolvedValueOnce(jsonResponse({ text: "About my appointment. Please cancel." }));
+  render(<NotificationsCenter user={{ email: "owner@example.invalid" }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Read full reply" }));
+  expect(await screen.findByText(/Please cancel/)).toBeVisible();
+  expect(global.fetch.mock.calls[1][0]).toContain("/api/email/replies/r1");
+});
