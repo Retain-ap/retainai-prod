@@ -1,6 +1,9 @@
 import fs from "fs";
 import { fileURLToPath } from "node:url";
 import path from "path";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { vi } from "vitest";
 import routeMeta from "../routeMeta.json";
 import publicContent from "../publicContent.json";
 import { PRIVATE_ROUTES, PUBLIC_ROUTES, renderRouteHtml as buildRouteHtml } from "./routeHtml";
@@ -147,6 +150,79 @@ test("a form or the workspace waits blank, and a page that can be read shows at 
   };
   for (const route of ["/app", "/app/import", "/login", "/login/", "/signup", "/accept-invite"]) expect([route, waits(route)]).toEqual([route, true]);
   for (const route of ["/", "/pricing", "/partners", "/privacy-policy", "/apply"]) expect([route, waits(route)]).toEqual([route, false]);
+});
+
+describe("a form or the workspace whose main script does not start", () => {
+  const MESSAGE = "RetainAI did not load. Check your connection and try again.";
+  const html = document.documentElement;
+  const root = () => document.getElementById("root");
+  // The page as the browser has it before the main script: its markup, then its inline scripts.
+  const open = (pathname) => {
+    const page = new DOMParser().parseFromString(homepage, "text/html");
+    document.body.innerHTML = page.body.innerHTML;
+    for (const script of page.querySelectorAll("head script:not([type])")) {
+      // eslint-disable-next-line no-new-func
+      new Function("location", "addEventListener", script.textContent)({ pathname, reload }, listen);
+    }
+  };
+  const scriptFails = (type) => {
+    const script = Object.assign(document.createElement("script"), { type });
+    document.head.append(script);
+    script.dispatchEvent(new Event("error"));
+    script.remove();
+  };
+  const reload = vi.fn();
+  const listening = [];
+  const listen = (...args) => { listening.push(args); window.addEventListener(...args); };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    listening.splice(0).forEach((args) => window.removeEventListener(...args));
+    html.className = "";
+    document.body.innerHTML = "";
+  });
+
+  test.each(["/login", "/signup", "/accept-invite", "/app/clients"])("%s says so at once when the script fails, with a way to try again", (route) => {
+    open(route);
+    expect(document.body.textContent).not.toContain(MESSAGE);
+    scriptFails("module");
+    expect(root().querySelector("[role=alert]").textContent).toBe(`${MESSAGE}Try again`);
+    expect(root().children).toHaveLength(1);
+    root().querySelector("a").click();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test("a script that never arrives is said after a while, not in the first moments", () => {
+    open("/login");
+    vi.advanceTimersByTime(5000);
+    expect(document.body.textContent).not.toContain(MESSAGE);
+    vi.advanceTimersByTime(10000);
+    expect(root().textContent).toContain(MESSAGE);
+  });
+
+  test("it is gone once the app starts, however late, and is not said after that", () => {
+    for (const late of [0, 15000]) {
+      open("/login");
+      vi.advanceTimersByTime(late);
+      const app = createRoot(root());
+      flushSync(() => app.render("The app"));
+      scriptFails("module");
+      vi.advanceTimersByTime(15000);
+      expect(root().textContent).toBe("The app");
+      app.unmount();
+    }
+  });
+
+  test("a page that can be read is left as it is, and so is a form when another script fails", () => {
+    open("/pricing");
+    const before = document.body.innerHTML;
+    scriptFails("module");
+    vi.advanceTimersByTime(15000);
+    expect(document.body.innerHTML).toBe(before);
+    open("/login");
+    scriptFails("text/javascript");
+    expect(document.body.textContent).not.toContain(MESSAGE);
+  });
 });
 
 test("without JavaScript no page claims to work, and sign up does not lead to itself", () => {
