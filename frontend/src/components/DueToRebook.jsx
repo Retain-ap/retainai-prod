@@ -12,7 +12,8 @@ import { leadName, money, recordedValue } from "./clientHealth";
 import usePressOnce from "./usePressOnce";
 
 const SHOWN = 12;
-const keyOf = (lead) => String(lead.id || lead.email);
+// The name every list gives a client's row, so a notice can find it again.
+const keyOf = (lead) => `c-${lead.id || lead.email}`;
 // "Contacted Dec 20" may break before the date, never inside it.
 const lineWords = (item, today) => visitWords(item, today).replace(/ (?=\d)/g, "\u00a0");
 

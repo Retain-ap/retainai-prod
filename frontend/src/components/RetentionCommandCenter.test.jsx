@@ -297,6 +297,14 @@ test("Show all hands the keyboard to the first client it adds", () => {
   expect(screen.getByRole("button", { name: "Client 13" })).toHaveFocus();
 });
 
+test("a client's row is named as in every other list, so Undo can bring the keyboard back to it", () => {
+  const quiet = { id: "vi", name: "Vi", last_contacted: `${daysAgo(100)}T12:00:00Z` };
+  const { container } = render(<RetentionCommandCenter leads={[quiet]} appointments={[]} user={{ timezone: "UTC" }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Due to rebook" }));
+  // eslint-disable-next-line testing-library/no-node-access, testing-library/no-container -- notices find a row by data-flip, which no role exposes
+  expect(container.querySelector('[data-flip="c-vi"]')).toHaveTextContent("Vi");
+});
+
 test("the relationship dialog says what the score is made of and closes on Escape", async () => {
   const onOpenClient = vi.fn();
   render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} onOpenClient={onOpenClient} />);
@@ -406,6 +414,7 @@ test("a booking under an address two clients share is no one's next booking", ()
   };
   expect(counted(family)).toBe("0Clients with a next booking");
   expect(counted(family.slice(0, 1))).toBe("1Clients with a next booking");
+  expect(counted([ana])).toBe("0Clients with a next booking");
 });
 
 test("the salon preset adds a checklist, count-only metrics and review-only playbooks", () => {

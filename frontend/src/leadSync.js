@@ -219,7 +219,7 @@ export function createLeadsApi(email, fetchImpl = (...args) => fetch(...args)) {
         body: JSON.stringify(payload),
       }).catch(() => {
         // The browser's own words for this are "Failed to fetch".
-        throw new Error(UNREACHABLE);
+        throw Object.assign(new Error(UNREACHABLE), { lost: true });
       });
       const data = await res.json().catch(() => ({}));
       return { status: res.status, data };

@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { LuCalendarPlus, LuCheck, LuCopy, LuFileText } from "react-icons/lu";
 import { API_BASE } from "../config";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
+import { sentence } from "./BookingParts";
 import { compareAppointmentToNow, dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
 import {
   appointmentName,
@@ -501,7 +502,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
                   <span>
                     Nothing booked today.
                     {bookings.next
-                      ? ` Next: ${appointmentName(bookings.next)} on ${formatDateKey(bookings.next.date, { weekday: "short", month: "short", day: "numeric" })}${bookings.next.time ? ` at ${formatTimeKey(bookings.next.time, { hour: "numeric", minute: "2-digit" })}` : ""}.`
+                      ? sentence(` Next: ${appointmentName(bookings.next)} on ${formatDateKey(bookings.next.date, { weekday: "short", month: "short", day: "numeric" })}${bookings.next.time ? ` at ${formatTimeKey(bookings.next.time, { hour: "numeric", minute: "2-digit" })}` : ""}`)
                       : ""}
                   </span>
                 </p>

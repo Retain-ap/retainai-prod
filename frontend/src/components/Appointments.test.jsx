@@ -870,6 +870,39 @@ describe("a change whose answer never came", () => {
     expect(within(await screen.findByRole("article", { name: "Cut" })).getByText("No-show")).toBeInTheDocument();
   });
 
+  test("is not called unsaved for a visit kept on the client's record either", async () => {
+    stampedServer([]);
+    const reread = vi.fn();
+    window.addEventListener("leads:changed", reread, { once: true });
+    show({ leads: [lead], saveLeads: vi.fn(async () => { throw Object.assign(new Error("RetainAI could not be reached."), { lost: true }); }) });
+    fireEvent.click(await screen.findByRole("button", { name: "No-show Jamie" }));
+    expect(await screen.findByText("RetainAI could not be reached. Check Jamie's booking before trying again.")).toBeInTheDocument();
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    expect(reread).toHaveBeenCalledTimes(1);
+  });
+
+  test("leaves one visit note on the client when it is saved again", async () => {
+    stampedServer([earlier()]);
+    let stored = [{ ...lead, appointments: [] }];
+    let lose = true;
+    const page = () => <NoticeProvider><Appointments user={user} leads={stored} setLeads={vi.fn()} saveLeads={saveLeads} /></NoticeProvider>;
+    const saveLeads = vi.fn(async (_next, _from, change) => {
+      stored = change(stored);
+      rerender(page());
+      if (lose) throw Object.assign(new Error("RetainAI could not be reached."), { lost: true });
+      return { leads: stored, conflicts: [] };
+    });
+    const { rerender } = render(page());
+    fireEvent.click(await screen.findByRole("button", { name: "Complete Jamie" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Check Jamie's booking before trying again.");
+    lose = false;
+    fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
+    expect(await screen.findByText("Saved to Jamie.")).toBeInTheDocument();
+    expect(stored[0].updates).toHaveLength(1);
+  });
+
   test("may be a booking that was added, and the form says so", async () => {
     stampedServer([]);
     const dialog = await fillBooking();

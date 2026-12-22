@@ -8,6 +8,7 @@ import { EASE_IN, MOTION, prefersCalm } from "../motion";
 import { rhythmWords } from "../visitState";
 import { getWorkspaceEmail, getWorkspaceCapabilities, normalizeWorkspaceEmail } from "../workspaceIdentity";
 import { BUSINESS_PROFILE_MESSAGE, BUSINESS_PROFILE_REQUIRED, BUSINESS_SETTINGS_PATH, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
+import { sentence } from "./BookingParts";
 import { buildAppointmentTimestamp, compareAppointmentToNow, dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { bookingConfirmationWarning } from "./appointmentStatus";
 import { formatPhone } from "./clientText";
@@ -672,7 +673,7 @@ export default function Messages({
           user_email: workspaceEmail,
           business_name: sender.business || user?.businessType || "",
           appointment_time,
-          timezone: timeZone,
+          timezone: calendar.timeZone || undefined,
           appointment_location: lead?.location || user?.location || "TBD",
           duration: 30,
           notes: "Auto-created from WhatsApp confirmation",
@@ -687,7 +688,7 @@ export default function Messages({
       }
       const warning = bookingConfirmationWarning(j);
       if (warning) setBanner(key, { text: warning });
-      else notify(`Booking added for ${formatDateKey(wanted.date, { weekday: "long", month: "long", day: "numeric" })} at ${formatTimeKey(wanted.time, { hour: "numeric" })}.`);
+      else notify(sentence(`Booking added for ${formatDateKey(wanted.date, { weekday: "long", month: "long", day: "numeric" })} at ${formatTimeKey(wanted.time, { hour: "numeric" })}`));
       markConsumed(wanted);
       ping("appointments:changed");
       setTimeout(syncNow, 250);
@@ -1229,7 +1230,7 @@ export default function Messages({
                         setBanner(activeThreadKey, null);
                       }
                     }}
-                    onAutofill={() => setValues(knownValues({ input, suggestion }))}
+                    onAutofill={() => setValues(knownValues({ input, suggestion }).map((value, index) => value || values[index] || ""))}
                     onClear={() => setValues(Array.from({ length: info.count || 0 }, () => ""))}
                   >
                     {showNotes ? (

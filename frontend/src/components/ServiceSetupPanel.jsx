@@ -42,7 +42,7 @@ export function setupMetrics({ leads = [], appointments = [], rebooking = [], to
   });
   const visits = visitsByLead(appointments, todayMs, leads);
   let withNextBooking = 0;
-  visits.forEach((entry) => { if (entry.upcoming.some((day) => day >= todayMs)) withNextBooking += 1; });
+  leads.forEach((lead) => { if (visits.get(String(lead?.id || lead?.email || "").toLowerCase())?.upcoming.some((day) => day >= todayMs)) withNextBooking += 1; });
   return {
     completed30,
     noShowRate30: booked30 ? Math.round((noShow30 / booked30) * 100) : null,

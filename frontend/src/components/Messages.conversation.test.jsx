@@ -30,7 +30,7 @@ beforeEach(() => {
     let data = {};
     if (url.pathname.endsWith("/health")) data = server.health;
     if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [], ...server.permission };
-    if (url.pathname.includes("/api/appointments/")) data = { appointments: server.bookings || [], timezone: "UTC" };
+    if (url.pathname.includes("/api/appointments/")) data = { appointments: server.bookings || [], timezone: server.zone ?? "UTC" };
     if (url.pathname.endsWith("/conversations") && server.listFails) status = 503;
     else if (url.pathname.endsWith("/conversations")) {
       data = {
@@ -210,8 +210,31 @@ test("a day the client asks for can be put in the calendar once, from under thei
   await waitFor(() => expect(screen.queryByText(/Suggested booking/)).toBeNull());
   const saved = global.fetch.mock.calls.filter(([url, options]) => String(url).includes("/api/appointments/") && options?.method === "POST");
   expect(saved).toHaveLength(1);
-  expect(JSON.parse(saved[0][1].body)).toMatchObject({ lead_id: "ada", duration: 30, status: "scheduled" });
+  expect(JSON.parse(saved[0][1].body)).toMatchObject({ lead_id: "ada", duration: 30, status: "scheduled", timezone: "UTC" });
   expect(server.sends).toHaveLength(0);
+});
+
+test("a booking from a message leaves the time zone to the server while the workspace's is unknown", async () => {
+  server.zone = "";
+  server.chats.ada = [row("a2", "inbound", "Tomorrow at 3pm is perfect", 1)];
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add to calendar" }));
+  await waitFor(() => expect(screen.queryByText(/Suggested booking/)).toBeNull());
+  const saved = global.fetch.mock.calls.find(([url, options]) => String(url).includes("/api/appointments/") && options?.method === "POST");
+  expect(JSON.parse(saved[1].body)).not.toHaveProperty("timezone");
+});
+
+test("Autofill keeps what was typed where it knows nothing better", async () => {
+  server.chats = {};
+  server.templates = [{ name: "appointment_reminder", language: "en", status: "APPROVED" }];
+  server.body = "Hi {{1}}, this is {{2}}. Your appointment is on {{3}} at {{4}}.";
+  render(<Messages user={owner} leads={[ada]} />);
+  const date = await screen.findByLabelText("Appointment date");
+  fireEvent.change(screen.getByLabelText("Client first name"), { target: { value: "" } });
+  fireEvent.change(date, { target: { value: "Friday, June 5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Autofill" }));
+  expect(screen.getByLabelText("Client first name")).toHaveValue("Ada");
+  expect(date).toHaveValue("Friday, June 5");
 });
 
 test("a template shows what the client will receive and goes out with every field filled", async () => {
