@@ -36,7 +36,7 @@
 .pg-main :is(.rp-benefits, .rp-steps) { border-bottom: 1px solid var(--ui-line); }
 .pg-main :is(.rp-benefits, .rp-steps) > li { padding: 18px 0; border-top: 1px solid var(--ui-line); }
 .rp-benefits > li { font-size: 1.125rem; line-height: 1.4; text-wrap: balance; }
-#how-it-works p { max-width: 58ch; margin-top: 14px; }
+.pg-main #how-it-works p { max-width: 58ch; margin-top: 14px; }
 .rp-steps { counter-reset: step; }
 .rp-steps > li { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); counter-increment: step; }
 .rp-steps > li::before { content: counter(step); grid-row: span 2; font-family: var(--ui-font-head); font-size: 1.1875rem; font-weight: 650; line-height: 1.25; }

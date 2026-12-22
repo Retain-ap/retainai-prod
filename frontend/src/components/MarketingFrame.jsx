@@ -11,15 +11,18 @@ const SECTIONS = [
   ["pricing", "Pricing"],
   ["faq", "FAQ"],
 ];
-const AUDIENCE = "/retention-crm-for-service-businesses";
 
 /**
- * home            the page is the home page, so section links stay on it
- * current         the path being shown, to mark it in the menu
- * secondaryTrial  the page has its own first action, so the trial is a quiet link
+ * home     the page is the home page, so section links stay on it
+ * current  the path being shown, to mark it in the menu
  */
-export function MarketingNav({ home = false, current = "", trialHref = "/signup", onTrialClick, secondaryTrial = false }) {
+export function MarketingNav({ home = false, current = "", trialHref = "/signup", onTrialClick }) {
   const menuRef = useRef(null);
+  // The section named in the address exists only once the page has been drawn.
+  useEffect(() => {
+    const name = window.location.hash.slice(1);
+    if (name) document.getElementById(name)?.scrollIntoView?.({ block: "start", behavior: "instant" });
+  }, []);
   useEffect(() => {
     const menu = menuRef.current;
     const closeOutside = (event) => {
@@ -42,10 +45,10 @@ export function MarketingNav({ home = false, current = "", trialHref = "/signup"
       <nav className="lp-nav" aria-label="Main navigation">
         <div className="lp-nav-links">
           {SECTIONS.map(([id, label]) => <a key={id} href={section(id)}>{label}</a>)}
-          <a href={AUDIENCE} aria-current={here(AUDIENCE)}>Who it’s for</a>
+          <a href="/customers" aria-current={here("/customers")}>Who it’s for</a>
         </div>
         <a className="lp-login" href="/login">Log in</a>
-        <a className={`product-button lp-head-trial${secondaryTrial ? " quiet" : ""}`} href={trialHref} onClick={onTrialClick}>Start free trial</a>
+        <a className="product-button lp-head-trial" href={trialHref} onClick={onTrialClick}>Start free trial</a>
         <details
           className="lp-menu"
           aria-label="Site sections"
@@ -65,7 +68,7 @@ export function MarketingNav({ home = false, current = "", trialHref = "/signup"
             if (event.target.closest("a")) menuRef.current.open = false;
           }}>
             {SECTIONS.map(([id, label]) => <a key={id} href={section(id)}>{label}</a>)}
-            <a href={AUDIENCE} aria-current={here(AUDIENCE)}>Who it’s for</a>
+            <a href="/customers" aria-current={here("/customers")}>Who it’s for</a>
             <a href="/lost-revenue-scan" aria-current={here("/lost-revenue-scan")}>Free revenue scan</a>
             <a href="/about" aria-current={here("/about")}>About</a>
           </div>
@@ -85,7 +88,7 @@ const FOOTER = [
   ]],
   ["Company", [
     ["/customers", "Who it’s for"],
-    [AUDIENCE, "Service business CRM"],
+    ["/retention-crm-for-service-businesses", "Service business CRM"],
     ["/about", "About Mateo & RetainAI"],
     ["/partners", "Partner with RetainAI"],
   ]],

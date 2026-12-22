@@ -68,8 +68,9 @@
       }
     </script>
     <title>RetainAI — Customer Retention CRM</title>
-    <!-- The workspace is served this same file: don't flash the home page there. -->
-    <script>if (/^\/app(\/|$)/.test(location.pathname)) document.documentElement.classList.add("in-app");</script>
+    <!-- The workspace and the forms that open it start from this same file. They stay
+         blank until they are ready, not a public page that then turns into a form. -->
+    <script>if (/^\/(app|login|signup|accept-invite)(\/|$)/.test(location.pathname)) document.documentElement.classList.add("in-app");</script>
   </head>
   <body>
     <!-- What shows before the app starts, and without JavaScript. The classes are
@@ -96,7 +97,7 @@
               <a href="/features">Product</a>
               <a href="/pricing">Pricing</a>
               <a href="/pricing#faq">FAQ</a>
-              <a href="/retention-crm-for-service-businesses">Who it’s for</a>
+              <a href="/customers">Who it’s for</a>
             </div>
             <a class="lp-login" href="/login">Log in</a>
             <a class="product-button lp-head-trial" href="/signup">Start free trial</a>
@@ -116,7 +117,7 @@
           </nav>
         </header>
         <noscript>
-          <p class="lp-noscript">You can read this page without JavaScript. Logging in, signing up and the RetainAI workspace need it.</p>
+          <p class="lp-noscript">Turn on JavaScript to log in, sign up, run the revenue scan or read the full policies. Or write to <a href="mailto:owner@retainai.ca">owner@retainai.ca</a>.</p>
         </noscript>
         <main>
           <div class="lp-hero-top">

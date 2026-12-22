@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -5,11 +6,14 @@ import LandingPage from "./LandingPage";
 import publicContent from "../publicContent.json";
 import { CustomerProof, OwnerBlock, ProductCapture, SourcedProof } from "./MarketingProof";
 import MarketingPage from "../pages/MarketingPage";
+import Partners from "../pages/Partners";
+import LostRevenueScan from "../pages/LostRevenueScan";
+import PrivacyPolicy from "../pages/PrivacyPolicy";
 
 test("the actual product capture is labelled as example data, not customer proof", () => {
   render(<MemoryRouter><LandingPage /></MemoryRouter>);
   const preview = screen.getByRole("figure", { name: "RetainAI workspace with example data" });
-  expect(within(preview).getByText("Actual RetainAI workspace · example data")).toBeInTheDocument();
+  expect(within(preview).getByText("Actual RetainAI workspace with example data")).toBeInTheDocument();
   expect(within(preview).getByRole("img", { name: /Today screen for an example hair salon/ })).toHaveAttribute("src", "/images/retainai-today-example.webp");
   expect(within(preview).queryByText(/^\s*Live\s*$/)).not.toBeInTheDocument();
 });
@@ -107,4 +111,59 @@ test("the price says when the trial starts and when the subscription begins", ()
   render(<LandingPage />);
   expect(screen.getByText("Your trial starts")).toHaveTextContent("Today Your trial starts");
   expect(screen.getByText("Your subscription begins unless you cancel")).toHaveTextContent("After 14 days Your subscription begins unless you cancel");
+});
+
+test.each([
+  ["/#pricing", "pricing", <LandingPage />],
+  ["/pricing#faq", "faq", <MarketingPage path="/pricing" />],
+  ["/partners#partner-contact", "partner-contact", <Partners />],
+])("a link from another page to %s opens at that section", (address, id, page) => {
+  const original = Element.prototype.scrollIntoView;
+  const reached = [];
+  Element.prototype.scrollIntoView = function scrollIntoView() { reached.push(this.id); };
+  window.history.replaceState({}, "", address);
+  try {
+    render(page);
+    expect(reached).toEqual([id]);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    window.history.replaceState({}, "", "/");
+  }
+});
+
+test.each([
+  ["the home page", <LandingPage />],
+  ["pricing", <MarketingPage path="/pricing" />],
+  ["partners", <Partners />],
+  ["the revenue scan", <LostRevenueScan />],
+  ["a policy", <PrivacyPolicy />],
+])("the header is the same on %s, and each name in it leads to one page", (_name, page) => {
+  render(page);
+  expect(screen.getByRole("link", { name: "Start free trial" }).className).toBe("product-button lp-head-trial");
+  const audience = screen.getAllByRole("link", { name: "Who it’s for" }).map((link) => link.getAttribute("href"));
+  expect(audience).toEqual(["/customers", "/customers", "/customers"]);
+});
+
+describe("styles", () => {
+  const css = (file) => fs.readFileSync(`src/${file}`, "utf8");
+
+  test("the partner page's spacing stays on the partner page", () => {
+    const style = document.createElement("style");
+    style.textContent = css("pages/Partners.css");
+    document.head.appendChild(style);
+    try {
+      const top = (words) => getComputedStyle(screen.getByText(words)).marginTop;
+      const { unmount } = render(<LandingPage />);
+      expect(top(/^With only one visit on record/)).not.toBe("14px");
+      unmount();
+      render(<Partners />);
+      expect(top(/^We’re welcoming referral partners/)).toBe("14px");
+    } finally { style.remove(); }
+  });
+
+  test("the large example row grows with the text, so its date is not cut", () => {
+    const heights = [...css("components/LandingPage.css").matchAll(/\.lp-large-line \{[^}]*?\bheight: ([^;]+);/g)].map((match) => match[1]);
+    expect(heights.length).toBeGreaterThan(0);
+    heights.forEach((height) => expect(height).toMatch(/rem/));
+  });
 });

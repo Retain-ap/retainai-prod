@@ -2,6 +2,7 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useInRouterContext } from "react-router";
 import { GoogleLogin } from "@react-oauth/google";
 import { Wordmark } from "./BrandMark";
+import GoogleAuthWrapper from "./GoogleAuthProvider";
 import { VisitAxis, VisitRow, VisitRuler } from "./VisitLine";
 import { addDaysToDateKey, dayKeyNow, getBrowserTimeZone } from "./appointmentDateTime";
 import { rhythmWords } from "../visitState";
@@ -164,7 +165,9 @@ export function GoogleButton({ missing, ...props }) {
 
   return (
     <div className="auth-google" ref={slot}>
-      {width ? <GoogleLogin key={width} theme="outline" shape="rectangular" size="large" width={String(width)} {...props} /> : null}
+      <GoogleAuthWrapper>
+        {width ? <GoogleLogin key={width} theme="outline" shape="rectangular" size="large" width={String(width)} {...props} /> : null}
+      </GoogleAuthWrapper>
       <p className="auth-google-wait">{late ? missing : "Loading Google…"}</p>
     </div>
   );

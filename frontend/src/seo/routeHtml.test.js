@@ -129,8 +129,33 @@ test("/partners serves its terms and live product benefits before JavaScript", (
 test("the header links work before JavaScript, and each one has somewhere to land", () => {
   const load = (route) => new DOMParser().parseFromString(buildRouteHtml(homepage, route, routeMeta[route], { indexable: true }), "text/html");
   const links = [...load("/about").querySelectorAll(".lp-nav-links a")].map((link) => link.getAttribute("href"));
-  expect(links).toEqual(["/#how-it-works", "/features", "/pricing", "/pricing#faq", "/retention-crm-for-service-businesses"]);
+  expect(links).toEqual(["/#how-it-works", "/features", "/pricing", "/pricing#faq", "/customers"]);
   expect(links.filter((link) => !routeMeta[link.split("#")[0]])).toEqual([]);
+  const audience = [...load("/about").querySelectorAll("header a")].filter((link) => link.textContent === "Who it’s for");
+  expect(audience.map((link) => link.getAttribute("href"))).toEqual(["/customers", "/customers"]);
   expect(load("/").getElementById("how-it-works")).not.toBeNull();
   expect(load("/pricing").getElementById("faq")).not.toBeNull();
+});
+
+test("a form or the workspace waits blank, and a page that can be read shows at once", () => {
+  const [script] = homepage.match(/if \(\/.*classList\.add\("in-app"\);/);
+  const waits = (pathname) => {
+    const added = [];
+    // eslint-disable-next-line no-new-func
+    new Function("location", "document", script)({ pathname }, { documentElement: { classList: { add: (name) => added.push(name) } } });
+    return added.includes("in-app");
+  };
+  for (const route of ["/app", "/app/import", "/login", "/login/", "/signup", "/accept-invite"]) expect([route, waits(route)]).toEqual([route, true]);
+  for (const route of ["/", "/pricing", "/partners", "/privacy-policy", "/apply"]) expect([route, waits(route)]).toEqual([route, false]);
+});
+
+test("without JavaScript no page claims to work, and sign up does not lead to itself", () => {
+  for (const route of ["/signup", "/login", "/privacy-policy", "/lost-revenue-scan"]) {
+    const html = buildRouteHtml(homepage, route, routeMeta[route], { indexable: true });
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const note = html.match(/<noscript>([\s\S]*?)<\/noscript>/)[1];
+    expect(note).toContain("Turn on JavaScript to log in, sign up, run the revenue scan or read the full policies.");
+    expect(note).toContain('href="mailto:owner@retainai.ca"');
+    expect(doc.querySelector(`.lp-hero-actions a[href="${route}"]`)).toBeNull();
+  }
 });

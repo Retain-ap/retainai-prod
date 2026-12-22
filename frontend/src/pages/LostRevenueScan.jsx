@@ -151,7 +151,7 @@ export default function LostRevenueScan() {
 
   return <div className="lp-page pg lrs-page" {...dropTarget}>
     <a className="lp-skip" href="#main-content">Skip to content</a>
-    <MarketingNav trialHref={trialHref} onTrialClick={rememberScan} secondaryTrial />
+    <MarketingNav trialHref={trialHref} onTrialClick={rememberScan} />
     <main id="main-content" className="pg-main">
       <div className="lrs-start">
         <header className="lrs-say">
@@ -305,7 +305,7 @@ export default function LostRevenueScan() {
             <a className="product-button primary" href={trialHref} onClick={rememberScan}>Start your 14-day trial</a>
             <a className="product-button" href={BOOKING_URL}>Book a 10-minute walkthrough</a>
           </div>
-          <p className="pg-small">C$20 CAD a month after the trial. Card required; cancel before the trial ends to avoid the charge.</p>
+          <p className="pg-small">C$20 a month after the trial. Card required; cancel before the trial ends to avoid the charge.</p>
         </div>
       </section>
     </main>

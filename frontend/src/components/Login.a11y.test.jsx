@@ -2,10 +2,11 @@ import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import Login from "./Login";
 
 vi.mock("@react-oauth/google", () => ({
+  GoogleOAuthProvider: ({ children }) => children,
   GoogleLogin: ({ onSuccess }) => (
     <button type="button" onClick={() => onSuccess({ credential: "fixture-credential" })}>
       Sign in with Google
@@ -42,7 +43,7 @@ test.each([
   if (method === "password") {
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "member@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture-password" } });
-    fireEvent.click(screen.getByRole("button", { name: "Login", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Log in", exact: true }));
   } else {
     fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
   }
@@ -112,8 +113,27 @@ test("a locked-out Google customer can download their data and delete the right 
   expect(screen.getByText("Account not deleted. The confirmation must be exactly: DELETE owner@salon.test")).toBeInTheDocument();
   expect(global.fetch).toHaveBeenCalledTimes(calls);
 
+  // The right phrase asks one last question, starting on the way out of it.
+  const lastQuestion = "Permanently delete this account now? This cannot be undone.";
+  const typePhrase = () => {
+    fireEvent.change(screen.getByLabelText("Type DELETE owner@salon.test to confirm"), { target: { value: "DELETE owner@salon.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account now" }));
+  };
+  typePhrase();
+  expect(screen.getByText(lastQuestion)).toBeInTheDocument();
+  const keep = screen.getByRole("button", { name: "Keep my account" });
+  expect(keep).toHaveFocus();
+  expect(keep).toHaveAccessibleDescription(lastQuestion);
+  // The second half of a double-click does not answer it.
+  fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account now" }), { detail: 2 });
+  fireEvent.click(keep);
+  expect(screen.queryByText(lastQuestion)).not.toBeInTheDocument();
+  expect(global.fetch).toHaveBeenCalledTimes(calls);
+
   global.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true }) });
-  fireEvent.change(phrase, { target: { value: "DELETE owner@salon.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account" }));
+  typePhrase();
+  expect(global.fetch).toHaveBeenCalledTimes(calls);
   fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account now" }));
   expect(await screen.findByText(/Your account and workspace were permanently deleted/)).toBeInTheDocument();
   expect(JSON.parse(global.fetch.mock.calls[calls][1].body)).toEqual({ action: "delete_now", confirmation: "DELETE owner@salon.test" });
@@ -165,7 +185,7 @@ test("an error names the field it is about, and the keyboard keeps its place", a
   window.history.replaceState({}, "", "/login");
   render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
   const email = screen.getByLabelText("Email");
-  const login = screen.getByRole("button", { name: "Login" });
+  const login = screen.getByRole("button", { name: "Log in" });
 
   fireEvent.click(login);
   expect(email).toHaveFocus();
@@ -204,4 +224,19 @@ test("Remember me stays together with a touch-sized label", () => {
     expect(label.whiteSpace).toBe("nowrap");
     expect(label.minHeight).toBe("44px");
   } finally { style.remove(); }
+});
+
+test.each([
+  ["a link into the workspace", { from: { pathname: "/app", search: "?section=calendar&capture=1", hash: "" } }, "/app?section=calendar&capture=1"],
+  ["the log in page itself", null, "/app"],
+])("someone who came by %s lands there after logging in", async (_name, state, landing) => {
+  const Workspace = () => { const { pathname, search } = useLocation(); return <p>{`Opened ${pathname}${search}`}</p>; };
+  render(
+    <MemoryRouter initialEntries={[{ pathname: "/login", state }]}>
+      <Routes><Route path="/login" element={<Login />} /><Route path="/app" element={<Workspace />} /></Routes>
+    </MemoryRouter>
+  );
+  global.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ authenticated: true, user: { email: "owner@salon.test" } }) });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+  expect(await screen.findByText(`Opened ${landing}`)).toBeInTheDocument();
 });

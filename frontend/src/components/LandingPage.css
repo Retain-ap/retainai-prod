@@ -26,6 +26,7 @@
 .lp-page p a:not(.product-button, .ui-link) { color: var(--ui-action); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
 .lp-page a.ui-link { display: inline-flex; align-items: center; }
 .lp-page .lp-big-button { min-height: 50px; padding-inline: 20px; font-size: 1.0625rem; }
+#root:has(> .lp-page) { scroll-padding-block: 0; } /* that room is for the workspace's own bars */
 .lp-page [id] { scroll-margin-top: var(--lp-head); }
 /* What the keyboard reaches is scrolled clear of the header. */
 .lp-page :is(main, .lp-foot) :is(a, button, summary) { scroll-margin-block: calc(var(--lp-head) + 12px) 12px; }
@@ -87,7 +88,6 @@
 .lp-nav-links a,
 .lp-login { display: inline-flex; align-items: center; min-height: var(--ui-target); padding: 0 12px; font-weight: 500; white-space: nowrap; }
 .lp-nav .lp-head-trial { margin-left: 8px; white-space: nowrap; }
-.lp-nav .lp-head-trial.quiet { margin-left: 0; }
 .lp-nav a[aria-current],
 .lp-foot a[aria-current] { font-weight: 650; }
 .lp-menu { display: none; }
@@ -143,8 +143,9 @@
   --ring: 32px;
   --bar: 84px;
   --edge: 2px;
+  --fits: calc((var(--late) + var(--pad) - 22px) / 3.3); /* the largest "23 days" that ends on the page */
   position: relative;
-  height: calc(var(--bar) + 3.25rem);
+  height: calc(var(--bar) + 3.25rem); /* the date under the ring grows with the text */
   margin-inline: calc(var(--pad) * -1);
 }
 .lp-large-line .vl { position: absolute; inset: 0; }
@@ -456,8 +457,8 @@
   .lp-lines .va-now { bottom: 6px; font-size: min(0.9375rem, 4.2cqw); }
   .lp-large-line .vl-date { font-size: min(0.9375rem, 4.6cqw); }
   .lp-lines .va-row > .vl { height: 30px; }
-  .lp-large-line { --dot: 22px; --ring: 30px; --bar: 76px; height: 128px; }
-  .lp-large-line > p { font-size: min(2.75rem, 5.6cqw); }
+  .lp-large-line { --dot: 22px; --ring: 30px; --bar: 76px; }
+  .lp-large-line > p { font-size: min(2.75rem, 5.6cqw, var(--fits)); }
   :is(.lp-lines, .lp-try) .va-row > .vl .vl-label { font-size: min(1rem, 4.4cqw); }
 
   /* The whole rhythm fits: nothing has to be written beside Today here. */
@@ -516,8 +517,8 @@
   .lp-large .va-who { padding-top: 12px; }
   .lp-lines .va-row:not(.lp-large) .lp-usually,
   .lp-lines .lp-time { display: none; } /* so each row's words stay on one line */
-  .lp-large-line { --dot: 20px; --ring: 28px; --bar: 64px; height: 112px; }
-  .lp-large-line > p { left: calc(var(--tx) + 11px); font-size: min(2.125rem, 8.6cqw); }
+  .lp-large-line { --dot: 20px; --ring: 28px; --bar: 64px; height: calc(var(--bar) + 3rem); }
+  .lp-large-line > p { left: calc(var(--tx) + 11px); font-size: min(2.125rem, 8.6cqw, var(--fits)); }
   .va.lp-rhythm { --room: 7.625rem; --d: calc((var(--tx) - var(--pad)) / 172); }
   .lp-gaps > span { font-size: min(0.875rem, 3.8cqw); font-stretch: 78%; }
   .lp-gaps > span::before,
