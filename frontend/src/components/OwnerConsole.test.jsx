@@ -410,6 +410,56 @@ test("a failure is said right away when its account is not the one on screen", a
   expect(screen.getByText(notice)).toBeInTheDocument();
 });
 
+test("a failure said in a notice gives way when the same account's next try works", async () => {
+  serve([shop(), shop({ email: "salon@example.com", business: "Salon" })]);
+  const read = global.fetch;
+  let finish;
+  global.fetch = vi.fn((url, options = {}) => (options.method === "POST" || url.includes("/export") ? new Promise((resolve) => { finish = resolve; }) : read(url, options)));
+  global.URL.createObjectURL = vi.fn(() => "blob:account");
+  global.URL.revokeObjectURL = vi.fn();
+  const saved = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<NoticeProvider><OwnerConsole /></NoticeProvider>);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  const press = async (name, action) => {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    const panel = await screen.findByRole("dialog", { name });
+    fireEvent.click(within(panel).getByRole("button", { name: action }));
+    return panel;
+  };
+  const close = async (panel) => {
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  const answer = (...reply) => act(async () => finish(response(...reply)));
+  const failed = "Shop: Stripe did not answer. Nothing was changed.";
+  const failUnseen = async (action) => {
+    await close(await press("Shop", action));
+    await answer({ error: "Stripe did not answer. Nothing was changed." }, 409);
+    expect(screen.getByText(failed)).toBeInTheDocument();
+  };
+
+  await failUnseen("Suspend");
+  // What worked for another account says nothing about this one.
+  const salon = await press("Salon", "Suspend");
+  await answer({ ok: true });
+  expect(await within(salon).findByText("Suspended. Everyone on this account is signed out.")).toBeInTheDocument();
+  expect(screen.getByText(failed)).toBeInTheDocument();
+  await close(salon);
+  const again = await press("Shop", "Suspend");
+  await answer({ ok: true });
+  expect(await screen.findByText("Shop: Suspended. Everyone on this account is signed out.")).toBeInTheDocument();
+  expect(screen.queryByText(failed)).toBeNull();
+  await close(again);
+
+  await failUnseen("Download");
+  await press("Shop", "Download");
+  await act(async () => finish({ ...response({}), blob: async () => new Blob(["{}"]) }));
+  expect(await screen.findByText("Shop: The data was downloaded.")).toBeInTheDocument();
+  expect(screen.queryByText(failed)).toBeNull();
+  expect(saved).toHaveBeenCalledTimes(1);
+  saved.mockRestore();
+});
+
 test("a failed payment shows as past due, though the account is still active", async () => {
   serve([shop({ billing_status: "past_due" }), shop({ email: "salon@example.com", business: "Salon" })]);
   render(<OwnerConsole />);

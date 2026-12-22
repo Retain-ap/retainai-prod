@@ -502,12 +502,23 @@ export default function OwnerConsole() {
   const openNow = useRef("");
   openNow.current = selectedEmail;
 
+  const notifyOf = (email, text, options) => {
+    const account = accounts.find((item) => item.email === email);
+    notify(`${account ? accountName(account) : email}: ${text}`, options);
+  };
   // Said in the account's panel, and right away when that panel is not the one on screen.
+  const noticed = useRef("");
   const troubleWith = (email) => (text) => {
     troubleIn(email)(text);
     if (!text || openNow.current === email) return;
-    const account = accounts.find((item) => item.email === email);
-    notify(`${account ? accountName(account) : email}: ${text}`, { tone: "bad" });
+    noticed.current = email;
+    notifyOf(email, text, { tone: "bad" });
+  };
+  // That notice can still be up when a later try works, so the good news takes its place.
+  const worked = (email, text) => {
+    if (!text || noticed.current !== email) return;
+    noticed.current = "";
+    notifyOf(email, text);
   };
 
   const run = async (name, fallback, work, report) => {
@@ -536,6 +547,7 @@ export default function OwnerConsole() {
     }
     await load();
     doneTo(email, DONE[action]);
+    worked(email, DONE[action]);
   }, troubleWith(email));
 
   const createAccount = (form) => run("account:create", "Could not create the account.", async () => {
@@ -545,8 +557,10 @@ export default function OwnerConsole() {
     await load();
   }, troubleIn("adding"));
 
-  const exportAccount = (email) => run(`${email}:export`, "Account export failed.",
-    () => saveFile(`accounts/${encodeURIComponent(email)}/export`, `retainai-${email}-export.json`, "Account export failed."), troubleWith(email));
+  const exportAccount = (email) => run(`${email}:export`, "Account export failed.", async () => {
+    await saveFile(`accounts/${encodeURIComponent(email)}/export`, `retainai-${email}-export.json`, "Account export failed.");
+    worked(email, "The data was downloaded.");
+  }, troubleWith(email));
 
   // Checks or upgrades the customer SendGrid templates with the server's own key (CASL sender identity).
   const emailTemplateRequest = (apply) => run(apply ? "templates:update" : "templates:check", "The templates could not be checked.",
