@@ -103,6 +103,25 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         self.assertNotIn("gAAAA", json.dumps(records))
         self.assertNotIn("manual:j", json.dumps(records))
 
+    def test_export_includes_bookings_from_both_layouts_and_automations(self):
+        for name, data in {
+            "appointments.json": {self.a: [{"id": "now"}], self.b: [{"id": "theirs"}],
+                                  "appointments": {self.a: [{"id": "older"}], self.b: [{"id": "theirs-too"}]}},
+            "automations.json": {"users": {self.a: [{"id": "flow-a"}], self.b: [{"id": "flow-b"}]}},
+        }.items():
+            path = os.path.join(storage.DATA_ROOT, name)
+            self.addCleanup(lambda path=path: os.path.exists(path) and os.remove(path))
+            with open(path, "w") as handle:
+                json.dump(data, handle)
+        users = {email: {"email": email, "org_id": email, "role": "owner"} for email in (self.a, self.b)}
+        with patch.object(app_account, "load_users", return_value=users), \
+             patch.object(app_account, "load_leads", return_value={}), app.app.test_request_context():
+            app_account.session["user_email"] = self.a
+            data = app_account.account_export().get_json()
+        self.assertEqual([row["id"] for row in data["bookings"]], ["now", "older"])
+        self.assertEqual([row["id"] for row in data["automations"]], ["flow-a"])
+
+
 class StaleWriterTests(unittest.TestCase):
     """A request authenticated before the workspace was deleted must not write
     it back once deletion has finished (purge removes the users first)."""
