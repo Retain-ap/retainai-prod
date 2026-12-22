@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { LuCheck, LuCopy, LuSearch } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
@@ -170,14 +170,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   // cannot replace the client and words on screen.
   const chosenRef = useRef(false);
 
-  useEffect(() => {
-    // A client the owner chose wins; a held draft stays stored for later.
-    if (initialFocus || chosenRef.current) return;
-    const held = peekHeldDraft(heldScope);
-    if (!held) return;
-    const lead = leads.find((item) => String(item.id) === String(held.leadId));
-    if (!lead) return;
-    chosenRef.current = true;
+  const putBack = useCallback((held, lead) => {
     setFocusedLead(lead);
     if (PLAYBOOKS.some((playbook) => playbook.key === held.playbook)) setActivePlaybook(held.playbook);
     if (TONES.includes(held.tone)) setTone(held.tone);
@@ -185,8 +178,19 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     setContext(String(held.context || ""));
     setDraft(String(held.draft || ""));
     consumeHeldDraft(heldScope, held);
+  }, [heldScope]);
+
+  useEffect(() => {
+    // A client the owner chose wins; a held draft stays stored until they choose its client.
+    if (initialFocus || chosenRef.current) return;
+    const held = peekHeldDraft(heldScope);
+    if (!held) return;
+    const lead = leads.find((item) => String(item.id) === String(held.leadId));
+    if (!lead) return;
+    chosenRef.current = true;
+    putBack(held, lead);
     notify(`What you wrote for ${lead.name || "this client"} is still here.`);
-  }, [heldScope, initialFocus, leads, notify]);
+  }, [heldScope, initialFocus, leads, notify, putBack]);
 
   // Open on a client chosen from the rebooking list, with factual context the
   // owner can edit. This only prepares the screen: nothing is generated or sent.
@@ -311,6 +315,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
     setDraft("");
     setSentDraft("");
     setContext(startFrom(visits.get(lead), activePlaybook));
+    const held = peekHeldDraft(heldScope);
+    if (held && String(held.leadId) === String(lead.id)) putBack(held, lead);
     clearMessages();
     showLetter();
   };

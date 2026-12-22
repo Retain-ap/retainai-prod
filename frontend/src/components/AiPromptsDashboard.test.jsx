@@ -581,13 +581,19 @@ describe("a letter and the screens around it", () => {
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ id: "lead-2", email: "dana@example.com" }), "For Dana only.", "Checking in, Dana", "followup");
     // Jordan's words are still kept for later.
     expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)))).toMatchObject({ leadId: "lead-1", draft: "For Jordan only." });
+    await act(async () => finish(true));
+    fireEvent.click(screen.getByRole("button", { name: "Choose another client" }));
+    fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
+    expect(screen.getByRole("heading", { name: "Writing for Jordan" })).toBeInTheDocument();
+    expect(box()).toHaveValue("For Jordan only.");
+    expect(sessionStorage).toHaveLength(0);
   });
 
   test("a send without an answer is not called a failure, and the same words sent again are the same send", async () => {
     global.fetch = vi.fn()
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce({ ok: false, status: 504, json: async () => { throw new SyntaxError("not JSON"); } })
-      .mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({ ok: false, error: "This email was refused." }) })
+      .mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({ ok: false, sent: false, error: "This email was refused." }) })
       .mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true, sent: true }) });
     const keys = () => global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body).idempotency_key);
     const press = () => fireEvent.click(screen.getByRole("button", { name: "Send email" }));
@@ -611,6 +617,24 @@ describe("a letter and the screens around it", () => {
     expect([second, third]).toEqual([first, first]);
     // The server refused that one, so this is a new send.
     expect(fourth).not.toBe(first);
+  });
+
+  test("a refusal that comes before the send leaves an earlier try unknown", async () => {
+    global.fetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ ok: false, error: "authentication_required" }) })
+      .mockResolvedValue({ ok: false, status: 409, json: async () => ({ ok: false, delivery_held: true, error: "An earlier try may have reached this client." }) });
+    const press = () => fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+    render(studio());
+    write(/Jordan/, "Hello.");
+    press();
+    expect(await screen.findByText(/^We could not confirm/)).toBeInTheDocument();
+    press();
+    expect(await screen.findByText(/signed out/)).toBeInTheDocument();
+    press();
+    expect(await screen.findByText("An earlier try may have reached this client.")).toBeInTheDocument();
+    const keys = global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body).idempotency_key);
+    expect(new Set(keys).size).toBe(1);
   });
 
   test("a send whose answer is lost after the owner left says where to check", async () => {

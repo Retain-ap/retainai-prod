@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import secrets
 import struct
 import threading
+import http.client
+import urllib.error
 import urllib.parse
 from uuid import uuid4
 from typing import Any, Dict, Optional, List, Tuple
@@ -2020,6 +2022,7 @@ def send_email_with_template(
     from_email=None,
     reply_to_email=None,
     unsubscribe_url=None,
+    unanswered=None,
 ):
     if is_placeholder(to_email):
         return False
@@ -2048,8 +2051,13 @@ def send_email_with_template(
         response = sg.send(message)
         print(f"[SENDGRID] status={response.status_code} event={uuid4().hex}")
         return response.status_code == 202
-    except Exception:
+    except Exception as exc:
         print(f"[SENDGRID] failed event={uuid4().hex}")
+        # A refusal and a failed connection mean it was not sent. A connection lost
+        # while waiting for the answer does not say.
+        if (unanswered is not None and isinstance(exc, (OSError, http.client.HTTPException))
+                and not isinstance(exc, urllib.error.URLError)):
+            unanswered.append(True)
         return False
 
 
@@ -9008,6 +9016,7 @@ def send_ai_message():
         "unsubscribe_link": unsubscribe_url,
     }
 
+    attempts, unanswered = [], []
     try:
         permission = _birthday_greeting_permission(owner_email) if prompt_type == "birthday" else nullcontext(True)
         with _marketing_address_lock(owner_email, to_email), permission as enabled:
@@ -9021,7 +9030,6 @@ def send_ai_message():
                                 "error": "Client birthday emails are off. The workspace owner can turn them on in Settings → Notifications."}), 403
             if email_suppressions.lookup(DATA_ROOT, to_email):
                 return jsonify({"ok": False, "error": "Email isn’t reaching this client. Check the address."}), 409
-            attempts = []
 
             def deliver():
                 attempts.append(True)
@@ -9033,6 +9041,7 @@ def send_ai_message():
                     from_email=Email(SENDER_EMAIL, business_name),
                     reply_to_email=reply_to_addr,
                     unsubscribe_url=unsubscribe_url,
+                    unanswered=unanswered,
                 )
 
             if not send_key:
@@ -9053,10 +9062,18 @@ def send_ai_message():
             app.logger.error("[SEND AI MESSAGE] send_email_with_template failed")
         except Exception:
             pass
-        return jsonify({
-            "ok": False,
-            "error": "Failed to send AI message",
-        }), 502
+        if not attempts:
+            return jsonify({
+                "ok": False,
+                "error": "Failed to send AI message",
+            }), 502
+        # It was handed over, but the outcome could not be saved.
+        unanswered.append(True)
+
+    if unanswered:
+        return jsonify({"ok": False, "delivery_held": True,
+                        "error": "The email service did not confirm this email, so it may have reached this client. "
+                                 "Check with them before you send it again."}), 502
 
     if not ok:
         return jsonify({
