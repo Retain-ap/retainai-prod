@@ -3476,6 +3476,10 @@ def _parse_appointment_datetime(value, timezone_name):
             "appointment_time must be an ISO date and time, such as "
             "2026-09-03T10:00:00"
         )
+    if not 1 < parsed.year < 9999:
+        # In the first and last year another time zone, or the end of the visit,
+        # can be a moment that does not exist.
+        raise ValueError("Choose a year between 2 and 9998")
 
     zone_name = _appointment_timezone_name(timezone_name)
     zone = ZoneInfo(zone_name)
@@ -3487,7 +3491,7 @@ def _parse_appointment_datetime(value, timezone_name):
         round_trip = local.astimezone(datetime.timezone.utc).astimezone(zone)
         if round_trip.replace(tzinfo=None) != parsed:
             raise ValueError(
-                f"appointment_time does not exist in {zone_name} because of a daylight-saving transition"
+                f"The clocks in {zone_name} skip this time that day (daylight-saving transition). Choose another time."
             )
         return local
     return parsed.astimezone(zone)
@@ -3563,24 +3567,20 @@ def _appointment_ics_path(appt_id: str):
     return os.path.join(ICS_DIR, f"{safe_id}.ics")
 
 
+def _appointment_for_app(appointment, workspace_timezone):
+    try:
+        return _appointment_record_for_response(appointment, workspace_timezone)
+    except (TypeError, ValueError):
+        return {**appointment, "invalid_appointment_record": True}
+
+
 def _workspace_appointments(workspace_email, workspace_timezone):
     """One workspace's bookings as the app gets them."""
-    rows = []
-    for appointment in (load_appointments() or {}).get(workspace_email, []) or []:
-        if not isinstance(appointment, dict):
-            continue
-        try:
-            rows.append(
-                _appointment_record_for_response(
-                    appointment,
-                    workspace_timezone,
-                )
-            )
-        except (TypeError, ValueError):
-            fallback = dict(appointment)
-            fallback["invalid_appointment_record"] = True
-            rows.append(fallback)
-    return rows
+    return [
+        _appointment_for_app(appointment, workspace_timezone)
+        for appointment in (load_appointments() or {}).get(workspace_email, []) or []
+        if isinstance(appointment, dict)
+    ]
 
 
 @app.route("/api/appointments/<user_email>", methods=["GET"])
@@ -3906,10 +3906,13 @@ def update_appointment(user_email, appt_id):
 
         for i, appt in enumerate(user_appts):
             if str(appt.get("id") or "") == str(appt_id):
-                # Undo says which save it is taking back. Anything saved since,
-                # here or on another device, stays as it is.
+                # The app says which save it is changing or taking back. Anything
+                # saved since, here or on another device, stays as it is.
                 if "if_updated_at" in data and str(data["if_updated_at"] or "") != str(appt.get("updated_at") or ""):
-                    return jsonify({"error": "This booking has changed since."}), 409
+                    return jsonify({
+                        "error": "This booking has changed since.",
+                        "appointment": _appointment_for_app(appt, workspace_timezone),
+                    }), 409
                 candidate = dict(appt)
                 try:
                     candidate_timezone = _appointment_timezone_name(
@@ -3961,7 +3964,11 @@ def update_appointment(user_email, appt_id):
                 except ValueError as exc:
                     return jsonify({"error": str(exc)}), 400
                 candidate["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-                create_ics_file(candidate)
+                try:
+                    create_ics_file(candidate)
+                except ValueError:
+                    # An old date that cannot be read must not keep the booking open.
+                    app.logger.warning("[APPOINTMENT] Calendar file could not be written")
                 user_appts[i] = candidate
                 change = _appointment_change(appt, candidate)
                 updated = True
