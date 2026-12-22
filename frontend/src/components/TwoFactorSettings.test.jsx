@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import TwoFactorSettings from "./TwoFactorSettings";
 
 let enabled;
@@ -21,7 +21,7 @@ test("turning it on takes a code from the app and hands over the recovery codes"
   expect(await screen.findByText("Off")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Set up two-step sign-in" }));
   const code = await screen.findByLabelText("Six-digit code from the app");
-  expect(code).toHaveFocus();
+  await waitFor(() => expect(code).toHaveFocus());
   expect(screen.getByText("SETUPKEY")).toBeInTheDocument();
   fireEvent.change(code, { target: { value: "000000" } });
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
@@ -30,11 +30,11 @@ test("turning it on takes a code from the app and hands over the recovery codes"
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   expect(await screen.findByText("Two-step sign-in is on.")).toHaveAttribute("role", "status");
   expect(screen.getByText("AAAA-1111")).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "Recovery codes" })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("group", { name: "Recovery codes" })).toHaveFocus());
   expect(await screen.findByText("On, with 10 recovery codes left")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "I saved them" }));
   expect(screen.queryByText("AAAA-1111")).toBeNull();
-  expect(screen.getByRole("button", { name: "Turn off two-step sign-in" })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Turn off two-step sign-in" })).toHaveFocus());
 });
 
 test("turning it off takes a code too, so one press changes nothing", async () => {

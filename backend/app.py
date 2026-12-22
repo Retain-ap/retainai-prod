@@ -4932,6 +4932,7 @@ def _user_payload(email: str, user: dict) -> dict:
         "business": base.get("business", ""),
         "people": base.get("people") or base.get("teamSize", ""),
         "location": base.get("location", ""),
+        "mailingAddress": base.get("mailingAddress", ""),
 
         "stripe_account_id": base.get("stripe_account_id"),
         **stripe_readiness.profile(DATA_ROOT, base),
@@ -9907,6 +9908,16 @@ def _automation_fallback_message(trigger_type: str, first_name: str, business_na
     return f"{greeting} I wanted to check in and see if you have any questions. If you'd like to book, you can choose a time here: {booking}"
 
 
+AUTOMATION_DRAFTS_WITH_LINK = {"no_reply", "appointment_no_show"}
+
+
+def _automation_draft_rule(flow: Any) -> str:
+    """Which rule an AI draft in this automation follows, by its trigger."""
+    trigger = flow.get("trigger") if isinstance(flow, dict) else None
+    kind = str((trigger if isinstance(trigger, dict) else {}).get("type") or "").strip().lower()
+    return kind if kind in AUTOMATION_AI_RULES else "no_reply"
+
+
 def _automation_ai_output_is_safe(text: str, booking_link: str) -> bool:
     candidate = str(text or "").strip()
     if not candidate or len(candidate) > 700 or len(candidate.split()) > 90 or contains_blockers(candidate):
@@ -9926,14 +9937,10 @@ def ai_draft_message(context: Dict[str, Any]) -> str:
     customer = context.get("lead") if isinstance(context.get("lead"), dict) else {}
     full_name = _bounded_ai_text(customer.get("name"), 120)
     first_name = _bounded_ai_text(customer.get("first_name"), 80) or (full_name.split()[0] if full_name else "there")
-    flow = context.get("flow") if isinstance(context.get("flow"), dict) else {}
-    trigger = flow.get("trigger") if isinstance(flow.get("trigger"), dict) else {}
-    trigger_type = str(trigger.get("type") or "no_reply").strip().lower()
-    if trigger_type not in AUTOMATION_AI_RULES:
-        trigger_type = "no_reply"
+    trigger_type = _automation_draft_rule(context.get("flow"))
 
     safe_business = business_name or f"{MISSING} add your business name in Automations settings"
-    needs_booking = trigger_type in {"no_reply", "appointment_no_show"}
+    needs_booking = trigger_type in AUTOMATION_DRAFTS_WITH_LINK
     safe_booking = booking or (
         f"{MISSING} add your booking link in Automations settings" if needs_booking else ""
     )
@@ -10438,16 +10445,25 @@ def _walk_automation_steps(steps: Any, prefix: str = ""):
 def flow_activation_errors(flow: Dict[str, Any], user: str) -> List[str]:
     """What would keep this flow's messages from going out once it is on."""
     errors = []
+    steps = list(_walk_automation_steps(flow.get("steps") or []))
+    emails = [label for label, step in steps if step.get("type") == "send_email"]
+    if emails and not _workspace_sender_details((load_users() or {}).get(user), user)["address"]:
+        errors.append(f"{emails[0]}: add your business mailing address in Settings. Every email to clients must show it.")
     if not str(_automation_profile(user).get("booking_link") or "").strip():
-        for label, step in _walk_automation_steps(flow.get("steps") or []):
+        draft = ""
+        for label, step in steps:
+            if step.get("type") == "ai_draft":
+                draft = "{{booking_link}}" if _automation_draft_rule(flow) in AUTOMATION_DRAFTS_WITH_LINK else ""
+                continue
             if step.get("type") == "send_email":
                 # An email with nothing written goes out with the standard text, which has the link.
                 words = [step.get("subject"), step.get("body") or step.get("html") or "{{booking_link}}"]
             elif step.get("type") == "send_whatsapp":
-                words = [step.get("text"), json.dumps(step.get("template") or {})]
+                # A WhatsApp message with nothing written sends the draft.
+                words = [step.get("text") or "{{last_ai_text}}", json.dumps(step.get("template") or {})]
             else:
                 continue
-            if any("{{booking_link}}" in str(text or "") for text in words):
+            if "{{booking_link}}" in " ".join(str(text or "") for text in words).replace("{{last_ai_text}}", draft):
                 errors.append(f"{label}: add your booking link in Automations, under Settings.")
     return errors + validate_flow_whatsapp_templates(flow)
 

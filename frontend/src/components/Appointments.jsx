@@ -259,7 +259,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
       } catch (error) {
         if (elsewhere()) return null;
         if (superseded()) return newestRead.current.done;
-        setLoadError(error?.message || "Appointments could not be loaded");
+        setLoadError(error?.message || "Bookings could not be loaded");
         return null;
       } finally {
         if (!elsewhere() && !superseded()) setLoading(false);
@@ -794,7 +794,8 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     announce();
     closeDialog();
     focusRow(dialog.next);
-    notify(`Saved to ${booking.clientName}.`);
+    // A booking can outlive its client's record; its note is then on the booking alone.
+    notify(leads.some((lead) => String(lead.id) === booking.leadId) ? `Saved to ${booking.clientName}.` : "Saved to this booking.");
   }
 
   const skipVisitNote = () => {

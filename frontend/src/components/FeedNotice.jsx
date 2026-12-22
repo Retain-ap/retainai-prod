@@ -25,6 +25,6 @@ function Notice({ feed, name }) {
 export default function FeedNotice({ clientFeed, appointmentFeed }) {
   return <>
     <Notice feed={clientFeed} name="clients" />
-    <Notice feed={appointmentFeed} name="appointments" />
+    <Notice feed={appointmentFeed} name="bookings" />
   </>;
 }

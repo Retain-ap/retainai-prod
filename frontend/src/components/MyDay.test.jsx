@@ -258,7 +258,7 @@ test("a slow or failed booking feed never claims today is empty, retry keeps sta
     const reload = vi.fn();
     const view = feed => <MyDay user={{role:"member"}} leads={[]} appointments={feed.updated ? appointments : []} appointmentFeed={{reload,...feed}} timeZone={ZONE} />;
     const {rerender} = render(view({loading:true}));
-    expect(screen.getByText(/Loading appointments/)).toBeInTheDocument();
+    expect(screen.getByText(/Loading bookings/)).toBeInTheDocument();
     expect(screen.queryByText(/Nothing booked/)).toBeNull();
     rerender(view({error:"failure"}));
     expect(screen.queryByText(/Nothing booked/)).toBeNull();

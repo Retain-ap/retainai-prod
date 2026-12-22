@@ -365,7 +365,7 @@ describe("with the clients' visits", () => {
   test("the list waits for the first bookings, and lists plain names if they fail", () => {
     const props = { leads: [early, late], timeZone: "UTC", user: { email: "owner@example.com" } };
     const { rerender } = render(<AiPromptsDashboard {...props} appointments={[]} appointmentFeed={{ loading: true }} />);
-    expect(screen.getByText("Loading appointments…")).toBeInTheDocument();
+    expect(screen.getByText("Loading bookings…")).toBeInTheDocument();
     expect(screen.queryByText("Early Bird")).toBeNull();
     rerender(<AiPromptsDashboard {...props} appointments={[]} appointmentFeed={{ error: "x" }} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh appointments.");

@@ -69,18 +69,18 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); global.fetch = origi
 
 test("undoing an outcome puts back the earlier status, and only over the save it is taking back", async () => {
   await mount();
-  fireEvent.click(await booking().findByRole("button", { name: "Complete" }));
+  fireEvent.click(await booking().findByRole("button", { name: /^Complete/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect(await screen.findByText("Theo Park's booking is open again.")).toBeInTheDocument();
   const [first, second] = puts();
   expect(first).toEqual({ status: "completed" });
   expect(second).toEqual({ status: "scheduled", if_updated_at: expect.stringMatching(/^save-/) });
-  expect(await booking().findByRole("button", { name: "Complete" })).toBeInTheDocument();
+  expect(await booking().findByRole("button", { name: /^Complete/ })).toBeInTheDocument();
 });
 
 test("an outcome changed elsewhere since is left alone, and Undo says so", async () => {
   await mount();
-  fireEvent.click(await booking().findByRole("button", { name: "Complete" }));
+  fireEvent.click(await booking().findByRole("button", { name: /^Complete/ }));
   server.on = (path, method) => (method === "PUT" ? json({ error: "This booking has changed since." }, 409) : null);
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   expect(await screen.findByText("Something newer is recorded for Theo Park's booking, so it was left as it is.")).toBeInTheDocument();
@@ -88,13 +88,13 @@ test("an outcome changed elsewhere since is left alone, and Undo says so", async
 
 test("a saved outcome stays when the list cannot be loaded again", async () => {
   await mount();
-  const complete = await booking().findByRole("button", { name: "Complete" });
+  const complete = await booking().findByRole("button", { name: /^Complete/ });
   server.on = (path, method) => (path.startsWith("appointments/") && method === "GET" ? json({ error: "busy" }, 503) : null);
   fireEvent.click(complete);
   expect(await screen.findByText("Theo Park's visit is complete.")).toBeInTheDocument();
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(booking().getByText("Complete")).toBeInTheDocument();
-  expect(booking().queryByRole("button", { name: "Complete" })).toBeNull();
+  expect(booking().queryByRole("button", { name: /^Complete/ })).toBeNull();
 });
 
 test("contacted from a client's details shows at once and is put back, in plain words, when offline", async () => {

@@ -6,7 +6,7 @@ import CrmDashboard from "./CrmDashboard";
 import ProtectedRoute from "./ProtectedRoute";
 import Login from "./Login";
 
-vi.mock("@react-oauth/google", () => ({ GoogleLogin: () => null }));
+vi.mock("@react-oauth/google", () => ({ GoogleOAuthProvider: ({ children }) => children, GoogleLogin: () => null }));
 
 const setContextUser = vi.hoisted(() => vi.fn());
 vi.mock("./SettingsContext", () => {
@@ -227,14 +227,14 @@ test("navigation events cannot open a privileged page for a standard team member
 
 test("Google Calendar prompts open Settings > Integrations, not the Contacts importer, and authorize nothing", async () => {
   await mount("/app?section=calendar");
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect calendar" }));
   await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=integrations"));
   expect(screen.getByText("Settings integrations")).toBeInTheDocument();
   expect(screen.getByTestId("location")).not.toHaveTextContent("/app/import");
 
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
   expect(await screen.findByText("Calendar grid")).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect calendar" }));
   await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=integrations"));
   expect(screen.getByText("Settings integrations")).toBeInTheDocument();
 

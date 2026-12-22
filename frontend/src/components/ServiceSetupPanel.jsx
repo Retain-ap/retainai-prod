@@ -95,7 +95,7 @@ export default function ServiceSetupPanel({ otherwise = null, user, onSettings, 
       done: appointments.length > 0,
       action: onAddBooking ? () => onAddBooking() : onOpenAppointments && (() => onOpenAppointments()),
       actionLabel: "Add booking",
-      hint: "Add bookings in RetainAI, or sync them from Calendly if it is available on the Import page.",
+      hint: "Add bookings in RetainAI, or sync them from Calendly if it is available on the Import page. You can add past visits too, then mark them complete.",
     },
   ];
   const tips = [

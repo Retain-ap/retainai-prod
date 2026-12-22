@@ -165,7 +165,7 @@ export default function PrivacyPolicy() {
 
       <h2>9. Your Choices & Rights</h2>
       <ul>
-        <li>Access, correct, or delete profile data from your account settings or by contacting support. The workspace owner can download a copy of the workspace (profile, team, contacts, payment records, follow-up log and booking connection details, without credentials) from Settings → Data &amp; Account, and can delete the workspace there.</li>
+        <li>Access, correct, or delete profile data from your account settings or by contacting support. The workspace owner can download a copy of the workspace (profile, team, clients, bookings, automations, payment records, follow-up log and booking connection details, without credentials) from Settings → Data &amp; Account, and can delete the workspace there.</li>
         <li>Ask us in writing for access to, or correction of, the personal information we hold about you. We answer within 30 days, as Canada&apos;s privacy law requires, and tell you if we need more time.</li>
         <li>If you are a client of a business that uses RetainAI, contact that business first: it decides what it keeps about you. We will help it answer your request.</li>
         <li>Unsubscribe from marketing communications (where applicable) using provided links.</li>

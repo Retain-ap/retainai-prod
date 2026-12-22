@@ -555,7 +555,10 @@ class AutomationRuns(unittest.TestCase):
             [{"type": "send_email", "body": "Book here: {{booking_link}}"}],
             [{"type": "send_email", "subject": "Time for a visit"}],
             [{"type": "wait", "minutes": 5}, {"type": "if_no_reply", "then": [{"type": "send_whatsapp", "text": "{{booking_link}}"}]}],
+            [{"type": "ai_draft"}, {"type": "send_whatsapp"}],
+            [{"type": "ai_draft"}, {"type": "send_email", "body": "{{last_ai_text}}"}],
         )
+        self.flow["trigger"] = {"type": "no_reply", "days": 30}
         for steps in needs_link:
             with self.subTest(steps=steps):
                 self.profile.pop("booking_link", None)
@@ -572,6 +575,15 @@ class AutomationRuns(unittest.TestCase):
                 self.assertEqual(again.status_code, 422 if "send_whatsapp" in str(steps) else 200)
         self.profile.pop("booking_link")
         self.assertEqual(api.flow_activation_errors({"steps": [{"type": "send_email", "body": "Hello"}]}, self.owner), [])
+        thanks = {"trigger": {"type": "appointment_completed"}, "steps": [{"type": "ai_draft"}, {"type": "send_email", "body": "{{last_ai_text}}"}]}
+        self.assertEqual(api.flow_activation_errors(thanks, self.owner), [])
+
+    def test_an_automation_that_emails_waits_for_the_mailing_address(self):
+        email = {"steps": [{"type": "wait", "days": 1}, {"type": "send_email", "body": "Hello"}]}
+        with patch.object(api, "_workspace_sender_details", return_value={"address": "", "contact": ""}):
+            self.assertIn("step 2: add your business mailing address", api.flow_activation_errors(email, self.owner)[0])
+            self.assertEqual(api.flow_activation_errors({"steps": [{"type": "add_tag", "tag": "x"}]}, self.owner), [])
+        self.assertEqual(api.flow_activation_errors(email, self.owner), [])
 
     def test_messages_use_the_workspace_name_until_automations_has_its_own(self):
         self.users[self.owner]["business"] = "Maple Hair"

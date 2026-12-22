@@ -5,6 +5,8 @@ import { plural, rhythmWords, visitWords } from "../visitState";
 import { clientName, comingBack, drifting, inWords, longDay, midSentence, monthName, newClients } from "../insights";
 import { appointmentDateKey, dayKeyNow, getBrowserTimeZone } from "./appointmentDateTime";
 import { clientActivity } from "./clientActivity";
+import { onSchedule } from "./clientHealth";
+import { clientVisits } from "./clientVisits";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import TabMarker from "./TabMarker";
 import "./product-system.css";
@@ -377,8 +379,9 @@ export default function Insights({
   const attention = useMemo(() => {
     if (rhythm.length) return 0;
     const activity = clientActivity(clients, appointments, zone);
-    return clients.filter((lead) => activity.get(lead).status !== "active").length;
-  }, [rhythm.length, clients, appointments, zone]);
+    const visits = clientVisits({ leads: clients, appointments, user, today, timeZone: zone });
+    return clients.filter((lead) => activity.get(lead).status !== "active" && !onSchedule(lead, visits.get(lead))).length;
+  }, [rhythm.length, clients, appointments, user, today, zone]);
 
   const waiting = unavailable(clientFeed) || unavailable(appointmentFeed);
   const empty = !waiting && !clients.length;

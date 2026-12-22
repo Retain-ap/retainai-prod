@@ -1302,6 +1302,13 @@ function CrmDashboard({ authenticatedUser }) {
     navigate(`/app?section=calendar&view=appointments&book=${encodeURIComponent(known || "new")}`);
   }, [navigate]);
 
+  // The first-client step offered by Messages and Write a message.
+  const addFirstClient = useCallback(() => {
+    openSection("dashboard");
+    setEditLead(null);
+    setShowLeadModal(true);
+  }, [openSection]);
+
   // Google Calendar prompts open Settings > Integrations, where the Google
   // Calendar connection lives (calendar scopes). The Contacts importer's Google
   // card only requests contacts access, so it can't connect a calendar. Opening
@@ -1661,7 +1668,7 @@ function CrmDashboard({ authenticatedUser }) {
                   {gcalStatus === "unavailable" && "service unavailable"}
                 </span>
                 <button type="button" className="product-button" onClick={openCalendarSettings}>
-                  Connect Calendar
+                  Connect calendar
                 </button>
               </div>
             )}
@@ -1685,11 +1692,10 @@ function CrmDashboard({ authenticatedUser }) {
               <Appointments
                 user={user}
                 leads={leads}
+                clientFeed={clientFeed}
                 setLeads={setLeads}
                 saveLeads={saveLeadList}
-                events={crmAppointments}
                 appointmentFeed={appointmentFeed}
-                googleEvents={googleEvents}
               />
             )}
 
@@ -1722,11 +1728,7 @@ function CrmDashboard({ authenticatedUser }) {
           <Messages leads={leads} clientFeed={clientFeed} user={user}
             onOpenClient={setDrawerLead} onDraftFollowUp={handleDraftFollowUp} onOpenBusinessSettings={openBusinessSettings}
             onOpenIntegrations={openCalendarSettings}
-            onAddClient={() => {
-              openSection("dashboard");
-              setEditLead(null);
-              setShowLeadModal(true);
-            }} />
+            onAddClient={addFirstClient} />
         )}
 
         {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} />}
@@ -1741,7 +1743,7 @@ function CrmDashboard({ authenticatedUser }) {
         )}
 
         {section === "ai-prompts" && (
-          <AiPromptsDashboard clientFeed={clientFeed} onClients={() => openSection("dashboard")}
+          <AiPromptsDashboard clientFeed={clientFeed} onClients={() => openSection("dashboard")} onAddClient={addFirstClient}
             leads={leads}
             user={user}
             onSendAIPromptEmail={handleSendAIPromptEmail}

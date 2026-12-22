@@ -311,7 +311,7 @@ describe("the list of clients", () => {
 
   test("waits for the first bookings, so names don't change places as they arrive", () => {
     const { rerender } = render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ loading: true }} user={{ timezone: zone }} />);
-    expect(screen.getByText("Loading appointments…")).toBeInTheDocument();
+    expect(screen.getByText("Loading bookings…")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Zed" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox")).toBeInTheDocument();
     rerender(<LeadsDashboard leads={leads} appointments={appointments} appointmentFeed={{ updated: Date.now() }} user={{ timezone: zone }} />);

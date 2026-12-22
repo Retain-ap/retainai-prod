@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
 import { appointmentDateTimeParts, formatDateKey, localDateKey, timeKeyFromParts } from "./appointmentDateTime";
-import { BookingForm } from "./BookingDialogs";
+import { BookingForm, useOpening } from "./BookingDialogs";
 import { DEFAULT_LENGTH } from "./BookingParts";
 import "./product-system.css";
 
@@ -13,8 +13,9 @@ import "./product-system.css";
  * onSave gets { leadId, title, time }, and with `full` also { date, duration }
  * from the Day and Length fields. Only pass `full` when onSave stores both.
  */
-export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZone, full = false }) {
+export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZone, mailingAddress, full = false }) {
   const [saving, setSaving] = useState(false);
+  const opening = useOpening(open);
   const cancel = () => { if (!saving) onCancel(); };
   const date = day ? localDateKey(day) : "";
 
@@ -30,8 +31,8 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
             </div>
             <button type="button" className="ui-close" onClick={cancel} aria-label="Close"><LuX aria-hidden="true" /></button>
           </div>
-          {/* Mounted with each opening, so every booking starts from a blank form. */}
           <BookingForm
+            key={opening}
             start={() => ({ leadId: "", title: "", date, time: soon(timeZone), duration: DEFAULT_LENGTH, notes: "" })}
             leads={leads}
             saving={saving}
@@ -42,6 +43,7 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
             closeWord="Cancel"
             fields={{ timeZone, focus: "client", day: full, length: full, notes: false }}
             sendsConfirmation
+            mailingAddress={mailingAddress}
           />
         </DialogPanel>
       </div>

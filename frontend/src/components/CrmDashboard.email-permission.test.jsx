@@ -59,7 +59,10 @@ test.each([200, 409])("a reminder preserves the confirmed withdrawal from a %i r
     expect(select).toHaveValue("confirmed");
     expect(screen.getByRole("link", { name: "Email" })).toHaveAttribute("href", "mailto:casey@example.test");
     fireEvent.change(select, { target: { value: "withdrawn" } });
-    await waitFor(() => expect(select).toHaveValue("withdrawn"));
+    expect(decisions).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save permission" })).not.toBeInTheDocument());
+    expect(select).toHaveValue("withdrawn");
 
     fireEvent.change(screen.getByPlaceholderText(/Add a reminder/), { target: { value: "Check booking notes" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));

@@ -139,7 +139,7 @@ try {
         await page.screenshot({ path: path.join(output, engine + '-' + layout + '-home.png'), fullPage: true });
         row.checks.push('public homepage and responsive compiled styles');
         await navigate('login route', () => page.goto(origin + '/login', { waitUntil: 'domcontentloaded' }));
-        await page.getByRole('button', { name: 'Login', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Log in', exact: true }).waitFor();
         await withinViewport(page);
         await page.screenshot({ path: path.join(output, engine + '-' + layout + '-login.png'), fullPage: true });
         const email = page.getByLabel('Email', { exact: true });
@@ -155,7 +155,7 @@ try {
         row.checks.push('Email and Password have visible keyboard focus');
         await email.fill(fixtureUser.email);
         await password.fill('Synthetic-fixture-only-42');
-        await page.getByRole('button', { name: 'Login', exact: true }).click();
+        await page.getByRole('button', { name: 'Log in', exact: true }).click();
         await page.waitForURL('**/app');
         await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         await withinViewport(page);

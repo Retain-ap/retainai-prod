@@ -26,14 +26,14 @@ export default function useAppointmentFeed(workspace, calendarVisible) {
         signal: request.signal,
       });
       const data = response.data;
-      if (!response.ok) throw new Error(data?.error || "Appointments could not be loaded");
+      if (!response.ok) throw new Error(data?.error || "Bookings could not be loaded");
       if (!Array.isArray(data?.appointments)) throw new Error("Appointments response was incomplete");
       if (!request.signal.aborted) {
         setState({ workspace, updated: Date.now(), appointments: data.appointments, timezone: data.timezone || "", error: "", loading: false });
       }
     } catch (error) {
       if (!request.signal.aborted) {
-        setState(previous => ({ ...previous, loading: false, error: error?.message || "Appointments could not be loaded" }));
+        setState(previous => ({ ...previous, loading: false, error: error?.message || "Bookings could not be loaded" }));
       }
     } finally {
       if (pending.current === request) pending.current = null;
