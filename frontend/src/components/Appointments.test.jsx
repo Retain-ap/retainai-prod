@@ -3,6 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Appointments, { localAppointmentKey } from "./Appointments";
 import { NoticeProvider } from "./Notices";
+import { applyLeadChanges, diffLeads } from "../leadSync";
 import pressBack from "./pressBack";
 
 const user = { email: "owner@example.com" };
@@ -935,6 +936,28 @@ describe("before the workspace's time zone is known", () => {
     expect(writes[0]).toMatchObject({ appointment_time: "2099-01-15T14:15:00" });
     expect(writes[0]).not.toHaveProperty("timezone");
   });
+
+  test("the form promises no more about the email than is so in every zone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T18:00:00Z"));
+    try {
+      global.fetch = vi.fn(() => new Promise(() => {}));
+      const dialog = await fillBooking({ day: "2026-12-22" });
+      const at = (day, time) => {
+        fireEvent.change(dialog.getByLabelText("Day"), { target: { value: day } });
+        fireEvent.change(dialog.getByLabelText("Time"), { target: { value: time } });
+      };
+      // Noon has gone by in Toronto, and not yet in Vancouver.
+      at("2026-12-22", "12:00");
+      expect(dialog.getByText(`If this visit is still ahead, a confirmation email goes to ${lead.email}.`)).toBeInTheDocument();
+      at("2026-12-20", "12:00");
+      expect(dialog.getByText("This visit is in the past, so no email is sent.")).toBeInTheDocument();
+      at("2026-12-24", "12:00");
+      expect(dialog.getByText(`This also sends a confirmation email to ${lead.email}.`)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a booking that carries only an address", () => {
@@ -951,6 +974,21 @@ describe("a booking that carries only an address", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
     expect(await screen.findByText("Saved to Jamie.")).toBeInTheDocument();
     expect(stored[0]).toMatchObject({ last_appointment_note: expect.stringContaining("Short fringe"), rebook_recommended_for: "2099-02-01" });
+    expect(rows[0].notes).toContain("Short fringe");
+  });
+
+  test("that has moved to someone else keeps the note on the booking", async () => {
+    const { rows } = stampedServer([bare()]);
+    const now = [{ ...lead, email: "new@example.com", appointments: [] }, { id: "nia", name: "Nia", email: lead.email }];
+    const saveLeads = vi.fn(async (next, from, _change, onlyWith) => applyLeadChanges(now, diffLeads(from, next, onlyWith)));
+    show({ saveLeads });
+    fireEvent.click(await screen.findByRole("button", { name: "Complete Jamie" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
+    fireEvent.change(dialog.getByLabelText("Preferences to remember"), { target: { value: "Short fringe" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
+    expect(await screen.findByText("Saved to this booking.")).toBeInTheDocument();
+    expect(screen.getByText(/no longer belongs only to Jamie, so nothing was added to their record/)).toBeInTheDocument();
+    expect((await saveLeads.mock.results[0].value).leads).toEqual(now);
     expect(rows[0].notes).toContain("Short fringe");
   });
 

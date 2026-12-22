@@ -572,6 +572,26 @@ class AutomationRuns(unittest.TestCase):
         self.assertEqual([(flow["id"], flow.get("name")) for flow in api.load_user_flows(self.owner)],
                          [("flow", self.flow.get("name")), ("made-here", "Check in, softer")])
 
+    def test_a_create_sent_again_does_not_replace_what_someone_changed_since(self):
+        client = api.app.test_client()
+        self.users[self.owner]["security_version"] = 0
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: []}})
+        mine = {"id": "made-here", "name": "Check in", "steps": []}
+        create = lambda flow: client.post("/api/automations/", json={"flow": flow})
+        self.assertEqual(create(mine).status_code, 200)
+        self.assertEqual(client.put("/api/automations/made-here", json={"flow": {"name": "Theirs"}}).status_code, 200)
+        refused = create(mine)
+        self.assertEqual((refused.status_code, refused.get_json()["code"], refused.get_json()["flow"]["name"]),
+                         (409, "automation_changed", "Theirs"))
+        self.assertEqual([flow["name"] for flow in api.load_user_flows(self.owner)], ["Theirs"])
+        # The same words as are kept now are no conflict.
+        self.assertEqual(create({**mine, "name": "Theirs"}).status_code, 200)
+        self.assertEqual(client.post("/api/automations/enable/made-here", json={"enabled": True}).status_code, 200)
+        self.assertEqual(create(mine).status_code, 409)
+        self.assertTrue(api.load_user_flows(self.owner)[0]["enabled"])
+
     def test_a_flow_that_needs_the_booking_link_stays_off_until_there_is_one(self):
         client = api.app.test_client()
         self.users[self.owner]["security_version"] = 0

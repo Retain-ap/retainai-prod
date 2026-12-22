@@ -93,6 +93,9 @@ export default function TeamSettings({ user }) {
     }
   }, [teamAction, userEmail]);
 
+  // Read again after a change here: a list asked for before it would undo it on screen.
+  const readAgain = () => loadTeam({ detail: { quiet: true } });
+
   useEffect(() => {
     loadTeam();
     // Someone may have accepted while this tab was in the background.
@@ -150,6 +153,7 @@ export default function TeamSettings({ user }) {
     run: async () => {
       await teamAction("team/remove", { email: member.email });
       setMembers((current) => current.filter((item) => item.email !== member.email));
+      readAgain();
       notify(`${nameOf(member)} was removed from the workspace.`);
     },
   });
@@ -161,6 +165,7 @@ export default function TeamSettings({ user }) {
     run: async () => {
       await teamAction("team/invite/cancel", { token: invite.token });
       setInvites((current) => current.filter((item) => item.token !== invite.token));
+      readAgain();
       notify(`The invitation for ${invite.email} was cancelled.`);
     },
   });
@@ -169,6 +174,7 @@ export default function TeamSettings({ user }) {
   const resend = async (invite) => {
     const { invite: renewed } = await teamAction("team/invite/resend", { token: invite.token });
     setInvites((current) => current.map((item) => (item.token === invite.token ? renewed : item)));
+    readAgain();
     return renewed.email_sent;
   };
 

@@ -2214,7 +2214,13 @@ export default function Automations({ user, onOpenBusinessSettings }) {
         setEditing((current) => current && { ...current, enabled: saved.enabled });
       } else closeBuilder(saved.id);
     } catch (e) {
-      setSaveError(reasonOf(e, notYet(editing)));
+      // Someone else's version is there: it is shown as saved, and only a second press replaces it.
+      const theirs = e?.data?.code === "automation_changed" && e.data.flow && normalizeFlow(e.data.flow, userEmail);
+      if (theirs) {
+        recordSavedFlow(theirs);
+        setEditing((current) => current && { ...current, enabled: theirs.enabled });
+      }
+      setSaveError(`${reasonOf(e, notYet(editing))}${theirs ? " Save again to replace the other version, or close this to keep it." : ""}`);
     } finally {
       answered();
       flowMutation.current = false;

@@ -518,15 +518,18 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     if (booking && conflicts.some(({ field }) => field === "appointments")) throw newerThan(booking);
     if (conflicts.length) tell(conflictMessage(conflicts));
   };
-  /** With `booking`, the change is about that visit: it fails if someone else's change was kept instead. */
-  async function updateLeads(change, booking, about = booking) {
+  /**
+   * With `booking`, the change is about that visit: it fails if someone else's change was kept instead.
+   * With `onlyWith`, it is for the one client who has that address. Returns what was not saved.
+   */
+  async function updateLeads(change, booking, about = booking, onlyWith = "") {
     if (typeof setLeads !== "function" && typeof saveLeads !== "function") throw new Error("Client records are unavailable.");
     const current = Array.isArray(latestLeads.current) ? latestLeads.current : [];
     const next = change(current);
-    const changes = diffLeads(current, next);
-    if (!hasChanges(changes)) return;
+    const changes = diffLeads(current, next, onlyWith);
+    if (!hasChanges(changes)) return [];
     const send = async () => {
-      if (typeof saveLeads === "function") return saveLeads(next, current, change);
+      if (typeof saveLeads === "function") return saveLeads(next, current, change, onlyWith);
       if (!workspace) throw new Error("Your workspace session is unavailable.");
       const result = await saveFreshLeadChanges(createLeadsApi(workspace), [changes]);
       setLeads(result.leads);
@@ -538,6 +541,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
       throw lostOn(about);
     });
     settle(result?.conflicts, booking);
+    return result?.conflicts || [];
   }
 
   /** The visit as it is kept now. If it is gone, ended another way than `from`, or has other `edits`, it stays as it is. */
@@ -829,7 +833,9 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     const { id: noteId, at: capturedAt } = written.current;
 
     if (booking.server) await putBooking(booking, { ...statusFields(status), note: summary });
-    await updateLeads((current) => {
+    // Found by its address alone, the client can have changed since the dialog opened.
+    const onlyWith = booking.server && !booking.server.lead_id ? booking.email.trim().toLowerCase() : "";
+    const notSaved = await updateLeads((current) => {
       const kept = booking.server ? null : keptVisit(current, booking);
       const noted = (visit) => (visit === kept ? { ...visit, done: true, status, notes: withNote(visit.notes, summary) } : visit);
       return current.map((lead) => (String(lead.id) !== booking.leadId ? lead : {
@@ -840,12 +846,12 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
         rebook_recommended_for: note.rebook || lead.rebook_recommended_for || "",
         ...(kept ? { appointments: lead.appointments.map(noted) } : {}),
       }));
-    }, undefined, booking);
+    }, undefined, booking, onlyWith);
     await fetchBackend();
     announce();
     closeDialog();
     focusRow(dialog.next);
-    notify(hasClient(booking) ? sentence(`Saved to ${booking.clientName}`) : "Saved to this booking.");
+    notify(hasClient(booking) && !notSaved.some(({ reason }) => reason === "address_moved") ? sentence(`Saved to ${booking.clientName}`) : "Saved to this booking.");
   }
 
   const skipVisitNote = () => {

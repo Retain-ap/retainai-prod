@@ -10593,6 +10593,12 @@ def _normalize_flow_for_user(flow: Dict[str, Any], user: str) -> Dict[str, Any]:
     return f
 
 
+def _automation_content(flow: Dict[str, Any]) -> str:
+    """What an automation says and whether it is on, as one short value to compare."""
+    kept = {key: flow.get(key) for key in ("name", "enabled", "trigger", "steps", "caps", "auto_stop_on_reply")}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
 def _walk_automation_steps(steps: Any, prefix: str = ""):
     for index, step in enumerate(steps if isinstance(steps, list) else []):
         if not isinstance(step, dict):
@@ -11525,8 +11531,14 @@ def create_flow_route():
         errors = flow_activation_errors(flow, user)
         if errors:
             return _activation_refused(errors)
-    # Sent again with the same id, because the first answer was lost, it is the same automation.
-    flows = [f for f in load_user_flows(user) if f.get("id") != flow["id"]] + [flow]
+    # Sent again with the same id, because the first answer was lost, it is the same
+    # automation, unless someone has changed it since it was made.
+    flow["made_as"] = _automation_content(flow)
+    flows = load_user_flows(user)
+    kept = next((f for f in flows if f.get("id") == flow["id"]), None)
+    if kept and _automation_content(kept) not in (kept.get("made_as"), flow["made_as"]):
+        return jsonify({"ok": False, "error": "This automation was changed after it was first saved, so your version was not saved.", "code": "automation_changed", "flow": kept}), 409
+    flows = [f for f in flows if f.get("id") != flow["id"]] + [flow]
     save_user_flows(user, flows)
     return jsonify({"ok": True, "flow": flow})
 

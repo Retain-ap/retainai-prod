@@ -330,14 +330,16 @@ export const savedBookingWords = (name, when, result, unsent) => (result?.confir
 /**
  * What saving a new booking sends to the client, said before it happens. A
  * user's `mailingAddress` of "" is one that is not filled in; undefined is not
- * known.
+ * known. `unsure` is a time that may be past or ahead: the workspace's time zone
+ * is not here yet.
  */
-export function ConfirmationHint({ lead, past = false, user }) {
+export function ConfirmationHint({ lead, past = false, unsure = false, user }) {
   return (
     <p className="ui-hint bk-email">
       {past ? "This visit is in the past, so no email is sent."
         : lead && !lead.email ? `${firstNameOf(lead.name) || "This client"} has no email address, so no confirmation is sent.`
           : user?.mailingAddress === "" ? noAddressWords(user)
+            : unsure ? `If this visit is still ahead, a confirmation email goes to ${lead?.email || "the client"}.`
             : lead ? `This also sends a confirmation email to ${lead.email}.`
               : "This also sends a confirmation email, if the client has an address."}
     </p>

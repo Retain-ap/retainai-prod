@@ -12,6 +12,7 @@ import { apiUrl } from "./apiBase";
 const UNREACHABLE = "RetainAI could not be reached. Check your connection.";
 
 export const leadKey = (lead) => String(lead?.id ?? lead?.email ?? "");
+const emailKey = (lead) => String(lead?.email || "").trim().toLowerCase();
 
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
@@ -24,15 +25,15 @@ function stable(value) {
 
 export const sameValue = (a, b) => stable(a) === stable(b);
 
-/** The contacts one user action added, changed or deleted. */
-export function diffLeads(previous = [], next = []) {
+/** The contacts one user action added, changed or deleted. `onlyWith` is the address their client was found by. */
+export function diffLeads(previous = [], next = [], onlyWith = "") {
   const before = new Map(previous.map((lead) => [leadKey(lead), lead]));
   const after = new Map(next.map((lead) => [leadKey(lead), lead]));
   const upserts = [];
   const deletes = [];
   after.forEach((lead, key) => {
     const base = before.get(key);
-    if (!base || !sameValue(base, lead)) upserts.push({ key, base: base || null, next: lead });
+    if (!base || !sameValue(base, lead)) upserts.push({ key, base: base || null, next: lead, ...(onlyWith ? { onlyWith } : {}) });
   });
   before.forEach((base, key) => {
     if (!after.has(key)) deletes.push({ key, base });
@@ -73,8 +74,13 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
   const conflicts = [];
   const label = (lead) => lead?.name || lead?.email || "a contact";
 
-  changes.upserts.forEach(({ key, base, next, patchOnly }) => {
+  changes.upserts.forEach(({ key, base, next, patchOnly, onlyWith }) => {
     const index = position.get(key);
+    // The client was found by an address: they must still be the only one with it.
+    if (onlyWith && !(emailKey(leads[index]) === onlyWith && leads.filter((lead) => emailKey(lead) === onlyWith).length === 1)) {
+      conflicts.push({ key, name: label(leads[index] || next), reason: "address_moved" });
+      return;
+    }
     // Done acknowledges the website request the owner actually saw. A retry
     // must not recreate a deleted contact, close a later request, or replace
     // tags added from another device.
@@ -256,10 +262,11 @@ export function rebaseOnReload({ serverLeads, unsaved = [], pendingBase = null, 
 
 export function conflictMessage(conflicts = []) {
   if (!conflicts.length) return "";
-  const refused = conflicts.filter(item => ["field_changed", "missing"].includes(item.reason));
+  const refused = conflicts.filter(item => ["field_changed", "missing", "address_moved"].includes(item.reason));
   if (refused.length) {
     return [...new Set(refused.map(item => (item.reason === "missing"
       ? `${item.name} is no longer in your client list, so the change was not saved.`
+      : item.reason === "address_moved" ? `The email address on this booking no longer belongs only to ${item.name}, so nothing was added to their record.`
       : `Someone else changed ${item.name}’s ${item.field}. We kept their change. Review the client and edit again if needed.`)
     ))].join(" ");
   }

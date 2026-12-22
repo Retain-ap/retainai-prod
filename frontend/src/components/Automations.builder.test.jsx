@@ -1105,3 +1105,22 @@ test("a link to an automation with unsaved changes opens it with them, and leave
   show();
   expect(await screen.findByDisplayValue("Another")).toBeInTheDocument();
 });
+
+test("a save repeated after someone else changed the automation keeps theirs, until it is pressed again", async () => {
+  const theirs = (flow) => ({ ...copy(flow), name: "Check in, by Nia", made_as: "x" });
+  api.createFlow.mockImplementationOnce(async (_, flow) => {
+    flows = [theirs(flow)];
+    throw Object.assign(new Error("This automation was changed after it was first saved, so your version was not saved."), { data: { code: "automation_changed", flow: flows[0] } });
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "New automation" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("so your version was not saved. Save again to replace the other version, or close this to keep it.");
+  expect(screen.getByLabelText("Automation name")).toHaveValue("Check in");
+  expect(api.updateFlow).not.toHaveBeenCalled();
+  expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalledWith(user.email, flows[0].id, expect.objectContaining({ name: "Check in" })));
+  expect(api.createFlow).toHaveBeenCalledTimes(1);
+});

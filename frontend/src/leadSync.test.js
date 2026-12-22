@@ -230,3 +230,17 @@ test("what is not saved names the client, and gives a reason only when there is 
   expect(savedWords([edit, added])).toBe("The changes for 2 clients are saved.");
   expect(lostOnLogoutWords([added])).toBe("Dev is not saved yet and will be lost. Log out anyway?");
 });
+
+test("a change for the client found by an address is not given to someone who no longer has it", () => {
+  const withNote = { ...ana, notes: "Prefers mornings" };
+  const change = diffLeads([ana], [withNote], ana.email.toLowerCase());
+  expect(applyLeadChanges([ana, cara], change)).toEqual({ leads: [withNote, cara], conflicts: [] });
+  const moved = [{ ...ana, email: "new@example.com" }, { ...cara, email: ana.email }];
+  const shared = [ana, { ...cara, email: ana.email.toUpperCase() }];
+  for (const server of [moved, shared, [cara]]) {
+    const { leads, conflicts } = applyLeadChanges(server, change);
+    expect(leads).toEqual(server);
+    expect(conflicts).toEqual([{ key: "a", name: "Ana", reason: "address_moved" }]);
+    expect(conflictMessage(conflicts)).toBe("The email address on this booking no longer belongs only to Ana, so nothing was added to their record.");
+  }
+});

@@ -929,13 +929,13 @@ function CrmDashboard({ authenticatedUser }) {
   // `change`, it is made again on the list as it is now: a screen that has been
   // left holds an older one, and that must not take back what was saved since.
   const saveLeadList = useCallback(
-    async (asked, askedFrom = leadsRef.current, change) => {
+    async (asked, askedFrom = leadsRef.current, change, onlyWith) => {
       const previous = change ? leadsRef.current : askedFrom;
       const next = change ? change(previous) : asked;
       leadsRef.current = next;
       setLeads(next);
       try {
-        const result = await persistLeadsImmediately(next, previous);
+        const result = await persistLeadsImmediately(next, previous, undefined, diffLeads(previous, next, onlyWith));
         tellNotSaved(conflictMessage(result?.conflicts));
         return result;
       } catch (error) {

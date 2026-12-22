@@ -124,6 +124,10 @@ export function BookingDialog({ open, booking, start, focus, leads, user, timeZo
   );
 }
 
+// Where a clock time comes first and last on earth.
+const FIRST_ZONE = "Pacific/Kiritimati";
+const LAST_ZONE = "Etc/GMT+12";
+
 /** The fields and their buttons. `onSave(form)` may throw: its message is shown here. */
 export function BookingForm({ start, leads, user, saving, setSaving, onSave, saveWords, onClose, closeWord, fields = {}, takenOn, sendsConfirmation = false, children }) {
   const [form, setForm] = useState(start);
@@ -133,6 +137,10 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
   const element = useRef(null);
   const lead = leads.find(({ id }) => form.leadId && String(id) === String(form.leadId));
   const ahead = isAhead(form.date, form.time, fields.timeZone);
+  // Without the workspace's time zone, only what is so in every zone is said.
+  const timed = Boolean(form.date && form.time);
+  const past = timed && !(fields.timeZone ? ahead : isAhead(form.date, form.time, LAST_ZONE));
+  const unsure = timed && !fields.timeZone && !past && !isAhead(form.date, form.time, FIRST_ZONE);
   const moved = Boolean(fields.moves) && (form.date !== first.date || form.time !== first.time);
 
   const change = (patch) => {
@@ -165,7 +173,8 @@ export function BookingForm({ start, leads, user, saving, setSaving, onSave, sav
         {sendsConfirmation ? (
           <ConfirmationHint
             lead={lead}
-            past={Boolean(form.date && form.time) && !ahead}
+            past={past}
+            unsure={unsure}
             user={user}
           />
         ) : null}

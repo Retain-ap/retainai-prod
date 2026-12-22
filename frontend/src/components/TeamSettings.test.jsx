@@ -22,6 +22,7 @@ beforeEach(() => {
   global.fetch = vi.fn(async (url, options = {}) => {
     const body = options.method === "POST" ? JSON.parse(options.body) : null;
     const refused = body && refusal;
+    if (url.includes("team/remove") && !refused) team = team.filter(({ email }) => email !== body.email);
     const data = refused ? { error: refusal }
       : url.includes("team/members") ? { members: team, can_manage: true }
       : url.includes("team/invites") ? { invites }
@@ -240,6 +241,23 @@ test("removing someone asks first and says what happens", async () => {
   expect(screen.queryByText("sam@example.test")).toBeNull();
 });
 
+test("a list asked for before someone was removed does not bring them back", async () => {
+  const working = global.fetch;
+  let answer;
+  show();
+  await screen.findByRole("button", { name: "Remove Sam" });
+  global.fetch = vi.fn((url, options) => (url.includes("team/invites") && !answer
+    ? new Promise((resolve) => { answer = () => resolve(working(url, options)); })
+    : working(url, options)));
+  await act(async () => { window.dispatchEvent(new Event(TEAM_CHANGED)); });
+  await waitFor(() => expect(answer).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Remove Sam" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Remove Sam?" })).getByRole("button", { name: "Remove" }));
+  expect(await screen.findByText("Sam was removed from the workspace.")).toBeInTheDocument();
+  await act(async () => answer());
+  expect(screen.queryByText("sam@example.test")).toBeNull();
+});
+
 test("a new invitation appears as soon as it is made elsewhere in the app", async () => {
   invites = [];
   show();
@@ -266,9 +284,11 @@ describe("sending an invitation again", () => {
   const renewed = { ...invite, token: "t2", accept_url: "https://app.example.test/accept?token=t2", expires_at: 1900600000 };
   const answer = (emailed) => {
     const working = global.fetch;
-    global.fetch = vi.fn((url, options) => (url.includes("team/invite/resend")
-      ? Promise.resolve({ ok: true, status: 200, statusText: "", headers: { get: () => "application/json" }, text: async () => JSON.stringify({ ok: true, invite: { ...renewed, email_sent: emailed } }) })
-      : working(url, options)));
+    global.fetch = vi.fn((url, options) => {
+      if (!url.includes("team/invite/resend")) return working(url, options);
+      invites = [renewed];
+      return Promise.resolve({ ok: true, status: 200, statusText: "", headers: { get: () => "application/json" }, text: async () => JSON.stringify({ ok: true, invite: { ...renewed, email_sent: emailed } }) });
+    });
   };
 
   test("without an email it says so, and gives the link that works now", async () => {
