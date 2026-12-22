@@ -67,6 +67,7 @@
   .va-row.is-booking { display: flex; flex-wrap: wrap; gap: 2px 8px; }
   .va-row.is-booking .va-who { flex: 1 1 7.5rem; }
   .va-row.is-booking .va-actions { margin: 0 -8px 0 0; }
+  .va-row.is-booking .myday-done { margin-right: 8px; }
   .va-row.is-booking > .vl { flex: 1 0 calc(100% + 2 * var(--pad)); order: 1; }
   .va-row.is-booking > .vl:not(:has(.vl-label)) { display: none; }
 }

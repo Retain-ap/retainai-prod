@@ -140,7 +140,7 @@
   transition: opacity var(--t-press) linear;
 }
 /* Close to Today a date is set to the left, clear of the rule. */
-.vl-date.by-today { right: -2px; left: auto; transform: none; }
+.vl-date.by-today { right: max(-2px, calc(50% + 6px + var(--n) * var(--d))); left: auto; transform: none; }
 .vl-tick > .by-today { right: calc(100% - 4px); }
 .vl.has-dates .vl-date { opacity: 1; }
 

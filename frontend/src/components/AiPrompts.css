@@ -81,7 +81,6 @@
 /* The words beside a booking give its date. */
 .letter-line .vl-booked .vl-date { display: none; }
 /* However close the visit, its date ends clear of the Today rule. */
-.letter-line .vl-date.by-today { right: max(-2px, calc(50% + 6px + var(--n) * var(--d))); }
 /* A week ahead is further than the room beside Today: the words say it instead. */
 @container visits (min-width: 38.76rem) {
   .letter-line .vl.is-ahead :is(.vl-ring, .vl-booked) { display: none; }
