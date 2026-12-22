@@ -173,3 +173,25 @@ test("the account's currency is not guessed while the account is unknown", async
   fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "cad" } });
   expect(screen.queryByText(/Your Stripe account uses/)).toBeNull();
 });
+
+test("an answer that is not from RetainAI never claims the invoice was not sent", async () => {
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  const working = global.fetch;
+  global.fetch = vi.fn((url, options = {}) => (options.method === "POST" && String(url).includes("/api/stripe/invoice")
+    ? Promise.resolve({ ok: false, status: 502, headers: { get: () => "text/html" }, text: async () => "<html>Bad gateway</html>" })
+    : working(url, options)));
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
+  expect(await screen.findByText("We could not confirm that the invoice was sent. Trying again with the same details will not send a second one.")).toBeInTheDocument();
+  quiet.mockRestore();
+});
+
+test("a client is found without typing the accent", async () => {
+  render(<Invoices user={user} leads={[{ name: "Ana Lopes", email: "ana@example.test" }, { name: "Chlo\u00e9 B\u00e9langer", email: "chloe@example.test" }]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  fireEvent.change(await screen.findByRole("combobox", { name: "Client name" }), { target: { value: "belanger" } });
+  expect(await screen.findByRole("option", { name: /Chlo\u00e9 B\u00e9langer/ })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /Ana Lopes/ })).toBeNull();
+});

@@ -125,6 +125,18 @@ const savedForm = (profile) => ({
   preset: profile?.setup_preset || "general",
 });
 
+// What each field is called when it is saved.
+const SENT_AS = {
+  name: ["name"],
+  business: ["business", "businessName"],
+  type: ["businessType", "lineOfBusiness"],
+  location: ["location"],
+  mailingAddress: ["mailingAddress"],
+  businessContact: ["businessContact"],
+  teamSize: ["people", "teamSize"],
+  preset: ["setup_preset"],
+};
+
 /** "past_due" as people say it: "Past due". */
 function stateWord(value) {
   const words = String(value || "active").replace(/_/g, " ");
@@ -434,23 +446,11 @@ export default function Settings({
       return;
     }
 
-    const payload = {
-      email: profile.email,
-      name: form.name,
-      logo: profile.logo || "",
-      business: form.business,
-      businessName: form.business,
-      businessType: form.type,
-      lineOfBusiness: form.type,
-      location: form.location,
-      mailingAddress: form.mailingAddress,
-      businessContact: form.businessContact,
-      people: form.teamSize,
-      teamSize: form.teamSize,
-      setup_preset: form.preset || "general",
-      stripe_connected: profile.stripe_connected || false,
-      stripe_account_id: profile.stripe_account_id || "",
-    };
+    // Only what was changed. A field can be blank here because the profile has not
+    // been read yet, and saving that blank would erase what the server has.
+    const payload = { email: profile.email };
+    Object.keys(draft).filter((key) => draft[key] !== saved[key])
+      .forEach((key) => SENT_AS[key].forEach((name) => { payload[name] = draft[key]; }));
 
     try {
       await answerSave(() => postJson("profile", payload));
@@ -607,7 +607,7 @@ export default function Settings({
     const phrase = `DELETE ${profile.email}`;
     setAsk({
       title: "Delete this workspace now?",
-      text: "This permanently deletes the workspace, team access, contacts, messages, appointments, automations and account data. This cannot be undone.",
+      text: "This permanently deletes the workspace, team access, clients, messages, bookings, automations and account data. This cannot be undone. Download your data first.",
       phrase,
       mismatch: "The confirmation did not match. Your workspace is unchanged.",
       last: "Final confirmation: permanently delete this RetainAI workspace now?",
@@ -828,7 +828,7 @@ export default function Settings({
                 <Fact label="AI generations">{reading || usage.ai_generations || 0}</Fact>
                 <Fact label="Active automations">{reading || usage.active_automations || 0}</Fact>
                 <Fact label="Team seats">{reading || usage.team_seats || 1}</Fact>
-                <Fact label="Contacts">{reading || usage.contacts || 0}</Fact>
+                <Fact label="Clients">{reading || usage.contacts || 0}</Fact>
                 <Fact label="Invoices created">{reading || (usage.invoices_created ?? "Unavailable")}</Fact>
               </Facts>
             )}
@@ -898,7 +898,7 @@ export default function Settings({
             action={<StateButton state={exporting} words={["Download export", "Preparing", "Downloaded"]} onClick={downloadWorkspaceData} />}
             below={<Said {...messages.export} />}
           >
-            <p>Your profile, team and contacts in one file. Credentials and integration tokens are always left out.</p>
+            <p>Your profile, team, clients, bookings and automations in one file. Messages are not in it, and passwords and access tokens are always left out.</p>
           </Task>
           <Task
             title="Subscription and invoices"
@@ -920,7 +920,7 @@ export default function Settings({
           >
             <p>
               {scheduled
-                ? `Your workspace is deleted on ${dateAndTime(scheduled)}. Until then you can change your mind.`
+                ? `Your workspace is deleted on ${dateAndTime(scheduled)}. Until then you can change your mind. Download your data before that day.`
                 : `Everything keeps working for 14 days, and you can change your mind. Download your data ${renews ? "and cancel your plan " : ""}first.`}
             </p>
             <Heard text={messages.scheduled?.text} />
@@ -933,7 +933,7 @@ export default function Settings({
             <p>
               {profile.platformOwner
                 ? "Platform owner account protected. It cannot be deleted here."
-                : "Removes the account and everything in it straight away. Any active subscription is cancelled first. This cannot be undone."}
+                : "Removes the account and everything in it straight away. Any active subscription is cancelled first. This cannot be undone, so download your data before you delete."}
             </p>
           </Task>
           <p className="set-note">Not sure? <a className="ui-link" href={supportTopicMailto("account closure")}>Get help before you decide</a></p>

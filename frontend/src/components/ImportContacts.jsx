@@ -27,6 +27,9 @@ const REASONS = {
   invalid_birthday: "Birthday not recognised (use YYYY-MM-DD); this birthday was skipped",
 };
 const ROW_LIMIT = 200;
+const LEFT_OUT_NAMED = 6;
+// "Last visit", "Last Appt", "Date of last service": what a due date is worked out from.
+const ABOUT_VISITS = /\b(visits?|visited|appointments?|appts?|last (service|booking|seen))\b/i;
 
 async function request(path, options = {}, userEmail = "") {
   const response = await fetch(apiUrl(path), {
@@ -329,6 +332,8 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
       return true;
     });
   const source = SOURCES.find((item) => item.key === guide) || SOURCES[0];
+  // Columns with something in them that nothing on this page will save.
+  const leftOut = (preview?.headers || []).filter((header) => !Object.values(mapping).includes(header) && rows.some((row) => row.raw?.[header]));
 
   const reviewed = preview && (preview.preset?.label || (preview.format === "vcard" ? "vCard" : "CSV"));
 
@@ -361,6 +366,10 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
 
         <h3>Match columns</h3>
         <div className="import-fields">{FIELDS.map(([key, label]) => <label key={key}><span>{label}</span><select className="product-input" disabled={Boolean(busy)} value={mapping[key] || ""} onChange={(event) => edited(setMapping)({ ...mapping, [key]: event.target.value })}><option value="">Not imported</option>{preview.headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></label>)}</div>
+        {leftOut.length > 0 && <p className="product-card-copy import-left-out">
+          <strong>Not imported:</strong> {leftOut.slice(0, LEFT_OUT_NAMED).join(", ")}{leftOut.length > LEFT_OUT_NAMED ? ` and ${leftOut.length - LEFT_OUT_NAMED} more` : ""}.
+          {leftOut.some((header) => ABOUT_VISITS.test(header)) ? " RetainAI works out who is past due from completed visits. After importing, add each client's last visit in Calendar as a booking on that day and mark it complete. No email is sent for a visit in the past." : ""}
+        </p>}
         {!hasChannel && <div className="ui-notice bad" role="alert"><span>Match an Email or Phone column. Every contact needs one so it can be matched and reached.</span></div>}
 
         <h3>Options</h3>
@@ -433,7 +442,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
       <section ref={googleCardRef} className={`product-card ${focusGoogle ? "google-import-focus" : ""}`} tabIndex="-1">
         <h2>Google Contacts</h2>
         <p className="product-card-copy">Import directly from your connected Google account.</p>
-        <p className="import-google-state"><span className={`status-pill ${google?.google_connected ? "active" : ""}`}>{google?.google_connected ? "Connected" : "Not connected"}</span><span>{google?.leads_count || 0} contacts in RetainAI</span></p>
+        <p className="import-google-state"><span className={`status-pill ${google?.google_connected ? "active" : ""}`}>{google?.google_connected ? "Connected" : "Not connected"}</span><span>{google?.leads_count || 0} client{google?.leads_count === 1 ? "" : "s"} in RetainAI</span></p>
         <div className="google-import-actions">
           <button type="button" className="product-button" onClick={google?.google_connected ? importGoogle : connectGoogle} disabled={Boolean(busy)}>{busy === "google" ? "Importing…" : google?.google_connected ? "Import latest contacts" : "Connect Google"}</button>
           {google?.google_connected ? <button type="button" className="product-button danger" onClick={disconnectGoogle} disabled={Boolean(busy)}>{busy === "google-disconnect" ? "Disconnecting…" : "Disconnect"}</button> : null}

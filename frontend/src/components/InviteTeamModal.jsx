@@ -13,6 +13,10 @@ const ROLES = [
   ["manager", "Manager", "Works with clients, messages, the calendar, analytics and automations."],
 ];
 
+export const roleName = (role) => (role === "manager" ? "Manager" : "Member");
+/** The last day an invitation's link works: "Dec 23". */
+export const lastDay = (invite) => new Date(invite.expires_at * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+
 /** Invite someone to the workspace. Keep it mounted with `open`, so it can leave the way it came. */
 export default function InviteTeamModal({ user, onClose, open = true }) {
   return (
@@ -26,7 +30,7 @@ export default function InviteTeamModal({ user, onClose, open = true }) {
 function Invite({ user, onClose }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
-  const [invite, setInvite] = useState(null); // { accept_url, email, email_sent }
+  const [invite, setInvite] = useState(null); // { accept_url, email, role, email_sent, existing }
   const [error, setError] = useState("");
   const [sending, answerSend] = useAnswer();
   const [copied, answerCopy] = useAnswer();
@@ -56,7 +60,7 @@ function Invite({ user, onClose }) {
       }));
       const made = data?.invite || data;
       if (!made?.accept_url) throw new Error("No invitation in the answer");
-      setInvite({ email: email.trim(), ...made });
+      setInvite({ email: email.trim(), ...made, existing: Boolean(data?.existing) });
       window.dispatchEvent(new Event(TEAM_CHANGED));
     } catch (failure) {
       refuse(teamProblem(serverError(failure)));
@@ -76,13 +80,23 @@ function Invite({ user, onClose }) {
     );
     return (
       <div>
-        <p id="invite-created" role="status" className="set-ask">
-          <strong>Invitation ready.</strong>{" "}
-          {invite.email_sent
-            ? `We emailed ${invite.email}. You can share this link with them too.`
-            : `Send this link to ${invite.email} yourself.`}{" "}
-          It works for 7 days.
-        </p>
+        {invite.existing ? (
+          <p id="invite-created" role="status" className="set-ask">
+            <strong>{invite.email} already has an invitation.</strong>{" "}
+            They would join as a {roleName(invite.role)}, and this link works until {lastDay(invite)}. No new email was sent.{" "}
+            {role === invite.role
+              ? "To email it, open Team in Settings and press Resend."
+              : `To make them a ${roleName(role)}, cancel this invitation under Team in Settings, then invite them again.`}
+          </p>
+        ) : (
+          <p id="invite-created" role="status" className="set-ask">
+            <strong>Invitation ready.</strong>{" "}
+            {invite.email_sent
+              ? `We emailed ${invite.email}. You can share this link with them too.`
+              : `Send this link to ${invite.email} yourself.`}{" "}
+            It works for 7 days.
+          </p>
+        )}
         <p className="invite-link">{invite.accept_url}</p>
         {error ? <p role="alert" className="ui-notice bad set-after">{error}</p> : null}
         <div className="ui-actions">

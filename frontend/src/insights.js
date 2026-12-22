@@ -113,7 +113,7 @@ export function comingBack(rhythm, today, appointments = []) {
     now,
     before,
     unmarked,
-    direction: !ready ? "" : steady ? "same" : change > 0 ? "more" : unmarked >= -change ? "unmarked" : "fewer",
+    direction: !ready ? "" : steady ? (now.early ? "same" : unmarked ? "unmarked" : "none") : change > 0 ? "more" : unmarked >= -change ? "unmarked" : "fewer",
     // The day this page can first compare two months.
     readyOn: `${addMonths(firstMonth, 1)}-${pad(FIRST_FAIR_DAY)}`,
     returnedThisMonth: row(thisMonth).people,
@@ -137,6 +137,7 @@ export function drifting(rhythm) {
     // The same two lists as in Clients, so the counts match what opens.
     pastDue: late.filter((item) => !longGone(item)).length,
     quiet: late.filter(longGone).length,
+    quietRegulars: late.filter((item) => regular(item) && longGone(item)),
   };
 }
 

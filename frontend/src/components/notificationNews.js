@@ -31,6 +31,9 @@ export function normalizeNotification(n, idx) {
   };
 }
 
+/** Who it is about, as well as it is known. */
+export const clientOf = (notif) => notif.lead_name || notif.lead_email || "";
+
 /** A reminder of a booking still to come. Its time is the booking's, not when it arrived. */
 export const isUpcoming = (notif) => safeStr(notif._id).startsWith("appt_upcoming_");
 
@@ -62,6 +65,11 @@ function withFullName(message, name, email) {
   return message.replace(new RegExp(`(^|\\b(?:for|to|with) )${escaped(first)}(?=[ .])`), (_, before) => before + name);
 }
 
+// The server's own booking alerts are stored with "appointment" in them. An
+// alert from an automation is in the owner's words, so it stays as written.
+const isBookingAlert = (notif) => notif.channel !== "automation" && /^(upcoming )?appointment\b/i.test(notif.subject);
+const bookingWords = (text) => text.replace(/\ban appointment\b/g, "a booking").replace(/\bappointment/g, "booking").replace(/\bAppointment/g, "Booking");
+
 const ISO_DAY = /\b\d{4}-\d{2}-\d{2}\b/g;
 const readableDays = (message) => message.replace(ISO_DAY, (key) => formatDateKey(key, { month: "short", day: "numeric", year: "numeric" }) || key);
 
@@ -71,12 +79,12 @@ const readableDays = (message) => message.replace(ISO_DAY, (key) => formatDateKe
  * said   the client's own words, or the detail behind a short subject
  */
 export function newsLine(notif) {
-  const name = notif.lead_name || notif.lead_email || "";
-  const { subject, message } = notif;
+  const name = clientOf(notif);
+  const [subject, message] = isBookingAlert(notif) ? [bookingWords(notif.subject), bookingWords(notif.message)] : [notif.subject, notif.message];
   if (notif.type === "inbound" || /^(email|whatsapp) received$/i.test(subject)) {
     return { who: name || "Someone", what: notif.channel === "whatsapp" ? "wrote on WhatsApp" : "replied by email", said: message };
   }
-  if (message && SAYS_IT_ALL.test(subject)) return { who: "", what: readableDays(withFullName(message, notif.lead_name, notif.lead_email)), said: "" };
+  if (message && SAYS_IT_ALL.test(notif.subject)) return { who: "", what: readableDays(withFullName(message, notif.lead_name, notif.lead_email)), said: "" };
   const named = name && !`${subject} ${message}`.includes(name);
   return { who: named ? name : "", what: subject, said: message };
 }
@@ -86,7 +94,7 @@ const clock = (date, timeZone) => formatTimeKey(timeKeyNow(timeZone, date), TIME
 
 /** "Jonah Friesen is booked today at 2:15 PM." */
 export function upcomingLine(notif, timeZone, now = new Date()) {
-  const name = notif.lead_name || notif.lead_email || "A client";
+  const name = clientOf(notif) || "A client";
   if (!notif.at) return `${name} has a booking coming up.`;
   const key = dayKeyNow(timeZone, notif.at);
   const day = key === dayKeyNow(timeZone, now) ? "today"

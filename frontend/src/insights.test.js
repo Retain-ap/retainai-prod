@@ -41,6 +41,13 @@ describe("comingBack", () => {
     expect(comingBack(rhythmOf(leads, visits, "2026-06-10"), "2026-06-10").direction).toBe("same");
   });
 
+  test("a month in which nobody came back is not called steady", () => {
+    const { leads, visits } = returning({ a: ["2026-05-03"] });
+    const report = (appointments) => comingBack(rhythmOf(leads, [...visits, ...appointments], "2026-06-10"), "2026-06-10", appointments);
+    expect(report([]).direction).toBe("none");
+    expect(report([visit("a", "2026-06-02", "scheduled")]).direction).toBe("unmarked");
+  });
+
   test("says when it can first compare, instead of drawing months without returns", () => {
     const leads = people("a");
     const report = comingBack(rhythmOf(leads, [visit("a", "2026-10-23"), visit("a", "2026-12-04")], "2026-12-22"), "2026-12-22");
@@ -63,6 +70,13 @@ test("drifting ranks regulars by how far past their own gap they are, and leaves
   ], "2026-06-08"));
   expect(report.drifting.map((item) => item.lead.id)).toEqual(["weekly", "set", "monthly"]);
   expect([report.regulars, report.once, report.pastDue]).toEqual([3, 2, 5]);
+  expect(report.quietRegulars).toEqual([]);
+});
+
+test("a regular gone for months is named apart from those drifting", () => {
+  const report = drifting(rhythmOf(people("gone", "new"), [visit("gone", "2025-09-01"), visit("gone", "2025-10-01"), visit("new", "2026-06-01")], "2026-06-08"));
+  expect(report.drifting).toEqual([]);
+  expect(report.quietRegulars.map((item) => item.lead.id)).toEqual(["gone"]);
 });
 
 describe("what brought new clients", () => {

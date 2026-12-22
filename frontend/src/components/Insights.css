@@ -102,8 +102,8 @@
 
 /* ---------- drifting: lines that all start at the last visit ---------- */
 .insights-drift {
-  --who: 200px;
-  --late: 108px;
+  --who: 12.5rem;
+  --late: 6.75rem;
   --tx: 7px;
   --d: calc((100% - 14px) / var(--span));
   --dot: 10px;
@@ -119,6 +119,8 @@
 .insights-ticks { position: relative; grid-column: 2; height: 100%; }
 .insights-ticks em { position: absolute; bottom: 7px; left: calc(var(--tx) + var(--n) * var(--d)); transform: translateX(-50%); font-stretch: 80%; font-style: normal; line-height: 1; white-space: nowrap; }
 .insights-ticks em:first-child { left: 0; transform: none; }
+/* Gone when it is too close to "Last visit" for both to be read. */
+.insights-ticks em:nth-child(2) { max-width: calc(999 * (var(--n) * var(--d) - 5.5rem)); overflow: hidden; }
 .insights-ticks em.is-end { transform: translateX(calc(-100% + var(--tx))); }
 .insights-drift li { position: relative; min-height: 60px; border-top: 1px solid var(--ui-line); }
 .insights-drift-who { min-width: 0; padding: 8px 12px 8px 0; }
@@ -175,7 +177,8 @@
 .bookings-week [data-shade="4"] { background: color-mix(in srgb, var(--ui-action) 48%, var(--ui-page)); }
 
 /* ---------- before there is anything to show ---------- */
-.insights-empty { max-width: 640px; padding-top: 24px; border-top: 1px solid var(--ui-line); }
+.insights-empty { padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
+.insights-empty > * { max-width: 640px; }
 .insights-empty > p { margin: 0; line-height: 1.5; }
 .insights-empty dl { margin: 14px 0 22px; }
 .insights-empty dl div { padding: 12px 0; border-top: 1px solid var(--ui-line); }
@@ -184,7 +187,7 @@
 .insights-empty dd { margin: 2px 0 0; color: var(--ui-ink-2); text-wrap: pretty; }
 
 /* ---------- iPad portrait and phones: the sentence, its chart, then the notes ---------- */
-@container insights (max-width: 860px) {
+@container insights (max-width: 53.75rem) {
   .insights-finding { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 26px 0 30px; }
   .insights-says { display: contents; }
   .insights-says > .product-button { align-self: flex-start; }
@@ -195,7 +198,7 @@
   .insights-drift,
   .insights-sources { margin-top: 18px; }
 }
-@container insights (max-width: 560px) {
+@container insights (max-width: 35rem) {
   .insights-months { --plot: calc(6rem + 76px); }
   .insights-column .insights-bar { width: 72%; }
   .insights-month-name { font-stretch: 75%; }
@@ -220,4 +223,10 @@
   .insights-sources summary > svg { grid-column: 2; grid-row: 1; }
   .insights-drift-late { grid-column: 1; grid-row: auto; padding: 0; text-align: left; }
   .insights-source-words { grid-column: 1 / -1; text-align: left; }
+}
+
+/* A contrast theme drops backgrounds, which is all these are: draw them in its own colours. */
+@media (forced-colors: active) {
+  .insights-bar,
+  .insights-swatch { --ui-action: Highlight; --ui-on-action: HighlightText; --ui-page: Canvas; --ui-line-strong: GrayText; forced-color-adjust: none; }
 }

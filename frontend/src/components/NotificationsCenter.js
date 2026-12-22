@@ -4,9 +4,10 @@ import { API_BASE } from "../config";
 import { getWorkspaceEmail } from "../workspaceIdentity";
 import { workspaceRequest } from "../workspaceRequest";
 import { getBrowserTimeZone } from "./appointmentDateTime";
+import { fold } from "./clientText";
 import FlipScope from "./FlipScope";
 import { namedNotifications } from "./notificationClients";
-import { actionForNotification, groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, safeStr, upcomingLine } from "./notificationNews";
+import { actionForNotification, clientOf, groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
 import plainFailure from "./plainFailure";
 import TabMarker from "./TabMarker";
 import "./product-system.css";
@@ -20,6 +21,9 @@ function NotificationRow({ notif, line, when, error, onRead, api }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const action = actionForNotification(notif);
+  const client = clientOf(notif);
+  // Ends the name of each button for people who hear them without the row.
+  const about = client ? <>{" "}<span className="ui-sr">({client})</span></> : null;
   const inline = Boolean(notif.reply_id) && notif.channel === "email";
 
   const toggleReply = async () => {
@@ -62,14 +66,14 @@ function NotificationRow({ notif, line, when, error, onRead, api }) {
       <div className="news-actions">
         {inline ? (
           <button type="button" className="product-button quiet" aria-expanded={Boolean(reply)} aria-disabled={busy || undefined} onClick={toggleReply}>
-            {busy ? "Opening" : reply ? "Hide full reply" : action.label}
+            {busy ? "Opening" : reply ? "Hide full reply" : action.label}{about}
           </button>
         ) : (
-          <button type="button" className="product-button quiet" onClick={open}>{action.label}</button>
+          <button type="button" className="product-button quiet" onClick={open}>{action.label}{about}</button>
         )}
         {notif.read ? null : (
           <button type="button" className="product-button quiet news-read" onClick={(event) => onRead(notif, { button: event.currentTarget })}>
-            <LuCheck aria-hidden="true" /><span>Mark as read</span>
+            <LuCheck aria-hidden="true" /><span>Mark as read</span>{about}
           </button>
         )}
       </div>
@@ -225,10 +229,10 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
 
   const filtered = useMemo(() => {
     let list = filter === "all" ? named : named.filter((n) => (filter === "unread" ? !n.read || kept.has(n._id) : n.read));
-    const q = safeStr(query).trim().toLowerCase();
+    const q = fold(query.trim());
     if (q) {
       list = list.filter((n) =>
-        [n.subject, n.message, n.lead_name, n.lead_email, n.channel].join(" ").toLowerCase().includes(q)
+        fold([...Object.values(newsLine(n)), n.subject, n.message, n.lead_name, n.lead_email, n.channel].join(" ")).includes(q)
       );
     }
     return [...list].sort((a, b) => (b.at?.getTime() || 0) - (a.at?.getTime() || 0));
@@ -306,7 +310,7 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
         ) : (
           <div className="news-empty">
             <h2>No news yet</h2>
-            <p>Client replies and appointment reminders will appear here.</p>
+            <p>Client replies and booking reminders will appear here.</p>
             <button type="button" className="product-button primary" onClick={onMyDay}>Open Today</button>
           </div>
         )
