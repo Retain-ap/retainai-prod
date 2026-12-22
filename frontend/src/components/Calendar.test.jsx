@@ -5,6 +5,8 @@ import Calendar from "./Calendar";
 import { NoticeProvider } from "./Notices";
 
 const originalFetch = global.fetch;
+/** What a day is called in the month. */
+const dayName = (date) => `Select ${date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}`;
 
 function jsonResponse(body, status = 200) {
   return {
@@ -33,7 +35,7 @@ test("surfaces appointment load failures and clears the error after retry", asyn
   );
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Appointments could not be loaded"
+    "Bookings could not be loaded"
   );
   expect(global.fetch.mock.calls[0][0]).toContain("owner%40example.com");
 
@@ -45,7 +47,7 @@ test("surfaces appointment load failures and clears the error after retry", asyn
 
 test("day buttons announce one appointment, plural appointments, and empty dates", async () => {
   const dates = [1, 2, 3].map(day => new Date(2026, 8, day, 12));
-  const [empty, single, multiple] = dates.map(date => `Select ${date.toLocaleDateString()}`);
+  const [empty, single, multiple] = dates.map(date => dayName(date));
   const appointments = [
     { id: "first", appointment_time: "2026-09-02T10:00:00" },
     { id: "second", appointment_time: "2026-09-03T10:00:00" },
@@ -113,13 +115,13 @@ test("a selected date does not pull month browsing back, and Today restores the 
   fireEvent.click(previous);
   expect(month()).toHaveTextContent(title(selected));
   expect(previous).toHaveFocus();
-  expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(`Select ${selected.toLocaleDateString()}`);
+  expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(dayName(selected));
   fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
   expect(book).toHaveBeenCalledWith(selected);
   fireEvent.click(screen.getByRole("button", { name: "Today" }));
   const today = new Date();
   expect(month()).toHaveTextContent(title(today));
-  expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(`Select ${today.toLocaleDateString()}`);
+  expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(dayName(today));
 });
 
 test("places offset and all-day events on their workspace calendar day", async () => {
@@ -209,7 +211,7 @@ test("a December page shows birthdays on the January days it includes", async ()
     <Calendar user={{ email: "owner@example.com" }} selectedDate={new Date(2026, 11, 22, 12)}
       leads={[{ id: "l1", name: "Nia New Year", email: "nia@example.com", birthday: "1990-01-01" }]} />
   );
-  const day = await screen.findByRole("button", { name: `Select ${newYear.toLocaleDateString()}, 1 birthday` });
+  const day = await screen.findByRole("button", { name: `${dayName(newYear)}, 1 birthday` });
   expect(within(day).getByText("1 birthday")).toBeInTheDocument();
   rerender(
     <Calendar user={{ email: "owner@example.com" }} selectedDate={newYear}
@@ -224,8 +226,9 @@ test("arrow keys move between days, and Enter opens the one they reach", () => {
     return <Calendar appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} leads={[{ id: "l1", name: "Nia" }]} selectedDate={day} setSelectedDate={setDay} />;
   }
   render(<WorkingCalendar />);
-  const day = (year, month, date) => screen.getByRole("button", { name: `Select ${new Date(year, month, date).toLocaleDateString()}` });
+  const day = (year, month, date) => screen.getByRole("button", { name: dayName(new Date(year, month, date)) });
   expect(day(2026, 11, 30)).toHaveAttribute("tabindex", "0");
+  expect(day(2026, 11, 30)).toHaveAccessibleName("Select Wednesday, December 30");
   fireEvent.keyDown(day(2026, 11, 30), { key: "ArrowRight" });
   expect(day(2026, 11, 31)).toHaveFocus();
   fireEvent.keyDown(day(2026, 11, 31), { key: "ArrowDown" });
@@ -240,7 +243,7 @@ test("arrow keys move between days, and Enter opens the one they reach", () => {
 test("Home, End, Page Up and Page Down move within the week and between months", () => {
   render(<Calendar appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} leads={[{ id: "l1", name: "Nia" }]}
     selectedDate={new Date(2027, 0, 29, 12)} setSelectedDate={vi.fn()} />);
-  const day = (year, month, date) => screen.getByRole("button", { name: `Select ${new Date(year, month, date).toLocaleDateString()}` });
+  const day = (year, month, date) => screen.getByRole("button", { name: dayName(new Date(year, month, date)) });
   fireEvent.keyDown(day(2027, 0, 29), { key: "Home" });
   expect(day(2027, 0, 24)).toHaveFocus();
   fireEvent.keyDown(day(2027, 0, 24), { key: "End" });
@@ -290,7 +293,7 @@ test("cancelled bookings are not counted, and an empty day points to the next bo
       { id: "next", title: "Colour", lead_id: "l1", appointment_time: "2098-09-09T14:15:00", status: "scheduled" },
     ] }}
     leads={[{ id: "l1", name: "Nia" }]} selectedDate={new Date(2098, 8, 2, 12)} setSelectedDate={select} />);
-  expect(screen.getByRole("button", { name: `Select ${new Date(2098, 8, 2).toLocaleDateString()}` })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: dayName(new Date(2098, 8, 2)) })).toBeInTheDocument();
   expect(screen.getByText("Nothing booked")).toBeInTheDocument();
   expect(screen.getByText("Next is Nia at 2:15 PM.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Go to Tuesday, September 9" }));
@@ -310,8 +313,12 @@ test("a day note is written in a dialog, kept in this browser, and can be delete
   unmount();
   render(calendar);
   expect(screen.getByText("Order towels")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
+  // Each note's buttons say which note they are for.
+  expect(screen.getByRole("button", { name: "Edit note: Order towels" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Delete note: Order towels" }));
   expect(screen.queryByText("Order towels")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(await screen.findByText("Order towels")).toBeInTheDocument();
+  // Said too, for someone who does not see it come back.
+  expect(await screen.findByText("Note restored.")).toHaveAttribute("role", "status");
 });
