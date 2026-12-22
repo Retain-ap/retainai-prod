@@ -30,6 +30,7 @@ import { LuRefreshCw, LuSearch } from "react-icons/lu";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
 import ClientDrawer from "./ClientDrawer";
+import { unavailable } from "./FeedNotice";
 import { NoticeProvider, useNotify } from "./Notices";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
@@ -1647,6 +1648,7 @@ function CrmDashboard({ authenticatedUser }) {
           leads={leads}
           appointments={crmAppointments}
           timeZone={appointmentsTimezone || user?.timezone || getBrowserTimeZone()}
+          visitsKnown={!unavailable(appointmentFeed)}
           user={user}
           onEditLead={(lead) => {
             setEditLead(lead);

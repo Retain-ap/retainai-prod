@@ -36,6 +36,13 @@ function formatBirthday(value) {
   return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" });
 }
 
+// A number saved as one run of digits, written the way it is read here. One
+// that was typed with its own spaces, or is from elsewhere, is left alone.
+function formatPhone(value) {
+  const [, area, exchange, line] = /^(?:\+?1)?([2-9]\d{2})(\d{3})(\d{4})$/.exec(String(value || "").trim()) || [];
+  return area ? `(${area}) ${exchange}-${line}` : value;
+}
+
 const newId = (kind) => `${kind}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 function normalizeReminder(r) {
@@ -83,8 +90,8 @@ function Reach({ label, href, phone, primary = false }) {
     <Popover className="client-reach">
       <PopoverButton className={look}>{label}</PopoverButton>
       <PopoverPanel transition className="client-code">
-        <QRCodeSVG value={href} size={168} bgColor="transparent" fgColor="currentColor" title={`Code to ${label.toLowerCase()} ${phone}`} />
-        <p>Scan to {label.toLowerCase()} <b>{phone}</b> from your phone.</p>
+        <QRCodeSVG value={href} size={168} bgColor="transparent" fgColor="currentColor" title={`Code to ${label.toLowerCase()} ${formatPhone(phone)}`} />
+        <p>Scan to {label.toLowerCase()} <b>{formatPhone(phone)}</b> from your phone.</p>
         <a className="ui-link" href={href}>{label} from this computer</a>
       </PopoverPanel>
     </Popover>
@@ -136,6 +143,13 @@ function ClientLine({ item, today }) {
   );
 }
 
+// The record of what was agreed. These words are the record: don't reword them.
+const PERMISSION = {
+  unknown: "Permission not recorded",
+  confirmed: "Customer gave permission for marketing emails",
+  withdrawn: "Do not send follow-up emails",
+};
+
 const GAP_FROM = {
   personal: (item) => `Measured over ${plural(item.completedVisits, "completed visit")}.`,
   personal_single: () => "From the one gap between 2 completed visits. More visits make it more reliable.",
@@ -145,12 +159,20 @@ const GAP_FROM = {
 };
 
 function Facts({ item, today, known }) {
-  if (!known) return <p className="client-line-note">Your bookings didn't load, so this client's visits can't be shown right now.</p>;
-  const visited = Boolean(item?.completedVisits);
-  const booked = item?.bookedFor;
+  if (!known) return <p className="client-line-note">This client's visits are shown once your bookings have loaded.</p>;
+  // No visits and none booked: that is one fact, not three empty ones.
+  if (!item) {
+    return (
+      <p className="client-first">
+        <strong>No completed visits yet.</strong> Mark this client's bookings complete and RetainAI learns how often they come in.
+      </p>
+    );
+  }
+  const visited = Boolean(item.completedVisits);
+  const booked = item.bookedFor;
   return (
     <>
-      {item ? <ClientLine item={item} today={today} /> : null}
+      <ClientLine item={item} today={today} />
       <dl className="client-facts">
         <div><dt>Last visit</dt><dd>{visited ? shortDay(item.lastVisit, today) : "None yet"}</dd></div>
         <div><dt>Usual gap</dt><dd>{visited ? plural(item.intervalDays, "day") : "Not known"}</dd></div>
@@ -171,12 +193,15 @@ function Facts({ item, today, known }) {
  * parent keeps passing the last client with open={false}.
  */
 export default function LeadDrawer({ lead, open = true, onClose, ...rest }) {
+  // A note or reminder still being written: a stray press must not lose it.
+  const unsaved = useRef(false);
+  const mayLeave = () => !unsaved.current || window.confirm("Close without saving what you wrote?");
   if (!lead) return null;
   return (
-    <Dialog open={open} className="ui-dialog" onClose={() => onClose?.()}>
+    <Dialog open={open} className="ui-dialog" onClose={() => { if (mayLeave()) onClose?.(); }}>
       <DialogBackdrop transition className="ui-dialog-scrim client-scrim" />
       <DialogPanel transition className="client-drawer">
-        <Client key={lead.id || lead.email} lead={lead} onClose={onClose} {...rest} />
+        <Client key={lead.id || lead.email} lead={lead} onClose={onClose} unsaved={unsaved} mayLeave={mayLeave} {...rest} />
       </DialogPanel>
     </Dialog>
   );
@@ -185,7 +210,7 @@ export default function LeadDrawer({ lead, open = true, onClose, ...rest }) {
 function Client({
   lead: contact, visits = null, visitsKnown = true, today,
   onClose, onEdit, onDelete, onContacted, onDraftFollowUp, onOpenAppointments,
-  onUpdateLead, onEmailPermissionChange, user,
+  onUpdateLead, onEmailPermissionChange, user, unsaved, mayLeave,
 }) {
   const lead = useMemo(() => withoutPlaceholder(contact), [contact]);
   const [savedUpdates, setSavedUpdates] = useState(() => updatesOf(lead));
@@ -322,6 +347,12 @@ function Client({
   const toggleReminder = (reminder) =>
     persistReminders(reminders.map((item) => (item === reminder ? { ...item, done: !item.done } : item)));
 
+  const isWriting = Boolean(noteText.trim() || newReminder.trim());
+  useEffect(() => {
+    unsaved.current = isWriting;
+    return () => { unsaved.current = false; };
+  }, [unsaved, isWriting]);
+
   // ---------- email permission ----------
   const customerUnsubscribed =
     !!permission?.email_opt_out && permission?.email_consent_source === "customer_unsubscribe_link";
@@ -400,20 +431,30 @@ function Client({
   const due = state === "late" || state === "soon";
   const mainAction = due ? (canDraft ? "draft" : phone ? "call" : "book") : state === "booked" ? "" : "book";
   const leave = (then) => {
+    if (!mayLeave()) return;
     onClose?.();
-    then();
+    then?.();
   };
+
+  const edit = () => { if (mayLeave()) onEdit?.(); };
 
   return (
     <>
       <header className="client-head">
         <DialogTitle as="h2">{lead.name || lead.email || "Unnamed client"}</DialogTitle>
-        {onEdit ? <button type="button" className="product-button quiet" onClick={onEdit}>Edit</button> : null}
-        <button type="button" className="ui-close" onClick={() => onClose?.()} aria-label="Close" data-autofocus><LuX aria-hidden="true" /></button>
+        {onEdit ? <button type="button" className="product-button quiet" onClick={edit}>Edit</button> : null}
+        <button type="button" className="ui-close" onClick={() => leave()} aria-label="Close" data-autofocus><LuX aria-hidden="true" /></button>
       </header>
 
       <div className="client-body">
         <Facts item={visits} today={today} known={visitsKnown} />
+
+        {lead.email && emailConsentStatus === "withdrawn" ? (
+          <p className="client-off">
+            {customerUnsubscribed ? "This client unsubscribed from your emails." : "Follow-up emails are off for this client."}
+            {phone ? " Call or text instead." : ""}
+          </p>
+        ) : null}
 
         <div className="client-actions">
           {canDraft ? (
@@ -431,15 +472,9 @@ function Client({
           {onOpenAppointments ? (
             <button type="button" className={`product-button${mainAction === "book" ? " primary" : ""}`} onClick={() => leave(onOpenAppointments)}>Book</button>
           ) : null}
-          {onContacted && state !== "booked" && state !== "waiting" ? (
-            <button type="button" className="product-button quiet is-wide" onClick={() => leave(onContacted)}>Mark as contacted</button>
-          ) : null}
         </div>
-        {lead.email && emailConsentStatus === "withdrawn" ? (
-          <p className="client-line-note">
-            {customerUnsubscribed ? "This client unsubscribed from your emails." : "Follow-up emails are off for this client."}
-            {phone ? " Call or text instead." : ""}
-          </p>
+        {onContacted && state !== "booked" && state !== "waiting" ? (
+          <button type="button" className="product-button quiet client-contacted" onClick={() => leave(onContacted)}>Mark as contacted</button>
         ) : null}
 
         {lead.email && lead.email_delivery ? (
@@ -450,7 +485,7 @@ function Client({
               {lead.email_delivery.date ? <span>{formatDateTime(lead.email_delivery.date)}</span> : null}
             </span>
             {getWorkspaceCapabilities(user).isWorkspaceOwner ? (
-              <button type="button" className="product-button" onClick={onEdit}>Correct email address</button>
+              <button type="button" className="product-button" onClick={edit}>Correct email address</button>
             ) : null}
           </div>
         ) : null}
@@ -550,7 +585,7 @@ function Client({
 
         {lead.email ? (
           <Section title="Email permission" note={emailNote}>
-            <div className="ui-field">
+            <div className="ui-field client-permission" data-status={emailConsentStatus} data-chosen={PERMISSION[emailConsentStatus]}>
               <label htmlFor="client-permission">Follow-up email status</label>
               <select
                 id="client-permission"
@@ -560,9 +595,9 @@ function Client({
                 onChange={(event) => updateEmailPermission(event.target.value)}
                 aria-describedby="client-permission-note"
               >
-                <option value="unknown" disabled={emailConsentStatus === "withdrawn"}>Permission not recorded</option>
-                <option value="confirmed">Customer gave permission for marketing emails</option>
-                <option value="withdrawn">Do not send follow-up emails</option>
+                <option value="unknown" disabled={emailConsentStatus === "withdrawn"}>{PERMISSION.unknown}</option>
+                <option value="confirmed">{PERMISSION.confirmed}</option>
+                <option value="withdrawn">{PERMISSION.withdrawn}</option>
               </select>
             </div>
             {customerUnsubscribed ? (
@@ -586,7 +621,7 @@ function Client({
 
         <Section title="Details">
           <dl className="client-details">
-            <Detail label="Phone" value={phone} />
+            <Detail label="Phone" value={formatPhone(phone)} />
             <Detail label="Email" value={lead.email} />
             <Detail label="Birthday" value={formatBirthday(lead.birthday)} />
             <Detail label="Owner" value={lead.owner || userEmail} />

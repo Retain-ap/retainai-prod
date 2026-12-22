@@ -31,17 +31,16 @@ const GROUPS = [
 ];
 const TABS = [
   { key: "", title: "All" },
-  ...GROUPS.slice(0, 1),
-  GROUPS[2],
-  GROUPS[3],
+  ...GROUPS,
   { key: "booked", title: "Booked", none: "No one has a visit booked." },
-  GROUPS[1],
 ];
 const RANK = { due: 0, quiet: 1, soon: 2, waiting: 3 };
 const rank = (group) => RANK[group] ?? 4;
 
 const nameOf = (lead) => lead.name || lead.email || lead.phone || "Unnamed client";
 const keyOf = (lead) => String(lead.id || lead.email || "");
+// The name a row goes by on the page, the same one Today gives it.
+const rowId = (key) => `c-${key}`;
 const digits = (value) => String(value || "").replace(/\D/g, "");
 
 function contactWords({ last, days } = {}) {
@@ -56,13 +55,14 @@ function byGroup(a, b) {
   if (rank(a.group) < 4) return a.item.daysUntilDue - b.item.daysUntilDue || a.name.localeCompare(b.name);
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
 }
+const bySoonest = (a, b) => a.item.bookedFor.localeCompare(b.item.bookedFor);
 
 /** A client's row. Drawn again only when something in it changed, so a list of hundreds stays quick. */
 const ClientRow = memo(function ClientRow({ row, today, attention, lines, onOpen, onDraft, onContacted }) {
   const act = attention || row.group === "due" || row.group === "quiet";
   return (
     <VisitRow
-      id={row.key}
+      id={rowId(row.key)}
       name={row.name}
       detail={attention ? row.contact : row.detail}
       item={row.item}
@@ -139,7 +139,7 @@ export default function LeadsDashboard({
         contact: contactWords(reached),
         days: reached.days,
         needsAttention: reached.status !== "active",
-        draft: Boolean(canDraft && lead.email && !lead.email_opt_out && !lead.email_delivery),
+        draft: Boolean(canDraft && lead.email && !lead.email_opt_out && lead.email_consent_status !== "withdrawn" && !lead.email_delivery),
         phone: lead.phone || lead.whatsapp || "",
         text: [lead.name, lead.email, ...(lead.tags || [])].join(" ").toLowerCase(),
         digits: digits(lead.phone || lead.whatsapp),
@@ -167,10 +167,13 @@ export default function LeadsDashboard({
   const found = useMemo(() => rows.filter(matches), [rows, matches]);
   const counts = useMemo(() => found.reduce((sum, row) => ({ ...sum, [row.group]: (sum[row.group] || 0) + 1 }), { "": found.length }), [found]);
 
-  const current = attentionOnly ? "attention" : visitsKnown && TABS.some((tab) => tab.key === filter) ? filter : "";
+  // None of the lists can be told apart without the bookings: then everyone is shown.
+  const current = !visitsKnown ? "" : attentionOnly ? "attention" : TABS.some((tab) => tab.key === filter) ? filter : "";
   const listed = useMemo(() => {
     if (current === "attention") return attention.filter(matches);
-    return current ? found.filter((row) => row.group === current) : found;
+    if (!current) return found;
+    const group = found.filter((row) => row.group === current);
+    return current === "booked" ? group.sort(bySoonest) : group;
   }, [current, attention, found, matches]);
   // Everyone is listed under headings that say why they are in that order.
   const sections = useMemo(() => {
@@ -221,7 +224,8 @@ export default function LeadsDashboard({
     if (!row) return;
     const shown = latest.current.listed;
     const at = shown.findIndex((item) => item.key === key);
-    nextFocus.current = (shown[at + 1] || shown[at - 1])?.key || "list";
+    const next = shown[at + 1] || shown[at - 1];
+    nextFocus.current = next ? rowId(next.key) : "list";
     setContacted((now) => ({ ...now, [key]: new Date().toISOString() }));
     try {
       await latest.current.onContactedLead?.(row.lead);
@@ -311,7 +315,7 @@ export default function LeadsDashboard({
                 <LuSearch aria-hidden="true" />
                 <input
                   className="product-input"
-                  placeholder="Name, email, phone or tag"
+                  placeholder="Name, phone or tag"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   autoComplete="off"
@@ -366,9 +370,9 @@ export default function LeadsDashboard({
             </div>
           ) : null}
 
-          {!waiting && attentionOnly && listed.length ? (
+          {!waiting && current === "attention" && listed.length ? (
             <p className="clients-why">
-              {plural(listed.length, "client")} with no contact or completed visit in the last 7 days, whatever their usual gap is.
+              <strong>Needs attention.</strong> {plural(listed.length, "client")} with no contact or completed visit in the last 7 days, whether or not they are due.
             </p>
           ) : null}
         </>
@@ -410,12 +414,12 @@ export default function LeadsDashboard({
               <p>
                 {query || chosenTag
                   ? `No matching clients${current ? " in this list" : ""}.`
-                  : attentionOnly
+                  : current === "attention"
                     ? "No clients need attention. You have been in touch with everyone in the last 7 days."
                     : TABS.find((tab) => tab.key === current)?.none}
               </p>
               {query || chosenTag ? <button type="button" className="product-button" onClick={clear}>Clear search</button> : null}
-              {current && !attentionOnly ? <button type="button" className="product-button" onClick={showAll}>Show all clients</button> : null}
+              {current && current !== "attention" ? <button type="button" className="product-button" onClick={showAll}>Show all clients</button> : null}
             </div>
           )}
           {listed.length ? <p className="ui-sr" role="status">{query || chosenTag ? `${plural(listed.length, "client")} found.` : ""}</p> : null}

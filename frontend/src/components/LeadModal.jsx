@@ -19,7 +19,7 @@ export default function LeadModal({ open = true, lead, tags, onClose, onSave }) 
   }
   const changed = useRef(false);
 
-  // A stray press outside must not throw away what was typed.
+  // Neither a stray press outside nor the cross may throw away what was typed.
   const dismiss = () => {
     if (changed.current && !window.confirm("Close without saving your changes?")) return;
     onClose?.();
@@ -34,7 +34,8 @@ export default function LeadModal({ open = true, lead, tags, onClose, onSave }) 
             key={`${shown.visit}-${shown.lead?.id || shown.lead?.email || ""}`}
             contact={shown.lead}
             tags={tags}
-            onClose={onClose}
+            onDismiss={dismiss}
+            onCancel={onClose}
             onSave={onSave}
             changed={changed}
           />
@@ -44,7 +45,7 @@ export default function LeadModal({ open = true, lead, tags, onClose, onSave }) 
   );
 }
 
-function ClientForm({ contact, tags, onClose, onSave, changed }) {
+function ClientForm({ contact, tags, onDismiss, onCancel, onSave, changed }) {
   const lead = withoutPlaceholder(contact);
   const [name, setName] = useState(lead?.name || "");
   const [email, setEmail] = useState(lead?.email || "");
@@ -86,7 +87,7 @@ function ClientForm({ contact, tags, onClose, onSave, changed }) {
     <form className="client-form" onSubmit={handleSave}>
       <div className="ui-dialog-head">
         <DialogTitle as="h2">{lead ? "Edit client" : "Add client"}</DialogTitle>
-        <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
+        <button type="button" className="ui-close" onClick={onDismiss} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
 
       <div className="client-form-fields">
@@ -161,7 +162,7 @@ function ClientForm({ contact, tags, onClose, onSave, changed }) {
 
       <div className="ui-actions client-form-actions">
         <button type="submit" className="product-button primary">Save</button>
-        <button type="button" className="product-button" onClick={onClose}>Cancel</button>
+        <button type="button" className="product-button" onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );

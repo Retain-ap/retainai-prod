@@ -54,7 +54,8 @@
   color: var(--ui-ink);
   transition: background-color var(--t-press) linear;
 }
-.import-source.active { border-color: var(--ui-action); background: var(--ui-action); color: var(--ui-on-action); font-weight: 600; }
+/* Chosen, the way a tag is: a solid button here would compete with Import. */
+.import-source.active { border-color: var(--ui-action); background: var(--ui-action-soft); box-shadow: inset 0 0 0 1px var(--ui-action); color: var(--ui-action); font-weight: 650; }
 @media (hover: hover) { .import-source:not(.active):hover { background: var(--ui-field); } }
 .import-guide { margin-top: 18px; }
 .import-guide p { max-width: 65ch; margin: 0 0 8px; line-height: 1.55; }

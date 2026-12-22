@@ -21,7 +21,7 @@
   font-weight: 650;
 }
 .tag-option:active { background: var(--ui-field-2); }
-.tags-new { display: flex; gap: 8px; }
+.tags-new { display: flex; gap: 8px; margin-top: 6px; }
 .tags-new .product-input { flex: 1 1 140px; min-width: 0; }
 .tags > .ui-link { justify-self: start; }
 @media (hover: hover) {
