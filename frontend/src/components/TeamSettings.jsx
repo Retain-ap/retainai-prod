@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
 import FlipScope from "./FlipScope";
 import { fold } from "./clientText";
@@ -96,8 +96,15 @@ export default function TeamSettings({ user }) {
       .some((value) => fold(value).includes(words)));
   }, [members, search]);
 
+  // One change per person at a time: two at once can reach the server in either order.
+  const savingRoles = useRef(new Set());
+  const [heldRoles, setHeldRoles] = useState([]);
   const setRole = async (member, role) => {
+    const saving = savingRoles.current;
+    if (saving.has(member.email)) throw new Error(`The role for ${nameOf(member)} is still being saved. Try again in a moment.`);
     const swap = (next) => setMembers((current) => current.map((item) => (item.email === member.email ? { ...item, ...next } : item)));
+    saving.add(member.email);
+    setHeldRoles([...saving]);
     swap({ role });
     try {
       const data = await teamAction("team/role", { email: member.email, role });
@@ -105,6 +112,9 @@ export default function TeamSettings({ user }) {
     } catch (failure) {
       swap({ role: member.role });
       throw failure;
+    } finally {
+      saving.delete(member.email);
+      setHeldRoles([...saving]);
     }
   };
 
@@ -190,7 +200,7 @@ export default function TeamSettings({ user }) {
                       : !canManage ? <span className="set-only">{roleName(member.role)}</span>
                       : (
                         <>
-                          <select className="product-input" aria-label={`Role for ${nameOf(member)}`} value={member.role || "member"} onChange={(event) => changeRole(member, event.target.value)}>
+                          <select className="product-input" aria-label={`Role for ${nameOf(member)}`} value={member.role || "member"} aria-disabled={heldRoles.includes(member.email) || undefined} onChange={(event) => changeRole(member, event.target.value)}>
                             <option value="manager">Manager</option>
                             <option value="member">Member</option>
                           </select>

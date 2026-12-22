@@ -210,6 +210,7 @@ form > .set-save:is(.is-held, :has(:focus-visible)) { position: sticky; bottom: 
 .set-people strong { display: block; overflow-wrap: anywhere; font-weight: 650; }
 .set-people small { display: block; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.45; overflow-wrap: anywhere; }
 .set-people select { width: 8.5rem; }
+.set-people select[aria-disabled="true"] { opacity: .7; cursor: progress; }
 .set-people .set-actions { grid-column: 2 / -1; justify-content: flex-end; gap: 0 4px; }
 .set-people .set-actions, .set-people li > .set-red { margin-right: -11px; }
 .set-people .set-only { grid-column: 2 / -1; color: var(--ui-ink-2); }
