@@ -46,6 +46,7 @@ import useAppointmentFeed from "./useAppointmentFeed";
 import useLeaveGuard from "./useLeaveGuard";
 import { startSignOut } from "./SignOutGate";
 import { readLocal, writeLocal } from "../browserStorage";
+import { clientsByEmail } from "../rebooking";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
   appointmentDateTimeParts,
@@ -158,7 +159,7 @@ function appointmentSignature(appointment) {
   ].join("|");
 }
 
-function normalizeBackendAppointment(appointment, leads) {
+function normalizeBackendAppointment(appointment, leads, byEmail) {
   const parsed = parseAppointmentDateTime(appointment?.appointment_time || "");
   const parts = appointmentDateTimeParts(
     appointment?.appointment_time,
@@ -166,9 +167,9 @@ function normalizeBackendAppointment(appointment, leads) {
   );
   if (!parsed || !parts) return null;
   const lead =
-    (leads || []).find(
-      (candidate) => String(candidate?.id || "") === String(appointment?.lead_id || "")
-    ) || {
+    (appointment?.lead_id
+      ? (leads || []).find((candidate) => String(candidate?.id || "") === String(appointment.lead_id))
+      : byEmail.get(normEmail(appointment?.lead_email))) || {
       id: appointment?.lead_id || "",
       name:
         appointment?.lead_full_name ||
@@ -1290,8 +1291,9 @@ function CrmDashboard({ authenticatedUser }) {
   }, [appointmentWorkspace]);
 
   const crmAppointments = useMemo(() => {
+    const byEmail = clientsByEmail(leads);
     const backend = (backendAppointments || [])
-      .map((appointment) => normalizeBackendAppointment(appointment, leads))
+      .map((appointment) => normalizeBackendAppointment(appointment, leads, byEmail))
       .filter(Boolean);
     const backendSignatures = new Set(backend.map(appointmentSignature));
     const unmatchedLegacy = getAppointmentsFromLeads(leads).filter(

@@ -27,7 +27,7 @@ function allVisits({ leads = [], appointments = [], user, today, timeZone }) {
     rebookingSuggestions({ leads, appointments, user, today, timeZone }).map((item) => [item.lead, item])
   );
   const from = Date.parse(`${today}T00:00:00Z`);
-  const known = visitsByLead(appointments, from);
+  const known = visitsByLead(appointments, from, leads);
   leads.forEach((lead) => {
     if (out.has(lead)) return;
     const next = known.get(keyOf(lead))?.upcoming.find((day) => day >= from);

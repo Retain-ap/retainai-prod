@@ -1,4 +1,5 @@
 import { plural, visitState } from "../visitState";
+import { instant } from "./clientActivity";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -29,7 +30,7 @@ export function onSchedule(lead, item, now = Date.now()) {
   const state = visitState(item);
   if (state === "late") return false;
   return ["booked", "soon", "ok"].includes(state)
-    || now - Date.parse(lead.createdAt || lead.created_at || "") < 7 * DAY;
+    || now - instant(lead.createdAt || lead.created_at) < 7 * DAY;
 }
 
 /**

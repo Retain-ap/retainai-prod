@@ -44,6 +44,15 @@ def instant(value, zone=UTC):
         return None
 
 
+def _contacted(value, zone):
+    """When a contact was recorded, as UTC. A day without a time is that day in `zone`."""
+    try:
+        # From its first moment, also where the clocks skipped midnight.
+        return dt.datetime.combine(dt.date.fromisoformat(str(value or "").strip()), dt.time(), zone).astimezone(UTC)
+    except (ValueError, OverflowError):
+        return instant(value)
+
+
 def _day(row):
     try:
         day = dt.date.fromisoformat(str(row.get("date") or row.get("appointment_time") or "")[:10])
@@ -137,13 +146,17 @@ def _rows_by_client(leads, appointments):
 
 
 def _last_seen(lead, rows, zone, now):
-    """The latest contact or completed visit up to now, or None."""
-    latest = max((at for field in CONTACT_FIELDS if (at := instant(lead.get(field))) and at <= now), default=None)
+    """The latest contact or completed visit up to now, or None.
+
+    Year one stands for no date at all, and cannot be shown in every zone.
+    """
+    latest = max((at for field in CONTACT_FIELDS
+                  if (at := _contacted(lead.get(field), zone)) and at.year > 1 and at <= now), default=None)
     for row in rows:
         if not _came_in(row):
             continue
         at = instant(row.get("appointment_time") or f"{row.get('date')}T{row.get('time') or '00:00'}", zone)
-        if at and at <= now and (latest is None or at > latest):
+        if at and at.year > 1 and at <= now and (latest is None or at > latest):
             latest = at
     return latest
 

@@ -111,6 +111,25 @@ test("contacted from a client's details shows at once and is put back, in plain 
   expect(screen.queryByText(/failed to fetch/i)).toBeNull();
 });
 
+test("a booking that carries only an email address is given to the one client who has it", async () => {
+  const slot = { appointment_time: "2026-12-15T16:00:00Z", timezone: "America/Toronto", title: "Cut" };
+  server.leads = [
+    // The calendar has this visit as cancelled since.
+    { ...lily, email: "Lily@example.test", appointments: [{ date: "2026-12-15", time: "11:00", title: "Cut", done: true }] },
+    { ...theo, email: "family@example.test" },
+    { id: "may", name: "May Park", email: "family@example.test" },
+  ];
+  server.visits = [
+    { ...slot, id: "v1", lead_email: "lily@example.test", status: "cancelled", done: true },
+    { ...slot, id: "v2", lead_email: "family@example.test", status: "scheduled", done: false },
+  ];
+  await mount();
+  await waitFor(() => expect(drawer.props.appointments).toHaveLength(2));
+  const [hers, shared] = drawer.props.appointments;
+  expect(hers).toMatchObject({ status: "cancelled", lead: { id: "lily" } });
+  expect(shared.lead).toMatchObject({ id: "", email: "family@example.test" });
+});
+
 test("a client deleted on another device is never written back from an open page", async () => {
   await mount();
   const gone = { id: "gone", name: "Gone Client" };
