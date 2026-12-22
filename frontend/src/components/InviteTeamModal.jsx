@@ -9,8 +9,8 @@ import "./settings.css";
 export const TEAM_CHANGED = "retainai:team-changed";
 
 const ROLES = [
-  ["member", "Member", "Works with clients, messages, the calendar and notifications."],
-  ["manager", "Manager", "Works with clients, messages, the calendar, analytics and automations."],
+  ["member", "Member", "Works with clients, messages, the calendar and insights. Can see automations, but not change them."],
+  ["manager", "Manager", "Does everything a member does, and can change automations."],
 ];
 
 export const roleName = (role) => (role === "manager" ? "Manager" : "Member");
