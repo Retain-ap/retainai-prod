@@ -544,10 +544,14 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     return result?.conflicts || [];
   }
 
+  const visitOf = (current, booking) => {
+    const lead = current.find(({ id }) => String(id) === booking.leadId);
+    return (lead?.appointments || []).find((item, index) => localAppointmentKey(lead.id, item, index) === booking.id);
+  };
+
   /** The visit as it is kept now. If it is gone, ended another way than `from`, or has other `edits`, it stays as it is. */
   const keptVisit = (current, booking, from = booking.status, edits = {}) => {
-    const lead = current.find(({ id }) => String(id) === booking.leadId);
-    const visit = (lead?.appointments || []).find((item, index) => localAppointmentKey(lead.id, item, index) === booking.id);
+    const visit = visitOf(current, booking);
     const same = visit && appointmentStatus(visit) === from
       && Object.keys(edits).every((field) => [booking.kept[field], edits[field]].some((value) => sameValue(visit[field] || "", value || "")));
     if (!same) throw newerThan(booking);
@@ -836,7 +840,9 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
     // Found by its address alone, the client can have changed since the dialog opened.
     const onlyWith = booking.server && !booking.server.lead_id ? booking.email.trim().toLowerCase() : "";
     const notSaved = await updateLeads((current) => {
-      const kept = booking.server ? null : keptVisit(current, booking);
+      // Its own note is there already when the answer to an earlier press was lost.
+      const mine = (current.find(({ id }) => String(id) === booking.leadId)?.updates || []).some((item) => item?.id === noteId);
+      const kept = booking.server ? null : mine ? visitOf(current, booking) : keptVisit(current, booking);
       const noted = (visit) => (visit === kept ? { ...visit, done: true, status, notes: withNote(visit.notes, summary) } : visit);
       return current.map((lead) => (String(lead.id) !== booking.leadId ? lead : {
         ...lead,

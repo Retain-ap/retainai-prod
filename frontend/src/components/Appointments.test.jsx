@@ -904,6 +904,30 @@ describe("a change whose answer never came", () => {
     expect(stored[0].updates).toHaveLength(1);
   });
 
+  test.each([["Completed", "completed"], ["No-show", "no_show"]])("%s, leaves one visit note on a visit kept on the client's record too", async (outcome, status) => {
+    stampedServer([]);
+    let stored = [lead];
+    let lose = true;
+    const page = () => <NoticeProvider><Appointments user={user} leads={stored} setLeads={vi.fn()} saveLeads={saveLeads} /></NoticeProvider>;
+    const saveLeads = vi.fn(async (_next, _from, change) => {
+      stored = change(stored);
+      rerender(page());
+      if (lose) throw Object.assign(new Error("RetainAI could not be reached."), { lost: true });
+      return { leads: stored, conflicts: [] };
+    });
+    window.history.replaceState(null, "", "/?capture=1");
+    const { rerender } = render(page());
+    const dialog = within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" }));
+    fireEvent.click(dialog.getByRole("button", { name: outcome }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Check Jamie's booking before trying again.");
+    lose = false;
+    fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
+    expect(await screen.findByText("Saved to Jamie.")).toBeInTheDocument();
+    expect(stored[0].updates).toHaveLength(1);
+    expect(stored[0].appointments.filter((visit) => visit.status === status && visit.notes.includes(`Visit outcome: ${outcome}`))).toHaveLength(1);
+  });
+
   test("may be a booking that was added, and the form says so", async () => {
     stampedServer([]);
     const dialog = await fillBooking();

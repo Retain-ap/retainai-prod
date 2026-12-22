@@ -54,6 +54,16 @@ const takeKept = (key) => {
 };
 const joined = (first, second, between = "\n") => [first, second].filter((text) => text?.trim()).join(between);
 
+// The last note and reminder of a client that got no answer. They can be stored
+// all the same, so the same words sent again soon are the same one, not a second one.
+const unanswered = new Map();
+const sentBefore = (key, text) => {
+  const item = unanswered.get(key);
+  unanswered.delete(key);
+  return item?.text === text && Date.now() - Date.parse(item.date) < 15 * 60 * 1000 ? item : null;
+};
+const MAYBE_SAVED = "RetainAI could not be reached. This may already be saved, so check before trying again.";
+
 const newId = (kind) => `${kind}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 // Older reminders are stored without an id. Theirs has to be the same each time the client is read.
@@ -279,10 +289,11 @@ function Client({
   const here = useRef(false);
   const noteKey = `note ${userEmail} ${leadKey(lead)}`;
   const reminderKey = `reminder ${userEmail} ${leadKey(lead)}`;
-  const failed = useCallback((say, text, later) => {
-    if (here.current) say(text, true);
-    else notify(later, { tone: "bad" });
-  }, [notify]);
+  const failed = useCallback((error, say, text, later) => {
+    if (error?.lost) window.dispatchEvent(new Event("leads:changed"));
+    if (here.current) say(error?.lost ? MAYBE_SAVED : text, true);
+    else notify(error?.lost ? `RetainAI could not be reached. Your last change for ${name} may already be saved, so check before trying again.` : later, { tone: "bad" });
+  }, [notify, name]);
 
   // ---------- notes ----------
   const notes = useMemo(
@@ -307,7 +318,12 @@ function Client({
     event.preventDefault();
     const text = noteText.trim();
     if (!text) return;
-    const note = { id: newId("note"), type: "note", text, date: new Date().toISOString(), author: "user" };
+    const note = sentBefore(noteKey, text) || { id: newId("note"), type: "note", text, date: new Date().toISOString(), author: "user" };
+    if (savedUpdates.some((item) => item.id === note.id)) {
+      stopWriting();
+      sayNote("Note saved");
+      return;
+    }
     const next = [...savedUpdates, note];
     setSavedUpdates(next);
     stopWriting();
@@ -319,11 +335,12 @@ function Client({
       console.warn("Failed to save the note:", error);
       if (error?.kept) { sayNote(""); return; }
       setSavedUpdates((now) => now.filter((item) => item.id !== note.id));
+      if (error?.lost) unanswered.set(noteKey, note);
       if (here.current) {
         setNoteText((typed) => joined(text, typed));
         setWriting(true);
       } else keep(noteKey, text);
-      failed(sayNote, "Could not save the note", `The note for ${name} was not saved. Open their details again to save it.`);
+      failed(error, sayNote, "Could not save the note", `The note for ${name} was not saved. Open their details again to save it.`);
     }
   };
 
@@ -349,7 +366,7 @@ function Client({
     target?.focus({ preventScroll: true });
   }, [gone]);
 
-  const persistReminders = async (next, later = `The change to the reminders for ${name} was not saved.`) => {
+  const persistReminders = async (next, later = `The change to the reminders for ${name} was not saved.`, added = null) => {
     const before = reminders;
     setReminders(next);
     sayReminder("Saving…");
@@ -368,7 +385,8 @@ function Client({
       // The dashboard kept the change and offers to save it again: one owner, one notice.
       if (error?.kept) { sayReminder(""); return true; }
       setReminders((now) => (now === next ? before : now));
-      failed(sayReminder, "Could not save reminders", later);
+      failed(error, sayReminder, "Could not save reminders", later);
+      if (error?.lost && added) unanswered.set(reminderKey, added);
       return false;
     }
   };
@@ -379,9 +397,15 @@ function Client({
     if (!text) return;
     setNewReminder("");
     setRemoved(null);
+    const reminder = sentBefore(reminderKey, text) || { id: newId("rem"), text, date: new Date().toISOString(), done: false };
+    if (reminders.some((item) => item.id === reminder.id)) {
+      sayReminder("Reminders saved");
+      return;
+    }
     const saved = await persistReminders(
-      [...reminders, { id: newId("rem"), text, date: new Date().toISOString(), done: false }],
-      `The reminder for ${name} was not saved. Open their details again to save it.`
+      [...reminders, reminder],
+      `The reminder for ${name} was not saved. Open their details again to save it.`,
+      reminder
     );
     if (saved) return;
     if (here.current) setNewReminder((typed) => joined(text, typed, " "));

@@ -457,6 +457,72 @@ describe("what can be done for one client", () => {
     warn.mockRestore();
   });
 
+  describe("when the answer to a save is lost", () => {
+    const words = "RetainAI could not be reached. This may already be saved, so check before trying again.";
+    const lost = () => Object.assign(new Error("RetainAI could not be reached."), { lost: true });
+    let warn;
+    beforeEach(() => { warn = vi.spyOn(console, "warn").mockImplementation(() => {}); });
+    afterEach(() => warn.mockRestore());
+    // The server keeps the first save. `reread` is the list read again since.
+    const again = async (id, field, write, reread) => {
+      let stored = { ...lily, id };
+      const save = vi.fn(async (_lead, patch) => {
+        stored = { ...stored, ...patch };
+        if (save.mock.calls.length === 1) throw lost();
+        return stored;
+      });
+      const asked = vi.fn();
+      window.addEventListener("leads:changed", asked, { once: true });
+      const drawer = (lead) => <LeadDrawer lead={lead} visits={late} today={today} onUpdateLead={save} />;
+      const { rerender } = render(drawer({ ...lily, id }));
+      write();
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(asked).toHaveBeenCalledTimes(1);
+      const [first] = stored[field];
+      if (reread) rerender(drawer(stored));
+      return { save, first, stored: () => stored[field] };
+    };
+
+    test.each([["before", false], ["after", true]])("a note saved again %s the list is read again is still one note", async (when, reread) => {
+      const { first, stored } = await again(`note-${when}`, "updates", () => {
+        fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+        fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to latex" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      }, reread);
+      expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Allergic to latex");
+      fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      expect(await screen.findByText("Note saved")).toBeInTheDocument();
+      expect(stored()).toEqual([first]);
+      expect(screen.getAllByText("Allergic to latex")).toHaveLength(1);
+    });
+
+    test("other words are another note", async () => {
+      const { first, stored } = await again("note-other", "updates", () => {
+        fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+        fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to latex" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      }, true);
+      fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Prefers mornings" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      expect(await screen.findByText("Note saved")).toBeInTheDocument();
+      expect(stored()).toEqual([first, expect.objectContaining({ text: "Prefers mornings" })]);
+    });
+
+    test.each([["before", false], ["after", true]])("a reminder added again %s the list is read again is still one reminder", async (when, reread) => {
+      const add = () => fireEvent.submit(screen.getByRole("textbox", { name: "New reminder" }));
+      const { first, stored } = await again(`reminder-${when}`, "reminders", () => {
+        fireEvent.change(screen.getByRole("textbox", { name: "New reminder" }), { target: { value: "Order dye" } });
+        add();
+      }, reread);
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "New reminder" })).toHaveValue("Order dye"));
+      add();
+      expect(await screen.findByText("Reminders saved")).toBeInTheDocument();
+      expect(stored()).toEqual([first]);
+      expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+      expect(screen.getByRole("textbox", { name: "New reminder" })).toHaveValue("");
+    });
+  });
+
   test("a note that fails after its client was closed is announced, and is in the box when they are opened again", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     let fail;
