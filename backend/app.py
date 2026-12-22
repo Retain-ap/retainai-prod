@@ -8946,6 +8946,13 @@ def _normalize_quiet_time(value: Any) -> Optional[str]:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def _automation_profile(workspace):
+    profile = load_user_profile(workspace) or {}
+    if not profile.get("timezone"):
+        profile = {**profile, "timezone": _workspace_appointment_timezone(workspace)}
+    return profile
+
+
 def _automation_timezone(profile: Dict[str, Any]) -> ZoneInfo:
     name = str(
         profile.get("timezone")
@@ -9029,11 +9036,7 @@ def trig_completed_appointment(lead: Dict[str, Any], within_days: int = 2) -> bo
     for appt in (lead.get("appointments") or []):
         if not isinstance(appt, dict):
             continue
-        status = str(appt.get("status") or "").strip().lower().replace("_", "-")
-        completed = status in ("completed", "complete", "done") or bool(
-            appt.get("done") or appt.get("completed") or appt.get("is_done")
-        )
-        if not completed:
+        if not automation_state.visit_matches_status(appt, "appointment_completed"):
             continue
         appointment_at = dt_parse(appt.get("appointment_time"))
         if appointment_at and _td(0) <= current - appointment_at <= window:
@@ -9067,11 +9070,20 @@ def render_text(tmpl: str, lead: Dict[str, Any], run: Dict[str, Any], profile: D
         first_name = "there"
     out = tmpl
     out = out.replace("{{business_name}}", business_name)
+    out = out.replace("{{appointment_time}}", str(lead.get("appointment_time") or "your scheduled time"))
     out = out.replace("{{booking_link}}", booking_link)
     out = out.replace("{{lead.first_name}}", first_name)
     out = out.replace("{{lead.full_name}}", full_name)
     out = out.replace("{{last_ai_text}}", (run.get("memo", {}).get("last_ai_text") or ""))
     return out
+
+def _automation_email_html(step, lead, run, profile):
+    if "body" in step:
+        text = render_text(step.get("body") or "", lead, run, profile)
+        return html.escape(text, quote=False).replace("\n", "<br>")
+    template = step.get("html") or "<p>Hi {{lead.first_name}}, just checking in. <a href='{{booking_link}}'>Book here</a>.</p>"
+    return render_text(template, lead, run, profile).replace("\n", "<br>")
+
 
 def contains_blockers(text: str) -> bool:
     return MISSING in (text or "")
@@ -9135,12 +9147,13 @@ def build_wa_params(count: int, lead: dict, profile: dict, run: dict, rendered_t
     vals = (vals + [""] * count)[:count]
     return vals
 
-def append_automation_chat_message(user_email: str, lead_id: str, text: str):
+def append_automation_chat_message(user_email: str, lead_id: str, text: str, provider_id=None):
     try:
         if not user_email or not lead_id:
             return
         row = {
-            "id": f"waauto_{uuid4().hex[:16]}",
+            "id": provider_id or f"waauto_{uuid4().hex[:16]}",
+            "message_id": provider_id,
             "from": "user",
             "direction": "outbound",
             "text": _wa_readable_text(text),
@@ -9155,26 +9168,71 @@ def append_automation_chat_message(user_email: str, lead_id: str, text: str):
     except Exception as e:
         print("[Automations] append_chat_message error:", e)
 
-def can_send(run: Dict[str, Any], channel: str, per_hours: int) -> bool:
-    last = (run.get("last_sent") or {}).get(channel)
-    if not last:
-        return True
+def _reminder_slot(visit, zone):
+    status = str(visit.get("status") or "scheduled").strip().lower()
+    if status not in ("scheduled", "booked", "confirmed", "pending"):
+        return None
+    if any(visit.get(flag) for flag in ("done", "completed", "is_done", "cancelled", "canceled")):
+        return None
     try:
-        last_dt = datetime.datetime.fromisoformat(last)
-    except Exception:
-        return True
-    return (now_utc() - last_dt) >= _td(hours=per_hours)
+        local = _parse_appointment_datetime(
+            visit.get("appointment_time"), visit.get("timezone") or zone.key
+        ).astimezone(zone)
+    except ValueError:
+        return None
+    if local.date() == now_utc().astimezone(zone).date() + _td(days=1):
+        return local
+    return None
+
+
+def _dispatch_step(delivery_key, deliver, lead, caps, profile, run, channel, details=None):
+    workspace = delivery_key[1]
+
+    def claim():
+        return dispatch_safety.dispatch_once(
+            FILE_EMAIL_DISPATCH, delivery_key, deliver, details=details,
+            is_eligible=lambda: _account_has_access((load_users() or {}).get(workspace, {})),
+            allowance=_daily_allowance(lead, caps, profile),
+        )
+
+    if not run.get("appointment_id"):
+        return claim()
+
+    # Same flock as Square and Calendly. Recheck the current booking and
+    # contact assignment after message preparation, through provider handoff.
+    with dispatch_safety.exclusive(APPOINTMENTS_FILE, blocking=True):
+        contacts = automation_state.calendar_contacts(
+            (load_leads() or {}).get(workspace) or [], (load_appointments() or {}).get(workspace) or []
+        )
+        current = next((c for c in contacts if str(c["id"]) == run["lead_id"]), {})
+        for visit in current.get("appointments", []):
+            when = visit.get("appointment_time") or visit.get("updated_at")
+            if str(visit.get("id") or f"{run['lead_id']}@{when}") != run["appointment_id"]:
+                continue
+            if "reminder_slot" in run:
+                slot = _reminder_slot(visit, _automation_timezone(profile))
+                if slot and slot.timestamp() == run["reminder_slot"] and not run.get("last_sent"):
+                    return claim()
+            elif automation_state.visit_matches_status(visit, run["visit_trigger"]):
+                return claim()
+    _record_automation_action(run, channel, "skipped", {"reason": "This appointment no longer needs a message."})
+    return None
+
+
+def _daily_allowance(lead, caps, profile):
+    zone = _automation_timezone(profile)
+    return (lead.get("id") or lead.get("email"), lambda: now_utc().astimezone(zone).date().isoformat(),
+            max(1, int(caps.get("per_lead_per_day", 1))))
+
 
 def mark_sent(run: Dict[str, Any], channel: str):
     run.setdefault("last_sent", {})[channel] = now_utc().isoformat()
+    run["daily_receipts"] = True
 
-def send_whatsapp_with_window(flow, step, lead, run, caps, profile) -> bool:
+def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key=None) -> bool:
     if caps.get("respect_quiet_hours", True) and in_quiet_hours(now_utc(), profile):
         return False
 
-    per_hours = int(caps.get("per_lead_per_day", 1)) * 24
-    if not can_send(run, CHANNEL_WHATSAPP, per_hours=per_hours):
-        return False
 
     user_email = (lead.get("owner") or flow.get("owner") or "").lower()
     lead_id = str(lead.get("id") or "")
@@ -9203,30 +9261,49 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile) -> bool:
     except Exception:
         inside24 = False
 
-    if inside24:
-        try:
-            resp = wa_send_text(to, body, user_email)
-            ok = getattr(resp, "status_code", 500) < 400
-        except Exception as e:
-            print("[Automations] WA free-text send error:", e)
-            ok = False
-        if ok:
-            mark_sent(run, CHANNEL_WHATSAPP)
-            append_automation_chat_message(user_email, lead_id, body)
+    def dispatch(send, shown, mode, **extra):
+        details = {}
+
+        def deliver():
+            response = send()
+            if not 200 <= response.status_code < 300:
+                if 400 <= response.status_code < 500 and response.status_code != 408:
+                    details["rejected"] = bool(response.json().get("error"))
+                return False
+            details["provider_id"] = response.json()["messages"][0]["id"]
+            return bool(details["provider_id"])
+
+        if delivery_key is not None:
+            try:
+                fresh = _dispatch_step(delivery_key, deliver, lead, caps, profile, run, "send_whatsapp", details)
+                if fresh is None:
+                    return True
+            except dispatch_safety.DailyLimit:
+                return False
+            except dispatch_safety.DeliveryHeld:
+                run["provider_id"] = details.get("provider_id")
+                raise
+        elif deliver():
+            fresh = True
+        else:
+            raise RuntimeError("WhatsApp delivery could not be confirmed.")
+
+        mark_sent(run, CHANNEL_WHATSAPP)
+        if fresh:
+            append_automation_chat_message(user_email, lead_id, shown, details["provider_id"])
             add_notification(
-                user_email=user_email,
-                subject="Automation WhatsApp sent",
-                message=f"Automation sent a WhatsApp message to {lead.get('name') or lead.get('email') or 'lead'}.",
-                channel="automation",
-                lead_email=lead.get("email") or "",
-                extra={
-                    "lead_name": lead.get("name") or lead.get("first_name") or "",
-                    "type": "automation",
-                },
+                user_email=user_email, subject="Automation WhatsApp sent",
+                message=f"Automation sent a WhatsApp message to {lead.get('name') or lead.get('email') or 'a client'}.",
+                channel="automation", lead_email=lead.get("email") or "",
+                extra={"lead_name": lead.get("name") or lead.get("first_name") or "", "type": "automation"},
             )
-            _record_automation_action(run, "send_whatsapp", "sent", {"to": to, "text": body, "mode": "free_text"})
-            return True
-        raise RuntimeError("WhatsApp rejected the automation message.")
+        _record_automation_action(run, "send_whatsapp", "sent", {
+            "to": to, "text": body, "mode": mode, "provider_id": details.get("provider_id"), **extra,
+        })
+        return True
+
+    if inside24:
+        return dispatch(lambda: wa_send_text(to, body, user_email), body, "free_text")
 
     template_cfg = step.get("template") or {}
     preferred_name = template_cfg.get("name") or step.get("template_name")
@@ -9274,55 +9351,12 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile) -> bool:
         )
         raise RuntimeError(f"WhatsApp template '{tpl_name}' has an unresolved parameter.")
 
-    shown = f"[template:{tpl_name}/{used_lang}] {body}"
-    try:
-        resp = wa_send_template(
-            to,
-            tpl_name,
-            used_lang,
-            params if pcount else None,
-            expected_body_param_count=pcount,
-            workspace_email=user_email,
-        )
-        ok = getattr(resp, "status_code", 500) < 400
-    except Exception as e:
-        try:
-            app.logger.error(
-                "[AUTOMATIONS WA TEMPLATE PREFLIGHT] template=%s language=%s expected=%s provided=%s error=%s",
-                tpl_name, used_lang, pcount, len(params), e,
-            )
-        except Exception:
-            pass
-        ok = False
-    if ok:
-        mark_sent(run, CHANNEL_WHATSAPP)
-        append_automation_chat_message(user_email, lead_id, shown)
-        add_notification(
-            user_email=user_email,
-            subject="Automation WhatsApp sent",
-            message=f"Automation sent a WhatsApp template to {lead.get('name') or lead.get('email') or 'lead'}.",
-            channel="automation",
-            lead_email=lead.get("email") or "",
-            extra={
-                "lead_name": lead.get("name") or lead.get("first_name") or "",
-                "type": "automation",
-                "template_name": tpl_name,
-                "used_language": used_lang,
-            },
-        )
-        _record_automation_action(
-            run,
-            "send_whatsapp",
-            "sent",
-            {
-                "to": to,
-                "text": body,
-                "mode": "approved_template",
-                "template": {"name": tpl_name, "language": used_lang},
-            },
-        )
-        return True
-    raise RuntimeError("WhatsApp rejected the approved template message.")
+    return dispatch(
+        lambda: wa_send_template(to, tpl_name, used_lang, params if pcount else None,
+                                 expected_body_param_count=pcount, workspace_email=user_email),
+        f"[template:{tpl_name}/{used_lang}] {body}", "approved_template",
+        template={"name": tpl_name, "language": used_lang},
+    )
 
 def get_run(state: Dict[str, Any], workspace: str, flow_id: str, lead_key: str) -> Dict[str, Any]:
     if automation_state.legacy_held(state, flow_id):
@@ -9334,7 +9368,7 @@ def get_run(state: Dict[str, Any], workspace: str, flow_id: str, lead_key: str) 
         "done": False,
         "last_sent": {},
         "memo": {},
-        "events": [{"type": "entered", "label": "Lead entered flow", "at": now_utc().isoformat()}],
+        "events": [{"type": "entered", "label": "Client entered flow", "at": now_utc().isoformat()}],
         "error": "",
     })
 
@@ -9353,6 +9387,9 @@ def trigger_met(trigger: Dict[str, Any], lead: Dict[str, Any]) -> bool:
         return trig_no_reply(lead, int(trigger.get("days", 3)))
     if t == "new_lead":
         return trig_new_lead(lead, int(trigger.get("within_hours", 24)))
+    if t == "appointment_reminder":
+        zone = _automation_timezone(_automation_profile(lead.get("owner") or ""))
+        return any(visit.get("id") and _reminder_slot(visit, zone) for visit in lead.get("appointments") or [])
     if t == "appointment_no_show":
         return trig_no_show(lead)
     if t == "appointment_completed":
@@ -9362,7 +9399,8 @@ def trigger_met(trigger: Dict[str, Any], lead: Dict[str, Any]) -> bool:
 def should_auto_stop(flow: Dict[str, Any], lead: Dict[str, Any], run: Dict[str, Any]) -> bool:
     if flow.get("auto_stop_on_reply", True):
         last_inbound = dt_parse(lead.get("last_inbound_at"))
-        if last_inbound and last_inbound > dt_parse(run.get("created_at")):
+        created = dt_parse(run.get("created_at"))
+        if last_inbound and created and last_inbound > created:
             return True
     return False
 
@@ -9520,23 +9558,46 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
                  caps: Dict[str, Any], profile: Dict[str, Any], delivery_key=None) -> bool:
     kind = step.get("type")
 
-    if kind == "wait":
-        last = dt_parse(run.get("last_step_at")) or dt_parse(run.get("created_at")) or now_utc()
-        delta = _td(days=step.get("days", 0), hours=step.get("hours", 0), minutes=step.get("minutes", 0))
-        return now_utc() - last >= delta
+    if delivery_key and kind in ("send_email", "send_whatsapp"):
+        receipt = dispatch_safety.prior_delivery(FILE_EMAIL_DISPATCH, delivery_key)
+        if receipt:
+            if receipt.get("status") == "rejected":
+                raise dispatch_safety.DeliveryRejected("WhatsApp rejected this message. Check the number and template.")
+            if receipt.get("status") != "sent":
+                raise dispatch_safety.DeliveryHeld(dispatch_safety.HOLD_MESSAGE)
+            channel = CHANNEL_WHATSAPP if receipt.get("provider_id") else CHANNEL_EMAIL
+            mark_sent(run, channel)
+            _record_automation_action(run, "send_" + channel, "sent", {
+                "provider_id": receipt.get("provider_id"), "reason": "Earlier delivery confirmed. Nothing was resent.",
+            })
+            return True
 
-    if kind == "if_no_reply":
-        within_days = int(step.get("within_days", 2))
-        if cond_no_reply_since(lead, within_days):
-            for index, s in enumerate(step.get("then") or []):
-                execute_step(flow, s, lead, run, caps, profile, delivery_key=delivery_key + [index] if delivery_key else None)
+    if kind == "wait":
+        if caps.get("ignore_waits") and (not delivery_key or delivery_key[0] == "live"):
+            return True
+        last = dt_parse(run.get("last_step_at")) or dt_parse(run.get("created_at")) or now_utc()
+        if delivery_key and len(delivery_key) > 5:
+            last = now_utc()
+        delta = _td(days=step.get("days", 0), hours=step.get("hours", 0), minutes=step.get("minutes", 0))
+        deadline = dt_parse(run.setdefault("wait_until", (last + delta).isoformat()))
+        if now_utc() < deadline:
+            return False
+        run.pop("wait_until")
         return True
 
-    if kind == "if_no_booking":
-        within_days = int(step.get("within_days", 2))
-        if cond_no_booking_since(lead, within_days):
-            for index, s in enumerate(step.get("then") or []):
-                execute_step(flow, s, lead, run, caps, profile, delivery_key=delivery_key + [index] if delivery_key else None)
+    if kind in ("if_no_reply", "if_no_booking"):
+        condition = cond_no_reply_since if kind == "if_no_reply" else cond_no_booking_since
+        cursors = run.setdefault("branches", {})
+        path = ".".join(map(str, delivery_key[4:])) if delivery_key else str(id(step))
+        if path not in cursors and not condition(lead, int(step.get("within_days", 2))):
+            return True
+        children = step.get("then") or []
+        for index in range(cursors.setdefault(path, 0), len(children)):
+            child_key = delivery_key + [index] if delivery_key else None
+            if not execute_step(flow, children[index], lead, run, caps, profile, delivery_key=child_key):
+                return False
+            cursors[path] = index + 1
+        del cursors[path]
         return True
 
     if kind == "ai_draft":
@@ -9551,13 +9612,10 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
         return True
 
     if kind == "send_whatsapp":
-        return send_whatsapp_with_window(flow, step, lead, run, caps, profile)
+        return send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key)
 
     if kind == "send_email":
         if caps.get("respect_quiet_hours", True) and in_quiet_hours(now_utc(), profile):
-            return False
-        per_hours = int(caps.get("per_lead_per_day", 1)) * 24
-        if not can_send(run, CHANNEL_EMAIL, per_hours=per_hours):
             return False
         email = lead.get("email")
         if not email:
@@ -9585,11 +9643,7 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
 
         profile = {**profile, "business_name": business_name}
         subject = render_text(step.get("subject") or "Quick check-in", lead, run, profile)
-        html = render_text(
-            step.get("html") or step.get("body") or "<p>Hi {{lead.first_name}}, just checking in. <a href='{{booking_link}}'>Book here</a>.</p>",
-            lead, run, profile
-        )
-        html = html.replace("\n", "<br>")
+        html = _automation_email_html(step, lead, run, profile)
         if contains_blockers(subject) or contains_blockers(html):
             create_notification(lead.get("owner") or flow.get("owner") or "", "Setup needed",
                                 "Email blocked: missing profile values (booking link / business name).")
@@ -9610,10 +9664,12 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
                 _record_automation_action(run, "send_email", "skipped", {"reason": "Customer address or email permission changed."})
                 return True
             if delivery_key is not None:
-                sent_now = dispatch_safety.dispatch_once(
-                    FILE_EMAIL_DISPATCH, delivery_key, deliver,
-                    is_eligible=lambda: _account_has_access((load_users() or {}).get(owner_email, {})),
-                )
+                try:
+                    sent_now = _dispatch_step(delivery_key, deliver, lead, caps, profile, run, "send_email")
+                    if sent_now is None:
+                        return True
+                except dispatch_safety.DailyLimit:
+                    return False
                 if not sent_now:
                     # The provider accepted this step before a crash/state-write
                     # failure. Advance it without resending or duplicating history.
@@ -9725,6 +9781,7 @@ def _engine_tick_locked(workspace=None):
         save_state(state)
         leads_by_user = load_leads() or {}
         appointments_by_user = load_appointments() or {}
+        statuses = load_statuses() or {}
 
         if not isinstance(flows_db, dict):
             flows_db = {"users": {}}
@@ -9739,7 +9796,15 @@ def _engine_tick_locked(workspace=None):
             try:
                 if not _account_has_access((load_users() or {}).get(user, {})):
                     continue
-                profile = load_user_profile(user)
+                automation_state.reconcile_failures(
+                    automation_state.workspace_state(state, user), user, statuses, create_notification
+                )
+                profile = _automation_profile(user)
+                zone = _automation_timezone(profile)
+                dispatch_safety.carry_daily_sends(
+                    FILE_EMAIL_DISPATCH, user, automation_state.workspace_state(state, user),
+                    now_utc().astimezone(zone).date(), zone,
+                )
                 user_leads = leads_by_user.get(user, []) or []
                 user_appointments = appointments_by_user.get(user, []) or []
 
@@ -9769,49 +9834,36 @@ def _engine_tick_locked(workspace=None):
                         if not isinstance(trigger, dict):
                             trigger = {}
 
-                        for lead in user_leads:
+                        contacts = automation_state.calendar_contacts(user_leads, user_appointments)
+                        runs = automation_state.workspace_state(state, user).setdefault(str(flow_id), {})
+                        reminder = trigger.get("type") == "appointment_reminder"
+                        if reminder:
+                            candidates = list(automation_state.reminders(contacts, lambda v: _reminder_slot(v, zone)))
+                            active = {key for _, key, _ in candidates}
+                            for key, pending in runs.items():
+                                if ("reminder_slot" in pending and key not in active
+                                        and not pending.get("done") and not pending.get("error")):
+                                    pending.update(done=True, completed_at=now_utc().isoformat())
+                                    automation_event(pending, "stopped", "This appointment no longer needs a reminder.")
+                        else:
+                            candidates = automation_state.candidates(contacts, trigger, runs, now_utc, dt_parse, trigger_met)
+                        for lead, lead_key, visit_id in candidates:
+                            run = None
                             try:
-                                if not isinstance(lead, dict):
+                                if (lead.get("owner") or user or "").lower() != user:
                                     continue
-
-                                # Calendar appointments are stored separately from contacts.
-                                # Attach the matching records so appointment-based triggers and
-                                # booking conditions evaluate real production data.
-                                source_lead = lead
-                                lead = dict(source_lead)
-                                lead_id_value = str(lead.get("id") or "")
-                                lead_email_value = str(lead.get("email") or "").strip().lower()
-                                lead["appointments"] = [
-                                    appointment
-                                    for appointment in user_appointments
-                                    if isinstance(appointment, dict)
-                                    and (
-                                        (lead_id_value and str(appointment.get("lead_id") or "") == lead_id_value)
-                                        or (
-                                            lead_email_value
-                                            and str(appointment.get("lead_email") or "").strip().lower() == lead_email_value
-                                        )
-                                    )
-                                ]
-
-                                owner = (lead.get("owner") or user or "").lower()
-                                if owner != user:
+                                if not visit_id and lead_key not in runs and not trigger_met(trigger, lead):
                                     continue
-
-                                lead_id = lead.get("id")
-                                if lead_id is None:
-                                    continue
-
-                                lead_key = str(lead_id)
                                 run = get_run(state, user, flow_id, lead_key)
-
-                                if run.get("done"):
-                                    continue
-
-                                if run.get("step", 0) == 0:
-                                    if not trigger_met(trigger, lead):
-                                        automation_state.workspace_state(state, user).setdefault(str(flow_id), {}).pop(lead_key, None)
+                                if visit_id:
+                                    if run.get("lead_id", str(lead["id"])) != str(lead["id"]):
                                         continue
+                                    run.update(appointment_id=visit_id, lead_id=str(lead["id"]), visit_trigger=trigger["type"])
+                                    if reminder:
+                                        run["reminder_slot"] = lead["reminder_slot"]
+
+                                if run.get("done") or run.get("delivery_failed") or run.get("delivery_held"):
+                                    continue
 
                                 if should_auto_stop(flow, lead, run):
                                     run["done"] = True
@@ -9828,35 +9880,26 @@ def _engine_tick_locked(workspace=None):
 
                                 step = steps[step_index]
                                 run["_action_log"] = []
-                                progressed = execute_step(flow, step, lead, run, caps, profile,
-                                                          delivery_key=["automation", user, str(flow_id), lead_key, step_index])
+                                try:
+                                    progressed = execute_step(flow, step, lead, run, caps, profile,
+                                                              delivery_key=["automation", user, str(flow_id), lead_key, step_index])
+                                finally:
+                                    recorded = automation_state.record_actions(run, step_index, automation_event)
                                 if progressed:
-                                    actions = run.pop("_action_log", [])
-                                    if actions:
-                                        for action in actions:
-                                            action_type = str(action.get("type") or "step").replace("_", " ").title()
-                                            status = str(action.get("status") or "completed")
-                                            reason = str((action.get("info") or {}).get("reason") or "")
-                                            label = f"{action_type} {status}"
-                                            if reason:
-                                                label = f"{label}: {reason}"
-                                            automation_event(
-                                                run,
-                                                status,
-                                                label,
-                                                step_index=step_index,
-                                                info=action.get("info") or {},
-                                            )
-                                    else:
+                                    if not recorded:
                                         automation_event(run, "step", f"{str(step.get('type') or 'step').replace('_', ' ').title()} completed", step_index=step_index)
+                                    run["error"] = ""
                                     advance(run)
 
                             except Exception as e:
-                                try:
-                                    run["error"] = str(e)[:300]
-                                    automation_event(run, "failed", "Step failed", reason=str(e)[:300])
-                                except Exception:
-                                    pass
+                                if run is None:
+                                    raise
+                                held = isinstance(e, dispatch_safety.DeliveryHeld)
+                                run["error"] = "Delivery held for review. " + dispatch_safety.HOLD_MESSAGE if held else str(e)[:300]
+                                run["delivery_held"] = held
+                                run["delivery_failed"] = isinstance(e, dispatch_safety.DeliveryRejected)
+                                automation_event(run, "held" if held else "failed",
+                                                 "Delivery held for review" if held else "Step failed", reason=run["error"])
                                 try:
                                     app.logger.warning(
                                         "[AUTOMATIONS engine_tick] lead failure user=%s flow_id=%s lead_id=%s error=%s",
@@ -10023,6 +10066,10 @@ automations_bp = Blueprint("automations", __name__)
 
 @automations_bp.before_request
 def _bf_ensure_files():
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        role, workspace, _, _ = _resolve_org_and_role(_session_email(), load_users() or {})
+        if role not in ("owner", "manager") or workspace != user_from_request():
+            return jsonify({"error": "Only owners and managers can change or run automations."}), 403
     ensure_files()
 
 @automations_bp.route("/health", methods=["GET"])
@@ -10052,24 +10099,36 @@ def _automation_history_for_user(user: str):
     leads = {str(lead.get("id")): lead for lead in (load_leads().get(user, []) or []) if isinstance(lead, dict)}
     state = load_state()
     rows = []
-    for flow_id, runs in automation_state.workspace_state(state, user).items():
+    attempts = dispatch_safety.held_attempts(FILE_EMAIL_DISPATCH, user)
+    workspace_runs = automation_state.workspace_state(state, user)
+    if automation_state.reconcile_failures(workspace_runs, user, load_statuses() or {}, create_notification):
+        save_state(state)
+    for flow_id, runs in workspace_runs.items():
         flow = flow_map.get(str(flow_id))
         if not flow or not isinstance(runs, dict):
             continue
         for lead_id, run in runs.items():
             if not isinstance(run, dict):
                 continue
+            run_key = str(lead_id)
+            attempt = dispatch_safety.held_attempt(attempts, ["automation", user, str(flow_id), run_key]) or {}
+            held = bool(attempt or run.get("delivery_held"))
+            lead_id = run.get("lead_id", lead_id)
             lead = leads.get(str(lead_id), {})
             events = run.get("events") if isinstance(run.get("events"), list) else []
             rows.append({
-                "id": f"{flow_id}:{lead_id}", "flow_id": str(flow_id), "flow_name": flow.get("name") or "Untitled flow",
+                "id": f"{flow_id}:{run_key}", "run_key": run_key, "flow_id": str(flow_id), "flow_name": flow.get("name") or "Untitled flow",
                 "lead_id": str(lead_id), "lead_name": lead.get("name") or lead.get("email") or "Unknown contact", "lead_email": lead.get("email") or "",
-                "status": "failed" if run.get("error") else ("completed" if run.get("done") else "running"),
+                "delivery_held": held, "attempted_at": attempt.get("claimed_at"),
+                "provider_id": attempt.get("provider_id") or run.get("provider_id"),
+                "status": "held" if held else "failed" if run.get("error") else ("completed" if run.get("done") else "running"),
+                "delivery_failed": bool(run.get("delivery_failed")),
                 "created_at": run.get("created_at"), "last_run": run.get("last_step_at") or run.get("created_at"),
                 "completed_at": run.get("completed_at"), "current_step": int(run.get("step") or 0),
-                "messages_sent": len([event for event in events if "send" in str(event.get("label") or "").lower()]),
+                **automation_state.outcomes(events),
                 "replies_received": len([event for event in events if event.get("type") == "reply"]),
-                "failure_reason": run.get("error") or "", "events": events[-50:],
+                "messages_held": int(held),
+                "failure_reason": dispatch_safety.HOLD_MESSAGE if held else run.get("error") or "", "events": events[-50:],
             })
     for flow_id, flow in flow_map.items():
         if automation_state.legacy_held(state, flow_id):
@@ -10079,7 +10138,7 @@ def _automation_history_for_user(user: str):
                 "id": f"{flow_id}:legacy-held", "flow_id": flow_id,
                 "flow_name": flow.get("name") or "Untitled flow", "lead_id": "",
                 "lead_name": "Legacy run requires review", "lead_email": "",
-                "status": "failed", "delivery_held": True, "current_step": 0,
+                "status": "held", "delivery_held": True, "current_step": 0, "messages_held": 1,
                 "messages_sent": 0, "replies_received": 0, "events": [],
                 "failure_reason": automation_state.LEGACY_HELD_REASON,
                 "created_at": None, "last_run": None, "completed_at": None,
@@ -10099,7 +10158,9 @@ def automation_dashboard():
             "flows": len(flows), "active_flows": len([flow for flow in flows if flow.get("enabled")]),
             "leads_entered": len(history), "completed": len([row for row in history if row["status"] == "completed"]),
             "running": len([row for row in history if row["status"] == "running"]), "failed": len([row for row in history if row["status"] == "failed"]),
-            "messages_sent": sum(row["messages_sent"] for row in history), "replies": sum(row["replies_received"] for row in history),
+            **{key: sum(row.get(key, 0) for row in history)
+               for key in ("messages_sent", "messages_skipped", "messages_held", "messages_failed")},
+            "replies": sum(row["replies_received"] for row in history),
             "next_evaluation": (now_utc() + _td(minutes=10)).isoformat(),
         }
     })
@@ -10130,9 +10191,11 @@ def retry_automation_run(flow_id, lead_id):
     run = (automation_state.workspace_state(state, user).get(str(flow_id)) or {}).get(str(lead_id))
     if not isinstance(run, dict):
         return jsonify({"error": "Run not found."}), 404
+    if run.get("delivery_failed"):
+        return jsonify({"ok": False, "error": run["error"]}), 409
     reason = dispatch_safety.held_reason(FILE_EMAIL_DISPATCH, user, ["automation", user, str(flow_id), str(lead_id)])
-    if reason:
-        return jsonify({"ok": False, "delivery_held": True, "error": reason}), 409
+    if reason or run.get("delivery_held"):
+        return jsonify({"ok": False, "delivery_held": True, "error": reason or dispatch_safety.HOLD_MESSAGE}), 409
     run["error"] = ""; run["done"] = False
     automation_event(run, "retry", "Run queued for retry")
     save_state(state)
@@ -10141,7 +10204,7 @@ def retry_automation_run(flow_id, lead_id):
 @automations_bp.route("/user/profile", methods=["GET"])
 def get_user_profile_route():
     user = user_from_request()
-    prof = load_user_profile(user)
+    prof = _automation_profile(user)
     return jsonify({
         "ok": True,
         "profile": {
@@ -10154,7 +10217,8 @@ def get_user_profile_route():
     })
 
 # --- LIVE automation test route ---
-@app.route("/api/automations/test-live", methods=["POST", "OPTIONS"])
+@automations_bp.route("/test-live", methods=["POST", "OPTIONS"])
+@_serialized_automation_state
 def automations_test_live():
     if request.method == "OPTIONS":
         return ("", 204)
@@ -10167,7 +10231,7 @@ def automations_test_live():
         flow = data.get("flow") or {}
         ignore_waits = bool(data.get("ignore_waits", True))
         ignore_quiet_hours = bool(data.get("ignore_quiet_hours", True))
-        bypass_rate_limits = bool(data.get("bypass_rate_limits", True))
+        bypass_rate_limits = data.get("bypass_rate_limits") is True
 
         if not user_email:
             return jsonify({"ok": False, "error": "missing_user_email"}), 400
@@ -10207,7 +10271,13 @@ def automations_test_live():
         if not lead:
             return jsonify({"ok": False, "error": "lead_not_found"}), 404
 
-        profile = load_user_profile(user_email) or {}
+        profile = _automation_profile(user_email)
+        if not bypass_rate_limits:
+            zone = _automation_timezone(profile)
+            dispatch_safety.carry_daily_sends(
+                FILE_EMAIL_DISPATCH, user_email, automation_state.workspace_state(load_state(), user_email),
+                now_utc().astimezone(zone).date(), zone,
+            )
         steps = flow.get("steps", []) or []
 
         run = {
@@ -10220,7 +10290,8 @@ def automations_test_live():
         caps = flow.get("caps", {"per_lead_per_day": 1, "respect_quiet_hours": True}) or {}
         did = []
 
-        for step in steps:
+        test_id = uuid4().hex
+        for index, step in enumerate(steps):
             step_type = (step.get("type") or "").strip()
 
             if not step_type:
@@ -10248,9 +10319,10 @@ def automations_test_live():
                 caps={
                     **caps,
                     "respect_quiet_hours": False if ignore_quiet_hours else caps.get("respect_quiet_hours", True),
-                    "per_lead_per_day": 999 if bypass_rate_limits else caps.get("per_lead_per_day", 1),
+                    "ignore_waits": ignore_waits,
                 },
                 profile=profile,
+                delivery_key=None if bypass_rate_limits else ["live", user_email, test_id, lead.get("id"), index],
             )
 
             actions = run.pop("_action_log", [])
@@ -10265,6 +10337,8 @@ def automations_test_live():
 
             if progressed:
                 advance(run)
+            else:
+                break
 
         return jsonify({
             "ok": True,
@@ -10298,6 +10372,7 @@ def _vp_url(u):
     raise ValueError("booking_link must be http(s) URL")
 
 @automations_bp.route("/user/profile", methods=["POST"])
+@_serialized_automation_state
 def set_user_profile_route():
     user = user_from_request()
     body = request.get_json(force=True) or {}
@@ -10413,6 +10488,13 @@ def builtin_templates() -> List[Dict[str, Any]]:
         ],
     })
 
+    templates.append({
+        "id": "appointment-reminder", "name": "Day-before appointment reminder", "enabled": False,
+        "trigger": {"type": "appointment_reminder"},
+        "steps": [{"type": "send_email", "subject": "Your appointment tomorrow at {{appointment_time}}",
+                   "body": "Hi {{lead.first_name}}, your appointment with {{business_name}} is tomorrow at {{appointment_time}}. Please reply if you need to make a change."}],
+        "caps": {"per_lead_per_day": 1, "respect_quiet_hours": True}, "auto_stop_on_reply": True,
+    })
     industry_templates = [
         ("salon-rebook", "Salon · Rebook after service", {"type": "appointment_completed", "within_days": 14}, "Hi {{lead.first_name}}, thanks again for visiting {{business_name}}. When you're ready for your next appointment, you can choose a time here: {{booking_link}}"),
         ("salon-review", "Salon · Post-appointment review", {"type": "appointment_completed", "within_days": 2}, "Hi {{lead.first_name}}, thanks for visiting {{business_name}}. How did everything go?"),
@@ -10445,7 +10527,7 @@ def _flow_actions_preview(flow: Dict[str, Any], lead: Dict[str, Any], profile: D
     caps = flow.get("caps", {"per_lead_per_day": 1, "respect_quiet_hours": True}) or {}
     out = []
 
-    for step in (flow.get("steps") or []):
+    for _, step in _walk_automation_steps(flow.get("steps")):
         kind = step.get("type")
 
         if kind == "ai_draft":
@@ -10490,13 +10572,7 @@ def _flow_actions_preview(flow: Dict[str, Any], lead: Dict[str, Any], profile: D
 
         if kind == "send_email":
             subject = render_text(step.get("subject") or "Quick check-in", lead, run, profile)
-            html = render_text(
-                step.get("html") or step.get("body") or "<p>Hi {{lead.first_name}}, just checking in. <a href='{{booking_link}}'>Book here</a>.</p>",
-                lead,
-                run,
-                profile,
-            )
-            html = html.replace("\n", "<br>")
+            html = _automation_email_html(step, lead, run, profile)
             out.append({
                 "type": "send_email",
                 "info": {
@@ -10527,83 +10603,12 @@ def _flow_actions_preview(flow: Dict[str, Any], lead: Dict[str, Any], profile: D
             })
             continue
 
-        if kind == "if_no_reply":
-            nested = step.get("then") or []
+        if kind in ("if_no_reply", "if_no_booking"):
             out.append({
-                "type": "if_no_reply",
+                "type": kind,
                 "info": {"within_days": int(step.get("within_days", 2))},
                 "status": "branch_check",
             })
-            for s in nested:
-                nested_kind = s.get("type")
-                if nested_kind == "send_email":
-                    subject = render_text(s.get("subject") or "Quick check-in", lead, run, profile)
-                    html = render_text(
-                        s.get("html") or s.get("body") or "",
-                        lead,
-                        run,
-                        profile,
-                    ).replace("\n", "<br>")
-                    out.append({
-                        "type": "send_email",
-                        "info": {"to": lead.get("email") or "", "subject": subject, "html": html},
-                        "status": "would_send",
-                    })
-                elif nested_kind == "send_whatsapp":
-                    txt = render_text(s.get("text") or run.get("memo", {}).get("last_ai_text") or "", lead, run, profile)
-                    out.append({
-                        "type": "send_whatsapp",
-                        "info": {"to": lead.get("phone") or lead.get("whatsapp") or "", "text": txt},
-                        "status": "would_send",
-                    })
-                elif nested_kind == "wait":
-                    out.append({
-                        "type": "wait",
-                        "info": {
-                            "days": s.get("days", 0),
-                            "hours": s.get("hours", 0),
-                            "minutes": s.get("minutes", 0),
-                        },
-                        "status": "would_wait",
-                    })
-            continue
-
-        if kind == "if_no_booking":
-            nested = step.get("then") or []
-            out.append({
-                "type": "if_no_booking",
-                "info": {"within_days": int(step.get("within_days", 2))},
-                "status": "branch_check",
-            })
-            for s in nested:
-                nested_kind = s.get("type")
-                if nested_kind == "send_email":
-                    subject = render_text(s.get("subject") or "Quick check-in", lead, run, profile)
-                    html = render_text(
-                        s.get("html") or s.get("body") or "",
-                        lead,
-                        run,
-                        profile,
-                    ).replace("\n", "<br>")
-                    out.append({
-                        "type": "send_email",
-                        "info": {"to": lead.get("email") or "", "subject": subject, "html": html},
-                        "status": "would_send",
-                    })
-                elif nested_kind == "send_whatsapp":
-                    txt = render_text(s.get("text") or run.get("memo", {}).get("last_ai_text") or "", lead, run, profile)
-                    out.append({
-                        "type": "send_whatsapp",
-                        "info": {"to": lead.get("phone") or lead.get("whatsapp") or "", "text": txt},
-                        "status": "would_send",
-                    })
-                elif nested_kind == "add_tag":
-                    out.append({
-                        "type": "add_tag",
-                        "info": {"tag": s.get("tag") or ""},
-                        "status": "would_add",
-                    })
-            continue
 
     return out
 
@@ -10705,12 +10710,7 @@ def automations_test_route():
 
             if kind == "send_email":
                 subject = render_text(step.get("subject") or "Quick check-in", lead, run, profile)
-                html = render_text(
-                    step.get("html") or step.get("body") or "",
-                    lead,
-                    run,
-                    profile,
-                ).replace("\n", "<br>")
+                html = _automation_email_html(step, lead, run, profile)
                 did.append({
                     "type": "send_email",
                     "status": "ok",
@@ -10747,12 +10747,7 @@ def automations_test_route():
                     nk = s.get("type")
                     if nk == "send_email":
                         subject = render_text(s.get("subject") or "Quick check-in", lead, run, profile)
-                        html = render_text(
-                            s.get("html") or s.get("body") or "",
-                            lead,
-                            run,
-                            profile,
-                        ).replace("\n", "<br>")
+                        html = _automation_email_html(s, lead, run, profile)
                         did.append({
                             "type": "send_email",
                             "status": "ok",
@@ -10840,7 +10835,6 @@ def list_wa_templates():
 def list_flows_route():
     user = user_from_request()
     flows = [_normalize_flow_for_user(f, user) for f in load_user_flows(user)]
-    save_user_flows(user, flows)
     return jsonify({"ok": True, "flows": flows})
 
 @automations_bp.route("/", methods=["POST"])

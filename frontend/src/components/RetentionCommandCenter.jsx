@@ -26,12 +26,10 @@ import "./product-system.css";
 const DAY = 24 * 60 * 60 * 1000;
 
 const PLAYBOOKS = [
-  { key: "winback", name: "Win back inactive customers", copy: "A thoughtful re-engagement sequence for customers who have gone quiet.", icon: <FaHeartbeat /> },
-  { key: "rebook", name: "Smart rebooking", copy: "Follow up when each customer is most likely to need their next service.", icon: <FaRegClock /> },
-  { key: "no_show", name: "Reduce no-shows", copy: "Confirm appointments and send a timely reminder before the booking.", icon: <FaBolt /> },
-  { key: "reviews", name: "Request customer reviews", copy: "Ask happy customers for feedback after a successful appointment.", icon: <FaMagic /> },
-  { key: "birthday", name: "Birthday outreach", copy: "Create a personal moment with a birthday message or offer.", icon: <FaBullseye /> },
-  { key: "invoice", name: "Recover unpaid invoices", copy: "Send friendly reminders without making the relationship feel transactional.", icon: <FaChartLine /> },
+  { key: "winback", template: "cold-recovery-7d", name: "Win back inactive clients", copy: "Check in after seven days without activity.", icon: <FaHeartbeat /> },
+  { key: "reminder", template: "appointment-reminder", name: "Day-before appointment reminder", copy: "Email clients the day before their appointment.", icon: <FaBolt /> },
+  { key: "reviews", template: "home-review", name: "Request client reviews", copy: "Ask clients how their visit went.", icon: <FaMagic /> },
+  { key: "birthday", name: "Birthday outreach", copy: "Send birthday greetings to clients who agreed to email.", icon: <FaBullseye /> },
 ];
 
 function dateFromLead(lead) {
@@ -130,9 +128,10 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
     [leads, appointments, user, workspaceTimeZone]
   );
   const salonPreset = user?.setup_preset === "salon_barber";
-  const playbooks = salonPreset
+  const owner = user?.role ? user.role === "owner" : !user?.org_id || user.org_id === user.email;
+  const playbooks = (salonPreset
     ? SALON_PLAYBOOKS.map((playbook) => ({ ...playbook, icon: PLAYBOOKS.find((item) => item.key === playbook.key)?.icon }))
-    : PLAYBOOKS;
+    : PLAYBOOKS).filter((item) => item.key !== "birthday" || owner);
   const healthByLead = new Map(enriched.map((item) => [item.lead, item.health]));
   const withVisits = new Set(rebooking.map((item) => item.lead));
   const opportunities = [
@@ -255,7 +254,7 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
             <div className="insight-list">
               <div className="insight-row"><div className="insight-row-main"><strong>{atRisk.length} customers are at risk</strong><small>Reach out before these relationships go cold.</small></div><button className="product-button" onClick={() => setTab("customers")}>Review</button></div>
               <div className="insight-row"><div className="insight-row-main"><strong>{opportunities.length} rebooking opportunities</strong><small>{waiting.length ? `${waiting.length} contacted and waiting to book. ` : ""}{valueSummary}.</small></div><button className="product-button" onClick={() => setTab("opportunities")}>Open</button></div>
-              <div className="insight-row"><div className="insight-row-main"><strong>{upcoming.length} appointments this week</strong><small>Confirm important bookings and reduce no-shows.</small></div><button className="product-button" onClick={() => onOpenAutomations?.("no_show")}>Automate</button></div>
+              <div className="insight-row"><div className="insight-row-main"><strong>{upcoming.length} appointments this week</strong><small>Confirm important bookings and reduce no-shows.</small></div><button className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Automate</button></div>
             </div>
           </section>
           <section className="product-card">
@@ -263,8 +262,8 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
             <div className="pulse-score"><div><strong>{pulse || "—"}</strong><span>health score</span></div></div>
             <p style={{ color: "var(--ra-muted)", lineHeight: 1.65, textAlign: "center" }}>
               {atRisk.length
-                ? `Start with the ${Math.min(atRisk.length, 5)} most at-risk customers, then activate the smart rebooking playbook for consistent follow-up.`
-                : "Your relationships look healthy. Focus on review requests and smart rebooking to maintain momentum."}
+                ? `Start with the ${Math.min(atRisk.length, 5)} most at-risk customers, then review your reminder playbook.`
+                : "Your relationships look healthy. Review your appointment reminders and feedback requests."}
             </p>
           </section>
         </div>
@@ -376,8 +375,16 @@ export default function RetentionCommandCenter({ leads = [], appointments = [], 
               <div className="product-eyebrow">{playbook.icon} Ready-made playbook</div>
               <h3 style={{ marginTop: 12 }}>{playbook.name}</h3>
               <p style={{ color: "var(--ra-muted)", lineHeight: 1.6 }}>{playbook.copy}</p>
-              <button className="product-button primary" onClick={() => onOpenAutomations?.(playbook.key)}>Review this playbook</button>
-              <small className="product-card-copy" style={{ display: "block", marginTop: 8 }}>Opens it for review. Nothing is sent until you activate it.</small>
+              {playbook.key === "birthday" ? (
+                <a className="product-button primary" style={{ minHeight: 44, display: "inline-flex", alignItems: "center" }}
+                  href="/app?tab=notifications#description-birthday_greeting_emails">Open birthday settings</a>
+              ) : (
+                <>
+                  <button className="product-button primary" style={{ minHeight: 44 }} aria-label={`Review ${playbook.name}`}
+                    onClick={() => onOpenAutomations?.(playbook.template)}>Review this playbook</button>
+                  <small className="product-card-copy" style={{ display: "block", marginTop: 8 }}>Opens it for review. Nothing is sent until you activate it.</small>
+                </>
+              )}
             </section>
           ))}
         </div>

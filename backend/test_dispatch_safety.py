@@ -212,12 +212,13 @@ class AutomaticEmailIntegrationTests(unittest.TestCase):
             "load_leads": lambda: copy.deepcopy(self.leads),
             "load_users": lambda: copy.deepcopy(self.users),
             "_account_has_access": lambda user: user.get("status") == "active",
-            "load_appointments": lambda: copy.deepcopy(self.appointments),
-            "load_user_profile": lambda owner: {"business_name": "Example"},
+            "load_statuses": lambda: {}, "load_appointments": lambda: copy.deepcopy(self.appointments),
+            "_automation_profile": lambda owner: {"business_name": "Example"},
             "_workspace_sender_details": lambda user, fallback="": {"address": "1 Main St, Toronto ON", "contact": fallback},
             "create_notification": Mock(),
             "trigger_met": lambda *args: True, "should_auto_stop": lambda *args: False,
             "render_text": lambda text, *args: text, "contains_blockers": lambda text: False,
+            "_automation_timezone": lambda profile: datetime.timezone.utc,
             "in_quiet_hours": lambda *args: False, "_email_unsubscribe_url": lambda *args: "",
             "send_email_sendgrid_auto": self.sent, "record_followup": Mock(), "add_notification": Mock(),
             "CHANNEL_EMAIL": "email", "CHANNEL_WHATSAPP": "whatsapp",
@@ -226,7 +227,8 @@ class AutomaticEmailIntegrationTests(unittest.TestCase):
             "save_user_flows": lambda owner, flows: self.flows["users"].__setitem__(owner, flows),
         }
         _definitions({"engine_tick", "_engine_tick_locked", "automations_run_once_route", "get_run", "advance",
-                      "automation_event", "execute_step", "can_send", "mark_sent", "_record_automation_action",
+                      "_automation_email_html", "dt_parse", "automation_event", "execute_step", "_dispatch_step",
+                      "_daily_allowance", "mark_sent", "_record_automation_action",
                       "retry_automation_run", "delete_flow_route", "_automation_history_for_user"}, self.ns)
 
     def test_manual_run_only_dispatches_callers_workspace(self):
@@ -266,8 +268,9 @@ class AutomaticEmailIntegrationTests(unittest.TestCase):
         self.sent.assert_called_once()
         run = delivery.read_state(self.state)["workspaces"]["a@example.com"]["a-flow"]["lead"]
         self.assertEqual(run["step"], 0)
+        self.assertTrue(run["delivery_held"])
         self.assertIn("review", run["error"])
-        self.assertTrue(any(event["type"] == "failed" for event in run["events"]))
+        self.assertTrue(any(event["type"] == "held" for event in run["events"]))
 
     def test_state_save_failure_reports_failure_and_successful_delivery_is_recovered_without_resend(self):
         real_save = self.ns["save_state"]
