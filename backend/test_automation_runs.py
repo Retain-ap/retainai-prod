@@ -181,6 +181,17 @@ class AutomationRuns(unittest.TestCase):
         self.tick()
         self.mail.assert_called_once()
 
+    def test_a_returning_client_marked_completed_after_the_upgrade_still_hears(self):
+        self.flow["trigger"] = {"type": "appointment_completed"}
+        earlier = (self.now - datetime.timedelta(days=30)).isoformat()
+        api.write_json(api.FILE_STATE, {"flow": {"c": {"done": True, "step": 1, "created_at": earlier}}})
+        visit = self.visit("yesterday", "scheduled")
+        self.tick()
+        self.mail.assert_not_called()
+        visit["status"] = "completed"
+        self.tick()
+        self.mail.assert_called_once()
+
     def test_one_visit_in_the_calendar_twice_is_written_about_once(self):
         for kind, status, fields in (("appointment_completed", "completed", {}),
                                      ("appointment_no_show", "no-show", {"appointment_time": "soon", "updated_at": self.now.isoformat()})):
