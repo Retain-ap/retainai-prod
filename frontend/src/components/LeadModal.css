@@ -8,7 +8,6 @@
 .client-form-birthday { max-width: 220px; }
 .client-form textarea { line-height: 1.5; resize: vertical; }
 .client-form-actions { flex: none; margin: 0; padding: 14px var(--dialog-pad) max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); }
-.client-form-actions .primary { min-width: 104px; justify-content: center; }
 .client-form-notes { margin-bottom: 14px; }
 .client-form-notes summary { min-height: var(--ui-target); padding: 10px 0; font-weight: 600; cursor: pointer; }
 .client-form-count { color: var(--ui-ink-2); font-variant-numeric: tabular-nums; font-weight: 500; }

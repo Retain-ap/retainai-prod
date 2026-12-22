@@ -570,7 +570,8 @@ section.owner-locked p { margin: 8px 0 18px; }
     max-width: none;
     border-radius: var(--ui-radius-dialog) var(--ui-radius-dialog) 0 0;
   }
-  .ui-dialog-panel:has(.ui-actions) { padding-bottom: 0; }
+  /* What is scrolled to, a field or an error, stops clear of the buttons. */
+  .ui-dialog-panel:has(.ui-actions) { padding-bottom: 0; scroll-padding-bottom: 8rem; }
   :where(.ui-dialog-panel) .ui-actions {
     position: sticky;
     bottom: 0;

@@ -60,6 +60,9 @@ function settle() {
   // One layer that took another's place takes its entry too.
   trail.forEach((entry, index) => { entry.layer = layers[index]; });
   if (trail.length > layers.length) return step(layers.length - trail.length);
+  // The page scrolls in #root. Left to itself, the browser goes back to the
+  // section named in the address each time a layer's entry is taken away.
+  if (layers.length > trail.length) window.history.scrollRestoration = "manual";
   for (const layer of layers.slice(trail.length)) {
     // Higher than every entry under it, also after a reload.
     const mark = Math.max(Date.now(), entryNow().mark + 1);

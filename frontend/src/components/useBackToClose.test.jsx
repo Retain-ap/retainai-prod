@@ -96,6 +96,19 @@ test("Forward does not open it again, and the next Back still leaves the page", 
   expect(at()).toBe("/before");
 });
 
+test("Forward after Back closed the top one leaves the one under it open", async () => {
+  render(pages());
+  await press("Open panel");
+  await press("Open editor");
+  await pressBack();
+  await pressBack(1);
+  expect([isOpen("panel"), isOpen("editor"), at()]).toEqual([true, false, "/here"]);
+  await pressBack();
+  expect([isOpen("panel"), at()]).toEqual([false, "/here"]);
+  await pressBack();
+  expect(at()).toBe("/before");
+});
+
 test("a link pressed inside it wins over the closing, and Back from there costs one press a page", async () => {
   render(pages());
   await press("Open panel");
@@ -128,6 +141,29 @@ test("closing never steps back over a page that is being loaded", async () => {
   await press("Close panel");
   expect(go).not.toHaveBeenCalled();
   go.mockRestore();
+});
+
+test("the browser is told not to scroll when an entry goes, or it jumps to the section named in the address", async () => {
+  delete window.history.scrollRestoration;
+  render(pages());
+  await press("Open panel");
+  expect(window.history.scrollRestoration).toBe("manual");
+});
+
+test("a page opened in the moment an entry takes to go is opened again", async () => {
+  const keys = ["before", "here", "panel"];
+  const traverseTo = vi.fn();
+  window.navigation = { entries: () => keys.map((key) => ({ key })), traverseTo };
+  render(pages());
+  await press("Open panel");
+  const go = vi.spyOn(window.history, "go").mockImplementation((by) => {
+    keys.push("next");
+    History.prototype.go.call(window.history, by);
+  });
+  await press("Close panel");
+  expect(traverseTo).toHaveBeenCalledWith("next");
+  go.mockRestore();
+  delete window.navigation;
 });
 
 test("an entry left by a reload is stepped over", async () => {

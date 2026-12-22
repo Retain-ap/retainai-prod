@@ -8,7 +8,7 @@ function block(text, start) {
   const from = text.indexOf("{", text.indexOf(start)) + 1;
   let depth = 1;
   let to = from;
-  for (; depth; to += 1) depth += { "{": 1, "}": -1 }[text[to]] || 0;
+  for (; depth && to < text.length; to += 1) depth += { "{": 1, "}": -1 }[text[to]] || 0;
   return text.slice(from, to - 1);
 }
 
@@ -18,6 +18,7 @@ test("on a phone every dialog is a sheet from the bottom edge, its buttons pinne
   expect(block(sheet, ".ui-dialog-layout")).toMatch(/place-items: end stretch/);
   expect(block(sheet, ".ui-dialog-panel")).toMatch(/max-width: none/);
   expect(block(sheet, ":where(.ui-dialog-panel) .ui-actions")).toMatch(/position: sticky;\s+bottom: 0/);
+  expect(block(sheet, ".ui-dialog-panel:has(.ui-actions)")).toMatch(/scroll-padding-bottom/); // or they cover the field that has the keyboard
 });
 
 test("no dialog places itself, which is how some came to be boxes and others sheets", () => {
