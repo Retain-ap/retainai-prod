@@ -51,6 +51,7 @@ import { clientsByEmail } from "../rebooking";
 import { shortDay } from "../visitState";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
+  appointmentDateKey,
   appointmentDateTimeParts,
   buildAppointmentTimestamp,
   dateKeyFromParts,
@@ -1230,7 +1231,7 @@ function CrmDashboard({ authenticatedUser }) {
         const earlier = back.data.lead?.last_outreach_at;
         if (!earlier) return `${name} is no longer marked as contacted.`;
         const zone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
-        const [day, today] = [dayKeyNow(zone, earlier), dayKeyNow(zone)];
+        const [day, today] = [appointmentDateKey(earlier, zone), dayKeyNow(zone)];
         return `Undone. ${name} is still recorded as contacted ${day === today ? "today" : `on ${shortDay(day, today)}`}.`;
       }
       : undefined;

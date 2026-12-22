@@ -40,7 +40,7 @@ export function setupMetrics({ leads = [], appointments = [], rebooking = [], to
     else if (fromBackend ? status === "completed" : appt?.done) completed30 += 1;
     if (status !== "cancelled" && status !== "canceled") booked30 += 1;
   });
-  const visits = visitsByLead(appointments, todayMs);
+  const visits = visitsByLead(appointments, todayMs, leads);
   let withNextBooking = 0;
   visits.forEach((entry) => { if (entry.upcoming.some((day) => day >= todayMs)) withNextBooking += 1; });
   return {

@@ -103,13 +103,21 @@ test("a second visit days after the first is not called one visit, and no gap is
   expect(screen.queryByText(/has one completed visit/)).toBeNull();
 
   rerender(<Insights {...feeds} leads={leads} events={[...close, visit("b", "2026-05-01")]} />);
-  expect(screen.getByRole("heading", { name: "Usual gaps appear after a second visit" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "No usual gap to go by yet" })).toBeInTheDocument();
   expect(screen.getByText(/^One client has one completed visit\. .* One client has more than one completed visit, but /)).toBeInTheDocument();
+
+  rerender(<Insights {...feeds} leads={leads} events={[visit("b", "2026-05-01")]} />);
+  expect(screen.getByRole("heading", { name: "Usual gaps appear after a second visit" })).toBeInTheDocument();
 
   // Someone whose gap is not known may be late, so an all clear leaves them out.
   rerender(<Insights {...feeds} leads={leads} events={[...close, visit("b", "2026-05-10"), visit("b", "2026-06-05")]} />);
   expect(screen.getByRole("heading", { name: "No regular is past their usual visit" })).toBeInTheDocument();
   expect(screen.getByText(/^Every client whose usual gap is known is within it/)).toBeInTheDocument();
+});
+
+test("a client with three visits and one gap to go by is not said to have two", () => {
+  render(<Insights {...feeds} leads={leads} events={[visit("a", "2026-04-01"), visit("a", "2026-04-06"), visit("a", "2026-05-06")]} />);
+  expect(screen.getByText("30 days between 2 of 3 visits")).toBeInTheDocument();
 });
 
 test("nothing is counted while the calendar is loading", () => {

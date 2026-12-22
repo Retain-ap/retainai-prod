@@ -258,7 +258,7 @@ function Drifting({ report, attention, known, today, onOpenClient, onOpenClients
     title = "No regular is past their usual visit";
     words = `Every client ${within}, booked, or was contacted in the last week. Anyone who falls behind their own rhythm shows here.`;
   } else if (known) {
-    title = once ? "Usual gaps appear after a second visit" : "No usual gap to go by yet";
+    title = once && !uneven ? "Usual gaps appear after a second visit" : "No usual gap to go by yet";
     words = [
       once ? `${have(once)} one completed visit. After their second, RetainAI knows how long each of them usually waits and shows who is falling behind it.` : "",
       uneven ? `${have(uneven)} more than one completed visit, but less than a week or more than a year apart, so their usual gap isn't known yet.` : "",

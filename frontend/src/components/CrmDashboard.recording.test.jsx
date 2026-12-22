@@ -133,6 +133,12 @@ test("undoing a mark says what is recorded then: no contact, or the one before i
   // Late in the evening in Toronto, already the next day in UTC.
   await undone("2026-12-20T03:00:00Z");
   expect(await screen.findByText("Undone. Lily Pham is still recorded as contacted on Dec 19.")).toBeInTheDocument();
+  // A day without a time is that day, also in a browser that is hours ahead of the business.
+  vi.stubEnv("TZ", "UTC");
+  try {
+    await undone("2026-12-16");
+    expect(await screen.findByText("Undone. Lily Pham is still recorded as contacted on Dec 16.")).toBeInTheDocument();
+  } finally { vi.unstubAllEnvs(); }
 });
 
 test("a change someone else made first is kept, and handed back to whoever tried to save another", async () => {

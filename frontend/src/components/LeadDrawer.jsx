@@ -165,7 +165,7 @@ const PERMISSION = {
 const noGapYet = (item) => (item.completedVisits === 1 ? "Only 1 completed visit so far" : "Their completed visits show no usual gap yet");
 const GAP_FROM = {
   personal: (item) => `Measured over ${plural(item.completedVisits, "completed visit")}.`,
-  personal_single: () => "From the one gap between 2 completed visits. More visits make it more reliable.",
+  personal_single: (item) => `From the one gap between 2 ${item.completedVisits > 2 ? `of ${item.completedVisits} ` : ""}completed visits. More visits make it more reliable.`,
   override: () => "You set this gap for this client.",
   workspace: (item) => `${noGapYet(item)}, so this is the gap that's typical for your clients.`,
   default: (item) => `${noGapYet(item)}, so this gap is assumed until there are more.`,

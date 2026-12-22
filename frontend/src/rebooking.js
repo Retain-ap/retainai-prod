@@ -7,7 +7,7 @@
 //   3. the typical interval across this workspace's customers
 //   4. a default for the business type (salon/barber presets, else general)
 
-import { dayKeyNow, timeKeyNow } from "./components/appointmentDateTime";
+import { appointmentDateKey, appointmentTimeKey } from "./components/appointmentDateTime";
 
 const DAY = 24 * 60 * 60 * 1000;
 // After the owner contacts a due customer, give them this long to book before
@@ -161,11 +161,11 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     } else if (own && own.count >= 2) {
       interval = clampInterval(own.days);
       basis = "personal";
-      reason = `Visits about every ${interval} days (median of ${own.count} gaps between ${own.count + 1} completed visits).`;
+      reason = `Visits about every ${interval} days (median of ${own.count} gaps between ${entry.completed.length} completed visits).`;
     } else if (own) {
       interval = clampInterval(own.days);
       basis = "personal_single";
-      reason = `One gap of ${interval} days between their 2 completed visits. More visits will make this more reliable.`;
+      reason = `One gap of ${interval} days between ${entry.completed.length > 2 ? `2 of their ${entry.completed.length}` : "their 2"} completed visits. More visits will make this more reliable.`;
     } else if (workspaceInterval) {
       interval = workspaceInterval;
       basis = "workspace";
@@ -182,11 +182,12 @@ export function rebookingSuggestions({ leads = [], appointments = [], user, toda
     // also stamped when a contact is first created.
     // last_outreach_at is a UTC instant: take its calendar day in the workspace
     // zone, the same zone `today` uses (a Toronto evening is already tomorrow in UTC).
-    const contactDay = lead?.last_outreach_at ? dayStart(dayKeyNow(timeZone, lead.last_outreach_at)) : null;
+    // A day without a time is that day, wherever it is read.
+    const contactDay = dayStart(appointmentDateKey(lead?.last_outreach_at, timeZone));
     // Outreach on the day of the last visit counts when it was at or after the
     // visit's start time, or when that visit has no recorded time.
     const visitTime = entry.startTimes.get(lastVisit) || "";
-    const sameDayAfterVisit = contactDay === lastVisit && (!visitTime || timeKeyNow(timeZone, lead.last_outreach_at) >= visitTime);
+    const sameDayAfterVisit = contactDay === lastVisit && (!visitTime || appointmentTimeKey(lead.last_outreach_at, timeZone) >= visitTime);
     const contacted = contactDay !== null && (contactDay > lastVisit || sameDayAfterVisit) && contactDay <= todayMs ? contactDay : null;
     out.push({
       lead,
