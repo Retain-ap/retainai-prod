@@ -1,0 +1,203 @@
+import { vi } from "vitest";
+import React from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import Messages from "./Messages";
+import { inferParamKindsFromBody, parseApptFromText } from "./messageText";
+
+const owner = { email: "owner@example.com", name: "Riley Marsh", business: "Northside Hair" };
+const ada = { id: "ada", name: "Ada Example", email: "ada@example.com", phone: "+14165550101" };
+const ben = { id: "ben", name: "Ben Example", email: "ben@example.com", phone: "+14165550102" };
+const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString();
+const row = (id, direction, text, hours, status) => ({ id, message_id: id, direction, text, time: ago(hours), status });
+
+let server;
+beforeEach(() => {
+  Element.prototype.scrollTo = vi.fn();
+  server = {
+    health: { graph_ok: true },
+    chats: { ada: [row("a1", "outbound", "See you soon", 3, "read"), row("a2", "inbound", "Is it still at noon?", 2)] },
+    templates: [],
+    body: "",
+    sends: [],
+    answer: () => ({ ok: true, saved: true, message_id: "wamid-1" }),
+  };
+  global.fetch = vi.fn(async (address, options) => {
+    const url = new URL(String(address), "http://localhost");
+    const id = url.searchParams.get("lead_id");
+    const last = (key) => (server.chats[key] || []).slice(-1)[0];
+    let status = 200;
+    let data = {};
+    if (url.pathname.endsWith("/health")) data = server.health;
+    if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [] };
+    if (url.pathname.endsWith("/conversations")) {
+      data = {
+        conversations: Object.fromEntries(Object.keys(server.chats).map((key) => [key, {
+          count: server.chats[key].length, unread: last(key).direction === "inbound" ? 1 : 0, text: last(key).text,
+          time: last(key).time, direction: last(key).direction, status: last(key).status,
+        }])),
+        unmatched_count: 0,
+      };
+    }
+    if (url.pathname.endsWith("/window-state")) {
+      data = { inside24h: (server.chats[id] || []).some((item) => item.direction === "inbound"), templateApproved: true, templateStatus: "APPROVED" };
+    }
+    if (url.pathname.endsWith("/templates")) data = { data: server.templates };
+    if (url.pathname.endsWith("/template-info")) {
+      data = { templates: [{ name: server.templates[0]?.name, body_param_count: 4, components: [{ type: "BODY", text: server.body }] }] };
+    }
+    if (url.pathname.endsWith("/send")) {
+      server.sends.push(JSON.parse(options.body));
+      const answer = server.answer();
+      status = answer.httpStatus || 200;
+      data = answer;
+    }
+    return { ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) };
+  });
+});
+afterEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+  delete global.fetch;
+});
+
+const box = () => screen.findByPlaceholderText("Type a message");
+const open = (name) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+
+test("the conversation shows whose words they are, when, and what became of them", async () => {
+  render(<Messages user={owner} leads={[ben, ada]} />);
+  await box();
+  const log = await screen.findByRole("log");
+  const items = within(log).getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent(/Today|Yesterday/);
+  expect(items.find((item) => item.textContent.includes("See you soon"))).toHaveTextContent(/^You: See you soon.*Read$/);
+  expect(items.find((item) => item.textContent.includes("noon"))).toHaveTextContent(/^Ada: Is it still at noon\?/);
+  expect(screen.getByRole("button", { name: /^Ada Example/ })).toHaveTextContent("Needs a reply");
+});
+
+test("a refused message stays in the conversation, says why, and can be sent again", async () => {
+  server.answer = () => ({ httpStatus: 429, ok: false });
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.change(await box(), { target: { value: "Yes, noon." } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(/WhatsApp is limiting messages right now/)).toBeVisible();
+  expect(screen.getByRole("log")).toHaveTextContent("Yes, noon.");
+
+  server.answer = () => ({ ok: true, saved: true, message_id: "wamid-2" });
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByText(/WhatsApp is limiting messages/)).toBeNull());
+  expect(server.sends.map((sent) => sent.message)).toEqual(["Yes, noon.", "Yes, noon."]);
+  expect(within(screen.getByRole("log")).getAllByText(/Yes, noon\./)).toHaveLength(1);
+});
+
+test("a send whose outcome is unknown is never offered as a plain retry", async () => {
+  server.answer = () => { throw new TypeError("network"); };
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.change(await box(), { target: { value: "Yes, noon." } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(/Check WhatsApp before trying again/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  expect(await box()).toHaveValue("Yes, noon.");
+});
+
+test("what was written to one client stays with that client", async () => {
+  server.chats.ben = [row("b1", "inbound", "Hello", 1)];
+  render(<Messages user={owner} leads={[ada, ben]} />);
+  await screen.findByRole("heading", { name: "Ben Example" });
+  fireEvent.change(await box(), { target: { value: "For Ben" } });
+  open("Ada Example");
+  await screen.findByRole("heading", { name: "Ada Example" });
+  expect(await box()).toHaveValue("");
+  open("Ben Example");
+  await screen.findByRole("heading", { name: "Ben Example" });
+  expect(await box()).toHaveValue("For Ben");
+});
+
+test("searching the list leaves the open conversation and its draft alone", async () => {
+  render(<Messages user={owner} leads={[ada, ben]} />);
+  fireEvent.change(await box(), { target: { value: "Half a reply" } });
+  const search = screen.getByRole("searchbox", { name: "Search clients" });
+  fireEvent.change(search, { target: { value: "ben" } });
+  expect(screen.queryByRole("button", { name: /^Ada Example/ })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Ada Example" })).toBeInTheDocument();
+  expect(await box()).toHaveValue("Half a reply");
+  fireEvent.change(search, { target: { value: "nobody" } });
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(search).toHaveFocus();
+  expect(screen.getByRole("button", { name: /^Ada Example/ })).toBeInTheDocument();
+});
+
+test("a day the client asks for can be put in the calendar once, from under their message", async () => {
+  server.chats.ada = [row("a2", "inbound", "Tomorrow at 3pm is perfect", 1)];
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add to calendar" }));
+  await waitFor(() => expect(screen.queryByText(/Suggested appointment/)).toBeNull());
+  const saved = global.fetch.mock.calls.filter(([url, options]) => String(url).includes("/api/appointments/") && options?.method === "POST");
+  expect(saved).toHaveLength(1);
+  expect(JSON.parse(saved[0][1].body)).toMatchObject({ lead_id: "ada", duration: 30, status: "scheduled" });
+  expect(server.sends).toHaveLength(0);
+});
+
+test("a template shows what the client will receive and goes out with every field filled", async () => {
+  server.chats = {};
+  server.templates = [{ name: "appointment_reminder", language: "en", status: "APPROVED" }];
+  server.body = "Hi {{1}}, this is {{2}}. Your appointment is on {{3}} at {{4}}.";
+  render(<Messages user={owner} leads={[ada]} />);
+  const date = await screen.findByLabelText("Appointment date");
+  expect(screen.getByLabelText("Client first name")).toHaveValue("Ada");
+  fireEvent.click(screen.getByRole("button", { name: "Send template" }));
+  expect(screen.getByText(/This template needs 4 fields/)).toBeVisible();
+  expect(date).toHaveFocus();
+  expect(server.sends).toHaveLength(0);
+
+  fireEvent.change(date, { target: { value: "Friday, June 5" } });
+  fireEvent.change(screen.getByLabelText("Appointment time"), { target: { value: "3:00 PM" } });
+  expect(screen.getByRole("region", { name: "Approved template" })).toHaveTextContent("Your appointment is on Friday, June 5 at 3:00 PM.");
+  fireEvent.click(screen.getByRole("button", { name: "Send template" }));
+  await waitFor(() => expect(server.sends).toHaveLength(1));
+  expect(server.sends[0]).toMatchObject({ template_name: "appointment_reminder", template_params: ["Ada", "Riley Marsh", "Friday, June 5", "3:00 PM"] });
+  expect(await screen.findByText(/You can write freely for 24 hours once Ada replies/)).toBeVisible();
+});
+
+test("a client who opted out is offered the other ways only", async () => {
+  render(<Messages user={owner} leads={[{ ...ada, wa_opt_out: true }]} />);
+  expect(await screen.findByRole("heading", { name: "This client can’t receive WhatsApp messages" })).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Call Ada" })).toHaveAttribute("href", "tel:+14165550101");
+});
+
+test("a client without a number or email says what is missing", async () => {
+  render(<Messages user={owner} leads={[{ id: "cy", name: "Cy Example" }]} />);
+  expect(await screen.findByRole("heading", { name: "No WhatsApp number for this client" })).toBeVisible();
+  expect(screen.getByText(/There is no phone number or email for Cy yet/)).toBeVisible();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("the client's name opens their details only when the page can", async () => {
+  const onOpenClient = vi.fn();
+  const { rerender } = render(<Messages user={owner} leads={[ada]} />);
+  const heading = await screen.findByRole("heading", { name: "Ada Example" });
+  expect(within(heading).queryByRole("button")).toBeNull();
+  rerender(<Messages user={owner} leads={[ada]} onOpenClient={onOpenClient} />);
+  fireEvent.click(within(screen.getByRole("heading", { name: "Ada Example" })).getByRole("button"));
+  expect(onOpenClient).toHaveBeenCalledWith(ada);
+});
+
+test("clients that are loading or could not be loaded are not shown as none", () => {
+  const reload = vi.fn();
+  const { rerender } = render(<Messages user={owner} leads={[]} clientFeed={{ loading: true, ready: false, error: "", reload }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading clients");
+  rerender(<Messages user={owner} leads={[]} clientFeed={{ loading: false, ready: false, error: "x", reload }} />);
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test("a day in a message counts from when it was written", () => {
+  const found = parseApptFromText("Tomorrow at 3pm works", "UTC", "2026-03-10T12:00:00Z");
+  expect(found).toMatchObject({ date: "2026-03-11", time: "15:00" });
+});
+
+test("the fields of a reminder are read as a day and a time, not the business twice", () => {
+  expect(inferParamKindsFromBody("Hi {{1}}, this is {{2}}. Your appointment is on {{3}} at {{4}}.", 4)).toEqual(["lead_name", "user_name", "date", "time"]);
+  expect(inferParamKindsFromBody("Hi {{1}}, this is {{2}} at {{3}}.", 3)).toEqual(["lead_name", "user_name", "business"]);
+});
