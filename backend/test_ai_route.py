@@ -228,7 +228,7 @@ class EveryCallerUsesTheFixedRouteTests(unittest.TestCase):
     def setUp(self):
         user = {"email": self.owner, "org_id": self.owner, "role": "owner", "status": "active", "security_version": 0,
                 "name": "Morgan", "business": "North Star Studio"}
-        lead = {"id": "lead-1", "name": "Jordan Lee", "notes": SECRET_NOTE, "tags": ["Consultation"], "email": "jordan@example.com"}
+        lead = self.lead = {"id": "lead-1", "name": "Jordan Lee", "notes": SECRET_NOTE, "tags": ["Consultation"], "email": "jordan@example.com"}
         patchers = [patch.object(retainai, "OPENROUTER_API_KEY", "test-key"),
                     patch.object(retainai, "load_users", side_effect=lambda: {self.owner: user}),
                     patch.object(retainai, "load_leads", side_effect=lambda: {self.owner: [lead]}),
@@ -252,6 +252,24 @@ class EveryCallerUsesTheFixedRouteTests(unittest.TestCase):
             "automation": lambda: retainai.ai_draft_message({"business_name": "North Star Studio", "booking_link": "https://book.example/owner",
                                                             "lead": {"name": "Jordan", "notes": SECRET_NOTE}, "flow": {"trigger": {"type": "no_reply"}}}),
         }
+
+    def test_notes_saved_in_the_app_reach_the_ai(self):
+        self.lead["updates"] = [
+            {"type": "note", "text": "Allergic to ammonia", "date": "2026-12-01T10:00:00Z"},
+            {"type": "voice", "text": "", "transcript": "Voice note transcribed (demo).", "date": "2026-12-02T10:00:00Z"},
+            {"type": "note", "text": "Wants a Friday slot", "date": "2026-12-20T10:00:00Z"},
+        ]
+        for name, call in self.callers().items():
+            if name == "automation":
+                continue
+            post = Recorder(Reply(200, ok_body(content="Hi Jordan")))
+            with patch.object(retainai.pyrequests, "post", side_effect=post), patch.object(retainai.time, "sleep"):
+                call()
+            sent = json.dumps(post.calls[0]["json"])
+            for text in ("Allergic to ammonia", "Wants a Friday slot", SECRET_NOTE):
+                self.assertIn(text, sent, name)
+            self.assertLess(sent.index("Wants a Friday slot"), sent.index("Allergic to ammonia"), name)
+            self.assertNotIn("(demo)", sent, name)
 
     def test_all_four_ai_features_send_only_the_fixed_route(self):
         for name, call in self.callers().items():

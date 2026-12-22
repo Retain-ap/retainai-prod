@@ -119,6 +119,17 @@ test("saves an incomplete draft without publishing or executing it", async () =>
   expect(api.executeNow).not.toHaveBeenCalled();
 });
 
+test("an email without a message cannot be published", async () => {
+  await openNew();
+  fireEvent.click(screen.getByRole("button", { name: "New customer", exact: true }));
+  addStep("Send email");
+  fireEvent.change(screen.getByLabelText("Email body"), { target: { value: " " } });
+  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Before publishing: step 1: write the email message.");
+  expect(api.createFlow).not.toHaveBeenCalled();
+  expect(api.enableFlow).not.toHaveBeenCalled();
+});
+
 test("publishes a new workflow once and marks onboarding only after the write succeeds", async () => {
   await openNew();
   fireEvent.click(screen.getByRole("button", { name: "New customer", exact: true }));

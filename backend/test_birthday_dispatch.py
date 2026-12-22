@@ -85,8 +85,10 @@ class BirthdayDispatchTests(unittest.TestCase):
             "FRONTEND_URL": "https://example.test",
             "FILE_EMAIL_DISPATCH": "isolated-journal.json",
             "app": types.SimpleNamespace(logger=Mock()),
+            "Any": object,
         }
-        names = {"send_birthday_email", "send_birthday_reminder_to_user", "_birthday_contact_key", "_dispatch_birthday_email", "send_birthday_greetings"}
+        names = {"send_birthday_email", "send_birthday_reminder_to_user", "_birthday_contact_key", "_dispatch_birthday_email", "send_birthday_greetings",
+                 "_lead_notes", "_bounded_ai_text"}
         source = pathlib.Path(__file__).with_name("app.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         selected = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]

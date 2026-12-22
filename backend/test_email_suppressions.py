@@ -53,7 +53,7 @@ class SuppressionTests(unittest.TestCase):
         self.leads[0]["email"] = "fixed@example.test"
         self.assertNotIn("email_delivery", self.client.get("/api/leads").json["leads"][0])
 
-    def test_pages_overlap_block_expiry_and_complaint(self):
+    def test_full_lists_block_expiry_and_complaint(self):
         from email_suppressions import lookup, poll
         def fetch(url, params, **kwargs):
             kind = url.split("/")[-1]
@@ -69,15 +69,29 @@ class SuppressionTests(unittest.TestCase):
             self.assertEqual(self.get.call_count, 5)
             self.get.reset_mock()
             poll(self.root, "fictional", a._withdraw_complaints, now=100900)
-        for call in self.get.call_args_list:
-            self.assertLess(call.kwargs["params"]["start_time"], 100000)
-            self.assertGreater(call.kwargs["params"]["start_time"], 0)
+        self.assertEqual({call.kwargs["params"]["start_time"] for call in self.get.call_args_list}, {0})
         for name in ("third", "invalid", "client", "temporary"):
             self.assertTrue(lookup(self.root, f"{name}@example.test", now=100900))
         self.assertIsNone(lookup(self.root, "temporary@example.test", now=176400))
         self.withdraw.assert_called_once()
         self.assertEqual(self.withdraw.call_args.args[:2], (self.owner, self.address))
         self.assertTrue(self.withdraw.call_args.args[2]["email_opt_out"])
+
+    def test_address_cleared_in_sendgrid_is_usable_again(self):
+        from email_suppressions import lookup
+        listed = {"bounces": [self.address, "other@example.test"]}
+        self.get.side_effect = lambda url, **kwargs: Mock(status_code=200, json=lambda: [
+            dict(email=email, created=1000) for email in listed.get(url.split("/")[-1], [])])
+        a.sync_email_suppressions()
+        self.assertTrue(lookup(self.root, self.address))
+        listed["bounces"].remove(self.address)
+        a.sync_email_suppressions()
+        self.assertIsNone(lookup(self.root, self.address))
+        self.assertTrue(lookup(self.root, "other@example.test"))
+        listed.clear()
+        self.get.side_effect = lambda url, **kwargs: Mock(status_code=500)
+        a.sync_email_suppressions()
+        self.assertTrue(lookup(self.root, "other@example.test"))
 
     def test_denied_read_changes_only_health(self):
         self.seed()
@@ -103,19 +117,14 @@ class SuppressionTests(unittest.TestCase):
         state = dispatch_safety.read_state(self.path)
         self.assertEqual(set(state["checkpoints"]), {"blocks", "invalid_emails", "spam_reports"})
 
-    def test_invoice_stops_before_creation_and_resend(self):
+    def test_invoice_reminder_stops_for_a_returned_address(self):
         self.seed()
         profile = {"businessName": "Studio", "mailingAddress": "123 Main", "businessContact": self.owner}
         with patch.object(a, "_connected_acct_for", return_value=("owner", self.owner, profile, "acct")), \
                 patch.object(a.stripe_readiness, "status", return_value="ready"), \
-                patch.object(a.stripe.Customer, "list", side_effect=AssertionError()) as customers, \
                 patch.object(a.stripe.Invoice, "retrieve", return_value=Mock(
                     currency="cad", total=1200, customer={"email": self.address}, metadata={},
                     hosted_invoice_url="https://example.test/invoice")):
-            result = self.client.post("/api/stripe/invoice", json=dict(
-                customer_name="Alex", customer_email=self.address, description="Visit", amount=12, currency="cad"))
-            self.assertEqual(result.status_code, 409)
-            customers.assert_not_called()
             self.assertEqual(self.client.post("/api/stripe/invoice/send", json={"invoice_id": "inv"}).status_code, 409)
             self.provider.send.assert_not_called()
 

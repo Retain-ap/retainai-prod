@@ -59,6 +59,16 @@ test("retrying the same invoice form reuses its idempotency key; a new invoice g
   expect(posts[2].idempotency_key).not.toBe(posts[0].idempotency_key);
 });
 
+test("warns when earlier email to the invoiced client was returned", async () => {
+  global.fetch = vi.fn(async (url, options) => json(options?.method === "POST"
+    ? { success: true, invoices: [], amount_total: 80, currency: "cad", email_warning: true } : { invoices: [] }));
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "+ New Invoice" }));
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
+  expect(await screen.findByText(/Invoice sent for .*80\.00\..*Earlier email to this client was returned/)).toBeInTheDocument();
+});
+
 test("links to Stripe setup from the empty view", async () => {
   render(<Invoices user={{ ...user, stripe_connected: false }} leads={[]} />);
   expect(await screen.findByRole("link", { name: "Connect Stripe" })).toHaveAttribute("href", "/app?tab=integrations");

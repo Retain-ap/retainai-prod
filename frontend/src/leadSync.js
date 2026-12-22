@@ -106,6 +106,11 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
       }
       if (sameValue(current[field], next[field])) return;
       if (!sameValue(current[field], base[field])) {
+        if (field === "updated_at") {
+          // A clock, not something anyone typed. Keep the later one.
+          if (next[field] && !(new Date(current[field]) >= new Date(next[field]))) merged[field] = next[field];
+          return;
+        }
         const values = [base[field] ?? [], next[field] ?? [], current[field] ?? []];
         if (field === "tags" && values.every(Array.isArray)) {
           merged.tags = mergeTags(...values);

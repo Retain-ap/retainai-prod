@@ -53,6 +53,14 @@ class WorkspaceLifecycleTests(unittest.TestCase):
             self.assertNotIn(self.a, data, name)
             self.assertIn(self.b, data, name)
 
+    def test_purge_cleans_notices_saved_in_the_older_nested_shape(self):
+        path = os.path.join(storage.DATA_ROOT, "notifications.json")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        with open(path, "w") as handle:
+            json.dump({"notifications": {self.a: [{"id": "n1"}], self.b: [{"id": "n2"}]}, self.a: [{"id": "n3"}]}, handle)
+        app_account._purge_workspace_json(self.a)
+        self.assertEqual(self.read("notifications.json"), {"notifications": {self.b: [{"id": "n2"}]}})
+
     def test_invitation_recipient_and_shared_booking_id_do_not_establish_ownership(self):
         for name, data in {
             "invites.json": {"mine": {"org_id": self.a, "email": self.b}, "theirs": {"org_id": self.b, "email": self.a}},

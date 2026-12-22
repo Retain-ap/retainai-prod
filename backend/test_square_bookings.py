@@ -100,6 +100,20 @@ class SquareTests(unittest.TestCase):
         row, = self.appointments()
         self.assertEqual((row["id"], row["lead_id"], row["status"]), (original["id"], "ana", "cancelled"))
 
+    def test_a_client_deleted_and_added_again_keeps_their_booking(self):
+        self.square.bookings = [booking("B", 3)]
+        client, _, _ = self.connect()
+        self.sync(client)
+        storage.save_user_leads(self.owner, [{"id": "ana-new", "email": "ana@example.com"}])
+        self.assertEqual(self.sync(client).get_json()["updated"], 1)
+        row, = self.appointments()
+        self.assertEqual((row["lead_id"], row["status"]), ("ana-new", "scheduled"))
+        storage.save_user_leads(self.owner, [])
+        self.square.bookings = [booking("B", 4)]
+        self.sync(client)
+        row, = self.appointments()
+        self.assertEqual(row["lead_id"], "ana-new")
+
     def setUp(self):
         for path in (app_square.CONNECTIONS_FILE, os.path.join(storage.DATA_ROOT, "appointments.json")):
             if os.path.exists(path):

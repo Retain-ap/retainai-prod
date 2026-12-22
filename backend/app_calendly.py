@@ -382,21 +382,18 @@ def calendly_sync():
                     replacements[cal.uuid_from_uri(invitee["new_invitee"])] = rows[positions[key]]
             for key, event, invitee, status, rescheduled in mapped:
                 position = positions.get(key)
-                if position is not None:
-                    row = rows[position]
-                    lead = by_id.get(str(row.get("lead_id"))) or {
-                        "id": row.get("lead_id"), "email": row.get("lead_email"), "name": row.get("lead_full_name")
-                    }
-                else:
-                    previous = replacements.get(cal.uuid_from_uri(invitee["uri"]))
-                    if previous:
-                        lead = by_id.get(str(previous.get("lead_id")))
-                    else:
-                        matches = index.get(str(invitee.get("email") or "").strip().lower()) or []
-                        lead = matches[0] if len(matches) == 1 else None
-                    if not lead:
-                        results["unmatched"] += 1
-                        continue
+                row = (rows[position] if position is not None
+                       else replacements.get(cal.uuid_from_uri(invitee["uri"])) or {})
+                lead = by_id.get(str(row.get("lead_id")))
+                if not lead:
+                    # A new booking, or a client deleted and added again since.
+                    matches = index.get(str(invitee.get("email") or "").strip().lower()) or []
+                    lead = matches[0] if len(matches) == 1 else None
+                if not lead and position is not None:
+                    lead = {"id": row.get("lead_id"), "email": row.get("lead_email"), "name": row.get("lead_full_name")}
+                if not lead:
+                    results["unmatched"] += 1
+                    continue
                 results["cancelled"] += status == "cancelled"
                 results["rescheduled"] += rescheduled
                 appointment = cal.to_appointment(event, invitee, lead, workspace=workspace, timezone_name=timezone_name,

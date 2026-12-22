@@ -109,6 +109,8 @@ def _file_lock(path):
 
     if os.path.basename(path) == "import_history.json":
         return leads_lock()
+    if os.path.basename(path) == "whatsapp_chats.json":
+        return _locked(path + ".append")  # the lock app.append_chat_message takes
     return _locked(path)
 
 
@@ -136,6 +138,9 @@ def _scrub_file(path, filename, workspace):
         buckets = [value.get(wrapper)] if wrapper else [value]
         if filename == "appointments.json":
             buckets.append(value.get("appointments"))
+        elif filename == "notifications.json":
+            # Restored to the top level when the next booking notice is written.
+            buckets.append(value.get("notifications"))
         for bucket in buckets:
             if not isinstance(bucket, dict):
                 continue

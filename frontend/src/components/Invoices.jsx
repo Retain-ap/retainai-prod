@@ -253,7 +253,8 @@ export default function Invoices({ user, leads }) {
         }
 
         const shownAmt = data.amount_total ?? data.amount_due;
-        setMessage(`✅ Invoice sent${shownAmt ? ` for ${fmt(shownAmt, data.currency)}` : "!"}`);
+        setMessage(`✅ Invoice sent${shownAmt ? ` for ${fmt(shownAmt, data.currency)}.` : "."}${
+          data.email_warning ? " Earlier email to this client was returned, so check the address or share the invoice link." : ""}`);
 
         submissionRef.current = { signature: "", key: "" };
         setShowModal(false);

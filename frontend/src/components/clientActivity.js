@@ -36,14 +36,25 @@ function visitTime(row, zone) {
 
 export function clientActivity(leads, appointments = [], zone = "UTC", now = Date.now()) {
   const visits = new Map();
+  const key = value => String(value || "").trim().toLowerCase();
+  // A shared email address does not say which client came in.
+  const shared = new Set();
+  const seen = new Set();
+  for (const lead of leads) {
+    const email = key(lead.email);
+    if (seen.has(email)) shared.add(email);
+    seen.add(email);
+  }
   for (const row of appointments) {
-    const key = String(row?.lead_id || row?.lead?.id || row?.lead_email || row?.lead?.email || "").trim().toLowerCase();
+    const id = key(row?.lead_id || row?.lead?.id);
+    const email = key(row?.lead_email || row?.lead?.email);
+    const client = id ? `id:${id}` : email && !shared.has(email) ? `email:${email}` : "";
     const time = visitTime(row, zone);
-    if (key && time <= now && time > (visits.get(key) ?? -Infinity)) visits.set(key, time);
+    if (client && time <= now && time > (visits.get(client) ?? -Infinity)) visits.set(client, time);
   }
   return new Map(leads.map(lead => {
     const times = [...fields.map(field => instant(lead[field])),
-      ...[lead.id, lead.email].map(key => visits.get(String(key || "").trim().toLowerCase())),
+      visits.get(`id:${key(lead.id)}`), visits.get(`email:${key(lead.email)}`),
       ...(Array.isArray(lead.appointments) ? lead.appointments.map(row => visitTime(row, zone)) : [])];
     const latest = times.reduce((best, time) => time <= now && time > best ? time : best, -Infinity);
     const last = Number.isFinite(latest) ? new Date(latest) : null;

@@ -5,6 +5,7 @@ fresh runs. Quarantined history is never returned through a workspace API.
 """
 
 import copy
+import datetime
 import hashlib
 from collections import Counter, defaultdict
 
@@ -101,6 +102,7 @@ def reminders(contacts, slot_for):
 
 
 def candidates(contacts, trigger, runs, now, parse, matches):
+    oldest = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
     for contact in contacts:
         key = str(contact["id"])
         if trigger.get("type") not in ("appointment_no_show", "appointment_completed"):
@@ -108,11 +110,20 @@ def candidates(contacts, trigger, runs, now, parse, matches):
             continue
 
         # Old runs were keyed by contact. Keep that key (and its receipts)
-        # for work in progress. Never replay visits covered by old history.
+        # for work in progress. The old engine wrote once per contact, so every
+        # visit from before this one took over is covered, however recent.
         legacy = runs.get(key)
         cutoff = None
         if legacy is not None:
-            cutoff = parse(legacy.setdefault("visit_cutoff", legacy.get("completed_at") or now().isoformat())) or now()
+            cutoff = parse(legacy.setdefault("visit_cutoff", now().isoformat())) or now()
+
+        def new_visit(visit):
+            return visit_matches_status(visit, trigger["type"]) and matches(trigger, dict(contact, appointments=[visit]))
+
+        # Publishing a flow or importing bookings can match several visits at
+        # once. The client hears about the latest, not the same text every day.
+        latest = max((parse(visit.get("appointment_time") or visit.get("updated_at")) or oldest
+                      for visit in contact["appointments"] if new_visit(visit)), default=oldest)
         for visit in contact["appointments"]:
             when = visit.get("appointment_time") or visit.get("updated_at")
             visit_id = str(visit.get("id") or f"{key}@{when}")
@@ -128,7 +139,7 @@ def candidates(contacts, trigger, runs, now, parse, matches):
                 continue
             if not visit_matches_status(visit, trigger["type"]):
                 continue
-            if not run and not matches(trigger, dict(contact, appointments=[visit])):
+            if not run and (not new_visit(visit) or (visit_time or oldest) < latest):
                 continue
             yield contact, run_key, visit_id
 
@@ -150,6 +161,8 @@ def outcomes(events):
     totals = Counter()
     for event in events:
         status = event.get("type")
+        if status == "failed" and event.get("action") not in (None, "send_email", "send_whatsapp", "if_no_reply", "if_no_booking"):
+            continue  # A tag or wait that failed was never a message.
         if status in ("sent", "held", "failed"):
             totals[status] += 1
         elif status in ("skipped", "blocked") and (
@@ -177,6 +190,7 @@ def reconcile_failures(runs_by_flow, workspace, statuses, notify):
                 reason = "WhatsApp could not deliver this message. Check the client's number and conversation."
                 notify(workspace, "WhatsApp delivery failed", reason)
                 event.update(type="failed", label=reason, failed_at=status.get("updated_at"))
-                run.update(delivery_failed=True, error=reason)
+                # The next step may be the email that reaches this client instead.
+                run["error"] = reason
                 changed = True
     return changed

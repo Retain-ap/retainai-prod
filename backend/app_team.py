@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from flask import Blueprint, request, jsonify, session
 from werkzeug.security import generate_password_hash
-from sendgrid import SendGridAPIClient
+from mail_client import SendGridAPIClient
 from sendgrid.helpers.mail import Email, Mail
 
 from storage import load_users, save_users, delete_users, DATA_ROOT

@@ -1,6 +1,7 @@
 import { upcomingWeek, appointmentName, greeting } from "./myDay";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import { clientActivity } from "./clientActivity";
+import { contactUpdates } from "./contactUpdates";
 import React, { useMemo, useState } from "react";
 import {
   FaBolt,
@@ -449,7 +450,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
             <div className="account-detail-box" style={{ marginTop: 14 }}>
               <strong>Relationship memory</strong>
               <p>
-                {timelineLead.lead.notes ||
+                {contactUpdates(timelineLead.lead).at(-1)?.text ||
                   timelineLead.lead.summary ||
                   `${leadName(timelineLead.lead)} is best reached through ${timelineLead.lead.phone ? "phone or WhatsApp" : "email"}. RetainAI will expand this memory as conversations, appointments, preferences, and outcomes are recorded.`}
               </p>

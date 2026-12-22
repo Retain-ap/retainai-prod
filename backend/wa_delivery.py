@@ -20,32 +20,49 @@ def epoch(value):
             return 0
 
 
-def receiver(phone_id, users, platform_id, sender, timestamp, statuses, normalize):
+def receiver(phone_id, users, platform_id, sender, timestamp, sends):
+    """`sends(number)` lists (workspace, sent time) for the shared number."""
     if not phone_id:
         return ""
+    saved = [email for email, user in users.items()
+             if str(user.get("wa_phone_id") or "").strip() == phone_id]
     if phone_id != platform_id:
-        owners = [email for email, user in users.items()
-                  if str(user.get("wa_phone_id") or "").strip() == phone_id]
-        return owners[0] if len(owners) == 1 else ""
+        return saved[0] if len(saved) == 1 else ""
 
-    # Only an outbound handoff on this connection in the preceding day counts.
-    # Delivery updates must not extend that window, or break a tie.
     at = epoch(timestamp) if timestamp else int(time.time())
     if not sender or not at:
         return ""
-    owners = set()
-    for row in statuses().values():
-        sent = epoch(row.get("time"))
-        if (row.get("phone_number_id") == phone_id and row.get("status") != "failed"
-                and sent and normalize(row.get("to")) == normalize(sender)
-                and 0 <= at - sent <= 86400):
-            owners.add(row.get("user_email"))
+    earlier = [(workspace, sent) for workspace, sent in sends(sender) if sent <= at]
+    # Several workspaces can share this number. Whoever wrote in the day before
+    # the reply gets it. An older message counts only if nobody else ever wrote.
+    owners = ({workspace for workspace, sent in earlier if at - sent <= 86400}
+              or {workspace for workspace, _ in earlier} or set(saved))
     if len(owners) == 1:
         owner = owners.pop()
-        if (owner in users and not users[owner].get("wa_phone_id")
+        if (owner in users and users[owner].get("wa_phone_id") in (None, "", platform_id)
                 and not users[owner].get("wa_disconnected")):
             return owner
     return ""
+
+
+def is_stop(text):
+    return str(text or "").strip().upper() in ("STOP", "UNSUBSCRIBE", "STOP ALL", "CANCEL")
+
+
+def refusal(status, error):
+    """(reason, reconnect) when Meta refused for a cause that is not this client.
+
+    Nothing was accepted, so the same message is safe to try again.
+    """
+    try:
+        code = int(error.get("code") or 0)
+    except (AttributeError, TypeError, ValueError):
+        code = 0
+    if status == 429 or code in (4, 80007, 130429, 131048, 131056):
+        return "WhatsApp is limiting messages right now. This will be tried again.", False
+    if status in (401, 403) or code in (10, 190, 368, 131031, 131042) or 200 <= code <= 299:
+        return "WhatsApp no longer accepts this connection. Reconnect WhatsApp in Settings.", True
+    return None
 
 
 class Blocked(RuntimeError):
@@ -65,7 +82,7 @@ def permission_path(root, workspace, number):
 
 def command(root, workspace, number, text, mid, timestamp, *, replay=False):
     word = str(text or "").strip().upper()
-    stop = word in ("STOP", "UNSUBSCRIBE", "STOP ALL", "CANCEL")
+    stop = is_stop(text)
     if not workspace or not number or (not stop and word not in ("START", "UNSTOP", "SUBSCRIBE")):
         return None
     stamp = epoch(timestamp)

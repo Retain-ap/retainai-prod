@@ -10,7 +10,6 @@ from marketing_consent import address
 
 
 PAGE_SIZE = 500
-OVERLAP = 3600
 REASONS = {
     "spam_reports": "The recipient reported email as spam.",
     "invalid_emails": "The address is invalid.",
@@ -63,14 +62,14 @@ def with_warnings(root, leads):
     return result
 
 
-def _fetch(kind, key, start, end):
+def _fetch(kind, key, end):
     found = {}
     offset = 0
     while True:
         response = requests.get(
             f"https://api.sendgrid.com/v3/suppression/{kind}",
             headers={"Authorization": f"Bearer {key}"},
-            params={"start_time": start, "end_time": end, "limit": PAGE_SIZE, "offset": offset},
+            params={"start_time": 0, "end_time": end, "limit": PAGE_SIZE, "offset": offset},
             timeout=20, allow_redirects=False,
         )
         if response.status_code in (401, 403):
@@ -94,7 +93,10 @@ def _fetch(kind, key, start, end):
 
 
 def poll(root, key, withdraw, now=None):
-    """Stage complete lists before publishing. A denied scope invalidates this whole poll."""
+    """Copy SendGrid's complete lists. A denied scope invalidates this whole poll.
+
+    Reading each list in full also restores an address that was cleared there.
+    """
     if not key:
         return
     path = _path(root)
@@ -108,7 +110,7 @@ def poll(root, key, withdraw, now=None):
         failed = []
         for kind in ("bounces", "blocks", "invalid_emails", "spam_reports"):
             try:
-                fetched[kind] = _fetch(kind, key, max(0, checkpoints.get(kind, 0) - OVERLAP), end)
+                fetched[kind] = _fetch(kind, key, end)
             except PermissionError as exc:
                 state["health"] = {"denied": exc.args[0], "at": end}
                 dispatch_safety.write_state(path, state)
@@ -119,6 +121,10 @@ def poll(root, key, withdraw, now=None):
         addresses = state.setdefault("addresses", {})
         pending = state.setdefault("pending_complaints", {})
         for kind, rows in fetched.items():
+            for recipient in [known for known, records in addresses.items() if kind in records and known not in rows]:
+                del addresses[recipient][kind]
+                if not addresses[recipient]:
+                    del addresses[recipient]
             for recipient, created in rows.items():
                 records = addresses.setdefault(recipient, {})
                 if created > records.get(kind, 0):

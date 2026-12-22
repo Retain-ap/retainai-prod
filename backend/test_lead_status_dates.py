@@ -52,6 +52,28 @@ class LeadStatusDateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         self.assertEqual([lead["status"] for lead in response.get_json()["leads"]], ["active", "active"])
 
+    def test_a_visit_known_only_by_a_shared_email_counts_for_neither_client(self):
+        owner = f"owner-{uuid.uuid4().hex[:8]}@example.com"
+        users = {owner: {"email": owner, "role": "owner", "org_id": owner, "status": "active", "security_version": 0}}
+        visits = {owner: [
+            {"id": "1", "lead_email": "family@example.com", "status": "completed", "appointment_time": _ago(2, "z")},
+            {"id": "2", "lead_email": "solo@example.com", "status": "completed", "appointment_time": _ago(2, "z")},
+        ]}
+        with patch.object(retainai, "load_users", side_effect=lambda: users), patch.object(
+            retainai, "load_appointments", side_effect=lambda: visits
+        ):
+            storage.save_user_leads(owner, [
+                {"id": "a", "name": "Ana", "email": "family@example.com"},
+                {"id": "b", "name": "Ben", "email": "Family@example.com"},
+                {"id": "c", "name": "Cy", "email": "solo@example.com"},
+            ])
+            client = retainai.app.test_client()
+            with client.session_transaction() as signed:
+                signed["user_email"] = signed["org_email"] = owner
+                signed["security_version"] = 0
+            response = client.get("/api/leads", headers={"Origin": "http://localhost:3000"})
+        self.assertEqual([lead["status"] for lead in response.get_json()["leads"]], ["cold", "cold", "active"])
+
 
 if __name__ == "__main__":
     unittest.main()

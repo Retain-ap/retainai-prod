@@ -207,3 +207,14 @@ test("a field patch never recreates a contact deleted elsewhere", async () => {
   expect(leads).toEqual([cara]);
   expect(conflicts).toEqual([{ key: "a", name: "Ana", reason: "missing" }]);
 });
+
+test("a contact touched by another writer keeps the later clock without a false warning", async () => {
+  const early = { ...ana, updated_at: "2026-12-01T10:00:00Z" };
+  const server = fakeServer([early]);
+  const confirmed = await server.load();
+  server.change([{ ...early, updated_at: "2026-12-01T11:00:00Z" }]);
+  const edited = { ...early, updated_at: "2026-12-01T12:00:00Z", reminders: [{ id: "r" }] };
+  const result = await save(server, confirmed, [diffLeads([early], [edited])]);
+  expect(result.conflicts).toEqual([]);
+  expect(server.leads).toEqual([edited]);
+});

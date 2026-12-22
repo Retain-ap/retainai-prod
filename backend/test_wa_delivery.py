@@ -58,7 +58,7 @@ class WhatsAppTests(unittest.TestCase):
         self.incoming("shared", "y")
         a.save_statuses({"1": self.evidence(self.owner), "2": self.evidence(self.other, 120)})
         self.incoming("shared", "z")
-        a.save_statuses({"1": self.evidence(self.owner, 86401)})
+        a.save_statuses({"1": self.evidence(self.owner, 86401), "2": self.evidence(self.other, 90000)})
         self.incoming("shared", "old")
         for user in self.users.values():
             user["wa_phone_id"] = "duplicate"
@@ -122,7 +122,7 @@ class WhatsAppTests(unittest.TestCase):
 
     def test_abandoned_chat_lock_and_failed_save(self):
         self.connected()
-        with open(a.CHAT_FILE + ".lock", "w"):
+        with open(a.CHAT_FILE + ".append.lock", "w"):
             pass
         self.incoming("own", "in")
         with patch.object(a, "save_chats", side_effect=OSError()):
@@ -138,7 +138,7 @@ class WhatsAppTests(unittest.TestCase):
         import sys
         code = ("import fcntl,sys,time; f=open(sys.argv[1],'a'); "
                 "fcntl.flock(f,fcntl.LOCK_EX); print('locked',flush=True); time.sleep(30)")
-        with subprocess.Popen([sys.executable, "-c", code, a.CHAT_FILE + ".lock"],
+        with subprocess.Popen([sys.executable, "-c", code, a.CHAT_FILE + ".append.lock"],
                               stdout=subprocess.PIPE) as worker:
             try:
                 self.assertEqual(worker.stdout.readline().strip(), b"locked")
@@ -196,6 +196,76 @@ class WhatsAppTests(unittest.TestCase):
             response = self.send()
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json["saved"])
+
+    def test_only_workspace_that_ever_wrote_gets_a_late_reply(self):
+        a.save_statuses({"1": self.evidence(self.owner, 5 * 86400)})
+        self.incoming("shared", "late")
+        self.assertEqual([row["id"] for row in a.load_chats()[self.owner]["one"]], ["late"])
+        self.assertNotIn(self.other, a.load_chats())
+
+    def test_stop_on_shared_number_reaches_every_workspace_that_wrote(self):
+        post = self.connected()
+        self.users[self.owner].pop("wa_phone_id")
+        self.users[self.owner].pop("wa_access_token_encrypted")
+        a.save_statuses({"1": self.evidence(self.owner, 5 * 86400), "2": self.evidence(self.other, 3 * 86400)})
+        self.incoming("shared", "stop", "stop")
+        for workspace in self.users:
+            self.assertTrue(self.contacts[workspace][0]["wa_opt_out"], workspace)
+            with self.assertRaises(a.wa_delivery.Blocked):
+                a.wa_send_text(self.number, "Hi", workspace)
+        self.assertEqual(self.send().status_code, 403)
+        post.assert_not_called()
+
+    def test_stop_from_another_spelling_of_the_number_blocks_the_saved_one(self):
+        post = self.connected()
+        for saved, sender in (("+52 55 1234 5678", "5215512345678"), ("07911123456", "447911123456")):
+            with self.subTest(saved=saved):
+                self.contacts[self.owner] = [dict(id="one", phone=saved)]
+                self.number = sender
+                self.incoming("own", f"stop-{sender}", "STOP")
+                self.assertTrue(self.contacts[self.owner][0]["wa_opt_out"])
+                self.number = saved
+                self.assertEqual(self.send().status_code, 403)
+        post.assert_not_called()
+
+    def test_reply_from_a_phone_saved_twice_joins_the_latest_conversation(self):
+        self.connected()
+        self.contacts[self.owner].append(dict(id="two", phone="416-555-0101"))
+        a.save_chats({self.owner: {"two": [dict(id="out", direction="outbound", time="2026-12-01T10:00:00Z")]}})
+        self.incoming("own", "reply", "I want to book")
+        self.assertEqual(a.load_chats()[self.owner]["two"][-1]["id"], "reply")
+        self.assertNotIn("one", a.load_chats()[self.owner])
+        for contact in self.contacts[self.owner]:
+            self.assertTrue(a.should_auto_stop({}, contact, {"created_at": "2026-12-01T10:00:00Z"}), contact["id"])
+
+    def test_message_from_an_unsaved_number_tells_its_workspace(self):
+        self.connected()
+        self.contacts[self.owner].clear()
+        self.incoming("own", "new", "Do you have time today?")
+        self.assertEqual(a.add_notification.call_args.kwargs["user_email"], self.owner)
+        self.assertEqual(self.client.get("/api/whatsapp/inbound-health").json["unmatched_count"], 1)
+        self.contacts[self.owner].append(dict(id="one", phone=self.number))
+        self.assertEqual(self.reconcile(), 1)
+        self.assertEqual(self.client.get("/api/whatsapp/inbound-health").json["unmatched_count"], 0)
+
+    def test_shared_number_is_kept_from_records_without_a_phone_id(self):
+        receipt = self.evidence(self.owner)
+        receipt.pop("phone_number_id")
+        a.save_statuses({"old": receipt})
+        self.assertEqual(a.wa_env(self.owner), ("fake", "shared"))
+        a.save_statuses({})
+        self.assertFalse(a.wa_credentials(self.owner)["token"])
+        a.save_chats({self.owner: {"one": [dict(id="waauto_1", direction="outbound", status="automation_sent",
+                                                time=receipt["time"])]}})
+        self.assertEqual(a.wa_env(self.owner), ("fake", "shared"))
+        self.users[self.owner]["wa_disconnected"] = True
+        self.assertFalse(a.wa_credentials(self.owner)["token"])
+
+    def test_workspace_that_saved_the_shared_number_still_works(self):
+        self.users[self.owner].update(wa_phone_id="shared", wa_access_token_encrypted=a._encrypt_mfa_secret("mine"))
+        self.assertEqual(a.wa_env(self.owner), ("mine", "shared"))
+        self.incoming("shared", "reply")
+        self.assertEqual(a.load_chats()[self.owner]["one"][0]["id"], "reply")
 
     def test_only_verified_connections_can_route_during_setup(self):
         import copy

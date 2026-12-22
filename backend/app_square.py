@@ -248,8 +248,9 @@ def square_sync():
     by_email, by_phone = sq.contact_index(contacts)
     by_id = {str(c.get("id")): c for c in contacts if isinstance(c, dict)}
     # Avoid customer lookups for linked bookings. Recheck under the write lock.
-    known = {r.get("square_booking_id") for r in core.load_appointments().get(workspace, [])
-             if isinstance(r, dict)}
+    # A client deleted and added again has a new ID, so match those once more.
+    known = {r.get("square_booking_id"): str(r.get("lead_id")) in by_id
+             for r in core.load_appointments().get(workspace, []) if isinstance(r, dict)}
     timezone_name = ctx["timezone"]
     customers, lookups = {}, 0
     results = {"read": len(bookings), "imported": 0, "updated": 0, "unchanged": 0, "unmatched": 0,
@@ -261,13 +262,16 @@ def square_sync():
         if not status:
             results["skipped"] += 1
             continue
-        if booking["id"] in known:
+        if known.get(booking["id"]):
             mapped.append((booking, status, None))
             continue
         customer_id = str(booking.get("customer_id") or "")
         if customer_id and customer_id not in customers:
             if lookups >= sq.MAX_CUSTOMER_LOOKUPS:
-                results["lookup_limit"] += 1
+                if booking["id"] in known:
+                    mapped.append((booking, status, None))
+                else:
+                    results["lookup_limit"] += 1
                 continue
             lookups += 1
             try:
@@ -286,7 +290,7 @@ def square_sync():
             position = index.get(booking["id"])
             if position is not None:
                 row = rows[position]
-                lead = by_id.get(str(row.get("lead_id"))) or {
+                lead = by_id.get(str(row.get("lead_id"))) or lead or {
                     "id": row.get("lead_id"), "email": row.get("lead_email"), "name": row.get("lead_full_name")
                 }
             if not lead:

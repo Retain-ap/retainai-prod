@@ -29,6 +29,10 @@ class DeliveryHeld(RuntimeError):
     pass
 
 
+class DeliveryDeferred(RuntimeError):
+    """The provider refused for a passing reason. Nothing was sent; try again later."""
+
+
 def owner_only_opener(path, flags):
     """Create private state and tighten legacy lock files opened by the same worker."""
     fd = os.open(path, flags, 0o600)
@@ -164,6 +168,20 @@ def held_reason(path, workspace, identity_prefix):
     return None
 
 
+def forget_rejected(path, workspace, identity_prefix):
+    """Let the owner try again after a rejection. Sent and uncertain attempts stay."""
+    scope = _digest(identity_prefix)
+    with exclusive(path, blocking=True):
+        receipts = _receipt_state(path)
+        bucket = receipts["workspaces"].get(str(workspace).strip().lower(), {})
+        rejected = [key for key, item in bucket.items()
+                    if item.get("scope") == scope and item.get("status") == "rejected"]
+        for key in rejected:
+            del bucket[key]
+        if rejected:
+            write_state(path, receipts)
+
+
 def dispatch_once(path, identity, send, *, is_eligible=None, details=None, allowance=None):
     """Return True for a new accepted send whose workspace still exists.
 
@@ -223,6 +241,8 @@ def dispatch_once(path, identity, send, *, is_eligible=None, details=None, allow
                 previous["day_key"] = _digest([str(client), today()])
             if details is not None and details.get("provider_id"):
                 previous["provider_id"] = details["provider_id"]
+            if not accepted and details and details.get("retry"):
+                del receipts["workspaces"][workspace][key]
             try:
                 write_state(path, receipts)
             except OSError as exc:
@@ -233,6 +253,8 @@ def dispatch_once(path, identity, send, *, is_eligible=None, details=None, allow
         # Account purge removes notifications before this journal. Recheck
         # access so callers cannot recreate notices after that earlier purge.
         still_eligible = is_eligible is None or is_eligible()
+    if not accepted and details and details.get("retry"):
+        raise DeliveryDeferred(details["retry"])
     if not accepted and details and details.get("rejected"):
         raise DeliveryRejected("WhatsApp rejected this message. Check the number and template.")
     if not accepted:

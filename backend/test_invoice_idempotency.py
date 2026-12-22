@@ -227,6 +227,25 @@ class InvoiceIdempotencyTests(unittest.TestCase):
         self.assertEqual(other.status_code, 200)
         self.assertNotEqual(self.keys("invoice_create")[-1], self.keys("invoice_create")[0])
 
+    def test_a_returned_address_can_still_be_invoiced_with_a_warning(self):
+        path = os.path.join(retainai.DATA_ROOT, "email_suppressions.json")
+        for addresses, warned in (({}, False), ({"ana@example.com": {"bounces": 1000}}, True)):
+            retainai.dispatch_safety.write_state(path, {"addresses": addresses})
+            result = self.client().post("/api/stripe/invoice", json=BODY, headers=ORIGIN)
+            self.assertEqual((result.status_code, result.get_json()["email_warning"]), (200, warned))
+        self.assertEqual(self.mocks["send"].call_count, 2)
+
+    def test_setup_of_an_account_the_owner_already_had_opens_their_dashboard(self):
+        refused = retainai.stripe.error.InvalidRequestError("No setup link for this account", None)
+        with patch.object(retainai, "STRIPE_SECRET_KEY", "fixture"), patch.object(retainai, "save_users"), \
+             patch.object(retainai.stripe.AccountLink, "create", side_effect=refused), \
+             patch.object(retainai.stripe.Account, "retrieve") as account:
+            account.return_value.type = "standard"
+            result = self.client().get("/api/stripe/connect-url")
+            self.assertEqual((result.status_code, result.get_json()["url"]), (200, "https://dashboard.stripe.com/acct_owner"))
+            account.return_value.type = "express"
+            self.assertNotEqual(self.client().get("/api/stripe/connect-url").status_code, 200)
+
     def test_requests_without_a_key_still_work_and_bad_keys_are_rejected(self):
         legacy = {k: v for k, v in BODY.items() if k != "idempotency_key"}
         self.assertEqual(self.client().post("/api/stripe/invoice", json=legacy, headers=ORIGIN).status_code, 200)

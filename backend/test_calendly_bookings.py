@@ -122,6 +122,24 @@ class CalendlyTests(unittest.TestCase):
         self.assertEqual(rows["OLD"]["status"], "cancelled")
         self.assertEqual((rows["NEW"]["status"], rows["NEW"]["lead_id"]), ("scheduled", "ana"))
 
+    def test_a_client_deleted_and_added_again_keeps_their_moved_booking(self):
+        self.fake.events = [event("OLD", 3)]
+        self.fake.invitees = {"OLD": [invitee("OLD", "I1")]}
+        client, _, _ = self.connect()
+        self.sync(client)
+        storage.save_user_leads(self.owner, [{"id": "ana-new", "email": "ana@example.com"}])
+        self.fake.events = [event("NEW", 4), event("OLD", 3, "canceled")]
+        self.fake.invitees = {
+            "NEW": [invitee("NEW", "I2")],
+            "OLD": [invitee("OLD", "I1", status="canceled", rescheduled=True,
+                            new_invitee=f"{API}/scheduled_events/NEW/invitees/I2")],
+        }
+        result = self.sync(client).get_json()
+        self.assertEqual((result["imported"], result["unmatched"]), (1, 0))
+        rows = {r["calendly_event_id"]: r for r in self.appointments()}
+        self.assertEqual((rows["NEW"]["lead_id"], rows["NEW"]["status"]), ("ana-new", "scheduled"))
+        self.assertEqual((rows["OLD"]["lead_id"], rows["OLD"]["status"]), ("ana-new", "cancelled"))
+
     def test_move_and_cancel_keep_original_contact_after_email_change(self):
         self.fake.events = [event("B", 3)]
         self.fake.invitees = {"B": [invitee("B", "I")]}

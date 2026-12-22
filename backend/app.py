@@ -43,7 +43,7 @@ from flask_apscheduler import APScheduler
 from werkzeug.security import check_password_hash, generate_password_hash
 from cryptography.fernet import Fernet, InvalidToken
 
-from sendgrid import SendGridAPIClient
+from mail_client import SendGridAPIClient
 from sendgrid.helpers.mail import Mail, Email, Header, ClickTracking, TrackingSettings
 
 from google.oauth2 import id_token
@@ -965,7 +965,9 @@ def save_chats(data):
 
 def append_chat_message(user_email: str, lead_id: str, row: dict):
     """Cross-worker atomic append for the webhook/send hot path."""
-    with dispatch_safety.exclusive(CHAT_FILE, blocking=True):
+    # The release before this one reads an existing whatsapp_chats.json.lock as
+    # "busy" forever, so a rollback needs this lock to have another name.
+    with dispatch_safety.exclusive(CHAT_FILE + ".append", blocking=True):
         chats = load_chats() or {}
         user_chats = chats.get(user_email, {}) or {}
         thread = user_chats.get(str(lead_id), []) or []
@@ -1881,6 +1883,29 @@ def _normalize_ai_option(value: Any, allowed: Dict[str, Any], default: str) -> s
     return key if key in allowed else default
 
 
+def _lead_notes(lead: dict, max_chars: int) -> str:
+    """Everything the business wrote about a client, newest first.
+
+    Notes added in the app are kept in `updates`; imports and older records keep
+    theirs in `notes`. Mirrors contactUpdates in the frontend.
+    """
+    updates = lead.get("updates") if isinstance(lead.get("updates"), list) else []
+    dated = []
+    for item in updates:
+        if not isinstance(item, dict):
+            continue
+        texts = (str(item.get(key) or "").strip() for key in ("text", "transcript"))
+        text = next((value for value in texts if value and value != "Voice note transcribed (demo)."), "")
+        dated.append((str(item.get("date") or "")[:19], text))
+    older = lead.get("notes") if isinstance(lead.get("notes"), list) else [lead.get("notes")]
+    for item in older:
+        text = item.get("text") if isinstance(item, dict) else item
+        when = lead.get("last_appointment_note_at") or lead.get("createdAt") or lead.get("created_at")
+        dated.append((str((item.get("date") if isinstance(item, dict) else when) or "")[:19], str(text or "").strip()))
+    dated.sort(key=lambda row: row[0], reverse=True)
+    return _bounded_ai_text("\n".join(dict.fromkeys(text for _, text in dated if text)), max_chars)
+
+
 def _bounded_ai_text(value: Any, max_chars: int) -> str:
     if value is None:
         return ""
@@ -2157,7 +2182,7 @@ def send_warning_summary_email(user_email, warning_leads, interval):
         safe_email = html.escape(str(lead.get("email") or "-"))
         safe_last_contacted = html.escape(str(format_date(lead.get("last_contacted") or lead.get("createdAt") or "-")))
         safe_days = html.escape(str(lead.get("days_since_contact") or "?"))
-        safe_notes = html.escape(str(lead.get("notes") or "No notes recorded"))
+        safe_notes = html.escape(_lead_notes(lead, 500) or "No notes recorded")
         lead_list_html += (
             f"<li style='margin:0 0 16px;color:#f7cb53;'>"
             f"<span style='font-weight:800;font-size:16px;'>{safe_name}</span><br>"
@@ -2394,7 +2419,7 @@ def send_birthday_reminder_to_user(user_email, user_name, lead_name, business_na
             "birthday_timing": "tomorrow",
             "days_until": 1,
             "lead_email": lead.get("email") or "Not provided",
-            "notes": lead.get("notes") or "No notes recorded yet",
+            "notes": _lead_notes(lead, 500) or "No notes recorded yet",
             "last_contacted": lead.get("last_contacted") or "No recent contact recorded",
             "crm_link": f"{FRONTEND_URL}/app?section=contacts",
             "current_year": datetime.datetime.now().year,
@@ -2763,26 +2788,25 @@ def api_get_leads():
     try:
         import value_receipt as vr
 
-        visits = {}
         timezone = _workspace_appointment_timezone(email)
         with vr._locked(APPOINTMENTS_FILE):
-            appointments = (load_appointments() or {}).get(email, [])
-        for row in appointments:
-            if isinstance(row, dict):
-                key = str(row.get("lead_id") or "").strip() or _norm_email(str(row.get("lead_email") or ""))
-                if key:
-                    visits.setdefault(key, []).append(row)
+            appointments = (load_appointments() or {}).get(email, []) or []
         with leads_lock():
             leads = load_user_leads(email)
             normalized = []
             changed = False
+            # A shared email address does not say which client came in.
+            visits = {
+                str(contact["id"]): contact["appointments"]
+                for contact in automation_state.calendar_contacts(leads, appointments)
+            }
 
             for lead in leads:
                 if not isinstance(lead, dict):
                     continue
 
                 item = dict(lead)
-                matched = visits.get(str(item.get("id") or ""), []) + visits.get(_norm_email(str(item.get("email") or "")), [])
+                matched = visits.get(str(item.get("id") or ""), [])
                 computed_status = _lead_status_from_dates(item, matched, timezone)
 
                 if item.get("status") != computed_status:
@@ -4036,12 +4060,19 @@ def get_stripe_connect_url():
                 users[org_email].update(stripe_account_id=acct_id, stripe_connected=False)
                 save_users(users)
 
-        link = stripe.AccountLink.create(
-            account=acct_id,
-            refresh_url=f"{FRONTEND_URL}/app?tab=integrations&stripe_refresh=1",
-            return_url=f"{FRONTEND_URL}/app?tab=integrations&stripe_connected=1",
-            type="account_onboarding",
-        )
+        try:
+            link = stripe.AccountLink.create(
+                account=acct_id,
+                refresh_url=f"{FRONTEND_URL}/app?tab=integrations&stripe_refresh=1",
+                return_url=f"{FRONTEND_URL}/app?tab=integrations&stripe_connected=1",
+                type="account_onboarding",
+            )
+        except stripe.error.InvalidRequestError:
+            # Setup links can be refused for an account the owner already had
+            # and linked. Its setup is finished in their own dashboard.
+            if getattr(stripe.Account.retrieve(acct_id), "type", None) != "standard":
+                raise
+            return jsonify({"url": f"https://dashboard.stripe.com/{acct_id}"}), 200
 
         return jsonify({"url": link.url}), 200
 
@@ -4209,9 +4240,6 @@ def create_stripe_invoice():
     if unavailable:
         return unavailable
 
-    if email_suppressions.lookup(DATA_ROOT, customer_email):
-        return jsonify({"error": "Email isn’t reaching this client. Check the address before sending an invoice."}), 409
-
     def step_key(step: str) -> dict:
         # A retry of the same submission (same key) replays Stripe's stored
         # result for each step instead of creating a second invoice.
@@ -4263,9 +4291,6 @@ def create_stripe_invoice():
         # collection_method=send_invoice does not email the customer merely by
         # finalizing. Explicitly send it so the UI's "Send Invoice" promise is
         # true and the first invoice does not silently remain only in Stripe.
-        if email_suppressions.lookup(DATA_ROOT, customer_email):
-            return jsonify({"error": "Invoice created but email was blocked. Check the client’s address.",
-                            "invoice_id": inv.id, "email_sent": False}), 409
         inv = stripe.Invoice.send_invoice(inv.id, stripe_account=acct_id, **step_key("send"))
 
         latest, cursor = invoice_usage.page(acct_id)
@@ -4274,6 +4299,8 @@ def create_stripe_invoice():
         return jsonify({
             "success": True,
             "email_sent": True,
+            # Stripe sends this one, so an address that returns our email can still pay.
+            "email_warning": bool(email_suppressions.lookup(DATA_ROOT, customer_email)),
             "account_id": acct_id,
             "invoice_id": inv.id,
             "invoice_url": inv.hosted_invoice_url,
@@ -4777,9 +4804,12 @@ def _plan_summary(base: dict) -> dict:
         "cancelAtPeriodEnd": base.get("cancel_at_period_end") is True,
         # Stripe is retrying a failed payment; the workspace closes if none succeeds.
         "paymentProblem": base.get("billing_status") == "past_due",
-        "hasBillingProfile": bool(
-            base.get("stripe_customer_id") or base.get("stripe_subscription_id")
-        ),
+        # A closed plan leaves its Stripe customer behind, with nothing to manage
+        # there: the next step is choosing a plan again.
+        "hasBillingProfile": bool(base.get("stripe_subscription_id") or (
+            base.get("stripe_customer_id")
+            and base.get("billing_status") not in subscription_sync.CLOSED_STATUSES
+        )),
     }
 
 
@@ -6553,14 +6583,55 @@ def lead_matches_wa(lead: dict, wa_digits: str) -> bool:
 
 
 def resolve_whatsapp_lead(wa_id: str, workspace_email: str = ""):
-    if not workspace_email or not wa_norm_number(wa_id):
+    number = wa_norm_number(wa_id)
+    if not workspace_email or not number:
         return None, None, None
-    matches = [lead for lead in (load_leads() or {}).get(workspace_email, [])
-               if lead.get("id") and any(wa_norm_number(phone) == wa_norm_number(wa_id)
-                                         for phone in _lead_phone_values(lead))]
-    if len(matches) == 1:
-        return workspace_email, str(matches[0]["id"]), matches[0]
-    return None, None, None
+    contacts = [lead for lead in (load_leads() or {}).get(workspace_email, []) if lead.get("id")]
+    # WhatsApp may report +52 55… as 521 55…, or a contact may lack its country code.
+    matches = ([lead for lead in contacts if number in map(wa_norm_number, _lead_phone_values(lead))]
+               or [lead for lead in contacts if lead_matches_wa(lead, number)])
+    if not matches:
+        return None, None, None
+    if len(matches) > 1:
+        # A couple, or one person saved twice. Continue the latest conversation.
+        threads = (load_chats() or {}).get(workspace_email) or {}
+        matches.sort(key=lambda lead: max(_wa_outbound_times(threads.get(str(lead["id"]))), default=0), reverse=True)
+    return workspace_email, str(matches[0]["id"]), matches[0]
+
+
+def _wa_outbound_times(thread):
+    return [wa_delivery.epoch(row.get("time")) for row in (thread if isinstance(thread, list) else [])
+            if isinstance(row, dict) and row.get("direction") == "outbound"]
+
+
+def _wa_permission(workspace, sender, text, message_id, timestamp, contacts, *, replay=False):
+    """Apply a STOP or START to the sender and to the same number as contacts store it."""
+    stored = {wa_norm_number(phone) for item in contacts for phone in _lead_phone_values(item)
+              if _wa_numbers_equal(phone, sender)}
+    results = [wa_delivery.command(DATA_ROOT, workspace, number, text, message_id, timestamp, replay=replay)
+               for number in {wa_norm_number(sender)} | stored]
+    results = [blocked for blocked in results if blocked is not None]
+    if not results:
+        return None
+    blocked = any(results)
+    for item in contacts:
+        number = next((wa_norm_number(phone) for phone in _lead_phone_values(item)
+                       if _wa_numbers_equal(phone, sender)), "")
+        if number:
+            item.update(wa_opt_out=blocked, wa_opt_out_number=number)
+    return blocked
+
+
+def _wa_stop_shared(sender, message_id, timestamp, handled):
+    """STOP on the shared number stops every workspace that wrote from it.
+
+    Unlike a reply, a STOP cannot wait until we know which workspace it was for.
+    """
+    for workspace in {email for email, _ in _wa_shared_sends(sender)} - {handled}:
+        contacts = (load_leads() or {}).get(workspace) or []
+        _wa_permission(workspace, sender, "STOP", message_id, timestamp, contacts)
+        if contacts:
+            save_user_leads(workspace, contacts)
 
 
 def find_user_by_whatsapp(wa_id: str) -> Optional[str]:
@@ -6723,7 +6794,7 @@ def _wa_store_unmatched(sender_waid: str, message: dict, text_value: str, phone_
     save_wa_unmatched(unmatched)
 
 
-def _wa_append_inbound(user_email: str, lead_id: str, lead: dict, sender_waid: str, message: dict, text_value: str):
+def _wa_append_inbound(user_email: str, lead_id: str, contacts: list, sender_waid: str, message: dict, text_value: str):
     """Persist one inbound message exactly once and update lead activity."""
     message_id = str((message or {}).get("id") or "").strip()
     timestamp = str((message or {}).get("timestamp") or "").strip()
@@ -6779,11 +6850,13 @@ def _wa_append_inbound(user_email: str, lead_id: str, lead: dict, sender_waid: s
                 item["last_message"] = row["text"]
                 item["last_message_direction"] = "inbound"
                 item["wa_last_inbound_id"] = row["id"]
-                if "wa_opt_out" in lead:
-                    item["wa_opt_out"] = bool(lead.get("wa_opt_out"))
-                    if "wa_opt_out_number" in lead:
-                        item["wa_opt_out_number"] = lead["wa_opt_out_number"]
-                break
+            elif lead_matches_wa(item, sender_waid):
+                # The same phone saved twice: this reply must stop both follow-ups.
+                item["last_reply_at"] = item["last_inbound_at"] = row.get("time") or received_at
+            else:
+                continue
+            source = next((other for other in contacts or [] if other.get("id") == item.get("id")), {})
+            item.update({key: source[key] for key in ("wa_opt_out", "wa_opt_out_number") if key in source})
         save_user_leads(user_email, owner_leads)
 
     return thread, inserted
@@ -6825,18 +6898,44 @@ def _wa_routing_statuses():
     return statuses
 
 
+def _wa_shared_sends(number="", workspace=""):
+    """(workspace, sent time) of messages sent from RetainAI's shared number.
+
+    Older receipts name no phone ID and older automation messages left only a
+    chat row. A workspace without its own number can only have used this one.
+    """
+    users = load_users() or {}
+    own = {email for email, user in users.items() if isinstance(user, dict)
+           and str(user.get("wa_phone_id") or "").strip() not in ("", WHATSAPP_PHONE_ID)}
+    for row in _wa_routing_statuses().values():
+        email, used = row.get("user_email"), row.get("phone_number_id")
+        sent = wa_delivery.epoch(row.get("time"))
+        if (email and sent and row.get("to") and row.get("status") != "failed"
+                and (used == WHATSAPP_PHONE_ID or not used and email not in own)
+                and (not workspace or email == workspace)
+                and (not number or _wa_numbers_equal(row["to"], number))):
+            yield email, sent
+    leads = None
+    for email, threads in (load_chats() or {}).items():
+        if email in own or email not in users or not threads or (workspace and email != workspace):
+            continue
+        leads = load_leads() or {} if leads is None else leads
+        for lead in leads.get(email) or []:
+            if not number or lead_matches_wa(lead, number):
+                for sent in filter(None, _wa_outbound_times(threads.get(str(lead.get("id"))))):
+                    yield email, sent
+
+
 def wa_credentials(workspace_email: str = "") -> dict:
     record = _wa_workspace_record(workspace_email)
     encrypted = str(record.get("wa_access_token_encrypted") or "")
     workspace_token = _decrypt_mfa_secret(encrypted) if encrypted else ""
     workspace = _wa_workspace_email(workspace_email)
     phone_id = str(record.get("wa_phone_id") or "").strip()
-    dedicated = bool(workspace_token and phone_id and phone_id != WHATSAPP_PHONE_ID)
-    shared = bool(record and not phone_id and not encrypted and not record.get("wa_disconnected")
-                  and WHATSAPP_TOKEN and WHATSAPP_PHONE_ID and any(
-                      row.get("user_email") == workspace and row.get("phone_number_id") == WHATSAPP_PHONE_ID
-                      and row.get("to") and row.get("time") and row.get("status") != "failed"
-                      for row in _wa_routing_statuses().values()))
+    dedicated = bool(workspace_token and phone_id)
+    shared = bool(record and not dedicated and phone_id in ("", WHATSAPP_PHONE_ID) and not encrypted
+                  and not record.get("wa_disconnected") and WHATSAPP_TOKEN and WHATSAPP_PHONE_ID
+                  and (phone_id or any(_wa_shared_sends(workspace=workspace))))
     return {
         "workspace_email": workspace,
         "token": workspace_token if dedicated else WHATSAPP_TOKEN if shared else "",
@@ -6849,7 +6948,11 @@ def wa_credentials(workspace_email: str = "") -> dict:
 
 def _wa_workspace_for_phone_id(phone_id, sender="", timestamp=None):
     return wa_delivery.receiver(str(phone_id or "").strip(), load_users() or {},
-                                WHATSAPP_PHONE_ID, sender, timestamp, _wa_routing_statuses, wa_norm_number)
+                                WHATSAPP_PHONE_ID, sender, timestamp, _wa_shared_sends)
+
+
+def _wa_unmatched_count(workspace):
+    return sum(row.get("user_email") == workspace for row in load_wa_unmatched()) if workspace else 0
 
 
 def wa_env(workspace_email: str = "") -> Tuple[str, str]:
@@ -7003,7 +7106,7 @@ def generate_message():
     if not isinstance(lead_tags, list):
         lead_tags = []
     lead_tags = [_bounded_ai_text(tag, 80) for tag in lead_tags[:12] if _bounded_ai_text(tag, 80)]
-    lead_notes = _bounded_ai_text(lead.get("notes"), 800)
+    lead_notes = _lead_notes(lead, 800)
 
     workspace_chats = (load_chats() or {}).get(workspace_email, {}) or {}
     thread = workspace_chats.get(lead_id, []) if isinstance(workspace_chats, dict) else []
@@ -7312,7 +7415,7 @@ def whatsapp_health():
         "webhook_last_seen_at": last_webhook,
         "last_matched_inbound_at": last_inbound,
         "last_signature_rejected_at": last_rejected,
-        "unmatched_inbound_count": 0,
+        "unmatched_inbound_count": _wa_unmatched_count(workspace),
     }), 200
 
 
@@ -7650,7 +7753,7 @@ def get_whatsapp_conversations():
     return jsonify({
         "ok": True,
         "conversations": summaries,
-        "unmatched_count": 0,
+        "unmatched_count": _wa_unmatched_count(user_email),
         "server_time": datetime.datetime.utcnow().isoformat() + "Z",
     }), 200
 
@@ -7684,7 +7787,7 @@ def _wa_reconcile_owned(user_email, owner_leads, lead, lead_id):
         receiver = _wa_workspace_for_phone_id(item.get("phone_number_id"), sender,
                                               item.get("timestamp") or item.get("received_at"))
         if (receiver == user_email and item.get("user_email", receiver) == receiver
-                and resolve_whatsapp_lead(sender, receiver)[1] == lead_id):
+                and lead_matches_wa(lead, sender)):
             matched.append(item)
         else:
             remaining.append(item)
@@ -7702,11 +7805,8 @@ def _wa_reconcile_owned(user_email, owner_leads, lead, lead_id):
             "time": item.get("received_at") or datetime.datetime.utcnow().isoformat() + "Z",
             "reconciled": True,
         }
-        blocked = wa_delivery.command(DATA_ROOT, user_email, row["phone"], row["text"],
-                                      row["id"], item.get("timestamp") or row["time"])
-        if blocked is not None:
-            lead["wa_opt_out"] = blocked
-            lead["wa_opt_out_number"] = row["phone"]
+        _wa_permission(user_email, row["phone"], row["text"], row["id"],
+                       item.get("timestamp") or row["time"], owner_leads)
         append_chat_message(user_email, lead_id, row)
 
     if matched:
@@ -8168,7 +8268,7 @@ def whatsapp_inbound_health():
         "last_matched_inbound_at": user_events[0].get("created_at") if user_events else None,
         "recent_matched": user_events[:10],
         "recent_unmatched": [],
-        "unmatched_count": 0,
+        "unmatched_count": _wa_unmatched_count(user_email),
     }), 200
 
 
@@ -8267,22 +8367,28 @@ def whatsapp_webhook():
                         ), None)
                         if prior and prior != (user_email, lead_id):
                             continue
-                        blocked = wa_delivery.command(DATA_ROOT, workspace, wa_norm_number(sender_waid),
-                                                      text_value, message_id, message.get("timestamp"),
-                                                      replay=bool(prior))
+                        contacts_here = (load_leads() or {}).get(workspace) or [] if workspace else []
+                        _wa_permission(workspace, sender_waid, text_value, message_id,
+                                       message.get("timestamp"), contacts_here, replay=bool(prior))
+                        if phone_number_id == WHATSAPP_PHONE_ID and wa_delivery.is_stop(text_value):
+                            _wa_stop_shared(sender_waid, message_id, message.get("timestamp"), workspace)
                         if not lead:
                             with dispatch_safety.exclusive(WA_UNMATCHED_FILE, blocking=True):
                                 _wa_store_unmatched(sender_waid, message, text_value, phone_number_id, contact_name, workspace)
+                            if workspace:
+                                add_notification(
+                                    user_email=workspace,
+                                    subject="WhatsApp message from a new number",
+                                    message=f"+{wa_norm_number(sender_waid)} wrote: {str(text_value or '')[:140]} "
+                                            "Add this number to a client to see and answer it.",
+                                    channel="whatsapp",
+                                )
                             continue
-
-                        if blocked is not None:
-                            lead["wa_opt_out"] = blocked
-                            lead["wa_opt_out_number"] = wa_norm_number(sender_waid)
 
                         thread, inserted = _wa_append_inbound(
                             user_email=user_email,
                             lead_id=lead_id,
-                            lead=lead,
+                            contacts=contacts_here,
                             sender_waid=sender_waid,
                             message=message,
                             text_value=text_value,
@@ -8479,7 +8585,7 @@ def generate_prompt():
     else:
         tags = str(tags_val or "").strip()[:500]
 
-    notes = str(lead.get("notes") or "").strip()[:1600]
+    notes = _lead_notes(lead, 1600)
     workspace_chats = (load_chats() or {}).get(workspace_email, {}) or {}
     thread = workspace_chats.get(lead_id, []) or []
     conversation = _conversation_reference(thread, max_items=8, max_chars=500)
@@ -8576,7 +8682,7 @@ def ai_prompt():
     lead_name = _bounded_ai_text(lead.get("name"), 120)
     lead_tags = lead.get("tags") if isinstance(lead.get("tags"), list) else []
     lead_tags = [_bounded_ai_text(tag, 80) for tag in lead_tags[:12] if _bounded_ai_text(tag, 80)]
-    lead_notes = _bounded_ai_text(lead.get("notes"), 800)
+    lead_notes = _lead_notes(lead, 800)
 
     thread = (chats_by_user.get(user_email, {}) or {}).get(lead_id, []) or []
     conversation = _conversation_reference(thread, max_items=8, max_chars=500)
@@ -9207,8 +9313,8 @@ def render_text(tmpl: str, lead: Dict[str, Any], run: Dict[str, Any], profile: D
     return out
 
 def _automation_email_html(step, lead, run, profile):
-    if "body" in step:
-        text = render_text(step.get("body") or "", lead, run, profile)
+    if str(step.get("body") or "").strip():
+        text = render_text(step["body"], lead, run, profile)
         return html.escape(text, quote=False).replace("\n", "<br>")
     template = step.get("html") or "<p>Hi {{lead.first_name}}, just checking in. <a href='{{booking_link}}'>Book here</a>.</p>"
     return render_text(template, lead, run, profile).replace("\n", "<br>")
@@ -9324,37 +9430,49 @@ def _dispatch_step(delivery_key, deliver, lead, caps, profile, run, channel, det
         return dispatch_safety.dispatch_once(
             FILE_EMAIL_DISPATCH, delivery_key, deliver, details=details,
             is_eligible=lambda: _account_has_access((load_users() or {}).get(workspace, {})),
-            allowance=_daily_allowance(lead, caps, profile),
+            allowance=_daily_allowance(lead, caps, profile, run),
         )
 
     if not run.get("appointment_id"):
         return claim()
 
-    # Same flock as Square and Calendly. Recheck the current booking and
-    # contact assignment after message preparation, through provider handoff.
-    with dispatch_safety.exclusive(APPOINTMENTS_FILE, blocking=True):
-        contacts = automation_state.calendar_contacts(
-            (load_leads() or {}).get(workspace) or [], (load_appointments() or {}).get(workspace) or []
-        )
-        current = next((c for c in contacts if str(c["id"]) == run["lead_id"]), {})
-        for visit in current.get("appointments", []):
-            when = visit.get("appointment_time") or visit.get("updated_at")
-            if str(visit.get("id") or f"{run['lead_id']}@{when}") != run["appointment_id"]:
-                continue
-            if "reminder_slot" in run:
-                slot = _reminder_slot(visit, _automation_timezone(profile))
-                if slot and slot.timestamp() == run["reminder_slot"] and not run.get("last_sent"):
-                    return claim()
-            elif automation_state.visit_matches_status(visit, run["visit_trigger"]):
-                return claim()
+    if _visit_needs_message(workspace, run, profile):
+        return claim()
     _record_automation_action(run, channel, "skipped", {"reason": "This appointment no longer needs a message."})
     return None
 
 
-def _daily_allowance(lead, caps, profile):
+def _visit_needs_message(workspace, run, profile):
+    """Recheck the booking and its contact after the message was prepared."""
+    # Same flock as Square and Calendly. Release it before the provider call:
+    # every workspace needs this file to load clients and save bookings.
+    with dispatch_safety.exclusive(APPOINTMENTS_FILE, blocking=True):
+        appointments = (load_appointments() or {}).get(workspace) or []
+    contacts = automation_state.calendar_contacts((load_leads() or {}).get(workspace) or [], appointments)
+    current = next((c for c in contacts if str(c["id"]) == run["lead_id"]), {})
+    for visit in current.get("appointments", []):
+        when = visit.get("appointment_time") or visit.get("updated_at")
+        if str(visit.get("id") or f"{run['lead_id']}@{when}") != run["appointment_id"]:
+            continue
+        if "reminder_slot" in run:
+            slot = _reminder_slot(visit, _automation_timezone(profile))
+            # The step's own receipt stops a repeat; an earlier message in this
+            # reminder must not cancel the ones after it.
+            if slot and slot.timestamp() == run["reminder_slot"]:
+                return True
+        elif automation_state.visit_matches_status(visit, run["visit_trigger"]):
+            return True
+    return False
+
+
+def _daily_allowance(lead, caps, profile, run):
     zone = _automation_timezone(profile)
-    return (lead.get("id") or lead.get("email"), lambda: now_utc().astimezone(zone).date().isoformat(),
-            max(1, int(caps.get("per_lead_per_day", 1))))
+    client, limit = lead.get("id") or lead.get("email"), max(1, int(caps.get("per_lead_per_day", 1)))
+    if "reminder_slot" in run:
+        # Tomorrow is too late for a day-before reminder, so it never waits
+        # behind other messages or uses up their allowance.
+        client, limit = f"reminder:{client}", float("inf")
+    return client, lambda: now_utc().astimezone(zone).date().isoformat(), limit
 
 
 def mark_sent(run: Dict[str, Any], channel: str):
@@ -9390,7 +9508,7 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
     if not wa_credentials(user_email)["token"]:
         _automation_setup_notice(user_email, "Connect WhatsApp",
                                  "An automation has WhatsApp messages waiting. Connect WhatsApp in Settings to send them.")
-        raise RuntimeError("Connect WhatsApp in Settings to send this message.")
+        raise dispatch_safety.DeliveryDeferred("Connect WhatsApp in Settings to send this message.")
 
     inside24 = False
     try:
@@ -9410,7 +9528,18 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
                 return False
             if not 200 <= response.status_code < 300:
                 if 400 <= response.status_code < 500 and response.status_code != 408:
-                    details["rejected"] = bool(response.json().get("error"))
+                    try:
+                        error = response.json().get("error")
+                    except ValueError:
+                        error = None
+                    refusal = wa_delivery.refusal(response.status_code, error)
+                    if refusal:
+                        details["retry"], reconnect = refusal
+                        if reconnect:
+                            _automation_setup_notice(user_email, "Reconnect WhatsApp", "WhatsApp no longer accepts this "
+                                                     "connection. Reconnect it in Settings and waiting messages will be sent.")
+                    else:
+                        details["rejected"] = bool(error)
                 return False
             details["provider_id"] = response.json()["messages"][0]["id"]
             return bool(details["provider_id"])
@@ -9435,7 +9564,7 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
             _record_automation_action(run, "send_whatsapp", "skipped", {"reason": details["blocked"]})
             return True
         if delivery_key is None and not fresh:
-            raise RuntimeError("WhatsApp delivery could not be confirmed.")
+            raise RuntimeError(details.get("retry") or "WhatsApp delivery could not be confirmed.")
 
         mark_sent(run, CHANNEL_WHATSAPP)
         if fresh:
@@ -9544,6 +9673,16 @@ def trigger_met(trigger: Dict[str, Any], lead: Dict[str, Any]) -> bool:
     if t == "appointment_completed":
         return trig_completed_appointment(lead, int(trigger.get("within_days", 2)))
     return False
+
+def _waited_too_long(step: Dict[str, Any], run: Dict[str, Any]) -> bool:
+    """A message blocked for days is out of date, and its backlog would go out at once."""
+    steps = [step, *(nested for _, nested in _walk_automation_steps(step.get("then")))]
+    kinds = {item.get("type") for item in steps}
+    if "wait" in kinds or not kinds & {"send_email", "send_whatsapp"}:
+        return False
+    reached = dt_parse(run.get("last_step_at")) or dt_parse(run.get("created_at"))
+    return bool(reached and now_utc() - reached > _td(days=3))
+
 
 def should_auto_stop(flow: Dict[str, Any], lead: Dict[str, Any], run: Dict[str, Any]) -> bool:
     if flow.get("auto_stop_on_reply", True):
@@ -10008,7 +10147,7 @@ def _engine_tick_locked(workspace=None):
                         else:
                             candidates = automation_state.candidates(contacts, trigger, runs, now_utc, dt_parse, trigger_met)
                         for lead, lead_key, visit_id in candidates:
-                            run = None
+                            run = step = None
                             try:
                                 if (lead.get("owner") or user or "").lower() != user:
                                     continue
@@ -10039,6 +10178,11 @@ def _engine_tick_locked(workspace=None):
                                     continue
 
                                 step = steps[step_index]
+                                if _waited_too_long(step, run):
+                                    run["done"] = True
+                                    run["completed_at"] = now_utc().isoformat()
+                                    automation_event(run, "stopped", "This message waited more than three days, so it was not sent.")
+                                    continue
                                 run["_action_log"] = []
                                 try:
                                     progressed = execute_step(flow, step, lead, run, caps, profile,
@@ -10061,8 +10205,11 @@ def _engine_tick_locked(workspace=None):
                                 run["delivery_failed"] = isinstance(e, dispatch_safety.DeliveryRejected)
                                 # A step is tried again every ten minutes. Log the reason once.
                                 if run["error"] != previous_error:
-                                    automation_event(run, "held" if held else "failed",
-                                                     "Delivery held for review" if held else "Step failed", reason=run["error"])
+                                    waiting = isinstance(e, dispatch_safety.DeliveryDeferred)
+                                    kind, label = (("held", "Delivery held for review") if held else
+                                                   ("waiting", "Waiting to send") if waiting else ("failed", "Step failed"))
+                                    automation_event(run, kind, label, reason=run["error"],
+                                                     action=step.get("type") if isinstance(step, dict) else None)
                                 try:
                                     app.logger.warning(
                                         "[AUTOMATIONS engine_tick] lead failure user=%s flow_id=%s lead_id=%s error=%s",
@@ -10285,7 +10432,8 @@ def _automation_history_for_user(user: str):
                 "delivery_held": held, "attempted_at": attempt.get("claimed_at"),
                 "provider_id": attempt.get("provider_id") or run.get("provider_id"),
                 "status": "held" if held else "failed" if run.get("error") else ("completed" if run.get("done") else "running"),
-                "delivery_failed": bool(run.get("delivery_failed")),
+                # Trying again helps only while a step is still waiting to go out.
+                "delivery_failed": bool(run.get("error")) and int(run.get("step") or 0) >= len(flow.get("steps") or []),
                 "created_at": run.get("created_at"), "last_run": run.get("last_step_at") or run.get("created_at"),
                 "completed_at": run.get("completed_at"), "current_step": int(run.get("step") or 0),
                 **automation_state.outcomes(events),
@@ -10346,7 +10494,8 @@ def automation_history():
 @_serialized_automation_state
 def retry_automation_run(flow_id, lead_id):
     user = user_from_request()
-    if not any(str(flow.get("id")) == str(flow_id) for flow in load_user_flows(user)):
+    flow = next((flow for flow in load_user_flows(user) if str(flow.get("id")) == str(flow_id)), None)
+    if not flow:
         return jsonify({"error": "Flow not found."}), 404
     state = load_state()
     if automation_state.legacy_held(state, flow_id):
@@ -10354,12 +10503,16 @@ def retry_automation_run(flow_id, lead_id):
     run = (automation_state.workspace_state(state, user).get(str(flow_id)) or {}).get(str(lead_id))
     if not isinstance(run, dict):
         return jsonify({"error": "Run not found."}), 404
-    if run.get("delivery_failed"):
+    if run.get("error") and int(run.get("step") or 0) >= len(flow.get("steps") or []):
         return jsonify({"ok": False, "error": run["error"]}), 409
-    reason = dispatch_safety.held_reason(FILE_EMAIL_DISPATCH, user, ["automation", user, str(flow_id), str(lead_id)])
+    scope = ["automation", user, str(flow_id), str(lead_id)]
+    reason = dispatch_safety.held_reason(FILE_EMAIL_DISPATCH, user, scope)
     if reason or run.get("delivery_held"):
         return jsonify({"ok": False, "delivery_held": True, "error": reason or dispatch_safety.HOLD_MESSAGE}), 409
-    run["error"] = ""; run["done"] = False
+    # WhatsApp said no, so nothing reached the client. The owner may have
+    # corrected the number or template since.
+    dispatch_safety.forget_rejected(FILE_EMAIL_DISPATCH, user, scope)
+    run.update(error="", done=False, delivery_failed=False, last_step_at=now_utc().isoformat())
     automation_event(run, "retry", "Run queued for retry")
     save_state(state)
     return jsonify({"ok": True}), 200

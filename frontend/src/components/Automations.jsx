@@ -465,6 +465,10 @@ function collectWhatsAppTemplateIssues(flow, rawTemplates) {
     (Array.isArray(steps) ? steps : []).forEach((step, index) => {
       const label = `${prefix}step ${index + 1}`;
 
+      if (step?.type === "send_email" && !step.body?.trim() && (step.body !== undefined || !step.html?.trim())) {
+        issues.push(`${label}: write the email message.`);
+      }
+
       if (step?.type === "send_whatsapp") {
         const config = step.template || {};
         if (!config.name) {
@@ -1522,7 +1526,7 @@ function GuardrailsCard({ editing, setEditing }) {
             style={{ maxWidth: 180 }}
           />
         </Field>
-        <small>Counts email and WhatsApp across all automations. Resets at midnight in your workspace time zone.</small>
+        <small>Counts email and WhatsApp across all automations, except appointment reminders. Resets at midnight in your workspace time zone.</small>
       </div>
     </div>
   );

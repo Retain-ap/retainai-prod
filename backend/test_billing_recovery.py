@@ -198,6 +198,16 @@ class BillingRecoveryTests(unittest.TestCase):
         self.assertTrue(self.client.get(f"/api/user/{EMAIL}").get_json()["hasBillingProfile"])
         self.assertTrue(self.client.get("/api/profile").get_json()["hasBillingProfile"])
 
+    def test_a_free_extension_after_a_closed_plan_offers_a_new_plan(self):
+        now = retainai.datetime.datetime.now(retainai.datetime.timezone.utc)
+        self.user.update(status="trial", billing_status="canceled", stripe_customer_id="cus_1", stripe_subscription_id="",
+                         trial_start=now.isoformat(), trial_granted_until=(now + retainai.datetime.timedelta(days=20)).isoformat())
+        self.assertEqual(self.login().status_code, 200)
+        self.assertFalse(self.client.get("/api/profile").get_json()["hasBillingProfile"])
+        self.assertEqual(self.client.post("/api/billing/checkout").get_json()["url"], CHECKOUT)
+        self.user.update(billing_status="unpaid", stripe_subscription_id="sub_1")
+        self.assertTrue(self.client.get("/api/profile").get_json()["hasBillingProfile"])
+
 
 class CheckoutWebhookTrialTests(unittest.TestCase):
     def deliver(self, **session):
