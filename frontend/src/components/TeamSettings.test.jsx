@@ -44,6 +44,52 @@ test("a role changes at once and Undo puts it back", async () => {
   expect(sent("team/role").map((body) => body.role)).toEqual(["manager", "member"]);
 });
 
+test("a second change waits until the first is saved, from the list and from Undo", async () => {
+  const working = global.fetch;
+  const held = [];
+  global.fetch = vi.fn((url, options) => (url.includes("team/role")
+    ? new Promise((resolve) => { held.push(() => resolve(working(url, options))); })
+    : working(url, options)));
+  show();
+  const role = await screen.findByRole("combobox", { name: "Role for Sam" });
+  const asked = () => sent("team/role").map((body) => body.role);
+  fireEvent.change(role, { target: { value: "manager" } });
+  expect(role).toHaveAttribute("aria-disabled", "true");
+  fireEvent.change(role, { target: { value: "member" } });
+  expect(role).toHaveValue("manager");
+  expect(asked()).toEqual(["manager"]);
+  await act(async () => held[0]());
+  expect(role).not.toHaveAttribute("aria-disabled");
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  // Undo for the last change is still there while the next one is being saved.
+  fireEvent.change(role, { target: { value: "member" } });
+  fireEvent.click(undo);
+  expect(await screen.findByText("The role for Sam is still being saved. Try again in a moment.")).toBeInTheDocument();
+  expect(asked()).toEqual(["manager", "member"]);
+  await act(async () => held[1]());
+  expect(role).toHaveValue("member");
+  expect(await screen.findByText("Sam is now a member.")).toBeInTheDocument();
+});
+
+test("a change still being saved holds the next one after leaving the page and coming back", async () => {
+  const working = global.fetch;
+  let save;
+  global.fetch = vi.fn((url, options) => (url.includes("team/role")
+    ? new Promise((resolve) => { save = () => resolve(working(url, options)); })
+    : working(url, options)));
+  const { unmount } = show();
+  fireEvent.change(await screen.findByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+  unmount();
+  show();
+  fireEvent.change(await screen.findByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+  expect(await screen.findByText("The role for Sam is still being saved. Try again in a moment.")).toBeInTheDocument();
+  expect(sent("team/role")).toHaveLength(1);
+  await act(async () => save());
+  fireEvent.change(screen.getByRole("combobox", { name: "Role for Sam" }), { target: { value: "manager" } });
+  expect(sent("team/role")).toHaveLength(2);
+  await act(async () => save());
+});
+
 test("a role the server refuses goes back, with the reason", async () => {
   show();
   const role = await screen.findByRole("combobox", { name: "Role for Sam" });

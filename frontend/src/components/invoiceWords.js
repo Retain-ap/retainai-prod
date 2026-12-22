@@ -5,6 +5,12 @@ import { plural } from "../visitState";
 
 const DAY = { month: "short", day: "numeric" };
 
+// The same list as ZERO_DECIMAL in backend/app.py.
+const NO_CENTS = new Set(["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"]);
+
+/** Whether amounts in this currency are whole numbers: Stripe takes no cents in it. */
+export const hasNoCents = (currency) => NO_CENTS.has(String(currency || "").toLowerCase());
+
 export const invoiceStatus = (invoice) => String(invoice?.status || "").toLowerCase();
 
 const numberOr = (value, fallback) => (typeof value === "number" ? value : fallback);

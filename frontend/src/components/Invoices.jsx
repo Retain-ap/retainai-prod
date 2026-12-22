@@ -6,7 +6,7 @@ import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentit
 import { getBrowserTimeZone } from "./appointmentDateTime";
 import FlipScope from "./FlipScope";
 import InvoiceDialog from "./InvoiceDialog";
-import { groupInvoices, invoiceAmount, invoiceDay, invoiceStatus, invoiceWords, isOverdue, owedTotals } from "./invoiceWords";
+import { groupInvoices, hasNoCents, invoiceAmount, invoiceDay, invoiceStatus, invoiceWords, isOverdue, owedTotals } from "./invoiceWords";
 import { useNotify } from "./Notices";
 import plainFailure from "./plainFailure";
 import StripeSetupLink from "./StripeSetupLink";
@@ -21,7 +21,7 @@ function newSubmissionKey() {
 const CURRENCIES = ["usd", "cad", "eur", "gbp", "aud"];
 const REMINDED_FOR = 5000; // how long a row says its reminder went out
 
-export default function Invoices({ user, leads }) {
+export default function Invoices({ user, leads, timeZone = user?.timezone || getBrowserTimeZone() }) {
   const [cursor, setCursor] = useState(null);
   const [loadingPage, setLoadingPage] = useState(false);
   const [invoices, setInvoices] = useState([]);
@@ -51,7 +51,6 @@ export default function Invoices({ user, leads }) {
   const API = useMemo(() => (API_BASE || "").replace(/\/$/, ""), []);
   const workspaceEmail = getWorkspaceEmail(user);
   const { canManageBilling } = getWorkspaceCapabilities(user);
-  const timeZone = user?.timezone || getBrowserTimeZone();
   const accountRequestRef = useRef(0);
   const submissionRef = useRef({ signature: "", key: "" });
   const pageRef = useRef(null);
@@ -219,7 +218,7 @@ export default function Invoices({ user, leads }) {
         style: "currency",
         currency: code,
         currencyDisplay: "narrowSymbol",
-        maximumFractionDigits: 2,
+        ...(hasNoCents(code) ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : { maximumFractionDigits: 2 }),
       }).format(safeNum);
       // "$" alone means the account's own currency; any other is named.
       return named && account?.default_currency && code !== accountCurrency.toUpperCase() ? `${text} ${code}` : text;
@@ -246,6 +245,10 @@ export default function Invoices({ user, leads }) {
       calculatedAmount <= 0
     ) {
       setFormError("Fill in every field, with a price above zero.");
+      return;
+    }
+    if (hasNoCents(form.currency) && !Number.isInteger(price)) {
+      setFormError(`${form.currency.toUpperCase()} has no cents. Enter a whole number for the price.`);
       return;
     }
 

@@ -13,6 +13,10 @@ const SEARCH_FROM = 9;
 
 const nameOf = (member) => member.name || member.email;
 
+// One role change per person at a time, also after leaving this tab and coming
+// back: two at once can reach the server in either order.
+const savingRoles = new Set();
+
 function lastActive(value) {
   const date = new Date(value || NaN);
   if (Number.isNaN(date.getTime())) return "Has not signed in yet";
@@ -96,8 +100,12 @@ export default function TeamSettings({ user }) {
       .some((value) => fold(value).includes(words)));
   }, [members, search]);
 
+  const [heldRoles, setHeldRoles] = useState([]);
   const setRole = async (member, role) => {
+    if (savingRoles.has(member.email)) throw new Error(`The role for ${nameOf(member)} is still being saved. Try again in a moment.`);
     const swap = (next) => setMembers((current) => current.map((item) => (item.email === member.email ? { ...item, ...next } : item)));
+    savingRoles.add(member.email);
+    setHeldRoles((held) => [...held, member.email]);
     swap({ role });
     try {
       const data = await teamAction("team/role", { email: member.email, role });
@@ -105,6 +113,9 @@ export default function TeamSettings({ user }) {
     } catch (failure) {
       swap({ role: member.role });
       throw failure;
+    } finally {
+      savingRoles.delete(member.email);
+      setHeldRoles((held) => held.filter((email) => email !== member.email));
     }
   };
 
@@ -190,7 +201,7 @@ export default function TeamSettings({ user }) {
                       : !canManage ? <span className="set-only">{roleName(member.role)}</span>
                       : (
                         <>
-                          <select className="product-input" aria-label={`Role for ${nameOf(member)}`} value={member.role || "member"} onChange={(event) => changeRole(member, event.target.value)}>
+                          <select className="product-input" aria-label={`Role for ${nameOf(member)}`} value={member.role || "member"} aria-disabled={heldRoles.includes(member.email) || undefined} onChange={(event) => changeRole(member, event.target.value)}>
                             <option value="manager">Manager</option>
                             <option value="member">Member</option>
                           </select>

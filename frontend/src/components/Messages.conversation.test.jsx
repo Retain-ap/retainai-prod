@@ -28,7 +28,7 @@ beforeEach(() => {
     let status = 200;
     let data = {};
     if (url.pathname.endsWith("/health")) data = server.health;
-    if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [] };
+    if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [], ...server.permission };
     if (url.pathname.includes("/api/appointments/")) data = { appointments: server.bookings || [], timezone: "UTC" };
     if (url.pathname.endsWith("/conversations") && server.listFails) status = 503;
     else if (url.pathname.endsWith("/conversations")) {
@@ -45,7 +45,7 @@ beforeEach(() => {
     }
     if (url.pathname.endsWith("/templates")) data = { data: server.templates };
     if (url.pathname.endsWith("/template-info")) {
-      data = { templates: [{ name: server.templates[0]?.name, body_param_count: 4, components: [{ type: "BODY", text: server.body }] }] };
+      data = { templates: [{ name: server.templates[0]?.name, body_param_count: 4, body_param_keys: server.paramKeys, components: [{ type: "BODY", text: server.body }] }] };
     }
     if (url.pathname.endsWith("/send")) {
       server.sends.push(JSON.parse(options.body));
@@ -219,6 +219,22 @@ test("a template shows what the client will receive and goes out with every fiel
   expect(await screen.findByText(/You can write freely for 24 hours once Ada replies/)).toBeVisible();
 });
 
+test("a template with named placeholders reads as the client will get it, before and after it is sent", async () => {
+  server.chats = {};
+  server.templates = [{ name: "appointment_reminder", language: "en", status: "APPROVED" }];
+  server.body = "Hi {{first_name}}, this is {{ sender }}. Your appointment is on {{day}} at {{hour}}.";
+  server.paramKeys = ["first_name", "sender", "day", "hour"];
+  render(<Messages user={owner} leads={[ada]} />);
+  const [, , date, time] = await screen.findAllByRole("textbox", { name: /name|date|time|Field/ });
+  fireEvent.change(date, { target: { value: "Friday, June 5" } });
+  fireEvent.change(time, { target: { value: "3:00 PM" } });
+  const words = "Hi Ada, this is Riley Marsh. Your appointment is on Friday, June 5 at 3:00 PM.";
+  expect(screen.getByRole("region", { name: "Approved template" })).toHaveTextContent(words);
+  fireEvent.click(screen.getByRole("button", { name: "Send template" }));
+  expect(await within(await screen.findByRole("log")).findByText(words)).toBeVisible();
+  expect(server.sends[0]).toMatchObject({ template_params: ["Ada", "Riley Marsh", "Friday, June 5", "3:00 PM"] });
+});
+
 test("a send the server answers with a coded failure is never offered as a plain retry", async () => {
   server.answer = () => ({ httpStatus: 500, error: "Service temporarily unavailable", code: 2 });
   render(<Messages user={owner} leads={[ada]} />);
@@ -320,6 +336,27 @@ test("a client who opted out is offered the other ways only", async () => {
   expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   expect(screen.getByRole("link", { name: "Call Ada" })).toHaveAttribute("href", "tel:+14165550101");
   screen.getAllByRole("link").forEach((link) => expect(link).not.toHaveClass("primary"));
+});
+
+test("a STOP closes the message box and a START opens it, without reloading the page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    server.permission = { wa_opt_out: false, wa_opt_out_number: "" };
+    render(<Messages user={owner} leads={[ada]} />);
+    await box();
+    server.permission = { wa_opt_out: true, wa_opt_out_number: "14165550101" };
+    server.chats.ada = [...server.chats.ada, row("a3", "inbound", "STOP", 0)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(screen.getByRole("heading", { name: "This client can’t receive WhatsApp messages" })).toBeVisible();
+    expect(screen.queryByPlaceholderText("Type a message")).toBeNull();
+    server.permission = { wa_opt_out: false, wa_opt_out_number: "14165550101" };
+    server.chats.ada = [...server.chats.ada, row("a4", "inbound", "START", 0)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(screen.queryByRole("heading", { name: "This client can’t receive WhatsApp messages" })).toBeNull();
+    expect(screen.getByPlaceholderText("Type a message")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a client without a number or email says what is missing", async () => {

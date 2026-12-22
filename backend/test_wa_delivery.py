@@ -100,6 +100,19 @@ class WhatsAppTests(unittest.TestCase):
         self.incoming("own", "resume", "START")
         self.assertEqual(self.send().status_code, 200)
 
+    def test_the_conversation_says_whether_the_client_may_be_written_to(self):
+        self.connected()
+
+        def permission():
+            data = self.client.get("/api/whatsapp/messages?lead_id=one").json
+            return data["wa_opt_out"], data["wa_opt_out_number"]
+
+        self.assertEqual(permission(), (False, ""))
+        self.incoming("own", "stop", "STOP")
+        self.assertEqual(permission(), (True, self.number))
+        self.incoming("own", "resume", "START", self.now+1)
+        self.assertEqual(permission(), (False, self.number))
+
     def test_reconcile_stop_and_late_automation_check(self):
         post = self.connected()
         lead = self.contacts[self.owner].pop()

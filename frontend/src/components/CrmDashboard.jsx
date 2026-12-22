@@ -19,6 +19,7 @@ import Messages from "./Messages";
 import NotificationsCenter from "./NotificationsCenter";
 import Notifications from "./Notifications";
 import AiPromptsDashboard from "./AiPromptsDashboard";
+import sendAiEmail from "./aiEmail";
 import Settings from "./Settings";
 import Insights from "./Insights";
 import Invoices from "./Invoices";
@@ -507,6 +508,7 @@ function CrmDashboard({ authenticatedUser }) {
   const appointmentWorkspace = getWorkspaceEmail(user);
   const appointmentFeed = useAppointmentFeed(appointmentWorkspace, section === "calendar" && calendarView === "calendar");
   const { appointments: backendAppointments, timezone: appointmentsTimezone } = appointmentFeed;
+  const workspaceTimeZone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
   const [userTags, setUserTags] = useState([]);
   const [tags, setTags] = useState([]);
 
@@ -1145,26 +1147,13 @@ function CrmDashboard({ authenticatedUser }) {
       throw new Error("Missing recipient or message.");
     }
 
-    const body = {
+    await sendAiEmail(user, {
       leadId: lead.id,
       leadEmail: lead.email,
       message: aiResponse,
       subject: aiSubject,
       promptType: promptType || "",
-    };
-
-    const response = await fetch(apiUrl("send-ai-message"), {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data?.ok === false) {
-      const error = new Error(data?.error || `Message could not be sent (HTTP ${response.status}).`);
-      error.code = data?.code;
-      throw error;
-    }
     // The server recorded the contact time; reload so rebooking and health reflect it.
     window.dispatchEvent(new Event("leads:changed"));
     return true;
@@ -1836,11 +1825,12 @@ function CrmDashboard({ authenticatedUser }) {
             onAddClient={addFirstClient} />
         )}
 
-        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} />}
+        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} timeZone={workspaceTimeZone} />}
 
         {section === "notification-send" && (
           <Notifications
             user={user}
+            timeZone={workspaceTimeZone}
             leads={leads}
             setSection={openSection}
             afterSend={(leadId) => setDrawerLead(leads.find((lead) => String(lead.id) === String(leadId)) || null)}
@@ -1865,7 +1855,7 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "analytics" && <Insights onOpenClient={setDrawerLead} onOpenClients={openClients} onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
 
         {section === "invoices" && sessionCapabilities.canManageBilling && (
-          <Invoices user={user} leads={leads} refreshUser={handleRefreshUser} />
+          <Invoices user={user} leads={leads} timeZone={workspaceTimeZone} refreshUser={handleRefreshUser} />
         )}
 
         {section === "automations" && <Automations user={user} onOpenBusinessSettings={openBusinessSettings} />}
@@ -1880,7 +1870,7 @@ function CrmDashboard({ authenticatedUser }) {
           setLead={setDrawerLead}
           leads={leads}
           appointments={crmAppointments}
-          timeZone={appointmentsTimezone || user?.timezone || getBrowserTimeZone()}
+          timeZone={workspaceTimeZone}
           visitsKnown={!unavailable(appointmentFeed)}
           user={user}
           onEditLead={openEditor}

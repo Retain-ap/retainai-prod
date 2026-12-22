@@ -205,3 +205,50 @@ test("Back closes a new invoice without sending it", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(posts).toHaveLength(0);
 });
+
+test("what is due today goes by the workspace's day, not the browser's", async () => {
+  // 15:00 UTC on December 22 is already December 23 in Auckland.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+  try {
+    global.fetch = vi.fn(async () => json({ invoices: [
+      { id: "in_1", customer_name: "Ana", status: "open", amount_due: 80, amount_remaining: 80, due_date: Date.parse("2026-12-23T02:00:00Z") / 1000 },
+    ] }));
+    render(<Invoices user={user} leads={[]} timeZone="Pacific/Auckland" />);
+    expect(await screen.findByText("Due today")).toBeInTheDocument();
+    expect(screen.getByText("Dec 23")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a currency without cents takes whole prices only", async () => {
+  const posted = [];
+  global.fetch = vi.fn(async (url, options = {}) => {
+    if (options.method === "POST") posted.push(JSON.parse(options.body));
+    if (String(url).includes("/api/stripe/account")) return json({ account: { default_currency: "jpy", charges_enabled: true } });
+    return json(options.method === "POST" ? { success: true, amount_total: 2000, currency: "jpy" } : { invoices: [] });
+  });
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  fill();
+  const price = screen.getByLabelText("Price");
+  await waitFor(() => expect(screen.getByLabelText("Currency")).toHaveValue("jpy"));
+  expect(price).toHaveAttribute("step", "1");
+  expect(price).toHaveAttribute("inputmode", "numeric");
+  fireEvent.change(price, { target: { value: "1000.75" } });
+  expect(screen.getByText(/1,001$/)).toBeInTheDocument();
+  fireEvent.submit(price.form);
+  expect(await screen.findByRole("alert")).toHaveTextContent("JPY has no cents. Enter a whole number for the price.");
+  expect(posted).toHaveLength(0);
+
+  fireEvent.change(price, { target: { value: "1000" } });
+  fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "2" } });
+  expect(screen.getByText(/2,000$/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Send invoice" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0]).toMatchObject({ currency: "jpy", unit_amount: 1000, quantity: 2 });
+
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "usd" } });
+  expect(screen.getByLabelText("Price")).toHaveAttribute("step", "0.01");
+});

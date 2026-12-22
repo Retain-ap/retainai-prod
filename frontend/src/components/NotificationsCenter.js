@@ -91,7 +91,7 @@ function NotificationRow({ notif, line, when, error, onRead, api }) {
   );
 }
 
-export default function NotificationsCenter({ user, leads = [], onMyDay }) {
+export default function NotificationsCenter({ user, leads = [], onMyDay, timeZone = user?.timezone || getBrowserTimeZone() }) {
   const API = (() => {
     const env = (v) => (v && v.trim()) || "";
     const fromEnv = env(process.env.REACT_APP_API_URL) || env(process.env.REACT_APP_API_BASE);
@@ -113,7 +113,6 @@ export default function NotificationsCenter({ user, leads = [], onMyDay }) {
   const newsRef = useRef(null);
   const requestRef = useRef(0);
   const workspaceEmail = getWorkspaceEmail(user);
-  const timeZone = user?.timezone || getBrowserTimeZone();
 
   // The list on screen stays while a newer one is fetched.
   const load = useCallback(async () => {

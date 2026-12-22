@@ -513,6 +513,13 @@ export function fieldHintForKind(kind, templateName = "") {
   }
 }
 
+/** "Hi {{first_name}}" as "Hi {{1}}". Meta allows both; the keys are the names in the order the server fills them. */
+export const numberPlaceholders = (bodyText, keys) =>
+  String(bodyText || "").replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (token, key) => {
+    const index = (keys || []).indexOf(key);
+    return index < 0 ? token : `{{${index + 1}}}`;
+  });
+
 /**
  * An approved template cut at its placeholders: [{ text }, { field, value }].
  * The preview and the sent text both come from this, so they always agree.

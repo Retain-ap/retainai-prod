@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 
 
 _TEST_DATA = tempfile.TemporaryDirectory()
@@ -14,6 +15,7 @@ os.environ.setdefault("DATA_ENCRYPTION_KEY", "different-test-data-encryption-key
 os.environ.setdefault("RUN_SCHEDULER", "0")
 
 import app as retainai  # noqa: E402
+import dispatch_safety  # noqa: E402
 
 
 class AiDraftingTests(unittest.TestCase):
@@ -131,6 +133,84 @@ class AiDraftingTests(unittest.TestCase):
         self.assertNotEqual(kwargs["dynamic_data"]["business_name"], "Forged Business")
         self.assertIn("/api/email/unsubscribe?token=", kwargs["unsubscribe_url"])
         self.assertEqual(kwargs["dynamic_data"]["unsubscribe_url"], kwargs["unsubscribe_url"])
+
+    def test_the_same_send_repeated_after_a_lost_answer_reaches_the_client_once(self):
+        client = self._signed_client()
+        lead = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com", "email_consent_status": "confirmed"}
+        body = {"leadId": "lead-1", "message": "Just checking in.", "promptType": "followup"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            retainai, "FILE_EMAIL_DISPATCH", os.path.join(folder, "dispatch.json")
+        ), patch.object(
+            retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}
+        ), patch.object(
+            retainai, "load_leads", return_value={self.owner: [lead]}
+        ), patch.object(retainai, "SG_TEMPLATE_FOLLOWUP_LEAD", "template-followup"), patch.object(
+            retainai, "record_followup"
+        ) as followup, patch.object(retainai, "_record_lead_contacted"), patch.object(
+            retainai, "add_notification"
+        ) as notice, patch.object(retainai, "send_email_with_template", return_value=True) as send_email:
+            def send(key):
+                return client.post("/api/send-ai-message", json={**body, "idempotency_key": key})
+
+            for _ in range(2):
+                answer = send("first-key-0001")
+                self.assertEqual((answer.status_code, answer.get_json()["sent"]), (200, True))
+            send_email.assert_called_once()
+            followup.assert_called_once()
+            notice.assert_called_once()
+            # A new message is sent as before.
+            self.assertEqual(send("second-key-0002").status_code, 200)
+            self.assertEqual(send_email.call_count, 2)
+            # A failed send says so; the same send again is held, because it may have gone out.
+            send_email.return_value = False
+            self.assertEqual(send("third-key-0003").status_code, 502)
+            held = send("third-key-0003")
+            self.assertEqual((held.status_code, held.get_json()["delivery_held"]), (409, True))
+            self.assertEqual(send_email.call_count, 3)
+            self.assertEqual(send("no").status_code, 400)
+            self.assertEqual(send_email.call_count, 3)
+
+    def test_a_lost_answer_from_the_mail_service_is_not_called_a_refusal(self):
+        client = self._signed_client()
+        lead = {"id": "lead-1", "name": "Jordan Lee", "email": "jordan@example.com", "email_consent_status": "confirmed"}
+        refused = Exception("HTTP Error 401: Unauthorized")
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            retainai, "FILE_EMAIL_DISPATCH", os.path.join(folder, "dispatch.json")
+        ), patch.object(
+            retainai, "load_users", return_value={self.owner: self._active_user(self.owner)}
+        ), patch.object(
+            retainai, "load_leads", return_value={self.owner: [lead]}
+        ), patch.object(retainai, "SG_TEMPLATE_FOLLOWUP_LEAD", "template-followup"), patch.object(
+            retainai, "SENDGRID_API_KEY", "test-key"
+        ), patch.object(retainai, "add_notification") as notice, patch.object(retainai, "SendGridAPIClient") as sendgrid:
+            def send(key, failure):
+                sendgrid.return_value.send.side_effect = failure
+                return client.post("/api/send-ai-message", json={
+                    "leadId": "lead-1", "message": "Just checking in.", "promptType": "followup", "idempotency_key": key})
+
+            for key, failure in (("refused-0001", refused), ("offline-0001", URLError("no route"))):
+                answer = send(key, failure)
+                self.assertEqual((answer.status_code, answer.get_json()["sent"]), (502, False))
+            answer = send("dropped-0001", ConnectionResetError())
+            self.assertEqual((answer.status_code, answer.get_json()["delivery_held"]), (502, True))
+            self.assertNotIn("sent", answer.get_json())
+            self.assertEqual(sendgrid.return_value.send.call_count, 3)
+            self.assertEqual(send("dropped-0001", None).status_code, 409)
+            self.assertEqual(sendgrid.return_value.send.call_count, 3)
+            # The email went out, but the result could not be saved.
+            write, writes = dispatch_safety.write_state, []
+
+            def full(path, data):
+                writes.append(path)
+                if len(writes) == 2:
+                    raise OSError("disk full")
+                write(path, data)
+
+            sendgrid.return_value.send.return_value.status_code = 202
+            with patch.object(dispatch_safety, "write_state", full):
+                answer = send("unsaved-0001", None)
+            self.assertEqual((answer.status_code, answer.get_json()["delivery_held"]), (502, True))
+            notice.assert_not_called()
 
     def test_automation_missing_booking_link_keeps_blocker_and_skips_provider(self):
         context = {

@@ -387,7 +387,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
 
         {tab === "value" && (
           <>
-            <ValueReceipt leads={leads} appointments={appointments} />
+            <ValueReceipt leads={leads} appointments={appointments} timeZone={zone} />
             <section className="ov-section" aria-labelledby="overview-estimates">
               <h2 id="overview-estimates">Estimates, not revenue</h2>
               <p className="ov-copy">
