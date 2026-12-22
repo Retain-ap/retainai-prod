@@ -355,9 +355,12 @@ def require_authenticated_api_session():
         return jsonify({"error": "session_revoked"}), 401
 
     org = stored_org
+    # A recovery session is already limited to the billing, export and deletion
+    # paths above; those exist precisely because this account has no access.
     if (
         not _is_platform_owner(actor)
         and not _account_has_access(access_record)
+        and not session.get("recovery_only")
     ):
         session.clear()
         return jsonify({"error": "account_access_inactive"}), 403
@@ -1641,6 +1644,7 @@ def api_get_user(email):
         "canEditBusiness": role == "owner",
         "canManageBilling": role == "owner",
         "platformOwner": _is_platform_owner(email),
+        **_plan_summary(base),
     }
 
     return jsonify(out), 200
@@ -1712,6 +1716,7 @@ def api_profile():
             "canEditBusiness": role == "owner",
             "canManageBilling": role == "owner",
             "platformOwner": _is_platform_owner(email),
+            **_plan_summary(base),
         }), 200
 
     # POST
@@ -2564,6 +2569,17 @@ def _account_has_access(user: dict) -> bool:
     if status == "pending_payment":
         return False
     return status == "active" or (status == "trial" and _within_trial(user, TRIAL_DAYS))
+
+def _unstarted_trial_days(email: str, user: dict) -> int:
+    """Free days still owed to a customer who signed up but never finished Checkout."""
+    if (
+        str((user or {}).get("status") or "").strip().lower() != "pending_payment"
+        or user.get("trial_eligible") is False
+        or str(user.get("trial_start") or "").strip()
+        or trial_previously_used(email)
+    ):
+        return 0
+    return TRIAL_DAYS
 
 def _trial_details(user: dict, days: int = TRIAL_DAYS) -> dict:
     if (user or {}).get("trial_eligible") is False:
@@ -4518,7 +4534,13 @@ def stripe_webhook():
                 )
             if can_activate:
                 user["status"] = "active"
-            if user.get("trial_eligible") is not False:
+            # Stripe takes nothing today when a free trial starts. A checkout that
+            # charged the card has no trial, so never show one.
+            charged_today = (
+                event_object.get("payment_status") == "paid"
+                and int(event_object.get("amount_total") or 0) > 0
+            )
+            if user.get("trial_eligible") is not False and not charged_today:
                 user["billing_status"] = "trialing"
                 if not str(user.get("trial_start") or "").strip():
                     user["trial_start"] = now_iso
@@ -4527,6 +4549,7 @@ def stripe_webhook():
             else:
                 user["billing_status"] = "active"
             user["billing_issue_at"] = ""
+            user["cancel_at_period_end"] = False
             send_welcome = not bool(user.get("welcome_email_sent_at"))
         elif event_type in {"invoice.paid", "invoice.payment_succeeded"}:
             if can_activate:
@@ -4563,6 +4586,7 @@ def stripe_webhook():
                 return "", 200
             user["stripe_subscription_id"] = event_object.get("id")
             user["billing_status"] = subscription_status
+            user.update(checkout_policy.subscription_period(event_object))
             items = ((event_object.get("items") or {}).get("data") or [])
             monthly_value = 0.0
             currency = ""
@@ -4615,6 +4639,8 @@ def stripe_webhook():
             if can_activate:
                 user["status"] = "inactive"
             user["stripe_subscription_id"] = ""
+            user["cancel_at_period_end"] = False
+            user["current_period_end"] = 0
             if deleted_subscription:
                 user["stripe_closed_subscription_ids"] = (
                     [value for value in closed_subscriptions if value != deleted_subscription] + [deleted_subscription]
@@ -4695,6 +4721,20 @@ def stripe_disconnect():
 # ----------------------------
 # Auth & Google OAuth (trial gated)
 # ----------------------------
+def _plan_summary(base: dict) -> dict:
+    """The trial and plan facts every signed-in screen reads."""
+    trial = _trial_details(base)
+    return {
+        "trialActive": trial["active"],
+        "trialDaysRemaining": trial["daysRemaining"],
+        "trialEndsAt": trial["endsAt"],
+        "cancelAtPeriodEnd": base.get("cancel_at_period_end") is True,
+        "hasBillingProfile": bool(
+            base.get("stripe_customer_id") or base.get("stripe_subscription_id")
+        ),
+    }
+
+
 def _user_payload(email: str, user: dict) -> dict:
     email = _norm_email(email)
     users = load_users() or {}
@@ -4711,7 +4751,6 @@ def _user_payload(email: str, user: dict) -> dict:
         display_name = base.get("name", "")
 
     logo = base.get("logo") or base.get("picture") or ""
-    trial = _trial_details(base)
 
     return {
         "email": email,
@@ -4731,15 +4770,10 @@ def _user_payload(email: str, user: dict) -> dict:
         "gcal_calendars": base.get("gcal_calendars", []),
 
         "status": base.get("status", ""),
-        "trialActive": trial["active"],
-        "trialDaysRemaining": trial["daysRemaining"],
-        "trialEndsAt": trial["endsAt"],
+        **_plan_summary(base),
         "billingRequired": not _is_platform_owner(email) and not _account_has_access(base),
         "complimentaryAccess": _complimentary_access_active(base),
         "complimentaryExpiresAt": base.get("complimentary_expires_at", ""),
-        "hasBillingProfile": bool(
-            base.get("stripe_customer_id") or base.get("stripe_subscription_id")
-        ),
         "deletion_requested_at": base.get("deletion_requested_at", ""),
         "deletion_scheduled_for": base.get("deletion_scheduled_for", ""),
         "role": role or user.get("role"),
@@ -5134,6 +5168,11 @@ def _reconcile_paid_subscription(email: str, user: dict) -> bool:
             subscription_status = str(subscription.get("status") or "")
             if subscription_status not in {"active", "trialing"}:
                 continue
+            if customer_id != stored_customer and checkout_policy.belongs_to_another_account(
+                email, customer_id, subscription, load_users() or {}
+            ):
+                continue
+            user.update(checkout_policy.subscription_period(subscription))
             user["status"] = "active"
             user["billing_status"] = subscription_status
             user["stripe_customer_id"] = customer_id
@@ -5181,8 +5220,13 @@ def _find_existing_billing_subscription(email: str, user: dict):
         ).data
         for subscription in subscriptions:
             status = str(subscription.get("status") or "").lower()
-            if status in _BLOCKING_SUBSCRIPTION_STATUSES:
-                matches.append((customer_id, subscription))
+            if status not in _BLOCKING_SUBSCRIPTION_STATUSES:
+                continue
+            if customer_id != stored_customer and checkout_policy.belongs_to_another_account(
+                email, customer_id, subscription, load_users() or {}
+            ):
+                continue
+            matches.append((customer_id, subscription))
 
     if not matches:
         return None
@@ -5195,6 +5239,7 @@ def _find_existing_billing_subscription(email: str, user: dict):
     user["stripe_customer_id"] = customer_id
     user["stripe_subscription_id"] = str(subscription.get("id") or "")
     user["billing_status"] = str(subscription.get("status") or "")
+    user.update(checkout_policy.subscription_period(subscription))
     user["stripe_duplicate_subscription_count"] = max(0, len(matches) - 1)
     if user["billing_status"] in {"active", "trialing"} and not _administratively_blocked(user):
         user["status"] = "active"
@@ -5220,6 +5265,92 @@ def _create_or_reuse_billing_checkout(
         administratively_blocked=_administratively_blocked,
         blocking_statuses=_BLOCKING_SUBSCRIPTION_STATUSES,
     )
+
+def _billing_portal_url(customer_id: str) -> str:
+    return stripe.billing_portal.Session.create(
+        customer=customer_id,
+        return_url=f"{FRONTEND_URL}/app/settings?tab=billing",
+    ).url
+
+
+def _billing_destination(email: str, user: dict, checkout: dict) -> str:
+    """Where to send a customer: Checkout for a new plan, Stripe's portal for one they have."""
+    if checkout.get("state") != "existing_subscription":
+        return checkout["url"]
+    record = (load_users() or {}).get(email) or user or {}
+    customer_id = str(record.get("stripe_customer_id") or user.get("stripe_customer_id") or "")
+    return _billing_portal_url(customer_id) if customer_id else checkout["url"]
+
+
+def _billing_recovery_response(email: str, user: dict, remember: bool, mfa_assured: bool = False):
+    """Sign-in worked but the workspace is locked: explain why and offer the next step."""
+    if _administratively_blocked(user):
+        # Paying would not reopen a workspace the platform owner paused.
+        return jsonify({
+            "error": "This workspace is paused. Email owner@retainai.ca and we'll help.",
+            "code": "account_paused",
+        }), 403
+    payload = _user_payload(email, user)
+    if bool(user.get("totp_enabled")) and not mfa_assured:
+        # A recovery session can export and delete the workspace, so it needs the
+        # same second step as a normal sign-in.
+        return _complete_login_response(email, user, payload, remember, "")
+    _clear_login_failures(email)
+    _start_user_session(email, payload, remember, mfa_assured=mfa_assured)
+    session["recovery_only"] = True
+    trial_days = _unstarted_trial_days(email, user)
+    checkout = {}
+    checkout_url = None
+    checkout_error = None
+    try:
+        checkout = _create_or_reuse_billing_checkout(
+            email,
+            user,
+            cancel_url=f"{FRONTEND_URL}/login?billing=canceled",
+            trial_days=trial_days,
+            recovery=True,
+        )
+        checkout_url = _billing_destination(email, user, checkout)
+    except checkout_policy.CheckoutPolicyError as policy_error:
+        checkout_error = str(policy_error)
+    except Exception as billing_error:
+        app.logger.warning("[BILLING RECOVERY] %s", billing_error.__class__.__name__)
+        checkout_error = "Billing is temporarily unavailable. Please try again or contact support."
+
+    if checkout.get("subscriptionStatus") in {"active", "trialing"}:
+        # Stripe confirmed the plan while this request ran; the account is open now.
+        reason, checkout_url = "plan_active", None
+        message = "Your plan is active. Sign in again to open your workspace."
+    elif checkout.get("state") == "existing_subscription":
+        reason = "payment_problem"
+        message = "Your last payment didn't go through. Update your payment to reopen your workspace."
+    elif str(user.get("status") or "").strip().lower() == "pending_payment":
+        reason = "signup_incomplete"
+        message = (
+            f"One step left: finish checkout to start your {trial_days}-day free trial."
+            if trial_days else "One step left: finish checkout to open your workspace."
+        )
+    elif user.get("billing_status") == "canceled":
+        reason = "plan_ended"
+        message = "Your plan has ended. Choose a plan to reopen your workspace."
+    else:
+        reason = "trial_ended"
+        message = "Your trial has ended. Choose a plan to continue."
+    trial = _trial_details(user)
+    return jsonify({
+        "error": message,
+        "code": "billing_required",
+        "account": {
+            "email": email,
+            "reason": reason,
+            "trialDays": trial_days,
+            "trialDaysRemaining": trial["daysRemaining"],
+            "trialEndsAt": trial["endsAt"],
+            "checkoutUrl": checkout_url,
+            "billingError": checkout_error,
+        },
+    }), 402
+
 
 @app.route("/api/login", methods=["POST"])
 def login():
@@ -5334,6 +5465,13 @@ def login():
                 email, member_login, payload, remember, "Login successful"
             )
 
+        if member_active and password_ok:
+            # The password is right; the workspace's owner has to act, not the teammate.
+            return jsonify({
+                "error": "This workspace isn't active right now. Ask its owner to check billing, then sign in again.",
+                "code": "workspace_inactive",
+            }), 403
+
         _record_login_failure(email)
         return jsonify({"error": "Invalid credentials or account not active"}), 401
 
@@ -5374,34 +5512,7 @@ def login():
                 email, user, payload, remember, "Login successful"
             )
         if password_valid:
-            _start_user_session(email, _user_payload(email, user), remember)
-            session["recovery_only"] = True
-            checkout_url = None
-            checkout_error = None
-            try:
-                checkout = _create_or_reuse_billing_checkout(
-                    email,
-                    user,
-                    cancel_url=f"{FRONTEND_URL}/login?billing=canceled",
-                    recovery=True,
-                )
-                checkout_url = checkout["url"]
-            except checkout_policy.CheckoutPolicyError as policy_error:
-                checkout_error = str(policy_error)
-            except Exception:
-                checkout_error = "Billing is temporarily unavailable. Please contact support."
-            trial = _trial_details(user)
-            return jsonify({
-                "error": "Your trial has ended. Choose a plan to continue.",
-                "code": "billing_required",
-                "account": {
-                    "email": email,
-                    "trialDaysRemaining": trial["daysRemaining"],
-                    "trialEndsAt": trial["endsAt"],
-                    "checkoutUrl": checkout_url,
-                    "billingError": checkout_error,
-                },
-            }), 402
+            return _billing_recovery_response(email, user, remember)
 
     _record_login_failure(email)
     return jsonify({"error": "Invalid credentials or account not active"}), 401
@@ -5437,6 +5548,9 @@ def verify_two_factor_login():
     remember = bool(session.get("mfa_pending_remember", True))
     users[email] = user
     save_users(users)
+    owns_workspace = _norm_email(user.get("org_id") or email) == email
+    if owns_workspace and not (_is_platform_owner(email) or _account_has_access(user)):
+        return _billing_recovery_response(email, user, remember, mfa_assured=True)
     payload = _user_payload(email, user)
     _start_user_session(email, payload, remember, mfa_assured=True)
     _clear_login_failures(email)
@@ -5558,15 +5672,18 @@ def billing_checkout():
         return jsonify({"error": "Billing is not configured."}), 503
 
     trial = _trial_details(user)
+    # A locked-out customer cannot open /app, so Stripe must send them back to Login.
+    recovery = bool(session.get("recovery_only"))
     try:
         checkout = _create_or_reuse_billing_checkout(
             email,
             user,
-            cancel_url=f"{FRONTEND_URL}/app?billing=canceled",
-            trial_days=trial["daysRemaining"] if trial["active"] else 0,
+            cancel_url=f"{FRONTEND_URL}/{'login' if recovery else 'app'}?billing=canceled",
+            trial_days=trial["daysRemaining"] if trial["active"] else _unstarted_trial_days(email, user),
+            recovery=recovery,
         )
         return jsonify({
-            "url": checkout["url"],
+            "url": _billing_destination(email, user, checkout),
             "billingState": checkout["state"],
         }), 200
     except checkout_policy.CheckoutPaused as checkout_error:
@@ -5588,11 +5705,7 @@ def billing_portal():
     if not customer_id:
         return jsonify({"error": "No billing profile exists yet. Choose a plan first."}), 409
     try:
-        portal = stripe.billing_portal.Session.create(
-            customer=customer_id,
-            return_url=f"{FRONTEND_URL}/app/settings?tab=billing",
-        )
-        return jsonify({"url": portal.url}), 200
+        return jsonify({"url": _billing_portal_url(customer_id)}), 200
     except Exception:
         return jsonify({"error": "Could not open the billing portal."}), 502
 
@@ -5609,17 +5722,17 @@ def session_status():
     if int(session.get("security_version") or 0) != int(user.get("security_version") or 0):
         session.clear()
         return jsonify({"authenticated": False, "error": "session_revoked"}), 401
-    role, org_email, org_owner, _subject = _resolve_org_and_role(email, users)
-    access_record = org_owner if role and role != "owner" else user
-    if not (_is_platform_owner(email) or _account_has_access(access_record)):
-        session.clear()
-        return jsonify({"authenticated": False, "error": "account_access_inactive"}), 403
     if session.get("recovery_only"):
         return jsonify({
             "authenticated": False,
             "recoveryOnly": True,
             "message": "Payment or account recovery is required.",
         }), 200
+    role, org_email, org_owner, _subject = _resolve_org_and_role(email, users)
+    access_record = org_owner if role and role != "owner" else user
+    if not (_is_platform_owner(email) or _account_has_access(access_record)):
+        session.clear()
+        return jsonify({"authenticated": False, "error": "account_access_inactive"}), 403
     return jsonify({"authenticated": True, "user": _user_payload(email, user)}), 200
 
 @app.route("/api/oauth/google", methods=["POST"])
@@ -5668,38 +5781,15 @@ def google_oauth():
             users[email] = user
             save_users(users)
 
+        if user.get("status") != "active" and _reconcile_paid_subscription(email, user):
+            users[email] = user
+            save_users(users)
+
         if not (
             _is_platform_owner(email)
             or _account_has_access(user)
         ):
-            _start_user_session(email, _user_payload(email, user), bool(data.get("remember", True)))
-            session["recovery_only"] = True
-            checkout_url = None
-            checkout_error = None
-            try:
-                checkout = _create_or_reuse_billing_checkout(
-                    email,
-                    user,
-                    cancel_url=f"{FRONTEND_URL}/login?billing=canceled",
-                    recovery=True,
-                )
-                checkout_url = checkout["url"]
-            except checkout_policy.CheckoutPolicyError as policy_error:
-                checkout_error = str(policy_error)
-            except Exception:
-                checkout_error = "Billing is temporarily unavailable. Please try again or contact support."
-            trial = _trial_details(user)
-            return jsonify({
-                "error": "Your trial has ended. Choose a plan to continue.",
-                "code": "billing_required",
-                "account": {
-                    "email": email,
-                    "trialDaysRemaining": trial["daysRemaining"],
-                    "trialEndsAt": trial["endsAt"],
-                    "checkoutUrl": checkout_url,
-                    "billingError": checkout_error,
-                },
-            }), 402
+            return _billing_recovery_response(email, user, bool(data.get("remember", True)))
 
         payload = _user_payload(email, user)
         return _complete_login_response(
@@ -5769,10 +5859,11 @@ def stripe_verify():
 
     try:
         session_obj = stripe.checkout.Session.retrieve(sid, expand=["subscription", "customer"])
+        # RetainAI set metadata.user_email itself; the other two can be edited in Stripe.
         email = (
-            (session_obj.get("customer_details") or {}).get("email")
+            (session_obj.get("metadata") or {}).get("user_email")
+            or (session_obj.get("customer_details") or {}).get("email")
             or session_obj.get("customer_email")
-            or (session_obj.get("metadata") or {}).get("user_email")
             or ""
         )
         email = _norm_email(email)
@@ -5802,7 +5893,8 @@ def stripe_verify():
             payment_status in {"paid", "no_payment_required"}
             and sub_status in {"active", "trialing"}
         ):
-            user["status"] = "active"
+            if not _administratively_blocked(user):
+                user["status"] = "active"
             user["billing_status"] = sub_status
             user["stripe_customer_id"] = str(customer_id or "")
             user["stripe_subscription_id"] = str(subscription_id or "")
@@ -8761,6 +8853,7 @@ def billing_usage():
         "plan": record.get("plan") or "Standard", "billing_status": record.get("billing_status") or record.get("status") or "trial",
         "trial_days_remaining": _trial_details(record).get("daysRemaining", 0), "trial_ends_at": _trial_details(record).get("endsAt"),
         "next_payment_at": record.get("current_period_end") or record.get("subscription_period_end"),
+        "cancel_at_period_end": record.get("cancel_at_period_end") is True,
         "whatsapp_messages": message_count, "ai_generations": int(record.get("ai_generations") or 0),
         "active_automations": len([flow for flow in flows if flow.get("enabled")]), "team_seats": team_count + 1,
         "contacts": len(leads), "invoices_created": int(record.get("invoices_created") or 0),

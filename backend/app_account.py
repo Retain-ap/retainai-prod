@@ -7,6 +7,7 @@ from uuid import uuid4
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
+from billing_checkout_policy import belongs_to_another_account
 from storage import DATA_ROOT, delete_users, leads_lock, purge_marketing_permissions, load_leads, load_users, save_user_leads, save_users
 from account_history import record_account_deletion
 
@@ -222,17 +223,29 @@ def _cancel_workspace_subscriptions(owner):
                     else checkout_subscription
                 )
             )
+    # These came from RetainAI's own record. A customer found only by email may be
+    # another business that typed this address as its billing contact.
+    own_customer_ids = set(customer_ids)
+    all_users = {}
     if account_email:
         customers = stripe.Customer.list(email=account_email, limit=100)
         customer_ids.update(
             str(item.get("id") or "") for item in customers.auto_paging_iter()
         )
+        all_users = load_users() or {}
+
+    def ours_and_renewable(customer, item):
+        return str(item.get("status") or "").lower() in cancellable_statuses and (
+            customer in own_customer_ids
+            or not belongs_to_another_account(account_email, customer, item, all_users)
+        )
+
     for current_customer in filter(None, customer_ids):
         page = stripe.Subscription.list(customer=current_customer, status="all", limit=100)
         subscriptions.update(
             str(item.get("id") or "")
             for item in page.auto_paging_iter()
-            if str(item.get("status") or "").lower() in cancellable_statuses
+            if ours_and_renewable(current_customer, item)
         )
     if subscription_id and subscription_id not in subscriptions:
         try:
@@ -257,7 +270,7 @@ def _cancel_workspace_subscriptions(owner):
             customer=current_customer, status="all", limit=100
         )
         if any(
-            str(item.get("status") or "").lower() in cancellable_statuses
+            ours_and_renewable(current_customer, item)
             for item in remaining.auto_paging_iter()
         ):
             raise RuntimeError("billing_cancellation_incomplete")
