@@ -1,7 +1,8 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Appointments, { localAppointmentKey } from "./Appointments";
+import { NoticeProvider } from "./Notices";
 
 const user = { email: "owner@example.com" };
 const appointment = { _localKey: "appt-1", title: "Colour consult", date: "2099-01-15", time: "10:00", done: false };
@@ -35,6 +36,17 @@ afterEach(() => {
   delete global.fetch;
 });
 
+/** Pressing a row opens its booking. */
+const openBooking = async (name = "Jamie", index = 0) => {
+  fireEvent.click((await screen.findAllByRole("button", { name }))[index]);
+  await screen.findByRole("dialog");
+};
+/** A visit still to come is completed from its dialog; a past one has Complete in its row. */
+const completeBooking = async (name, index) => {
+  await openBooking(name, index);
+  fireEvent.click(screen.getByRole("button", { name: "Mark as complete" }));
+};
+
 test("editing a title keeps the second 1:30 during the fall clock change", async () => {
   const row = { id: "fall", lead_id: lead.id, title: "Visit", timezone: "America/Toronto", appointment_time: "2026-11-01T01:30:00-05:00" };
   const writes = [];
@@ -43,8 +55,8 @@ test("editing a title keeps the second 1:30 during the fall clock change", async
     return { ok: true, json: async () => ({ appointments: [row] }) };
   });
   render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-  fireEvent.change(screen.getByPlaceholderText("Appointment title"), { target: { value: "New title" } });
+  await openBooking();
+  fireEvent.change(screen.getByLabelText("Service"), { target: { value: "New title" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(writes[0]?.appointment_time).toEqual(row.appointment_time));
 });
@@ -61,14 +73,25 @@ test("only manual bookings offer cancellation, with delete still available", asy
     }
     return { ok: true, json: async () => ({ appointments: rows.map(row => ({ ...row })) }) };
   });
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<Appointments user={user} leads={[]} setLeads={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Cancel appointment" }));
+  // One in the row, and the same offer again when the booking is open.
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel booking" }));
+  const question = within(await screen.findByRole("dialog", { name: "Cancel this booking?" }));
+  expect(question.getByText(/won't get an email/)).toBeInTheDocument();
+  expect(writes).toEqual([]);
+  fireEvent.click(question.getByRole("button", { name: "Cancel booking" }));
   await waitFor(() => expect(writes).toMatchObject([{ status: "cancelled", completed: false }]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  fireEvent.click(within(screen.getByRole("article", { name: "Synced" })).getByRole("button", { name: "Client" }));
+  const synced = within(await screen.findByRole("dialog"));
+  expect(synced.queryByRole("button", { name: "Cancel booking" })).not.toBeInTheDocument();
+  expect(synced.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+  fireEvent.click(synced.getAllByRole("button", { name: "Close" })[0]);
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "History" }));
   const history = within(await screen.findByRole("article", { name: "Manual" }));
-  expect(history.getByRole("button", { name: "Delete" })).toBeInTheDocument();
-  confirm.mockRestore();
+  fireEvent.click(history.getByRole("button", { name: "Client" }));
+  expect(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" })).toBeInTheDocument();
 });
 
 test("standalone: completing an appointment saves only that change onto the latest list", async () => {
@@ -77,7 +100,7 @@ test("standalone: completing an appointment saves only that change onto the late
   const setLeads = vi.fn();
   render(<Appointments user={user} leads={[lead]} setLeads={setLeads} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await completeBooking();
 
   await waitFor(() => expect(setLeads.mock.calls.some(([value]) => Array.isArray(value))).toBe(true));
   const leadCalls = calls.filter((call) => call.url.endsWith("/api/leads"));
@@ -99,7 +122,7 @@ test("inside the dashboard: hands the change to the shared save instead of posti
   const saveLeads = vi.fn(async (next) => ({ leads: next, conflicts: [] }));
   render(<Appointments user={user} leads={[lead]} setLeads={vi.fn()} saveLeads={saveLeads} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await completeBooking();
 
   await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
   const [next, previous] = saveLeads.mock.calls[0];
@@ -116,7 +139,7 @@ test("shows an error and changes nothing when the latest list cannot be loaded",
   const setLeads = vi.fn();
   render(<Appointments user={user} leads={[lead]} setLeads={setLeads} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await completeBooking();
 
   expect(await screen.findByText(/Service unavailable/)).toBeInTheDocument();
   expect(setLeads.mock.calls.some(([value]) => Array.isArray(value))).toBe(false);
@@ -136,7 +159,7 @@ describe("appointments saved before keys were stored", () => {
     mockServer([ana, ben]);
     const saveLeads = vi.fn(async (next) => ({ leads: next, conflicts: [] }));
     render(<Appointments user={user} leads={[ana, ben]} setLeads={vi.fn()} saveLeads={saveLeads} />);
-    expect(await screen.findAllByRole("button", { name: "Done" })).toHaveLength(3);
+    expect(await screen.findAllByRole("article", { name: slot.title })).toHaveLength(3);
     return saveLeads;
   }
 
@@ -144,7 +167,7 @@ describe("appointments saved before keys were stored", () => {
 
   test("Done changes only the clicked appointment, not its identical twin or the other contact's", async () => {
     const saveLeads = await showLegacyAppointments();
-    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[1]);
+    await completeBooking("Ana", 1);
     await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
     expect(savedList(saveLeads)).toEqual([
       { ...ana, appointments: [first, { ...second, done: true }] },
@@ -154,27 +177,32 @@ describe("appointments saved before keys were stored", () => {
 
   test("reschedule moves only the clicked appointment", async () => {
     const saveLeads = await showLegacyAppointments();
-    fireEvent.click(screen.getAllByRole("button", { name: /\+1 week/ })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Reschedule" })[0]);
+    const dialog = within(await screen.findByRole("dialog", { name: "Ana" }));
+    fireEvent.click(dialog.getByRole("button", { name: "1 week later" }));
+    expect(dialog.getByLabelText("Day")).toHaveValue("2099-01-22");
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
-    expect(savedList(saveLeads)).toEqual([
-      { ...ana, appointments: [{ ...first, date: "2099-01-22" }, second] },
-      ben,
-    ]);
+    const [savedAna, savedBen] = savedList(saveLeads);
+    expect(savedBen).toEqual(ben);
+    expect(savedAna.appointments).toEqual([second, { ...first, date: "2099-01-22", _localKey: expect.stringMatching(/^ana\|local\|/) }]);
   });
 
   test("delete removes only the clicked appointment", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const saveLeads = await showLegacyAppointments();
-    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[2]);
+    await openBooking("Ben");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const question = within(await screen.findByRole("dialog", { name: "Delete this booking?" }));
+    expect(saveLeads).not.toHaveBeenCalled();
+    fireEvent.click(question.getByRole("button", { name: "Delete booking" }));
     await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
     expect(savedList(saveLeads)).toEqual([ana, { ...ben, appointments: [] }]);
-    confirm.mockRestore();
   });
 
   test("edit replaces only the clicked appointment and gives it a key of its own", async () => {
     const saveLeads = await showLegacyAppointments();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
-    fireEvent.change(screen.getByPlaceholderText("Appointment title"), { target: { value: "Cut and colour" } });
+    await openBooking("Ana", 0);
+    fireEvent.change(screen.getByLabelText("Service"), { target: { value: "Cut and colour" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
     const [savedAna, savedBen] = savedList(saveLeads);
@@ -206,22 +234,27 @@ test("cancelled and missed visits appear only in history with truthful outcomes 
     { title: "Cancelled visit", date: "2026-11-14", time: "10:00", done: false },
   ] };
   render(<Appointments user={user} leads={[staleMirror]} setLeads={vi.fn()} />);
-  await waitFor(() => expect(screen.queryByText("Loading appointments…")).not.toBeInTheDocument());
+  expect(await screen.findByText("Nothing booked ahead")).toBeInTheDocument();
   expect(screen.queryByText("Missed visit")).not.toBeInTheDocument();
   expect(screen.queryByText("Cancelled visit")).not.toBeInTheDocument();
-  expect(screen.getByText("No active appointments")).toBeInTheDocument();
-  expect(within(screen.getByRole("group", { name: "Completed" })).getByText("1")).toBeInTheDocument();
-  expect(within(screen.getByRole("group", { name: "All upcoming" })).getByText("0")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(screen.getByText("1 complete, 1 no-show, 1 cancelled")).toBeInTheDocument();
   const missed = within(await screen.findByRole("article", { name: "Missed visit" }));
   const cancelled = within(screen.getByRole("article", { name: "Cancelled visit" }));
   expect(missed.getByText("No-show")).toBeInTheDocument();
   expect(cancelled.getByText("Cancelled")).toBeInTheDocument();
-  expect(missed.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
-  expect(cancelled.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-  expect(missed.getByText("Toronto time")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+  expect(screen.getByText("Times are in Toronto time.")).toHaveAttribute("title", "America/Toronto");
   expect(screen.getAllByRole("article", { name: "Cancelled visit" })).toHaveLength(1);
+  // Opened, a missed or cancelled visit is only shown; a completed one can be corrected.
+  const correct = { name: "Mark as not complete" };
+  for (const [title, offered] of [["Missed visit", false], ["Cancelled visit", false], ["Attended visit", true]]) {
+    fireEvent.click(within(screen.getByRole("article", { name: title })).getByRole("button", { name: "ana@example.com" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(Boolean(dialog.queryByRole("button", correct))).toBe(offered);
+    expect(Boolean(dialog.queryByRole("button", { name: "Save" }))).toBe(offered);
+    fireEvent.click(dialog.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  }
 });
 
 test("undoing a locally completed visit clears its explicit completed status", async () => {
@@ -231,7 +264,8 @@ test("undoing a locally completed visit clears its explicit completed status", a
   const saveLeads = vi.fn(async (next) => ({ leads: next, conflicts: [] }));
   render(<Appointments user={user} leads={[completedLead]} setLeads={vi.fn()} saveLeads={saveLeads} />);
   fireEvent.click(screen.getByRole("button", { name: "History" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await openBooking();
+  fireEvent.click(screen.getByRole("button", { name: "Mark as not complete" }));
   await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(1));
   expect(saveLeads.mock.calls[0][0][0].appointments[0]).toMatchObject({ done: false, status: "scheduled" });
 });
@@ -241,10 +275,10 @@ test("saving a no-show note records the outcome on a local appointment", async (
   mockServer([lead]);
   const saveLeads = vi.fn(async (next) => ({ leads: next, conflicts: [] }));
   render(<Appointments user={user} leads={[lead]} setLeads={vi.fn()} saveLeads={saveLeads} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "Add post-appointment note" }));
+  await completeBooking();
+  const dialog = within(await screen.findByRole("dialog", { name: /^How did it go with / }));
   fireEvent.click(dialog.getByRole("button", { name: "No-show" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Save to customer" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
   await waitFor(() => expect(saveLeads).toHaveBeenCalledTimes(2));
   expect(saveLeads.mock.calls[1][0][0].updates).toMatchObject([
     { type: "note", text: "Visit outcome: No-show", id: expect.any(String), date: expect.any(String) },
@@ -266,13 +300,130 @@ test("saving a no-show note sends the actual outcome to the server", async () =>
     return { ok: true, json: async () => ({ timezone: "America/Toronto", appointments: [stored] }) };
   });
   render(<Appointments user={user} leads={[]} setLeads={vi.fn()} saveLeads={vi.fn(async (next) => ({ leads: next }))} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "Add post-appointment note" }));
+  await completeBooking(lead.email);
+  const dialog = within(await screen.findByRole("dialog", { name: /^How did it go with / }));
   fireEvent.click(dialog.getByRole("button", { name: "No-show" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Save to customer" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Save to client" }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toMatchObject({ status: "no_show", done: true, is_done: true, completed: false });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "History" }));
   expect(within(screen.getByRole("article", { name: "Provider visit" })).getByText("No-show")).toBeInTheDocument();
+});
+
+describe("visits that have passed", () => {
+  const visit = (id, title, more = {}) => ({ id, title, lead_id: lead.id, appointment_time: "2026-11-14T10:00:00", timezone: "America/Toronto", status: "scheduled", ...more });
+
+  /** A server that keeps changes, and can hold its answers back. */
+  function server(rows) {
+    const waiting = [];
+    const writes = [];
+    const held = { puts: false, reads: false };
+    const answer = (kind, body) => (held[kind]
+      ? new Promise((resolve) => waiting.push(() => resolve({ ok: true, status: 200, json: async () => body() })))
+      : Promise.resolve({ ok: true, status: 200, json: async () => body() }));
+    global.fetch = vi.fn((url, options = {}) => {
+      if (options.method === "PUT") {
+        const body = JSON.parse(options.body);
+        const row = rows.find((item) => String(url).endsWith(`/${item.id}`));
+        writes.push([row.id, body.status]);
+        Object.assign(row, body);
+        const stored = { ...row };
+        return answer("puts", () => ({ appointment: stored }));
+      }
+      const snapshot = rows.map((row) => ({ ...row }));
+      return answer("reads", () => ({ timezone: "America/Toronto", appointments: snapshot }));
+    });
+    return { held, writes, release: () => act(async () => { waiting.splice(0).forEach((go) => go()); }) };
+  }
+  const row = (title) => within(screen.getByRole("article", { name: title }));
+
+  test("are grouped as needing an outcome, each with Complete and No-show", async () => {
+    server([visit("a", "Cut"), visit("b", "Colour", { appointment_time: "2099-01-15T10:00:00" })]);
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    const group = within(await screen.findByRole("region", { name: "Needs an outcome" }));
+    expect(group.getAllByRole("article")).toHaveLength(1);
+    expect(group.getByRole("button", { name: "Complete" })).toBeEnabled();
+    expect(group.getByRole("button", { name: "No-show" })).toBeEnabled();
+    expect(row("Colour").queryByRole("button", { name: "Complete" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/overdue/i)).not.toBeInTheDocument();
+  });
+
+  test("a completed visit never comes back while the list is read again", async () => {
+    const api = server([visit("a", "Cut")]);
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    fireEvent.click((await screen.findByRole("article", { name: "Cut" })) && row("Cut").getByRole("button", { name: "Complete" }));
+    api.held.reads = true;
+    // Gone at once, before the server has answered anything.
+    expect(screen.queryByRole("article", { name: "Cut" })).not.toBeInTheDocument();
+    const seen = vi.fn();
+    const watch = new MutationObserver(() => { if (screen.queryAllByRole("article", { name: "Cut", hidden: true }).length) seen(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "How did it go with Jamie?" })).getByRole("button", { name: "Skip for now" }));
+    await api.release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    watch.disconnect();
+    expect(seen).not.toHaveBeenCalled();
+    expect(api.writes).toEqual([["a", "completed"]]);
+  });
+
+  test("one visit being saved leaves the others usable", async () => {
+    const api = server([visit("a", "Cut"), visit("b", "Colour", { appointment_time: "2026-11-14T12:00:00" })]);
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    await screen.findByRole("article", { name: "Cut" });
+    api.held.puts = true;
+    fireEvent.click(row("Cut").getByRole("button", { name: "No-show" }));
+    fireEvent.click(row("Colour").getByRole("button", { name: "No-show" }));
+    expect(api.writes).toEqual([["a", "no_show"], ["b", "no_show"]]);
+    await api.release();
+    expect(await screen.findByText("Nothing booked ahead")).toBeInTheDocument();
+  });
+
+  test("an outcome that could not be saved puts the visit back and says so there", async () => {
+    server([visit("a", "Cut")]);
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    await screen.findByRole("article", { name: "Cut" });
+    global.fetch.mockImplementationOnce(async () => ({ ok: false, status: 503, json: async () => ({ error: "Storage is busy." }) }));
+    fireEvent.click(row("Cut").getByRole("button", { name: "Complete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved. Storage is busy.");
+    expect(row("Cut").getByRole("button", { name: "Complete" })).toBeEnabled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("a no-show can be undone from the line that reports it", async () => {
+    const api = server([visit("a", "Cut")]);
+    render(<NoticeProvider><Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} /></NoticeProvider>);
+    await screen.findByRole("article", { name: "Cut" });
+    fireEvent.click(row("Cut").getByRole("button", { name: "No-show" }));
+    expect(await screen.findByText("Jamie marked as a no-show.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("article", { name: "Cut" })).toBeInTheDocument();
+    expect(api.writes).toEqual([["a", "no_show"], ["a", "scheduled"]]);
+  });
+});
+
+test("a new booking is sent with its client, service, time and length", async () => {
+  const posts = [];
+  global.fetch = vi.fn(async (_url, options = {}) => {
+    if (options.method === "POST") posts.push(JSON.parse(options.body));
+    return { ok: true, status: 200, json: async () => ({ timezone: "America/Toronto", appointments: [] }) };
+  });
+  render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+  await screen.findByText("No bookings yet");
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+  expect(dialog.getByText("Choose a client from the list.")).toBeInTheDocument();
+  expect(posts).toEqual([]);
+  fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "jam" } });
+  fireEvent.click(dialog.getByRole("option", { name: /Jamie/ }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: " Cut " } });
+  fireEvent.change(dialog.getByLabelText("Day"), { target: { value: "2099-01-15" } });
+  fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "14:15" } });
+  fireEvent.change(dialog.getByLabelText("Length"), { target: { value: "45" } });
+  expect(dialog.getByText(/sends a confirmation email to jamie@example\.com/)).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toMatchObject({ lead_id: "lead-1", title: "Cut", appointment_time: "2099-01-15T14:15:00", duration: 45, timezone: "America/Toronto", status: "scheduled" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });

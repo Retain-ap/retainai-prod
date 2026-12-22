@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Calendar from "./Calendar";
+import { NoticeProvider } from "./Notices";
 
 const originalFetch = global.fetch;
 
@@ -36,7 +37,7 @@ test("surfaces appointment load failures and clears the error after retry", asyn
   );
   expect(global.fetch.mock.calls[0][0]).toContain("owner%40example.com");
 
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   expect(global.fetch).toHaveBeenCalledTimes(2);
@@ -54,8 +55,8 @@ test("day buttons announce one appointment, plural appointments, and empty dates
 
   render(<Calendar user={{ email: "owner@example.com" }} selectedDate={dates[0]} />);
 
-  expect(await screen.findByRole("button", { name: `${multiple}, 2 appointments` })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: `${single}, 1 appointment` })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: `${multiple}, 2 bookings` })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `${single}, 1 booking` })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: empty })).toBeInTheDocument();
 });
 
@@ -105,14 +106,15 @@ test("a selected date does not pull month browsing back, and Today restores the 
   fireEvent.click(next);
   expect(month()).toHaveTextContent(title(new Date(2027, 0, 1)));
   expect(next).toHaveFocus();
-  expect(screen.getByRole("button", { name: "Select a day to book" })).toBeDisabled();
+  // The day that is open stays open, and can still be booked, while other months are looked at.
+  expect(screen.getByRole("button", { name: "Add booking" })).toBeEnabled();
   const previous = screen.getByRole("button", { name: "Previous month" });
   previous.focus();
   fireEvent.click(previous);
   expect(month()).toHaveTextContent(title(selected));
   expect(previous).toHaveFocus();
   expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName(`Select ${selected.toLocaleDateString()}`);
-  fireEvent.click(screen.getByRole("button", { name: "Add appointment" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
   expect(book).toHaveBeenCalledWith(selected);
   fireEvent.click(screen.getByRole("button", { name: "Today" }));
   const today = new Date();
@@ -166,10 +168,9 @@ test.each([
     appointments: [{ id: "visit", title: "Provider visit", appointment_time: "2026-11-14T10:00:00", timezone: "America/Toronto", status, done: true, is_done: true }],
   }));
   render(<Calendar user={{ email: "owner@example.com" }} selectedDate={new Date(2026, 10, 14, 12)} setSelectedDate={vi.fn()} onDayClick={vi.fn()} />);
-  expect(await screen.findByText(`${label} appointment`)).toBeInTheDocument();
-  expect(screen.getByText(label)).toBeInTheDocument();
-  expect(screen.queryByText("Completed")).not.toBeInTheDocument();
-  expect(screen.queryByText("Completed appointment")).not.toBeInTheDocument();
+  const visit = within(await screen.findByRole("article", { name: "Provider visit" }));
+  expect(visit.getByText(label)).toBeInTheDocument();
+  expect(screen.queryByText("Complete")).not.toBeInTheDocument();
   expect(screen.getByText("Toronto time")).toBeInTheDocument();
 });
 
@@ -180,9 +181,9 @@ test("local no-show status also overrides done while legacy completed visits rem
     { title: "Finished legacy visit", date: "2026-11-14", time: "11:00", done: true },
   ] }];
   render(<Calendar user={{ email: "owner@example.com" }} leads={leads} selectedDate={new Date(2026, 10, 14, 12)} setSelectedDate={vi.fn()} onDayClick={vi.fn()} />);
-  expect(await screen.findByText("No-show appointment")).toBeInTheDocument();
-  expect(screen.getByText("Completed appointment")).toBeInTheDocument();
-  expect(screen.getAllByText("Completed")).toHaveLength(1);
+  expect(within(await screen.findByRole("article", { name: "Missed local visit" })).getByText("No-show")).toBeInTheDocument();
+  expect(within(screen.getByRole("article", { name: "Finished legacy visit" })).getByText("Complete")).toBeInTheDocument();
+  expect(screen.getAllByText("Complete")).toHaveLength(1);
 });
 
 test("an older UTC record retains its recorded wall time and explicitly displays UTC", async () => {
@@ -208,12 +209,64 @@ test("a December page shows birthdays on the January days it includes", async ()
     <Calendar user={{ email: "owner@example.com" }} selectedDate={new Date(2026, 11, 22, 12)}
       leads={[{ id: "l1", name: "Nia New Year", email: "nia@example.com", birthday: "1990-01-01" }]} />
   );
-  const day = await screen.findByRole("button", { name: `Select ${newYear.toLocaleDateString()}` });
-  // One "1" is the day of the month, the other counts the birthday.
-  expect(within(day).getAllByText("1")).toHaveLength(2);
+  const day = await screen.findByRole("button", { name: `Select ${newYear.toLocaleDateString()}, 1 birthday` });
+  expect(within(day).getByText("1 birthday")).toBeInTheDocument();
   rerender(
     <Calendar user={{ email: "owner@example.com" }} selectedDate={newYear}
       leads={[{ id: "l1", name: "Nia New Year", email: "nia@example.com", birthday: "1990-01-01" }]} />
   );
-  expect((await screen.findAllByText(/Nia New Year birthday/)).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText(/Nia New Year's birthday/)).length).toBeGreaterThan(0);
+});
+
+test("arrow keys move between days, and Enter opens the one they reach", () => {
+  function WorkingCalendar() {
+    const [day, setDay] = React.useState(new Date(2026, 11, 30, 12));
+    return <Calendar appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} leads={[{ id: "l1", name: "Nia" }]} selectedDate={day} setSelectedDate={setDay} />;
+  }
+  render(<WorkingCalendar />);
+  const day = (year, month, date) => screen.getByRole("button", { name: `Select ${new Date(year, month, date).toLocaleDateString()}` });
+  expect(day(2026, 11, 30)).toHaveAttribute("tabindex", "0");
+  fireEvent.keyDown(day(2026, 11, 30), { key: "ArrowRight" });
+  expect(day(2026, 11, 31)).toHaveFocus();
+  fireEvent.keyDown(day(2026, 11, 31), { key: "ArrowDown" });
+  expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("January 2027");
+  expect(day(2027, 0, 7)).toHaveFocus();
+  expect(screen.getByRole("button", { pressed: false, name: day(2027, 0, 7).getAttribute("aria-label") })).toBeInTheDocument();
+  fireEvent.click(day(2027, 0, 7));
+  expect(day(2027, 0, 7)).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Thursday, January 7");
+});
+
+test("cancelled bookings are not counted, and an empty day points to the next booking", () => {
+  const select = vi.fn();
+  render(<Calendar
+    appointmentFeed={{ timezone: "America/Toronto", appointments: [
+      { id: "gone", title: "Cut", lead_id: "l1", appointment_time: "2098-09-02T10:00:00", status: "cancelled" },
+      { id: "next", title: "Colour", lead_id: "l1", appointment_time: "2098-09-09T14:15:00", status: "scheduled" },
+    ] }}
+    leads={[{ id: "l1", name: "Nia" }]} selectedDate={new Date(2098, 8, 2, 12)} setSelectedDate={select} />);
+  expect(screen.getByRole("button", { name: `Select ${new Date(2098, 8, 2).toLocaleDateString()}` })).toBeInTheDocument();
+  expect(screen.getByText("Nothing booked")).toBeInTheDocument();
+  expect(screen.getByText("Next is Nia at 2:15 PM.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Go to Tuesday, September 9" }));
+  expect(select.mock.calls[0][0].toDateString()).toBe(new Date(2098, 8, 9).toDateString());
+});
+
+test("a day note is written in a dialog, kept in this browser, and can be deleted and restored", async () => {
+  localStorage.clear();
+  const calendar = <NoticeProvider><Calendar user={{ email: "owner@example.com" }} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }}
+    leads={[{ id: "l1", name: "Nia" }]} selectedDate={new Date(2026, 8, 3, 12)} setSelectedDate={vi.fn()} /></NoticeProvider>;
+  const { unmount } = render(calendar);
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add note" }));
+  fireEvent.change(dialog.getByLabelText("Note for the day"), { target: { value: "Order towels" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Order towels")).toBeInTheDocument();
+  unmount();
+  render(calendar);
+  expect(screen.getByText("Order towels")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
+  expect(screen.queryByText("Order towels")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText("Order towels")).toBeInTheDocument();
 });

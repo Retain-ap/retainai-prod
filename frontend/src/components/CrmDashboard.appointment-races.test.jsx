@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import CrmDashboard from "./CrmDashboard";
 
@@ -48,7 +48,7 @@ async function mount() { const view = render(dashboard()); await waitFor(() => e
 test("the real Calendar shares one workspace load and one replaceable refresh with Overview", async () => {
   const team = { ...member, orgOwnerEmail: "workspace@example.test" };
   const view = render(dashboard(team, "/app?section=calendar"));
-  await screen.findByRole("button", { name: "Add appointment" });
+  await screen.findByRole("button", { name: "Add booking" });
   expect(reads).toHaveLength(1);
   expect(reads[0].url).toContain("workspace%40example.test");
   fireEvent.click(screen.getByRole("button", { name: "Next month" }));
@@ -58,7 +58,7 @@ test("the real Calendar shares one workspace load and one replaceable refresh wi
   expect(reads).toHaveLength(2);
   expect(reads[0].signal.aborted).toBe(true);
   await act(async () => reads[1].reject(new Error("Offline")));
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(reads).toHaveLength(3);
   await act(async () => reads[2].resolve(response([])));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -120,10 +120,12 @@ test.each(["success", "failure"])("late quick-add %s after unmount does not refr
   const view = render(dashboard(member, "/app?section=calendar"));
   await waitFor(() => expect(reads).toHaveLength(1));
   await act(async () => reads[0].resolve(response([])));
-  fireEvent.click(screen.getByRole("button", { name: "Add appointment" }));
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "sample" } });
-  fireEvent.change(screen.getByPlaceholderText("Appointment title"), { target: { value: "Fictional appointment" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+  fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "fict" } });
+  fireEvent.click(dialog.getByRole("option", { name: "Fictional client" }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Fictional appointment" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
   expect(writes).toHaveLength(1); view.unmount();
   const dispatch = vi.spyOn(window, "dispatchEvent"), alert = vi.spyOn(window, "alert").mockImplementation(() => {});
   await act(async () => result === "success" ? writes[0].resolve({ ok: true, json: async () => ({ ok: true }) }) : writes[0].reject(new Error("Old write failed")));

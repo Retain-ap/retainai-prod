@@ -18,7 +18,7 @@ export function bookingConfirmationWarning(result) {
 }
 
 export function appointmentStatusLabel(status) {
-  return { cancelled: "Cancelled", no_show: "No-show", completed: "Completed" }[status] || "Scheduled";
+  return { cancelled: "Cancelled", no_show: "No-show", completed: "Complete" }[status] || "Scheduled";
 }
 
 export function appointmentTimezoneLabel(timeZone) {
