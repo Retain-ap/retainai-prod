@@ -36,8 +36,9 @@ this pass once checks pass. Ad spend, customer outreach and new prices were not.
 - A new workspace must connect its own WhatsApp number before WhatsApp sends.
   Workspaces that wrote from the shared number before keep it.
 - Rolling back past #130: first pause every completed-visit and no-show
-  automation, and keep them paused until the visits this version handled are
-  outside the trigger window (up to 14 days). The older engine does not know
+  automation, and keep each one paused until the visits this version handled are
+  outside its own window (up to 90 days for completed visits, 7 for no-shows;
+  steps in `PRODUCTION_CHECKLIST.md`). The older engine does not know
   the `visit-…` runs and would write to those clients again. Before deploying
   #130 again, remove `visits_taken_over` from `automations_state.json`, so visits
   the older engine handled in between are recorded as covered.

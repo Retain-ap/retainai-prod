@@ -147,10 +147,17 @@ and commit the updated `package-lock.json`.
 
 Automations before `826319f` do not know which visits this version already wrote
 about. Before deploying an older backend, pause every completed-visit and no-show
-automation, and keep them paused until visits handled by this version are outside
-the trigger window (up to 14 days). Before deploying #130 or later again, remove
-`visits_taken_over` from `automations_state.json` on the data disk, so visits the
-older version handled are recorded as covered.
+automation in every workspace. Resume each one only when the last visit this
+version handled is outside that automation's own window:
+
+- Completed visit: the number of days in its trigger ("Run for appointments
+  completed within how many days?"), counted from the visit. It is 2 unless
+  changed, 14 in the salon rebooking template, and can be up to 90.
+- No-show: 7 days after the booking was last changed.
+
+Before deploying #130 or later again, remove `visits_taken_over` from
+`automations_state.json` on the data disk, so visits the older version handled
+are recorded as covered.
 
 ## Monthly recovery drill
 
