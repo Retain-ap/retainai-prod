@@ -38,14 +38,13 @@ function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead })
 }
 
 /** The earlier notifications page, still reachable at its old address. */
-export default function Notifications({ user, leads = [], setSection, afterSend }) {
+export default function Notifications({ user, leads = [], setSection, afterSend, timeZone = user?.timezone || getBrowserTimeZone() }) {
   const [notifs, setNotifs] = useState([]);
   const [filter, setFilter] = useState("all");
   const [state, setState] = useState("loading");
   const [attempt, setAttempt] = useState(0);
   const [failedId, setFailedId] = useState(null);
   const userEmail = user?.email;
-  const timeZone = user?.timezone || getBrowserTimeZone();
 
   useEffect(() => {
     if (!userEmail) return;

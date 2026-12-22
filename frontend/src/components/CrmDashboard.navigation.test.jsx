@@ -31,8 +31,8 @@ vi.mock("./LeadModal", () => ({ default: () => null }));
 vi.mock("./Calendar", () => ({ default: () => <div>Calendar grid</div> }));
 vi.mock("./Appointments", () => ({ default: () => <div>Appointment list</div> }));
 vi.mock("./Messages", () => ({ default: ({ onOpenBusinessSettings }) => <div>Message inbox<button onClick={onOpenBusinessSettings}>Inbox business settings</button></div> }));
-vi.mock("./NotificationsCenter", () => ({ default: () => null }));
-vi.mock("./Notifications", () => ({ default: () => null }));
+vi.mock("./NotificationsCenter", () => ({ default: ({ timeZone }) => <output data-testid="zone">{timeZone}</output> }));
+vi.mock("./Notifications", () => ({ default: ({ timeZone }) => <output data-testid="zone">{timeZone}</output> }));
 vi.mock("./AiPromptsDashboard", () => ({ default: ({ onOpenBusinessSettings, initialFocus }) => <div>AI Studio<button onClick={onOpenBusinessSettings}>Studio business settings</button>{initialFocus && <output data-testid="studio-focus">{`${initialFocus.leadId}|${initialFocus.playbook}|${initialFocus.context}`}</output>}</div> }));
 vi.mock("./Settings", () => ({
   default: ({ initialTab, refreshUser }) => (
@@ -40,7 +40,7 @@ vi.mock("./Settings", () => ({
   ),
 }));
 vi.mock("./Insights", () => ({ default: () => null }));
-vi.mock("./Invoices", () => ({ default: () => null }));
+vi.mock("./Invoices", () => ({ default: ({ timeZone }) => <output data-testid="zone">{timeZone}</output> }));
 vi.mock("./Automations", () => ({ default: () => <div>Automation playbooks</div> }));
 vi.mock("./InviteTeamModal", () => ({ default: () => null }));
 vi.mock("./RetentionCommandCenter", () => ({ default: ({ leads, onSettings, onOpenMessages, onOpenAppointments, onAddBooking, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<output data-testid="outreach">{(leads || []).map((lead) => lead.last_outreach_at).join()}</output><button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onAddBooking}>Add booking</button><button onClick={() => onAddBooking("lead 1&2")}>Book this client</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
@@ -292,6 +292,12 @@ test.each([
   expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=profile");
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
   expect(screen.getByRole("button", { name: action })).toBeInTheDocument();
+});
+
+test.each(["notifications", "notification-send", "invoices"])("%s goes by the workspace's time zone", async (section) => {
+  global.fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ leads: [], appointments: [], timezone: "Pacific/Auckland", connected: false }) }));
+  await mount(`/app?section=${section}`);
+  await waitFor(() => expect(screen.getByTestId("zone")).toHaveTextContent("Pacific/Auckland"));
 });
 
 test("Draft follow-up opens AI Studio on that customer with its context; nothing is sent", async () => {

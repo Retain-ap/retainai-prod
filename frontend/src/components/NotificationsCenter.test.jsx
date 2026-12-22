@@ -269,3 +269,23 @@ test("what a search finds is said aloud", async () => {
   search("");
   expect(said).toBeEmptyDOMElement();
 });
+
+test("the day and the time are the workspace's, not the browser's", async () => {
+  // 08:30 UTC on December 22 is still the evening of December 21 in Honolulu.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T08:30:00Z") });
+  try {
+    global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [
+      { id: "n1", subject: "Alert", timestamp: "2026-12-22T08:00:00Z" },
+      { id: "appt_upcoming_1", subject: "Upcoming appointment", lead_name: "Ana Roy", timestamp: "2026-12-22T09:30:00Z" },
+    ] }));
+    const user = { email: "owner@example.com" };
+    const { unmount } = render(<NotificationsCenter user={user} timeZone="Pacific/Honolulu" />);
+    expect(await screen.findByText(/^Ana Roy is booked today at 11:30\sPM\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^10:00\sPM$/)).toBeInTheDocument();
+    unmount();
+    render(<Notifications user={user} timeZone="Pacific/Honolulu" />);
+    expect(await screen.findByText(/^Ana Roy is booked today at 11:30\sPM\.$/)).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});

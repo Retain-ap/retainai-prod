@@ -205,3 +205,18 @@ test("Back closes a new invoice without sending it", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(posts).toHaveLength(0);
 });
+
+test("what is due today goes by the workspace's day, not the browser's", async () => {
+  // 15:00 UTC on December 22 is already December 23 in Auckland.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+  try {
+    global.fetch = vi.fn(async () => json({ invoices: [
+      { id: "in_1", customer_name: "Ana", status: "open", amount_due: 80, amount_remaining: 80, due_date: Date.parse("2026-12-23T02:00:00Z") / 1000 },
+    ] }));
+    render(<Invoices user={user} leads={[]} timeZone="Pacific/Auckland" />);
+    expect(await screen.findByText("Due today")).toBeInTheDocument();
+    expect(screen.getByText("Dec 23")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});

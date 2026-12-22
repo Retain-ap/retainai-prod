@@ -144,6 +144,35 @@ test("requests the chosen period and formats currencies without mixing them", as
   expect(formatMinor(12345, "usd")).toMatch(/123\.45/);
 });
 
+const paidStep = () => screen.getAllByRole("listitem").map((step) => step.textContent).find((text) => text.startsWith("Paid"));
+
+test("the period, the form and the dates go by the workspace's day, not the browser's", async () => {
+  // 15:00 UTC on December 22 is already the morning of December 23 in Auckland.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T15:00:00Z") });
+  try {
+    const cash = { ...receipt.items[1], paid_precision: "day", confirmation: null, followup: null };
+    mockApi({ body: { ...receipt, items: [{ ...cash, paid_at: "2026-12-21T11:00:00Z" }], // midnight in Auckland
+                      sync: { ...receipt.sync, last_synced_at: "2026-12-22T14:00:00Z" } } });
+    render(<ValueReceipt leads={[{ id: "a", name: "Ana" }]} timeZone="Pacific/Auckland" />);
+    expect(await screen.findByText(/^Stripe last read Dec\s23,\s2026\.$/)).toBeInTheDocument();
+    expect(calls[0].url).toMatch(/since=2026-09-25&until=2026-12-23$/);
+    expect(paidStep()).toMatch(/on\sDec\s22,\s2026/);
+    fireEvent.click(screen.getByRole("button", { name: "Record a payment" }));
+    expect(screen.getByLabelText("Date received")).toHaveValue("2026-12-23");
+    expect(screen.getByLabelText("Date received")).toHaveAttribute("max", "2026-12-23");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a payment recorded for a day keeps that day after the workspace moves west", async () => {
+  const cash = { ...receipt.items[1], paid_precision: "day", confirmation: null, followup: null };
+  mockApi({ body: { ...receipt, items: [{ ...cash, paid_at: "2026-12-18T05:00:00Z" }] } }); // midnight in Toronto
+  render(<ValueReceipt leads={[]} timeZone="America/Vancouver" />);
+  await screen.findByText(/^Stripe last read/);
+  expect(paidStep()).toMatch(/on\sDec\s18,\s2026/);
+});
+
 test("a period chosen while Stripe is being read is the one that stays", async () => {
   mockApi();
   const working = global.fetch;

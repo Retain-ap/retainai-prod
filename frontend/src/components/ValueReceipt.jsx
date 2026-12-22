@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
-import { formatDateKey, formatTimeKey } from "./appointmentDateTime";
+import { addDaysToDateKey, dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
 import { formatPhone } from "./clientText";
 import StripeSetupLink from "./StripeSetupLink";
 import TabMarker from "./TabMarker";
@@ -23,22 +23,18 @@ export function formatMinor(minor, currency) {
   }
 }
 
-function localDay(offsetDays = 0) {
-  const date = new Date();
-  date.setDate(date.getDate() - offsetDays);
-  const pad = (value) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function shortDate(iso) {
+function shortDate(iso, timeZone) {
   const date = iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "an unknown date";
   // A date never breaks across two lines.
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }).replace(/ /g, "\u00a0");
+  return formatDateKey(dayKeyNow(timeZone, date), { year: "numeric", month: "short", day: "numeric" }).replace(/ /g, "\u00a0");
 }
 
 /** "on Dec 12, 2026", in one piece. */
-const onDate = (iso) => `on\u00a0${shortDate(iso)}`;
+const onDate = (iso, timeZone) => `on\u00a0${shortDate(iso, timeZone)}`;
+
+/** A payment with only a day is kept as that day's midnight. Its noon is on the same day in the zones nearby too. */
+const paidOn = (item) => (item.paid_precision === "day" ? new Date(Date.parse(item.paid_at) + 12 * 3600000) : item.paid_at);
 
 function newKey() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
@@ -98,7 +94,7 @@ const plain = (minor, currency) => {
 };
 
 /** How the money came in, oldest first: the follow-up, what the client did, the payment. */
-function Evidence({ item }) {
+function Evidence({ item, timeZone }) {
   const { confirmation } = item;
   // The invoice is named once: by the step that confirmed it, or by the payment.
   const named = item.invoice_number && confirmation?.label?.includes(item.invoice_number);
@@ -110,17 +106,17 @@ function Evidence({ item }) {
   ].filter(Boolean);
   return (
     <ol className="value-chain">
-      {item.followup && <li>Follow-up by {CHANNELS[item.followup.channel] || item.followup.channel} {onDate(item.followup.sent_at)} <small>{item.followup.evidence}</small></li>}
-      {confirmation && <li><span className="value-whole">{confirmation.label}</span> {onDate(confirmation.at)}</li>}
+      {item.followup && <li>Follow-up by {CHANNELS[item.followup.channel] || item.followup.channel} {onDate(item.followup.sent_at, timeZone)} <small>{item.followup.evidence}</small></li>}
+      {confirmation && <li><span className="value-whole">{confirmation.label}</span> {onDate(confirmation.at, timeZone)}</li>}
       <li className={`is-paid${item.verification === "unconfirmed" ? " is-open" : ""}`}>
-        Paid {formatMinor(item.amount_minor, item.currency)} {onDate(item.paid_at)}
+        Paid {formatMinor(item.amount_minor, item.currency)} {onDate(paidOn(item), timeZone)}
         {more.map((text) => <React.Fragment key={text}> <small>{text}</small></React.Fragment>)}
       </li>
     </ol>
   );
 }
 
-function Payment({ item, busy, onRefund, onRemove }) {
+function Payment({ item, timeZone, busy, onRefund, onRemove }) {
   const [asking, setAsking] = useState(""); // "refund" or "remove"
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
@@ -179,8 +175,8 @@ function Payment({ item, busy, onRefund, onRemove }) {
     <li ref={row} className="value-item">
       <div className="value-who"><h3>{name}</h3><Proof item={item} /></div>
       <strong className="value-net">{formatMinor(item.net_minor, item.currency)}</strong>
-      <Evidence item={item} />
-      {item.settlement_text && item.source === "stripe" ? <p className="value-reason">{item.settlement_text}{item.refunds_stale ? `. Refunds last checked ${shortDate(item.refunds_checked_at)}.` : ""}</p> : null}
+      <Evidence item={item} timeZone={timeZone} />
+      {item.settlement_text && item.source === "stripe" ? <p className="value-reason">{item.settlement_text}{item.refunds_stale ? `. Refunds last checked ${shortDate(item.refunds_checked_at, timeZone)}.` : ""}</p> : null}
       {item.reason ? <p className="value-reason">Not counted: {item.reason}</p> : null}
       {item.source === "manual" && !asking ? (
         <div className="value-actions">
@@ -213,7 +209,7 @@ function Payment({ item, busy, onRefund, onRemove }) {
   );
 }
 
-export default function ValueReceipt({ leads = [], appointments = [] }) {
+export default function ValueReceipt({ leads = [], appointments = [], timeZone = getBrowserTimeZone() }) {
   const [period, setPeriod] = useState("90");
   const [loaded, setLoaded] = useState(null); // { query, receipt }
   const [error, setError] = useState("");
@@ -227,7 +223,9 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
   const recordButton = useRef(null);
   const formWasOpen = useRef(false);
 
-  const query = `since=${localDay(Number(period) - 1)}&until=${localDay(0)}`;
+  const today = dayKeyNow(timeZone);
+  const since = addDaysToDateKey(today, 1 - Number(period));
+  const query = `since=${since}&until=${today}`;
 
   // Only the newest answer counts: an earlier period can come back later. What
   // is asked for is the period on screen now, which can change during a save.
@@ -322,7 +320,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `retainai-value-receipt-${localDay(Number(period) - 1)}-to-${localDay(0)}.csv`;
+      link.download = `retainai-value-receipt-${since}-to-${today}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -367,7 +365,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
   const linkedAny = currencies.some(([, total]) => total.linked_verified_minor || total.linked_owner_recorded_minor);
   const clients = leads.filter((lead) => lead.id);
   const which = namesakes(clients);
-  const lastRead = receipt.stripe_connected ? `Stripe last read ${receipt.sync?.last_synced_at ? shortDate(receipt.sync.last_synced_at) : "never"}.` : "";
+  const lastRead = receipt.stripe_connected ? `Stripe last read ${receipt.sync?.last_synced_at ? shortDate(receipt.sync.last_synced_at, timeZone) : "never"}.` : "";
   const change = (patch) => setForm({ ...form, ...patch });
 
   return (
@@ -401,7 +399,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
       ) : null}
 
       <div className="value-actions">
-        <button ref={recordButton} type="button" className={`product-button${formOpen ? "" : " primary"}`} aria-expanded={formOpen} onClick={() => { setNotice(""); setFormError(""); setForm({ lead_id: "", amount: "", currency: "cad", paid_at: localDay(0), paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() }); }} disabled={Boolean(busy) || formOpen || !clients.length}>Record a payment</button>
+        <button ref={recordButton} type="button" className={`product-button${formOpen ? "" : " primary"}`} aria-expanded={formOpen} onClick={() => { setNotice(""); setFormError(""); setForm({ lead_id: "", amount: "", currency: "cad", paid_at: today, paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() }); }} disabled={Boolean(busy) || formOpen || !clients.length}>Record a payment</button>
         {receipt.stripe_connected
           ? <button type="button" className="product-button" onClick={sync} aria-disabled={Boolean(busy) || undefined}>{busy === "sync" ? "Reading Stripe" : "Update from Stripe"}</button>
           : <StripeSetupLink status={receipt.stripe_status} />}
@@ -432,7 +430,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
           </div>
           <div className="ui-field">
             <label htmlFor="value-date">Date received</label>
-            <input id="value-date" className="product-input" type="date" required max={localDay(0)} value={form.paid_at} onChange={(e) => change({ paid_at: e.target.value })} />
+            <input id="value-date" className="product-input" type="date" required max={today} value={form.paid_at} onChange={(e) => change({ paid_at: e.target.value })} />
           </div>
           <div className="ui-field">
             <label htmlFor="value-time">Time received (optional)</label>
@@ -468,7 +466,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
           </div>
           {items.length ? (
             <ul className="value-items">
-              {items.map((item) => <Payment key={item.id} item={item} busy={Boolean(busy)} onRefund={recordRefund} onRemove={removePayment} />)}
+              {items.map((item) => <Payment key={item.id} item={item} timeZone={timeZone} busy={Boolean(busy)} onRefund={recordRefund} onRemove={removePayment} />)}
             </ul>
           ) : <p className="value-none">{show === "linked" ? "No linked payments in this period." : "Every payment in this period is linked."}</p>}
         </>

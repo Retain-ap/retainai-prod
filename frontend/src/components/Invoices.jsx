@@ -21,7 +21,7 @@ function newSubmissionKey() {
 const CURRENCIES = ["usd", "cad", "eur", "gbp", "aud"];
 const REMINDED_FOR = 5000; // how long a row says its reminder went out
 
-export default function Invoices({ user, leads }) {
+export default function Invoices({ user, leads, timeZone = user?.timezone || getBrowserTimeZone() }) {
   const [cursor, setCursor] = useState(null);
   const [loadingPage, setLoadingPage] = useState(false);
   const [invoices, setInvoices] = useState([]);
@@ -51,7 +51,6 @@ export default function Invoices({ user, leads }) {
   const API = useMemo(() => (API_BASE || "").replace(/\/$/, ""), []);
   const workspaceEmail = getWorkspaceEmail(user);
   const { canManageBilling } = getWorkspaceCapabilities(user);
-  const timeZone = user?.timezone || getBrowserTimeZone();
   const accountRequestRef = useRef(0);
   const submissionRef = useRef({ signature: "", key: "" });
   const pageRef = useRef(null);

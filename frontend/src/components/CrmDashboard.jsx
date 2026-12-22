@@ -505,6 +505,7 @@ function CrmDashboard({ authenticatedUser }) {
   const appointmentWorkspace = getWorkspaceEmail(user);
   const appointmentFeed = useAppointmentFeed(appointmentWorkspace, section === "calendar" && calendarView === "calendar");
   const { appointments: backendAppointments, timezone: appointmentsTimezone } = appointmentFeed;
+  const workspaceTimeZone = appointmentsTimezone || user?.timezone || getBrowserTimeZone();
   const [userTags, setUserTags] = useState([]);
   const [tags, setTags] = useState([]);
 
@@ -1805,11 +1806,12 @@ function CrmDashboard({ authenticatedUser }) {
             onAddClient={addFirstClient} />
         )}
 
-        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} />}
+        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} timeZone={workspaceTimeZone} />}
 
         {section === "notification-send" && (
           <Notifications
             user={user}
+            timeZone={workspaceTimeZone}
             leads={leads}
             setSection={openSection}
             afterSend={(leadId) => setDrawerLead(leads.find((lead) => String(lead.id) === String(leadId)) || null)}
@@ -1834,7 +1836,7 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "analytics" && <Insights onOpenClient={setDrawerLead} onOpenClients={openClients} onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
 
         {section === "invoices" && sessionCapabilities.canManageBilling && (
-          <Invoices user={user} leads={leads} refreshUser={handleRefreshUser} />
+          <Invoices user={user} leads={leads} timeZone={workspaceTimeZone} refreshUser={handleRefreshUser} />
         )}
 
         {section === "automations" && <Automations user={user} onOpenBusinessSettings={openBusinessSettings} />}
@@ -1849,7 +1851,7 @@ function CrmDashboard({ authenticatedUser }) {
           setLead={setDrawerLead}
           leads={leads}
           appointments={crmAppointments}
-          timeZone={appointmentsTimezone || user?.timezone || getBrowserTimeZone()}
+          timeZone={workspaceTimeZone}
           visitsKnown={!unavailable(appointmentFeed)}
           user={user}
           onEditLead={openEditor}
