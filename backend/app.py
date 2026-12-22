@@ -3491,7 +3491,7 @@ def _parse_appointment_datetime(value, timezone_name):
         round_trip = local.astimezone(datetime.timezone.utc).astimezone(zone)
         if round_trip.replace(tzinfo=None) != parsed:
             raise ValueError(
-                f"The clocks in {zone_name} skip this time that day (daylight-saving transition). Choose another time."
+                f"The clocks in {zone_name.split('/')[-1].replace('_', ' ')} skip this time that day (daylight-saving transition). Choose another time."
             )
         return local
     return parsed.astimezone(zone)
