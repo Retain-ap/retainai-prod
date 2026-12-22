@@ -2421,7 +2421,7 @@ def send_birthday_reminder_to_user(user_email, user_name, lead_name, business_na
             "lead_email": lead.get("email") or "Not provided",
             "notes": _lead_notes(lead, 500) or "No notes recorded yet",
             "last_contacted": lead.get("last_contacted") or "No recent contact recorded",
-            "crm_link": f"{FRONTEND_URL}/app?section=contacts",
+            "crm_link": f"{FRONTEND_URL}/app?section=dashboard",
             "current_year": datetime.datetime.now().year,
         },
         subject=f"Birthday Reminder: {lead_name}'s birthday is tomorrow!",
@@ -3736,13 +3736,16 @@ def create_appointment(user_email):
     ics_file_url = f"{request.host_url.rstrip('/')}/ics/{appt['id']}.ics"
     google_calendar_link = make_google_calendar_link(appt)
 
+    # A visit entered after the fact is history: the client gets no email about it.
+    in_the_past = terminal or parsed_appointment_time <= datetime.datetime.now(datetime.timezone.utc)
     confirmation_sent = False
     held = False
-    held_message = "Appointment saved. Add your business mailing address in Settings before sending confirmation emails."
+    held_message = "Booking saved. Add your business mailing address in Settings before sending confirmation emails."
     try:
-        footer = _appointment_email_footer(workspace, workspace_email, appt) if lead_email else None
-        held = bool(lead_email and not footer)
-        if lead_email and footer:
+        may_email = bool(lead_email and not in_the_past)
+        footer = _appointment_email_footer(workspace, workspace_email, appt) if may_email else None
+        held = bool(may_email and not footer)
+        if footer:
             confirmation_sent = send_email_with_template(
                 to_email=appt["lead_email"],
                 template_id=SG_TEMPLATE_APPT_CONFIRM,
@@ -3770,13 +3773,13 @@ def create_appointment(user_email):
 
     add_notification(
         user_email=workspace_email,
-        subject=("Appointment created" if confirmation_sent else "Appointment created - email needs attention"),
+        subject=("Appointment created" if confirmation_sent or in_the_past else "Appointment created - email needs attention"),
         message=(
-            f"Appointment booked with {appt.get('lead_full_name') or appt.get('lead_email') or 'lead'} for {display_time}."
+            f"{_appointment_client_name(appt)} is booked for {_appointment_day_and_time(parsed_appointment_time)}."
             + (
                 ""
-                if confirmation_sent
-                else " No confirmation was sent because this contact has no email address."
+                if confirmation_sent or in_the_past
+                else " No confirmation was sent because this client has no email address."
                 if not lead_email
                 else " " + held_message if held
                 else " The confirmation email could not be sent."
@@ -3792,20 +3795,57 @@ def create_appointment(user_email):
 
     return jsonify({
         "message": (
-            "Appointment created and confirmation sent."
+            "Booking saved and confirmation sent."
             if confirmation_sent else
-            "Appointment saved. This client has no email address, so no confirmation was sent."
+            "Booking saved. The visit is in the past, so no email was sent."
+            if in_the_past else
+            "Booking saved. This client has no email address, so no confirmation was sent."
             if not lead_email else
-            held_message if held else "Appointment saved. The email service could not send the confirmation. Please contact the client directly."
+            held_message if held else "Booking saved. The email service could not send the confirmation. Please contact the client directly."
         ),
         "appointment": appt,
         "confirmation_sent": bool(confirmation_sent),
-        "confirmation_skipped": not bool(lead_email) or held,
+        "confirmation_skipped": not bool(lead_email) or held or in_the_past,
         "confirmation_reason": (
-            None if confirmation_sent else "sender_address_required" if held else
+            None if confirmation_sent else "visit_in_past" if in_the_past else "sender_address_required" if held else
             "client_email_missing" if not lead_email else "delivery_failed"
         ),
     }), 201
+
+
+def _appointment_client_name(appt):
+    return appt.get("lead_full_name") or appt.get("lead_first_name") or appt.get("lead_email") or "A client"
+
+
+def _appointment_day_and_time(when):
+    return f"{when:%A, %B} {when.day} at {when.hour % 12 or 12}:{when:%M %p}"
+
+
+def _appointment_change(before, after):
+    """One sentence for Notifications: what this save did to the booking."""
+    name = _appointment_client_name(after)
+
+    def state(appt):
+        try:
+            return _appointment_status(appt.get("status") or ("completed" if appt.get("done") else "scheduled"))
+        except ValueError:
+            return ""
+
+    def moment(appt):
+        try:
+            return _parse_appointment_datetime(appt.get("appointment_time"), appt.get("timezone"))
+        except ValueError:
+            return None
+
+    if state(before) != state(after):
+        return name + {
+            "no-show": " was marked as a no-show.",
+            "completed": "'s visit was completed.",
+            "cancelled": "'s booking was cancelled.",
+        }.get(state(after), "'s booking is open again.")
+    if moment(after) and moment(before) != moment(after):
+        return f"{name}'s booking was moved to {_appointment_day_and_time(moment(after))}."
+    return f"{name}'s booking was edited."
 
 
 @app.route("/api/appointments/<user_email>/<appt_id>", methods=["PUT"])
@@ -3819,6 +3859,7 @@ def update_appointment(user_email, appt_id):
         user_appts = appointments.get(workspace_email, [])
         updated = False
         updated_obj = None
+        change = ""
 
         for i, appt in enumerate(user_appts):
             if str(appt.get("id") or "") == str(appt_id):
@@ -3879,6 +3920,7 @@ def update_appointment(user_email, appt_id):
                 candidate["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
                 create_ics_file(candidate)
                 user_appts[i] = candidate
+                change = _appointment_change(appt, candidate)
                 updated = True
                 updated_obj = candidate
                 break
@@ -3894,10 +3936,7 @@ def update_appointment(user_email, appt_id):
         add_notification(
             user_email=workspace_email,
             subject="Appointment no-show" if missed else "Appointment updated",
-            message=(
-                f"{updated_obj.get('lead_first_name') or updated_obj.get('lead_email') or 'Client'} was marked as a no-show."
-                if missed else f"Appointment updated for {updated_obj.get('lead_first_name') or updated_obj.get('lead_email') or 'client'}."
-            ),
+            message=change,
             channel="appointment",
             lead_email=updated_obj.get("lead_email") or "",
             extra={
@@ -3938,7 +3977,7 @@ def delete_appointment(user_email, appt_id):
         add_notification(
             user_email=workspace_email,
             subject="Appointment canceled",
-            message=f"Appointment removed for {removed.get('lead_first_name') or removed.get('lead_email') or 'lead'}.",
+            message=f"{_appointment_client_name(removed)}'s booking was deleted.",
             channel="appointment",
             lead_email=removed.get("lead_email") or "",
             extra={
@@ -9256,6 +9295,8 @@ def _automation_profile(workspace):
     profile = load_user_profile(workspace) or {}
     if not profile.get("timezone"):
         profile = {**profile, "timezone": _workspace_appointment_timezone(workspace)}
+    if not str(profile.get("business_name") or "").strip():
+        profile = {**profile, "business_name": _workspace_business_name((load_users() or {}).get(workspace))}
     return profile
 
 
@@ -10394,6 +10435,31 @@ def _walk_automation_steps(steps: Any, prefix: str = ""):
             yield from _walk_automation_steps(nested, f"{label} -> ")
 
 
+def flow_activation_errors(flow: Dict[str, Any], user: str) -> List[str]:
+    """What would keep this flow's messages from going out once it is on."""
+    errors = []
+    if not str(_automation_profile(user).get("booking_link") or "").strip():
+        for label, step in _walk_automation_steps(flow.get("steps") or []):
+            if step.get("type") == "send_email":
+                # An email with nothing written goes out with the standard text, which has the link.
+                words = [step.get("subject"), step.get("body") or step.get("html") or "{{booking_link}}"]
+            elif step.get("type") == "send_whatsapp":
+                words = [step.get("text"), json.dumps(step.get("template") or {})]
+            else:
+                continue
+            if any("{{booking_link}}" in str(text or "") for text in words):
+                errors.append(f"{label}: add your booking link in Automations, under Settings.")
+    return errors + validate_flow_whatsapp_templates(flow)
+
+
+def _activation_refused(errors: List[str]):
+    return jsonify({
+        "ok": False,
+        "error": "This automation cannot be turned on yet.",
+        "validation_errors": errors,
+    }), 422
+
+
 def validate_flow_whatsapp_templates(flow: Dict[str, Any]) -> List[str]:
     """Server-side activation validation so invalid template flows never go live."""
     whatsapp_steps = [
@@ -11070,7 +11136,7 @@ def automations_test_route():
     if not lead:
         return jsonify({"ok": False, "error": "Lead not found for this user"}), 404
 
-    profile = load_user_profile(user)
+    profile = _automation_profile(user)
 
     flow = body.get("flow")
     if not flow:
@@ -11275,13 +11341,9 @@ def create_flow_route():
     body = request.get_json(force=True) or {}
     flow = _normalize_flow_for_user(body.get("flow", {}) or {}, user)
     if flow.get("enabled"):
-        validation_errors = validate_flow_whatsapp_templates(flow)
-        if validation_errors:
-            return jsonify({
-                "ok": False,
-                "error": "Flow cannot be activated until its WhatsApp templates are valid.",
-                "validation_errors": validation_errors,
-            }), 422
+        errors = flow_activation_errors(flow, user)
+        if errors:
+            return _activation_refused(errors)
     flows = load_user_flows(user)
     flows.append(flow)
     save_user_flows(user, flows)
@@ -11302,13 +11364,9 @@ def update_flow_route(flow_id):
             merged["owner"] = user
             merged = _normalize_flow_for_user(merged, user)
             if merged.get("enabled"):
-                validation_errors = validate_flow_whatsapp_templates(merged)
-                if validation_errors:
-                    return jsonify({
-                        "ok": False,
-                        "error": "Flow cannot be activated until its WhatsApp templates are valid.",
-                        "validation_errors": validation_errors,
-                    }), 422
+                errors = flow_activation_errors(merged, user)
+                if errors:
+                    return _activation_refused(errors)
             flows[i] = merged
             save_user_flows(user, flows)
             return jsonify({"ok": True, "flow": merged})
@@ -11328,13 +11386,9 @@ def enable_flow_route(flow_id):
             f["enabled"] = enabled
             flows[i] = _normalize_flow_for_user(f, user)
             if enabled:
-                validation_errors = validate_flow_whatsapp_templates(flows[i])
-                if validation_errors:
-                    return jsonify({
-                        "ok": False,
-                        "error": "Flow cannot be activated until its WhatsApp templates are valid.",
-                        "validation_errors": validation_errors,
-                    }), 422
+                errors = flow_activation_errors(flows[i], user)
+                if errors:
+                    return _activation_refused(errors)
             save_user_flows(user, flows)
             return jsonify({"ok": True, "flow": flows[i]})
 

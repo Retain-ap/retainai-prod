@@ -183,6 +183,54 @@ class AppointmentTimeTests(unittest.TestCase):
                 self.assertEqual(response.get_json()["confirmation_reason"], "delivery_failed")
                 self.assertIn("email service", response.get_json()["message"])
 
+    def test_a_visit_entered_after_the_fact_sends_no_email(self):
+        client_row = {"id": "1", "name": "Jenna Park", "email": "j@example.com"}
+        for body in (
+            {"appointment_time": "2020-07-02T10:30"},
+            {"appointment_time": "2030-07-02T10:30", "status": "completed"},
+        ):
+            with self.subTest(body=body), patch.object(retainai, "load_users", return_value=_users()), patch.object(
+                retainai, "load_user_profile", return_value={"timezone": "America/Toronto"}
+            ), patch.object(retainai, "load_leads", return_value={"owner@example.com": [client_row]}), patch.object(
+                retainai, "load_appointments", return_value={}
+            ), patch.object(retainai, "save_appointments") as save, patch.object(retainai, "create_ics_file"), patch.object(
+                retainai, "_appointment_email_footer", return_value={"unsubscribe_url": "https://example.com"}
+            ), patch.object(retainai, "send_email_with_template") as send, patch.object(retainai, "add_notification") as notify:
+                response = self._client().post("/api/appointments/owner@example.com", json={"lead_id": "1", **body})
+            self.assertEqual(response.status_code, 201)
+            save.assert_called_once()
+            send.assert_not_called()
+            payload = response.get_json()
+            self.assertEqual(payload["confirmation_reason"], "visit_in_past")
+            self.assertTrue(payload["confirmation_skipped"])
+            self.assertFalse(payload["confirmation_sent"])
+            self.assertEqual(notify.call_args.kwargs["subject"], "Appointment created")
+            self.assertNotIn("email", notify.call_args.kwargs["message"])
+
+    def test_a_saved_change_is_told_as_what_happened(self):
+        before = {"lead_full_name": "Jenna Park", "appointment_time": "2030-07-02T10:30:00-04:00",
+                  "timezone": "America/Toronto", "status": "scheduled"}
+        for change, sentence in (
+            ({"status": "completed"}, "Jenna Park's visit was completed."),
+            ({"status": "no-show"}, "Jenna Park was marked as a no-show."),
+            ({"status": "cancelled"}, "Jenna Park's booking was cancelled."),
+            ({"appointment_time": "2030-07-03T00:05:00-04:00"},
+             "Jenna Park's booking was moved to Wednesday, July 3 at 12:05 AM."),
+            ({"notes": "Prefers mornings"}, "Jenna Park's booking was edited."),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(retainai._appointment_change(before, {**before, **change}), sentence)
+        self.assertEqual(
+            retainai._appointment_change({**before, "status": "completed"}, before), "Jenna Park's booking is open again."
+        )
+        # Rows saved by older builds: no status, a status we no longer know, a time without a zone.
+        old = {"lead_email": "j@example.com", "appointment_time": "2030-07-02T10:30:00", "timezone": "America/Toronto"}
+        self.assertEqual(retainai._appointment_change(old, {**old, "status": "scheduled"}), "j@example.com's booking was edited.")
+        self.assertEqual(retainai._appointment_change({**old, "done": True}, {**old, "status": "completed"}),
+                         "j@example.com's booking was edited.")
+        self.assertEqual(retainai._appointment_change({**old, "status": "mystery"}, {**old, "status": "completed"}),
+                         "j@example.com's visit was completed.")
+
     def test_emailed_appointment_requires_business_before_any_side_effect(self):
         users = _users()
         users["owner@example.com"].update(business="", businessName=" ", businessType="Salon")

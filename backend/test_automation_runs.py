@@ -546,6 +546,40 @@ class AutomationRuns(unittest.TestCase):
         self.assertIn("support", row["failure_reason"].lower())
         self.assertEqual(row["messages_held"], 1)
 
+    def test_a_flow_that_needs_the_booking_link_stays_off_until_there_is_one(self):
+        client = api.app.test_client()
+        self.users[self.owner]["security_version"] = 0
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        needs_link = (
+            [{"type": "send_email", "body": "Book here: {{booking_link}}"}],
+            [{"type": "send_email", "subject": "Time for a visit"}],
+            [{"type": "wait", "minutes": 5}, {"type": "if_no_reply", "then": [{"type": "send_whatsapp", "text": "{{booking_link}}"}]}],
+        )
+        for steps in needs_link:
+            with self.subTest(steps=steps):
+                self.profile.pop("booking_link", None)
+                self.flow.update(enabled=False, steps=steps)
+                api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: self.flows}})
+                refused = client.post("/api/automations/enable/flow", json={"enabled": True})
+                self.assertEqual(refused.status_code, 422, refused.data)
+                self.assertIn("booking link", refused.get_json()["validation_errors"][0])
+                self.assertFalse(api.load_user_flows(self.owner)[0]["enabled"])
+                self.profile["booking_link"] = "https://book.example/salon"
+                # A WhatsApp step can still be refused for its template, never for the link.
+                again = client.post("/api/automations/enable/flow", json={"enabled": True})
+                self.assertNotIn("booking link", again.get_data(as_text=True))
+                self.assertEqual(again.status_code, 422 if "send_whatsapp" in str(steps) else 200)
+        self.profile.pop("booking_link")
+        self.assertEqual(api.flow_activation_errors({"steps": [{"type": "send_email", "body": "Hello"}]}, self.owner), [])
+
+    def test_messages_use_the_workspace_name_until_automations_has_its_own(self):
+        self.users[self.owner]["business"] = "Maple Hair"
+        self.profile["business_name"] = " "
+        self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple Hair")
+        self.profile["business_name"] = "Maple"
+        self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple")
+
     def test_automation_permissions_follow_stored_role_not_cookie(self):
         client = api.app.test_client()
         actor = "team@example.com"

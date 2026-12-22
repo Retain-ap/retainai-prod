@@ -315,24 +315,32 @@ def sweep_due_account_deletions():
     _purge_due_deletions()
 
 
+def _read_store(name):
+    try:
+        with open(os.path.join(DATA_ROOT, name), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _workspace_rows(name, workspace, wrapper=""):
+    store = _read_store(name)
+    if wrapper:
+        store = store.get(wrapper)
+    rows = store.get(workspace) if isinstance(store, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
 def _workspace_records(workspace):
     """Payment evidence, follow-up log and Square connection details (no tokens)."""
-    def read(name):
-        path = os.path.join(DATA_ROOT, name)
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except FileNotFoundError:
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    revenue = read("revenue_evidence.json").get(workspace) or {}
-    square = read("square_connections.json").get(workspace) or {}
-    calendly = read("calendly_connections.json").get(workspace) or {}
-    checkout = read("billing_checkout_attempts.json").get(workspace) or {}
+    revenue = _read_store("revenue_evidence.json").get(workspace) or {}
+    square = _read_store("square_connections.json").get(workspace) or {}
+    calendly = _read_store("calendly_connections.json").get(workspace) or {}
+    checkout = _read_store("billing_checkout_attempts.json").get(workspace) or {}
     return {
         "payments": list((revenue.get("records") or {}).values()),
-        "follow_ups": read("followup_log.json").get(workspace) or [],
+        "follow_ups": _read_store("followup_log.json").get(workspace) or [],
         "square": {key: value for key, value in square.items() if "token" not in key.lower() and key != "pending"} or None,
         "calendly": {key: value for key, value in calendly.items() if "token" not in key.lower() and key != "sync_cursor"} or None,
         "billing_checkout": {key: checkout.get(key) for key in ("policy", "generation", "created_at")} if checkout else None,
@@ -356,6 +364,10 @@ def account_export():
         "profile": owner,
         "team": team,
         "contacts": leads.get(workspace, []) if isinstance(leads, dict) else [],
+        # An old build nested its bookings one level down; both places count.
+        "bookings": _workspace_rows("appointments.json", workspace)
+        + _workspace_rows("appointments.json", workspace, "appointments"),
+        "automations": _workspace_rows("automations.json", workspace, "users"),
         **_workspace_records(workspace),
         "notice": "Credentials, session data, encryption secrets and access tokens are excluded.",
     }
