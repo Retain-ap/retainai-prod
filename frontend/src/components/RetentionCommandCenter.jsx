@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { startsTogether, useAutomationsOn } from "./automationsOn";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import { clientActivity } from "./clientActivity";
 import { upcomingWeek, appointmentName } from "./myDay";
@@ -18,9 +19,9 @@ import "./product-system.css";
 import "./Overview.css";
 
 const PLAYBOOKS = [
-  { key: "winback", template: "cold-recovery-7d", name: "Win back inactive clients", copy: "Check in after seven days without activity." },
-  { key: "reminder", template: "appointment-reminder", name: "Reminder the day before", copy: "Email clients the day before their booking." },
-  { key: "reviews", template: "home-review", name: "Request client reviews", copy: "Ask clients how their visit went." },
+  { key: "winback", template: "cold-recovery-7d", starts: { type: "no_reply", days: 7 }, name: "Win back inactive clients", copy: "Check in after seven days without activity." },
+  { key: "reminder", template: "appointment-reminder", starts: { type: "appointment_reminder" }, name: "Reminder the day before", copy: "Email clients the day before their booking." },
+  { key: "reviews", template: "home-review", starts: { type: "appointment_completed", within_days: 2 }, name: "Request client reviews", copy: "Ask clients how their visit went." },
   { key: "birthday", name: "Birthday outreach", copy: "Send birthday greetings to clients who agreed to email." },
 ];
 
@@ -34,6 +35,11 @@ const TABS = [
 
 const PEOPLE_SHOWN = 20;
 const waitsForPermission = (lead) => lead?.email && !lead.email_opt_out && !["confirmed", "withdrawn"].includes(lead.email_consent_status);
+
+// Two that look back over a different number of days are different playbooks:
+// a thank-you right after a visit is not a note two weeks later.
+const plays = (flow, { starts }) => startsTogether(flow.trigger, starts) && (flow.trigger.within_days || 2) === (starts.within_days || 2);
+const named = (flows) => flows.map((flow) => `“${flow.name}”`).join(" and ");
 
 function People({ title, id, rows, today, action, onOpenClient, onRelationship }) {
   const [all, setAll] = useState(false);
@@ -85,6 +91,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
   const tabs = useRef(null);
   const goTo = useRef(false);
   const notify = useNotify();
+  const automations = useAutomationsOn((user?.org_id || user?.email || "").toLowerCase());
 
   const zone = appointmentFeed?.timezone || user?.timezone || getBrowserTimeZone();
   const today = dayKeyNow(zone);
@@ -126,7 +133,10 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
 
   const salonPreset = user?.setup_preset === "salon_barber";
   const owner = user?.role ? user.role === "owner" : !user?.org_id || user.org_id === user.email;
-  const playbooks = (salonPreset ? SALON_PLAYBOOKS : PLAYBOOKS).filter((item) => item.key !== "birthday" || owner);
+  const playbooks = (salonPreset ? SALON_PLAYBOOKS : PLAYBOOKS).filter((item) => item.key !== "birthday" || owner)
+    .map((item) => ({ ...item, on: item.starts ? automations.on.filter((flow) => plays(flow, item)) : [] }));
+  const remindersOn = playbooks.some((item) => item.key === "reminder" && item.on.length);
+  const suggestReminder = !remindersOn && automations.known !== null;
 
   // Opened from inside a panel, a tab also takes the keyboard and comes into view.
   const openTab = (key) => {
@@ -264,14 +274,8 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                 <div className="ov-columns">
                   <section className="ov-section" aria-labelledby="overview-setup">
                     <h2 id="overview-setup">Worth setting up</h2>
+                    {remindersOn && !permission.length ? <p className="ov-copy">Day-before reminders are on, and no one's email permission is waiting to be recorded.</p> : null}
                     <ul className="ov-list">
-                      <li>
-                        <div>
-                          <strong>Reminders the day before</strong>
-                          <p>{upcoming.length ? `${plural(upcoming.length, "booking")} in the next 7 days.` : "For every booking you add."} You review the email first. Nothing is sent until you activate it.</p>
-                        </div>
-                        <button type="button" className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Review reminder</button>
-                      </li>
                       {permission.length && onOpenClient ? (
                         <li>
                           <div>
@@ -279,6 +283,16 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                             <p>{plural(permission.length, "client")} with an email address {permission.length === 1 ? "has" : "have"} no permission recorded{permission.length === 1 ? ": " : ", starting with "}{leadName(permission[0])}. Record it in their details before you send marketing emails.</p>
                           </div>
                           <button type="button" className="product-button" aria-haspopup="dialog" aria-label={`Open client ${leadName(permission[0])}`} onClick={() => onOpenClient(permission[0])}>Open client</button>
+                        </li>
+                      ) : null}
+                      {/* Last, because it arrives once the automations are read and must not push a button away. */}
+                      {suggestReminder ? (
+                        <li>
+                          <div>
+                            <strong>Reminders the day before</strong>
+                            <p>{upcoming.length ? `${plural(upcoming.length, "booking")} in the next 7 days.` : "For every booking you add."} You review the email first. Nothing is sent until you activate it.</p>
+                          </div>
+                          <button type="button" className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Review reminder</button>
                         </li>
                       ) : null}
                     </ul>
@@ -328,7 +342,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
 
         {tab === "health" && (
           <>
-            <p className="ov-copy">Scores go by how recent the last contact or visit was, and whether you can reach the client. Anyone who is booked, not due yet or newly added is listed last.</p>
+            <p className="ov-copy">Scores go by how recent the last contact or visit was, and whether you can reach the client. Anyone who is booked or not due yet is listed last, and so is anyone newly added who is not past due.</p>
             {people.length ? (
               <>
                 {!attention.length ? <p className="ov-empty">No one needs attention. Everyone has been in touch in the last 7 days, is booked, or is not due yet.</p> : null}
@@ -354,9 +368,13 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                   <div>
                     <h2>{playbook.name}</h2>
                     <p>{playbook.copy}</p>
+                    {playbook.on.length ? <p><b className="ov-on">On</b> as {named(playbook.on)}.{playbook.on.length > 1 ? " The same client can get a message from each." : ""}</p> : null}
                   </div>
                   {playbook.key === "birthday" ? (
                     <a className="product-button" href="/app?tab=notifications#description-birthday_greeting_emails">Open birthday settings</a>
+                  ) : playbook.on.length ? (
+                    // With more than one on, the list is where to choose between them.
+                    <button type="button" className="product-button" aria-label={playbook.on.length > 1 ? "Open automations" : `Open ${playbook.on[0].name}`} onClick={() => onOpenAutomations?.(playbook.on.length > 1 ? "" : playbook.on[0].id)}>Open</button>
                   ) : (
                     <button type="button" className="product-button" aria-label={`Review ${playbook.name}`} onClick={() => onOpenAutomations?.(playbook.template)}>Review</button>
                   )}

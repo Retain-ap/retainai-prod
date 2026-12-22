@@ -2150,8 +2150,10 @@ SG_TEMPLATE_UPSELL_LEAD        = "d-a7a2c04c57e344aebd6a94559ae71ea9"
 SG_TEMPLATE_BDAY_REMINDER_USER = "d-599937685fc544ecb756d9fdb8275a9b"
 SG_TEMPLATE_POST_APPT_UPDATE   = "d-bac1ee34ec724a41addf59d54ffdad07"
 
+# Days without contact before the owner is emailed. Never under 7: until then
+# the app calls a client in touch.
 BUSINESS_TYPE_INTERVALS = {
-    "nail salon": 5,
+    "nail salon": 7,
     "real estate": 14,
     "law firm": 30,
     "dentist": 7,
@@ -2168,36 +2170,38 @@ def send_warning_summary_email(user_email, warning_leads, interval):
     user = users.get(user_email, {}) if isinstance(users, dict) else {}
     user_name = user.get("name") or user_email.split("@")[0].capitalize()
 
-    def format_date(dtstr):
-        if not dtstr:
-            return "-"
-        try:
-            return dtstr.split("T")[0]
-        except Exception:
-            return dtstr
-
     lead_list_html = "<ul style='padding-left:24px;margin:0;'>"
     for lead in warning_leads:
         safe_name = html.escape(str(lead.get("name") or "-"))
         safe_email = html.escape(str(lead.get("email") or "-"))
-        safe_last_contacted = html.escape(str(format_date(lead.get("last_contacted") or lead.get("createdAt") or "-")))
+        # Set by lead_reminders.overdue_leads; empty where nothing is recorded.
+        safe_last_seen = html.escape(str(lead.get("last_seen_on") or ""))
         safe_days = html.escape(str(lead.get("days_since_contact") or "?"))
+        last_seen = (
+            f"<span style='color:#aeb3bd;'>Last contact or visit:</span> <span style='color:#ffffff;'>{safe_last_seen}</span> "
+            f"<span style='color:#8d949f;'>&nbsp;({safe_days} days ago)</span><br>"
+        ) if safe_last_seen else (
+            f"<span style='color:#aeb3bd;'>No contact or visit recorded.</span> <span style='color:#8d949f;'>Added {safe_days} days ago.</span><br>"
+        )
         safe_notes = html.escape(_lead_notes(lead, 500) or "No notes recorded")
         lead_list_html += (
             f"<li style='margin:0 0 16px;color:#f7cb53;'>"
             f"<span style='font-weight:800;font-size:16px;'>{safe_name}</span><br>"
             f"<span style='color:#aeb3bd;'>Email:</span> <span style='color:#ffffff;'>{safe_email}</span><br>"
-            f"<span style='color:#aeb3bd;'>Last contacted:</span> <span style='color:#ffffff;'>{safe_last_contacted}</span> "
-            f"<span style='color:#8d949f;'>&nbsp;({safe_days} days ago)</span><br>"
+            f"{last_seen}"
             f"<span style='color:#aeb3bd;'>Notes:</span> <span style='color:#d7dae0;'>{safe_notes}</span>"
             "</li>"
         )
     lead_list_html += "</ul>"
+    lead_list_html += (
+        "<p style='margin:0;color:#aeb3bd;'>"
+        "Anyone who is booked, not due yet, or newly added and not past due is left out.</p>"
+    )
 
     dynamic_data = {
         "user_name": user_name,
         "lead_list": lead_list_html,
-        "crm_link": f"{FRONTEND_URL}/app?section=dashboard",
+        "crm_link": f"{FRONTEND_URL}/app?section=dashboard&filter=attention",
         "year": datetime.datetime.now().year,
         "interval": interval,
         "count": len(warning_leads)
@@ -2206,7 +2210,7 @@ def send_warning_summary_email(user_email, warning_leads, interval):
         to_email=user_email,
         template_id=SG_TEMPLATE_FOLLOWUP_USER,
         dynamic_data=dynamic_data,
-        subject="Leads need your attention",
+        subject=f"{len(warning_leads)} client{' has' if len(warning_leads) == 1 else 's have'} had no contact or visit in {interval} days",
         from_email=platform_email_sender()
     )
 
@@ -2347,7 +2351,12 @@ def check_for_lead_reminders():
                 return None
             business_type = (owner.get("businessType") or owner.get("business") or "").lower().strip()
             interval = BUSINESS_TYPE_INTERVALS.get(business_type, 14)
-            return lead_reminders.overdue_leads(load_user_leads(user_email), interval, now), interval, zone
+            # Visits count by the calendar's own clock, the one the app shows.
+            calendar = _workspace_appointment_timezone(user_email, current_users)
+            return lead_reminders.overdue_leads(
+                load_user_leads(user_email), interval, now,
+                _workspace_appointments(user_email, calendar), owner, ZoneInfo(calendar),
+            ), interval, zone
 
         try:
             lead_reminders.send_if_due(
@@ -3538,15 +3547,10 @@ def _appointment_ics_path(appt_id: str):
     return os.path.join(ICS_DIR, f"{safe_id}.ics")
 
 
-@app.route("/api/appointments/<user_email>", methods=["GET"])
-def get_appointments(user_email):
-    # The URL remains backwards-compatible, but the signed session is the
-    # authority. Team members and owners therefore see the same workspace.
-    workspace_email = _session_org_email()
-    data = load_appointments() or {}
-    workspace_timezone = _workspace_appointment_timezone(workspace_email)
+def _workspace_appointments(workspace_email, workspace_timezone):
+    """One workspace's bookings as the app gets them."""
     rows = []
-    for appointment in data.get(workspace_email, []) or []:
+    for appointment in (load_appointments() or {}).get(workspace_email, []) or []:
         if not isinstance(appointment, dict):
             continue
         try:
@@ -3560,8 +3564,17 @@ def get_appointments(user_email):
             fallback = dict(appointment)
             fallback["invalid_appointment_record"] = True
             rows.append(fallback)
+    return rows
+
+
+@app.route("/api/appointments/<user_email>", methods=["GET"])
+def get_appointments(user_email):
+    # The URL remains backwards-compatible, but the signed session is the
+    # authority. Team members and owners therefore see the same workspace.
+    workspace_email = _session_org_email()
+    workspace_timezone = _workspace_appointment_timezone(workspace_email)
     return jsonify({
-        "appointments": rows,
+        "appointments": _workspace_appointments(workspace_email, workspace_timezone),
         "timezone": workspace_timezone,
     }), 200
 

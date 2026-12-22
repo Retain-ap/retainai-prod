@@ -12,11 +12,12 @@ const DAY = 24 * 60 * 60 * 1000;
 const REVIEWED_KEYS = { general: "retainai:service-playbooks-reviewed", salon_barber: "retainai:salon-playbooks-reviewed" };
 
 // Ready-made salon/barber playbooks. Each opens an existing automation template
-// for the owner to review; nothing is switched on from here.
+// for the owner to review; nothing is switched on from here. `starts` is that
+// template's trigger, as builtin_templates() in backend/app.py has it.
 export const SALON_PLAYBOOKS = [
-  { key: "reminder", template: "appointment-reminder", name: "Reminder the day before", copy: "Email clients the day before their booking." },
-  { key: "reviews", template: "salon-review", name: "Thank-you and review request", copy: "Ask clients how their visit went." },
-  { key: "winback", template: "salon-lapsed", name: "Win back lapsed clients", copy: "Check in after 60 days without activity." },
+  { key: "reminder", template: "appointment-reminder", starts: { type: "appointment_reminder" }, name: "Reminder the day before", copy: "Email clients the day before their booking." },
+  { key: "reviews", template: "salon-review", starts: { type: "appointment_completed", within_days: 2 }, name: "Thank-you and review request", copy: "Ask clients how their visit went." },
+  { key: "winback", template: "salon-lapsed", starts: { type: "no_reply", days: 60 }, name: "Win back lapsed clients", copy: "Check in after 60 days without activity." },
   { key: "birthday", name: "Birthday note", copy: "Sent only to clients whose email consent is confirmed." },
 ];
 

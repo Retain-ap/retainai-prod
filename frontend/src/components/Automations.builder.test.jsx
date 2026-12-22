@@ -744,5 +744,120 @@ test("a refused save gives the keyboard its place back without moving the page",
   const focus = vi.spyOn(button, "focus");
   refuse(new Error("Not now"));
   await screen.findByRole("alert");
-  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  await waitFor(() => expect(focus).toHaveBeenCalledWith({ preventScroll: true }));
+});
+
+describe("a second automation that would send the same client the same kind of message", () => {
+  const reminder = (id, name, more = {}) => savedFlow({
+    id, name, trigger: { type: "appointment_reminder", within_hours: 24 },
+    steps: [{ type: "send_email", subject: "Tomorrow", body: "See you tomorrow" }], ...more,
+  });
+
+  test("the switch in the list asks first and names the one that is on", async () => {
+    flows = [reminder("mine", "Riley's reminder", { enabled: true }), reminder("second", "Reminder the day before")];
+    show();
+    const power = await screen.findByRole("switch", { name: "Reminder the day before" });
+    fireEvent.click(power);
+    const asked = await dialog();
+    expect(asked).toHaveTextContent("Turn this on too?");
+    expect(asked).toHaveTextContent("“Riley's reminder” is already on. The day before a booking, the same client can get an email from each.");
+    fireEvent.click(within(asked).getByRole("button", { name: "Keep it off" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(power).not.toBeChecked();
+    expect(api.enableFlow).not.toHaveBeenCalled();
+
+    fireEvent.click(power);
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "Turn on anyway" }));
+    await said("“Reminder the day before” is on.");
+    expect(api.enableFlow.mock.calls).toEqual([[user.email, "second", true]]);
+  });
+
+  test("turning on a new one from the builder asks before anything is saved", async () => {
+    flows = [reminder("mine", "Riley's reminder", { enabled: true })];
+    localStorage.setItem("retainai:selected-playbook", "appointment-reminder");
+    api.getTemplates.mockResolvedValue({ templates: [reminder("appointment-reminder", "Reminder the day before")] });
+    show();
+    await screen.findByDisplayValue("Reminder the day before");
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    expect(await dialog()).toHaveTextContent("“Riley's reminder” is already on.");
+    expect(api.createFlow).not.toHaveBeenCalled();
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "Turn on anyway" }));
+    await waitFor(() => expect(api.createFlow).toHaveBeenCalledTimes(1));
+    expect(api.createFlow.mock.calls[0][1]).toMatchObject({ name: "Reminder the day before", enabled: true });
+  });
+
+  test("saving one that is on asks only when the edit makes it a second one", async () => {
+    flows = [reminder("mine", "Riley's reminder", { enabled: true }), savedFlow({ enabled: true })];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Edit when it starts/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "It is the day before a booking" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await dialog()).toHaveTextContent("Keep both on?");
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "Save anyway" }));
+    await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // Both are on now, so the next edit is not asked about again.
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+    fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Second reminder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["is off", reminder("mine", "Mine")],
+    ["starts at another moment", savedFlow({ id: "mine", name: "Mine", enabled: true })],
+    ["only tells the owner", reminder("mine", "Mine", { enabled: true, steps: [{ type: "push_owner", title: "Tomorrow", message: "A booking" }] })],
+  ])("nothing is asked when the other one %s", async (_, other) => {
+    flows = [other, reminder("second", "Reminder the day before")];
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Reminder the day before" }));
+    await said("“Reminder the day before” is on.");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("a message that waits behind a condition counts too", async () => {
+    const later = [{ type: "if_no_reply", within_days: 2, then: [{ type: "send_email", subject: "Hi", body: "Still there?" }] }];
+    flows = [reminder("mine", "Riley's reminder", { enabled: true, steps: later }), reminder("second", "Reminder the day before")];
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Reminder the day before" }));
+    expect(await dialog()).toHaveTextContent("“Riley's reminder” is already on.");
+  });
+
+  test("clients who have been quiet for a different number of days are not the same moment", async () => {
+    flows = [savedFlow({ id: "week", name: "After a week", enabled: true, trigger: { type: "no_reply", days: 7 } }), savedFlow()];
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Follow up" }));
+    await said("“Follow up” is on.");
+  });
+});
+
+test("a link to a saved automation opens that one, not a new copy", async () => {
+  flows = [savedFlow({ id: "other", name: "Another" }), savedFlow({ enabled: true })];
+  localStorage.setItem("retainai:selected-playbook", "flow-1");
+  show();
+  expect(await screen.findByDisplayValue("Follow up")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+  expect(localStorage.getItem("retainai:selected-playbook")).toBeNull();
+  expect(api.createFlow).not.toHaveBeenCalled();
+});
+
+test("a link to an automation with unsaved changes opens it with them, and leaves out another one's", async () => {
+  flows = [savedFlow({ id: "other", name: "Another" }), savedFlow({ enabled: true })];
+  let view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Follow up, softer" } });
+  view.unmount();
+
+  const draft = sessionStorage.getItem("retainai:automation-draft");
+  localStorage.setItem("retainai:selected-playbook", "flow-1");
+  view = show();
+  expect(await screen.findByDisplayValue("Follow up, softer")).toBeInTheDocument();
+  view.unmount();
+
+  sessionStorage.setItem("retainai:automation-draft", draft);
+  localStorage.setItem("retainai:selected-playbook", "other");
+  show();
+  expect(await screen.findByDisplayValue("Another")).toBeInTheDocument();
 });

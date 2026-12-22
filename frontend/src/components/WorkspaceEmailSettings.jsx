@@ -17,8 +17,8 @@ const emailSettings = [
     key: "lead_reminder_emails",
     title: "Follow-up reminder emails",
     label: "Email me when clients need attention",
-    description: "Remind the workspace owner about clients needing attention. This email setting applies across devices.",
-    detail: "Reminders arrive during daytime hours, at most once a day. Unchanged follow-ups are reminded at most once a week.",
+    description: "Lists clients with no contact or completed visit in the last 14 days, or 7 to 30 days for some types of business. Anyone who is booked, not due yet, or newly added and not past due is left out.",
+    detail: "Sent to the workspace owner in the daytime, at most once a day. While the same people are on the list, at most once a week.",
   },
   {
     key: "birthday_greeting_emails",
