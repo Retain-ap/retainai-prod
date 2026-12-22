@@ -4292,6 +4292,10 @@ def create_stripe_invoice():
         # finalizing. Explicitly send it so the UI's "Send Invoice" promise is
         # true and the first invoice does not silently remain only in Stripe.
         inv = stripe.Invoice.send_invoice(inv.id, stripe_account=acct_id, **step_key("send"))
+        try:
+            email_warning = bool(email_suppressions.lookup(DATA_ROOT, customer_email))
+        except Exception:
+            email_warning = False  # The invoice was sent. Never report it as failed.
 
         latest, cursor = invoice_usage.page(acct_id)
         invoices = [serialize_invoice(x) for x in latest]
@@ -4300,7 +4304,7 @@ def create_stripe_invoice():
             "success": True,
             "email_sent": True,
             # Stripe sends this one, so an address that returns our email can still pay.
-            "email_warning": bool(email_suppressions.lookup(DATA_ROOT, customer_email)),
+            "email_warning": email_warning,
             "account_id": acct_id,
             "invoice_id": inv.id,
             "invoice_url": inv.hosted_invoice_url,
@@ -6549,18 +6553,28 @@ def wa_norm_number(s: str) -> str:
     return d
 
 
+def _wa_aliases(number: str) -> set:
+    """WhatsApp writes Mexico's +52 55… as 521 55… and Argentina's +54 11… as 549 11…."""
+    for short, long in (("52", "521"), ("54", "549")):
+        for head, other in ((short, long), (long, short)):
+            if number.startswith(head) and len(number) == len(head) + 10:
+                return {number, other + number[-10:]}
+    return {number}
+
+
 def _wa_numbers_equal(a: str, b: str) -> bool:
     """Compare WhatsApp/phone numbers without losing valid country-code matches."""
     left = wa_norm_number(a)
     right = wa_norm_number(b)
     if not left or not right:
         return False
-    if left == right:
+    if right in _wa_aliases(left):
         return True
-    # Tolerate one side being stored without a country code.
-    if len(left) >= 10 and len(right) >= 10 and left[-10:] == right[-10:]:
-        return True
-    return False
+    # Tolerate one side being stored without a country code. Two full numbers
+    # from different countries can share their last ten digits.
+    typed = [re.sub(r"\D", "", value) for value in (a, b)]
+    return (any(len(digits) == 10 or digits.startswith("0") for digits in typed)
+            and len(left) >= 10 and len(right) >= 10 and left[-10:] == right[-10:])
 
 
 def _lead_phone_values(lead: dict) -> list:
@@ -6599,24 +6613,28 @@ def resolve_whatsapp_lead(wa_id: str, workspace_email: str = ""):
     return workspace_email, str(matches[0]["id"]), matches[0]
 
 
-def _wa_outbound_times(thread):
+def _wa_outbound_times(thread, prefix=""):
     return [wa_delivery.epoch(row.get("time")) for row in (thread if isinstance(thread, list) else [])
-            if isinstance(row, dict) and row.get("direction") == "outbound"]
+            if isinstance(row, dict) and row.get("direction") == "outbound" and str(row.get("id") or "").startswith(prefix)]
 
 
 def _wa_permission(workspace, sender, text, message_id, timestamp, contacts, *, replay=False):
     """Apply a STOP or START to the sender and to the same number as contacts store it."""
-    stored = {wa_norm_number(phone) for item in contacts for phone in _lead_phone_values(item)
-              if _wa_numbers_equal(phone, sender)}
+    numbers = _wa_aliases(wa_norm_number(sender))
+    if wa_delivery.is_stop(text):
+        # A number saved without its country code may be somebody else's, so a
+        # START leaves it alone.
+        numbers |= {wa_norm_number(phone) for item in contacts for phone in _lead_phone_values(item)
+                    if _wa_numbers_equal(phone, sender)}
     results = [wa_delivery.command(DATA_ROOT, workspace, number, text, message_id, timestamp, replay=replay)
-               for number in {wa_norm_number(sender)} | stored]
+               for number in numbers]
     results = [blocked for blocked in results if blocked is not None]
     if not results:
         return None
     blocked = any(results)
     for item in contacts:
         number = next((wa_norm_number(phone) for phone in _lead_phone_values(item)
-                       if _wa_numbers_equal(phone, sender)), "")
+                       if wa_norm_number(phone) in numbers), "")
         if number:
             item.update(wa_opt_out=blocked, wa_opt_out_number=number)
     return blocked
@@ -6901,8 +6919,9 @@ def _wa_routing_statuses():
 def _wa_shared_sends(number="", workspace=""):
     """(workspace, sent time) of messages sent from RetainAI's shared number.
 
-    Older receipts name no phone ID and older automation messages left only a
-    chat row. A workspace without its own number can only have used this one.
+    Older receipts name no phone ID, and older automation messages left only a
+    chat row (`waauto_...`). A workspace without its own number can only have
+    used this one.
     """
     users = load_users() or {}
     own = {email for email, user in users.items() if isinstance(user, dict)
@@ -6922,7 +6941,8 @@ def _wa_shared_sends(number="", workspace=""):
         leads = load_leads() or {} if leads is None else leads
         for lead in leads.get(email) or []:
             if not number or lead_matches_wa(lead, number):
-                for sent in filter(None, _wa_outbound_times(threads.get(str(lead.get("id"))))):
+                rows = threads.get(str(lead.get("id")))
+                for sent in filter(None, _wa_outbound_times(rows, "waauto_")):
                     yield email, sent
 
 
@@ -9674,14 +9694,23 @@ def trigger_met(trigger: Dict[str, Any], lead: Dict[str, Any]) -> bool:
         return trig_completed_appointment(lead, int(trigger.get("within_days", 2)))
     return False
 
-def _waited_too_long(step: Dict[str, Any], run: Dict[str, Any]) -> bool:
+def _waited_too_long(step: Dict[str, Any], run: Dict[str, Any], index: int) -> bool:
     """A message blocked for days is out of date, and its backlog would go out at once."""
-    steps = [step, *(nested for _, nested in _walk_automation_steps(step.get("then")))]
-    kinds = {item.get("type") for item in steps}
-    if "wait" in kinds or not kinds & {"send_email", "send_whatsapp"}:
+    path = str(index)
+    while step.get("type") in ("if_no_reply", "if_no_booking"):
+        children, cursor = step.get("then") or [], (run.get("branches") or {}).get(path, 0)
+        if cursor >= len(children):
+            return False
+        step, path = children[cursor], f"{path}.{cursor}"
+    if step.get("type") not in ("send_email", "send_whatsapp"):
         return False
-    reached = dt_parse(run.get("last_step_at")) or dt_parse(run.get("created_at"))
+    reached = [dt_parse(run.get(key)) for key in ("created_at", "last_step_at", "branch_step_at")]
+    reached = max(filter(None, reached), default=None)
     return bool(reached and now_utc() - reached > _td(days=3))
+
+
+def _step_kinds(steps, index):
+    return [step.get("type") for _, step in _walk_automation_steps((steps or [])[:index + 1])]
 
 
 def should_auto_stop(flow: Dict[str, Any], lead: Dict[str, Any], run: Dict[str, Any]) -> bool:
@@ -9881,14 +9910,18 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
         condition = cond_no_reply_since if kind == "if_no_reply" else cond_no_booking_since
         cursors = run.setdefault("branches", {})
         path = ".".join(map(str, delivery_key[4:])) if delivery_key else str(id(step))
-        if path not in cursors and not condition(lead, int(step.get("within_days", 2))):
-            return True
         children = step.get("then") or []
+        # A first message that had to wait may have been answered since.
+        waiting = cursors.get(path) == 0 and children and children[0].get("type") in ("send_email", "send_whatsapp")
+        if (path not in cursors or waiting) and not condition(lead, int(step.get("within_days", 2))):
+            cursors.pop(path, None)
+            return True
         for index in range(cursors.setdefault(path, 0), len(children)):
             child_key = delivery_key + [index] if delivery_key else None
             if not execute_step(flow, children[index], lead, run, caps, profile, delivery_key=child_key):
                 return False
             cursors[path] = index + 1
+            run["branch_step_at"] = now_utc().isoformat()
         del cursors[path]
         return True
 
@@ -10075,11 +10108,12 @@ def _engine_tick_locked(workspace=None):
         ensure_files()
         flows_db = read_json(FILE_AUTOMATIONS, {"users": {}}) or {"users": {}}
         state = automation_state.scoped_state(load_state(), flows_db)
+        leads_by_user = load_leads() or {}
+        appointments_by_user = load_appointments() or {}
+        automation_state.take_over(state, flows_db, leads_by_user, appointments_by_user)
         # Persist migration before the first provider attempt. Later flow edits
         # cannot reassign legacy progress to another workspace.
         save_state(state)
-        leads_by_user = load_leads() or {}
-        appointments_by_user = load_appointments() or {}
         statuses = load_statuses() or {}
 
         if not isinstance(flows_db, dict):
@@ -10145,7 +10179,7 @@ def _engine_tick_locked(workspace=None):
                                     pending.update(done=True, completed_at=now_utc().isoformat())
                                     automation_event(pending, "stopped", "This appointment no longer needs a reminder.")
                         else:
-                            candidates = automation_state.candidates(contacts, trigger, runs, now_utc, dt_parse, trigger_met)
+                            candidates = automation_state.candidates(contacts, trigger, runs, dt_parse, trigger_met)
                         for lead, lead_key, visit_id in candidates:
                             run = step = None
                             try:
@@ -10158,8 +10192,8 @@ def _engine_tick_locked(workspace=None):
                                     if run.get("lead_id", str(lead["id"])) != str(lead["id"]):
                                         continue
                                     run.update(appointment_id=visit_id, lead_id=str(lead["id"]), visit_trigger=trigger["type"])
-                                    if reminder:
-                                        run["reminder_slot"] = lead["reminder_slot"]
+                                    kept = "reminder_slot" if reminder else "visit_time"
+                                    run[kept] = lead[kept]
 
                                 if run.get("done") or run.get("delivery_failed") or run.get("delivery_held"):
                                     continue
@@ -10178,7 +10212,7 @@ def _engine_tick_locked(workspace=None):
                                     continue
 
                                 step = steps[step_index]
-                                if _waited_too_long(step, run):
+                                if _waited_too_long(step, run, step_index):
                                     run["done"] = True
                                     run["completed_at"] = now_utc().isoformat()
                                     automation_event(run, "stopped", "This message waited more than three days, so it was not sent.")
@@ -10203,6 +10237,8 @@ def _engine_tick_locked(workspace=None):
                                 run["error"] = "Delivery held for review. " + dispatch_safety.HOLD_MESSAGE if held else str(e)[:300]
                                 run["delivery_held"] = held
                                 run["delivery_failed"] = isinstance(e, dispatch_safety.DeliveryRejected)
+                                if run["delivery_failed"]:
+                                    run["failed_steps"] = _step_kinds(steps, int(run.get("step", 0)))
                                 # A step is tried again every ten minutes. Log the reason once.
                                 if run["error"] != previous_error:
                                     waiting = isinstance(e, dispatch_safety.DeliveryDeferred)
@@ -10403,6 +10439,12 @@ def automations_health():
     return jsonify(result)
 
 
+def _run_can_retry(run, flow):
+    """Trying again helps only while the step that failed is still waiting to go out."""
+    late = run.get("error") == automation_state.LATE_FAILURE and not run.get("delivery_failed")
+    return not late and int(run.get("step") or 0) < len(flow.get("steps") or [])
+
+
 def _automation_history_for_user(user: str):
     flows = load_user_flows(user)
     flow_map = {str(flow.get("id")): flow for flow in flows if isinstance(flow, dict)}
@@ -10432,8 +10474,7 @@ def _automation_history_for_user(user: str):
                 "delivery_held": held, "attempted_at": attempt.get("claimed_at"),
                 "provider_id": attempt.get("provider_id") or run.get("provider_id"),
                 "status": "held" if held else "failed" if run.get("error") else ("completed" if run.get("done") else "running"),
-                # Trying again helps only while a step is still waiting to go out.
-                "delivery_failed": bool(run.get("error")) and int(run.get("step") or 0) >= len(flow.get("steps") or []),
+                "delivery_failed": bool(run.get("error")) and not _run_can_retry(run, flow),
                 "created_at": run.get("created_at"), "last_run": run.get("last_step_at") or run.get("created_at"),
                 "completed_at": run.get("completed_at"), "current_step": int(run.get("step") or 0),
                 **automation_state.outcomes(events),
@@ -10503,8 +10544,11 @@ def retry_automation_run(flow_id, lead_id):
     run = (automation_state.workspace_state(state, user).get(str(flow_id)) or {}).get(str(lead_id))
     if not isinstance(run, dict):
         return jsonify({"error": "Run not found."}), 404
-    if run.get("error") and int(run.get("step") or 0) >= len(flow.get("steps") or []):
+    if run.get("error") and not _run_can_retry(run, flow):
         return jsonify({"ok": False, "error": run["error"]}), 409
+    if run.get("failed_steps") not in (None, _step_kinds(flow.get("steps"), int(run.get("step") or 0))):
+        return jsonify({"ok": False, "error": "This automation's steps changed after the message failed, so trying again "
+                        "could repeat an earlier message. Message this client yourself instead."}), 409
     scope = ["automation", user, str(flow_id), str(lead_id)]
     reason = dispatch_safety.held_reason(FILE_EMAIL_DISPATCH, user, scope)
     if reason or run.get("delivery_held"):
@@ -10512,6 +10556,7 @@ def retry_automation_run(flow_id, lead_id):
     # WhatsApp said no, so nothing reached the client. The owner may have
     # corrected the number or template since.
     dispatch_safety.forget_rejected(FILE_EMAIL_DISPATCH, user, scope)
+    run.pop("failed_steps", None)
     run.update(error="", done=False, delivery_failed=False, last_step_at=now_utc().isoformat())
     automation_event(run, "retry", "Run queued for retry")
     save_state(state)

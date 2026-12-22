@@ -234,6 +234,10 @@ class InvoiceIdempotencyTests(unittest.TestCase):
             result = self.client().post("/api/stripe/invoice", json=BODY, headers=ORIGIN)
             self.assertEqual((result.status_code, result.get_json()["email_warning"]), (200, warned))
         self.assertEqual(self.mocks["send"].call_count, 2)
+        # Stripe has sent the invoice by then, so it is never reported as failed.
+        with patch.object(retainai.email_suppressions, "lookup", side_effect=ValueError):
+            result = self.client().post("/api/stripe/invoice", json=BODY, headers=ORIGIN)
+        self.assertEqual((result.status_code, result.get_json()["email_warning"]), (200, False))
 
     def test_setup_of_an_account_the_owner_already_had_opens_their_dashboard(self):
         refused = retainai.stripe.error.InvalidRequestError("No setup link for this account", None)

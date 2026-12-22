@@ -12,6 +12,8 @@ from collections import Counter, defaultdict
 
 SCHEMA_VERSION = 2
 LEGACY_HELD_REASON = "We could not match this earlier run to a workspace. Contact support to review it. No messages were restarted."
+LATE_FAILURE = "WhatsApp could not deliver this message. Check the client's number and conversation."
+VISIT_TRIGGERS = ("appointment_no_show", "appointment_completed")
 
 
 def scoped_state(raw, flows_db):
@@ -101,47 +103,79 @@ def reminders(contacts, slot_for):
             yield dict(contact, reminder_slot=instant, appointment_time=slot.strftime("%I:%M %p").lstrip("0")), key, visit_id
 
 
-def candidates(contacts, trigger, runs, now, parse, matches):
+def visit_key(contact_id, visit):
+    return str(visit.get("id") or f"{contact_id}@{visit.get('appointment_time') or visit.get('updated_at')}")
+
+
+def take_over(state, flows_db, contacts, appointments):
+    """Once, before the first tick: list the visits earlier runs already covered.
+
+    Runs used to be keyed by contact and wrote once for everything a contact had
+    finished. Keep the booking IDs, so a later edit, a pause or a client who is
+    deleted and added again cannot make one of those visits look new.
+    """
+    if state.get("visits_taken_over"):
+        return
+    for owner, flows in (flows_db.get("users") or {}).items():
+        saved = state["workspaces"].get(str(owner).strip().lower()) or {}
+        visits = [visit for visit in appointments.get(owner) or [] if isinstance(visit, dict)]
+        owned = [(str(visit.get("lead_id") or ""), visit) for visit in visits]
+        owned += [(str(contact["id"]), visit) for contact in calendar_contacts(contacts.get(owner) or [], visits)
+                  for visit in contact["appointments"]]
+        for flow in flows if isinstance(flows, list) else []:
+            trigger = flow.get("trigger") if isinstance(flow, dict) else None
+            kind = trigger.get("type") if isinstance(trigger, dict) else None
+            runs = saved.get(str(flow.get("id"))) if kind in VISIT_TRIGGERS else None
+            if not isinstance(runs, dict):
+                continue
+            for contact_id, visit in owned:
+                if isinstance(runs.get(contact_id), dict) and visit_matches_status(visit, kind):
+                    covered = runs[contact_id].setdefault("covered_visits", [])
+                    if visit_key(contact_id, visit) not in covered:
+                        covered.append(visit_key(contact_id, visit))
+    state["visits_taken_over"] = True
+
+
+def candidates(contacts, trigger, runs, parse, matches):
     oldest = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    covered, handled = set(), defaultdict(lambda: oldest)
+    for run in runs.values():
+        if not isinstance(run, dict):
+            continue
+        covered.update(run.get("covered_visits") or ())
+        handled[run.get("lead_id")] = max(handled[run.get("lead_id")], parse(run.get("visit_time")) or oldest)
     for contact in contacts:
         key = str(contact["id"])
-        if trigger.get("type") not in ("appointment_no_show", "appointment_completed"):
+        if trigger.get("type") not in VISIT_TRIGGERS:
             yield contact, key, None
             continue
 
-        # Old runs were keyed by contact. Keep that key (and its receipts)
-        # for work in progress. The old engine wrote once per contact, so every
-        # visit from before this one took over is covered, however recent.
-        legacy = runs.get(key)
-        cutoff = None
-        if legacy is not None:
-            cutoff = parse(legacy.setdefault("visit_cutoff", now().isoformat())) or now()
-
-        def new_visit(visit):
-            return visit_matches_status(visit, trigger["type"]) and matches(trigger, dict(contact, appointments=[visit]))
+        def rank(visit):
+            when = parse(visit.get("appointment_time")) or parse(visit.get("updated_at")) or oldest
+            return when, visit_key(key, visit)
 
         # Publishing a flow or importing bookings can match several visits at
-        # once. The client hears about the latest, not the same text every day.
-        latest = max((parse(visit.get("appointment_time") or visit.get("updated_at")) or oldest
-                      for visit in contact["appointments"] if new_visit(visit)), default=oldest)
+        # once. The client hears about the latest, not the same text every day,
+        # and never about an older one if that latest visit is removed.
+        latest = max((rank(visit) for visit in contact["appointments"]
+                      if visit_key(key, visit) not in covered and visit_matches_status(visit, trigger["type"])
+                      and matches(trigger, dict(contact, appointments=[visit]))), default=None)
         for visit in contact["appointments"]:
-            when = visit.get("appointment_time") or visit.get("updated_at")
-            visit_id = str(visit.get("id") or f"{key}@{when}")
+            when, visit_id = rank(visit)
             run_key = "visit-" + hashlib.sha256(visit_id.encode()).hexdigest()
-            visit_time = parse(when)
-            if legacy is not None and (legacy.get("appointment_id") == visit_id or
-                                       not visit_time or visit_time <= cutoff):
-                if legacy.get("done") or legacy.get("appointment_id") not in (None, visit_id):
-                    continue
+            if visit_id in covered:
+                # Only work already in progress continues, under its old key.
                 run_key = key
-            run = runs.get(run_key, {})
+                if key not in runs or runs[key].get("appointment_id") not in (None, visit_id):
+                    continue
+            run = runs.get(run_key) or {}
             if run.get("done") or str(run.get("lead_id", key)) != key:
                 continue
             if not visit_matches_status(visit, trigger["type"]):
                 continue
-            if not run and (not new_visit(visit) or (visit_time or oldest) < latest):
+            if not run and ((when, visit_id) != latest or when <= handled[key]):
                 continue
-            yield contact, run_key, visit_id
+            yield dict(contact, visit_time=when.isoformat()), run_key, visit_id
 
 
 def record_actions(run, step_index, event):
@@ -187,10 +221,9 @@ def reconcile_failures(runs_by_flow, workspace, statuses, notify):
                 status = statuses.get(reference) or {}
                 if status.get("status") != "failed" or status.get("user_email") not in (None, "", workspace):
                     continue
-                reason = "WhatsApp could not deliver this message. Check the client's number and conversation."
-                notify(workspace, "WhatsApp delivery failed", reason)
-                event.update(type="failed", label=reason, failed_at=status.get("updated_at"))
+                notify(workspace, "WhatsApp delivery failed", LATE_FAILURE)
+                event.update(type="failed", label=LATE_FAILURE, failed_at=status.get("updated_at"))
                 # The next step may be the email that reaches this client instead.
-                run["error"] = reason
+                run["error"] = LATE_FAILURE
                 changed = True
     return changed

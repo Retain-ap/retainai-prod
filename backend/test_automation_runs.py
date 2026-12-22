@@ -118,6 +118,7 @@ class AutomationRuns(unittest.TestCase):
         self.tick()
         self.assertEqual(self.mail.call_count, 1)
         self.tick()
+        self.now += datetime.timedelta(minutes=30)
         self.visit("2")
         self.tick()
         self.assertEqual(self.mail.call_count, 2)
@@ -127,6 +128,8 @@ class AutomationRuns(unittest.TestCase):
     def test_two_missed_visits_with_unique_legacy_email(self):
         self.flow["trigger"] = {"type": "appointment_no_show"}
         self.visit("1", "no-show", lead_id="")
+        self.tick()
+        self.now += datetime.timedelta(minutes=30)
         self.visit("2", "no-show", lead_id=None)
         self.tick()
         self.tick()
@@ -158,6 +161,37 @@ class AutomationRuns(unittest.TestCase):
         self.tick()
         self.mail.assert_called_once()
 
+    def test_covered_visits_stay_covered_through_edits_pauses_and_a_new_contact(self):
+        self.flow.update(trigger={"type": "appointment_completed", "within_days": 14}, enabled=False)
+        api.write_json(api.FILE_STATE, {"flow": {"c": {"done": True, "step": 1}}})
+        old = self.visit("old")
+        self.tick()
+        self.now += datetime.timedelta(days=5)
+        later = self.visit("later", appointment_time=(self.now - datetime.timedelta(days=1)).isoformat())
+        self.flow["enabled"] = True
+        self.tick()  # The visit made while the flow was paused is new.
+        self.mail.assert_called_once()
+        old["appointment_time"] = (self.now - datetime.timedelta(minutes=5)).isoformat()
+        self.tick()
+        self.visits.remove(later)
+        self.client["id"] = old["lead_id"] = "added-again"
+        self.now += datetime.timedelta(days=1)
+        self.tick()
+        self.mail.assert_called_once()
+
+    def test_one_visit_in_the_calendar_twice_is_written_about_once(self):
+        for kind, status, fields in (("appointment_completed", "completed", {}),
+                                     ("appointment_no_show", "no-show", {"appointment_time": "soon", "updated_at": self.now.isoformat()})):
+            with self.subTest(kind=kind):
+                self.mail.reset_mock()
+                self.visits.clear()
+                self.flow.update(id=kind, trigger={"type": kind})
+                self.visit("a-import", status, **fields)
+                self.tick()
+                self.visit("typed-in", status, **fields)
+                self.tick()
+                self.mail.assert_called_once()
+
     def test_publishing_after_several_visits_writes_about_the_latest_once(self):
         self.flow["trigger"] = {"type": "appointment_completed", "within_days": 14}
         for days in (12, 7, 2):
@@ -167,6 +201,9 @@ class AutomationRuns(unittest.TestCase):
             self.now += datetime.timedelta(days=1)
         self.mail.assert_called_once()
         self.assertEqual([run["appointment_id"] for run in self.runs().values()], ["v2"])
+        self.visits.pop()
+        self.tick()
+        self.mail.assert_called_once()
 
     def test_messages_blocked_for_days_are_not_sent_late(self):
         self.flow["steps"] = [{"type": "send_whatsapp", "text": "Welcome"}]
@@ -183,6 +220,35 @@ class AutomationRuns(unittest.TestCase):
         self.assertTrue(runs["c"]["done"])
         self.assertIn("more than three days", runs["c"]["events"][-1]["label"])
         self.assertEqual([event["type"] for event in runs["new"]["events"]][:3], ["entered", "waiting", "sent"])
+
+    def test_a_message_blocked_inside_a_branch_is_not_sent_late(self):
+        send = {"type": "send_whatsapp", "text": "Hello"}
+        self.flow["steps"] = [{"type": "if_no_reply", "then": [send, {"type": "wait", "days": 5}, send]}]
+        connected = api.wa_credentials.return_value
+        api.wa_credentials.return_value = {"token": "", "phone_id": "", "source": "disconnected"}
+        self.tick()
+        self.now += datetime.timedelta(days=14)
+        api.wa_credentials.return_value = connected
+        self.tick()
+        self.wa.assert_not_called()
+        self.assertTrue(self.runs()["c"]["done"])
+        self.flow["id"], self.client["created_at"] = "again", self.now.isoformat()
+        self.tick()
+        self.now += datetime.timedelta(days=5)
+        self.tick()  # A planned wait does not make the next message late.
+        self.assertEqual(self.wa.call_count, 2)
+
+    def test_a_booking_made_while_a_message_waits_cancels_the_ask_to_book(self):
+        self.flow["steps"] = [{"type": "if_no_booking", "then": [{"type": "send_whatsapp", "text": "Book now"}]}]
+        accepted = self.wa.return_value
+        self.wa.return_value = Mock(status_code=429, json=lambda: {"error": {"code": 130429}})
+        self.tick()
+        self.wa.return_value = accepted
+        self.visit("booked", "scheduled", updated_at=self.now.isoformat())
+        self.tick()
+        self.tick()
+        self.wa.assert_called_once()
+        self.assertTrue(self.runs()["c"]["done"])
 
     def test_reminders_never_wait_behind_other_messages(self):
         self.flow["caps"]["per_lead_per_day"] = 1
@@ -246,6 +312,34 @@ class AutomationRuns(unittest.TestCase):
         self.tick()
         self.assertEqual(self.wa.call_count, 2)
         self.assertEqual(api._automation_history_for_user(self.owner)[0]["status"], "completed")
+
+    def retry(self):
+        with api.app.test_request_context(method="POST"), patch.object(api, "user_from_request", return_value=self.owner):
+            return api.retry_automation_run("flow", "c")[1]
+
+    def test_retry_is_refused_after_the_steps_were_rearranged(self):
+        email, message = self.flow["steps"][0], {"type": "send_whatsapp", "text": "Hello"}
+        self.flow["steps"] = [email, message]
+        self.wa.return_value = Mock(status_code=400, json=lambda: {"error": {"code": 131026}})
+        self.tick()
+        self.tick()
+        self.flow["steps"] = [{"type": "wait", "minutes": 1}, email, message]
+        self.tick()
+        self.assertEqual(self.retry(), 409)
+        self.tick()
+        self.mail.assert_called_once()
+        self.flow["steps"] = [email, dict(message, text="Corrected")]
+        self.tick()
+        self.assertEqual(self.retry(), 200)
+
+    def test_a_late_whatsapp_failure_offers_no_retry_of_the_next_step(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}, {"type": "wait", "days": 1}]
+        self.tick()
+        with patch.object(api, "load_statuses", return_value={"wamid.1": {"status": "failed"}}):
+            self.tick()
+        row = api._automation_history_for_user(self.owner)[0]
+        self.assertEqual((row["status"], row["delivery_failed"]), ("failed", True))
+        self.assertEqual(self.retry(), 409)
 
     def test_email_follow_up_still_goes_out_when_whatsapp_never_arrived(self):
         self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}, {"type": "wait", "days": 1},

@@ -228,6 +228,24 @@ class WhatsAppTests(unittest.TestCase):
                 self.assertEqual(self.send().status_code, 403)
         post.assert_not_called()
 
+    def test_start_from_another_country_does_not_lift_a_stop(self):
+        self.connected()
+        self.incoming("own", "stop", "STOP")
+        self.number = "524165550101"
+        self.incoming("own", "start", "START", self.now + 1)
+        self.assertTrue(self.contacts[self.owner][0]["wa_opt_out"])
+        self.number = "14165550101"
+        self.assertEqual(self.send().status_code, 403)
+
+    def test_stop_still_counts_when_the_client_is_deleted_and_added_again(self):
+        self.connected()
+        self.contacts[self.owner].clear()
+        self.number = "5215512345678"
+        self.incoming("own", "stop", "STOP")
+        self.contacts[self.owner].append(dict(id="one", phone="+52 55 1234 5678"))
+        self.number = "+52 55 1234 5678"
+        self.assertEqual(self.send().status_code, 403)
+
     def test_reply_from_a_phone_saved_twice_joins_the_latest_conversation(self):
         self.connected()
         self.contacts[self.owner].append(dict(id="two", phone="416-555-0101"))
