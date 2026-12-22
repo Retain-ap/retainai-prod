@@ -1,7 +1,7 @@
 // src/pages/AcceptInvite.jsx
 import React, { useEffect, useState } from "react";
 import { apiUrl } from "../apiBase";
-import AuthPage, { PasswordInput } from "../components/AuthPage";
+import AuthPage, { PasswordInput, fieldNote, useKeepPlace } from "../components/AuthPage";
 import { LateText } from "../components/WorkspaceFrame";
 
 export const INVITE_PASSWORD_MIN_LENGTH = 12;
@@ -55,7 +55,9 @@ export default function AcceptInvite() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [joined, setJoined] = useState(false);
-  const [msg, setMsg] = useState({ type: "", text: "" });
+  const [msg, setMsg] = useState({ type: "", text: "" }); // `field` is the one an error is about
+  const noteFor = (field, helpId) => fieldNote(msg.field === field, "invite-message", helpId);
+  useKeepPlace(busy);
 
   useEffect(() => {
     let mounted = true;
@@ -81,7 +83,7 @@ export default function AcceptInvite() {
   }, [token]);
 
   function fail(field, text) {
-    setMsg({ type: "err", text });
+    setMsg({ type: "err", text, field });
     document.getElementById(field)?.focus();
   }
 
@@ -140,6 +142,7 @@ export default function AcceptInvite() {
             onChange={(event) => setName(event.target.value)}
             autoComplete="name"
             autoFocus
+            {...noteFor("invite-name")}
           />
         </div>
 
@@ -158,7 +161,7 @@ export default function AcceptInvite() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="new-password"
-            aria-describedby="invite-password-help"
+            {...noteFor("invite-password", "invite-password-help")}
           />
           <p id="invite-password-help" className="auth-hint">
             Use {INVITE_PASSWORD_MIN_LENGTH} or more characters with uppercase and lowercase letters, a number, and a symbol.
@@ -173,11 +176,12 @@ export default function AcceptInvite() {
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
             autoComplete="new-password"
+            {...noteFor("invite-password-confirm")}
           />
         </div>
 
         {msg.text && (
-          <p className={`auth-message ${msg.type === "err" ? "bad" : "good"}`} role={msg.type === "err" ? "alert" : "status"}>
+          <p id="invite-message" className={`auth-message ${msg.type === "err" ? "bad" : "good"}`} role={msg.type === "err" ? "alert" : "status"}>
             {msg.text}
           </p>
         )}

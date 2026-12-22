@@ -85,6 +85,7 @@ describe("AcceptInvite", () => {
     fireEvent.click(screen.getByRole("button", { name: /accept invite/i }));
     expect(screen.getByRole("alert")).toHaveTextContent("Use at least 12 characters.");
     expect(screen.getByLabelText(/^create a password$/i)).toHaveFocus();
+    expect(screen.getByLabelText(/^create a password$/i)).toHaveAccessibleDescription(/^Use at least 12 characters\./);
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });

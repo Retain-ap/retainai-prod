@@ -65,6 +65,20 @@ test("email and password validation remain visible before advancing", () => {
   expect(global.fetch).not.toHaveBeenCalled();
 });
 
+test("the password rules are said once, as help and then as the error", () => {
+  openSignup();
+  fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "member@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  const password = screen.getByLabelText("Create a password");
+  expect(password).toHaveAccessibleDescription(/12 or more characters/);
+  expect(password).not.toHaveAttribute("aria-invalid");
+  fireEvent.change(password, { target: { value: "short" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getAllByText(/12 or more characters/)).toHaveLength(1);
+  expect(password).toHaveAccessibleDescription(/12 or more characters/);
+  expect(password).toHaveAttribute("aria-invalid", "true");
+});
+
 test("a final review cannot submit without explicit terms consent", () => {
   openSignup();
   emailReview();

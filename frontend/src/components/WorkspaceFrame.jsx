@@ -14,7 +14,7 @@ export default function WorkspaceFrame({ children }) {
     <div className="auth-frame">
       <div className={`auth-frame-side${rail ? " is-rail" : ""}`} aria-hidden="true"><Wordmark size={22} /></div>
       <div className="auth-frame-top" aria-hidden="true"><Wordmark size={20} /></div>
-      <div className={`auth-frame-main${rail ? " is-rail" : ""}`}>{children}</div>
+      <main className={`auth-frame-main${rail ? " is-rail" : ""}`}>{children}</main>
       <div className="auth-frame-bar" aria-hidden="true" />
     </div>
   );
