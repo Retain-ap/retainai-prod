@@ -6,6 +6,7 @@ links) and what is still open. Add a file at the end of each session.
 
 | Date | Session | Summary |
 | --- | --- | --- |
+| 2026-12-22 | [Finish pass for new customers](2026-12-22-finish-for-new-customers.md) | Sign-in and trial recovery (#128), plans kept in step with Stripe (#129), and invoices, bookings, messages, automations and every screen (#130) merged and live; Stripe webhook set up; how to roll back safely |
 | 2026-12-08 to 12-10 | [Scan link previews and a daily page check](2026-12-10-scan-link-previews.md) | The scan link without a trailing slash served the homepage's preview until its Render rewrite was added; a daily check now reads every public page the way a crawler does |
 | 2026-11-27 to 12-08 | [Legal pass, profit plan, free closet and annual plan](2026-12-08-legal-profit-plan-free-tier-annual.md) | CASL sender details and privacy pages on both apps (RetainAI #91, #92; Closet Muse #86); profit plan; free closet on iPhone (#87); annual plan workflow (#112) and app PR #113 waiting on GitHub Actions billing |
 | 2026-12-06 | [Closet Muse release and build 20](2026-12-06-closet-muse-release-build-20.md) | iPhone Studio controls, credit and margins; Shop size chips and Saved wishes; Awin stock, sizes, currency and refresh (inactive); PR 98 live at 500a4e8; TestFlight 1.0.5 (20) |

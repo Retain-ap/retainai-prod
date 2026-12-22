@@ -143,6 +143,15 @@ Run the frontend checks from `frontend/` after `npm ci`:
 If the audit reports a high or critical finding, run `npm audit fix --omit=dev`
 and commit the updated `package-lock.json`.
 
+## Rolling back past PR #130
+
+Automations before `826319f` do not know which visits this version already wrote
+about. Before deploying an older backend, pause every completed-visit and no-show
+automation, and keep them paused until visits handled by this version are outside
+the trigger window (up to 14 days). Before deploying #130 or later again, remove
+`visits_taken_over` from `automations_state.json` on the data disk, so visits the
+older version handled are recorded as covered.
+
 ## Monthly recovery drill
 
 1. Create a backup from Owner Console → Backups.
