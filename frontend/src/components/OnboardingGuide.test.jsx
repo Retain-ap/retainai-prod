@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NoticeProvider } from "./Notices";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import TrialCommandBar from "./TrialCommandBar";
@@ -110,6 +110,34 @@ test("the trial's last day and a dismissal follow the workspace's time zone, not
     expect(screen.queryByRole("complementary")).toBeNull();
     vi.setSystemTime(new Date("2027-01-07T11:30:00Z"));
     rerender(bar("Pacific/Auckland"));
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});
+
+test("the trial bar says one date from the start and stays away once dismissed, before the time zone is loaded", () => {
+  vi.useFakeTimers({ toFake:["Date"], now:new Date("2027-01-01T20:00:00Z") });
+  try {
+    // January 4 in Toronto; January 5 where the browser may be.
+    const bar = zone => <TrialCommandBar timeZone={zone} user={{...user,trialActive:true,trialEndsAt:"2027-01-05T03:00:00Z",trialDaysRemaining:4}} />;
+    const {rerender, unmount} = render(bar(""));
+    expect(screen.getByText("Free trial for 4 more days.")).toBeInTheDocument();
+    expect(screen.getByText("Free for 4 days")).toBeInTheDocument();
+    rerender(bar("America/Toronto"));
+    expect(screen.getByText(/^Free trial until Jan\.? 4\.$/)).toBeInTheDocument();
+    unmount();
+    // The zone is remembered for the next visit.
+    const again = () => { cleanup(); return render(bar("")); };
+    again();
+    expect(screen.getByText(/^Free trial until Jan\.? 4\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Dismiss for today"}));
+    again();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    // A bar dismissed before the zone was remembered waits until the day is known.
+    localStorage.removeItem("retainai:trial-zone:" + user.email);
+    const {rerender:loaded} = again();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    vi.setSystemTime(new Date("2027-01-02T20:00:00Z"));
+    loaded(bar("America/Toronto"));
     expect(screen.getByRole("complementary")).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
 });
