@@ -80,8 +80,8 @@ fieldset:disabled .au-switch input { opacity: 0.55; }
 .au-next { grid-area: next; align-self: start; display: flex; flex-wrap: wrap; gap: 0 12px; max-width: 75ch; margin: 3px 0 0; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.5; }
 .au-next:empty { display: none; }
 .au-next b { color: var(--ui-bad); font-weight: 600; }
-.au-next .ui-link { position: relative; min-height: 0; font-size: inherit; }
-.au-next .ui-link::after { content: ""; position: absolute; inset: -11px -6px; }
+:is(.au-next, .au-problem) .ui-link { position: relative; min-height: 0; font-size: inherit; }
+:is(.au-next, .au-problem) .ui-link::after { content: ""; position: absolute; inset: -11px -6px; }
 .au-row > .au-switch { grid-area: switch; }
 .au-state { grid-area: switch; color: var(--ui-ink-2); font-weight: 600; }
 .au-edit { grid-area: edit; }
@@ -313,6 +313,7 @@ fieldset:disabled .au-switch input { opacity: 0.55; }
 .au-outcomes { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .au-outcomes strong { font-weight: 600; }
 .au-outcomes span { display: block; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.au-outcomes .au-problem { margin: 0; color: var(--ui-bad); }
 .au-delete { margin-left: -11px; text-align: left; }
 .product-button.au-delete { color: var(--ui-bad); }
 
