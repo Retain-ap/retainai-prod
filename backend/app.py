@@ -2699,7 +2699,8 @@ def send_trial_ending_soon():
                     user_email=email,
                     user_name=user.get("name", ""),
                     business_name=user.get("business", ""),
-                    trial_end_date=trial_end.strftime("%B %d, %Y"),
+                    # The day the trial bar and Settings name, in the workspace's own time zone.
+                    trial_end_date=trial_end.astimezone(ZoneInfo(_workspace_appointment_timezone(email, users))).strftime("%B %d, %Y"),
                 )
             except Exception:
                 delivered = False
@@ -6889,6 +6890,11 @@ def _wa_readable_text(value: Any) -> str:
     return str(value).strip()
 
 
+def _wa_parameter_names(template: dict) -> List[str]:
+    """The placeholders of a template written with names, as {{first_name}}. Numbered ones have none."""
+    return (template.get("body_param_keys") or []) if template.get("parameter_format") == "NAMED" else []
+
+
 def _wa_render_template(body_text: str, values: List[Any], param_keys: Optional[List[str]] = None) -> str:
     rendered = str(body_text or "")
     clean_values = [_wa_readable_text(value) for value in (values or [])]
@@ -7460,6 +7466,7 @@ def wa_send_template(
     parameters: Optional[List[Any]] = None,
     expected_body_param_count: Optional[int] = None,
     workspace_email: str = "",
+    parameter_names: Optional[List[str]] = None,
 ):
     to = wa_norm_number(to_number)
     token, phone_id = wa_env(workspace_email)
@@ -7491,6 +7498,9 @@ def wa_send_template(
             "type": "body",
             "parameters": [{"type": "text", "text": value} for value in clean_parameters]
         }]
+        # A template written with {{first_name}} is filled in by name, not by order.
+        for part, name in zip(components[0]["parameters"], parameter_names or []):
+            part["parameter_name"] = name
 
     payload = {
         "messaging_product": "whatsapp",
@@ -8220,6 +8230,7 @@ def send_whatsapp_message():
                 provided_params if expected_count else None,
                 expected_body_param_count=expected_count,
                 workspace_email=user_email,
+                parameter_names=_wa_parameter_names(template_meta),
             )
 
             preview_parts = []
@@ -9096,7 +9107,7 @@ def send_ai_message():
         return jsonify({
             "ok": False,
             "sent": False,
-            "error": "SendGrid send failed",
+            "error": "The email service did not accept this email, so it was not sent. Try again in a few minutes.",
             "template_id": template_id,
             "subject": subject,
             "to": to_email,
@@ -9825,7 +9836,8 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
     ) or f"Template sent: {tpl_name}"
     return dispatch(
         lambda: wa_send_template(to, tpl_name, used_lang, params if pcount else None,
-                                 expected_body_param_count=pcount, workspace_email=user_email),
+                                 expected_body_param_count=pcount, workspace_email=user_email,
+                                 parameter_names=_wa_parameter_names(template_meta)),
         sent_text, "approved_template",
         template={"name": tpl_name, "language": used_lang},
     )

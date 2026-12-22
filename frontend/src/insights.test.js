@@ -1,4 +1,4 @@
-import { channelOf, comingBack, drifting, fromList, inWords, midSentence, newClients } from "./insights";
+import { channelOf, clientName, comingBack, drifting, fromList, inWords, midSentence, newClients } from "./insights";
 import { rebookingSuggestions } from "./rebooking";
 
 const visit = (lead_id, date, status = "completed") => ({ lead_id, date, status });
@@ -108,4 +108,8 @@ test("names read as a sentence", () => {
   expect(inWords(["Ana", "Bo", "Cy"])).toBe("Ana, Bo and Cy");
   expect(midSentence("Referrals")).toBe("referrals");
   expect(midSentence("Instagram")).toBe("Instagram");
+});
+
+test("a name stored as a number is still a name that can be sorted", () => {
+  expect(clientName({ name: 412 })).toBe("412");
 });

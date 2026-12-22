@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+import datetime
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -66,6 +67,18 @@ class BillingRecoveryTests(unittest.TestCase):
         self.checkout.return_value = {
             "state": "existing_subscription", "url": "https://www.retainai.ca/login?billing=already_active", "subscriptionStatus": status,
         }
+
+    def test_trial_ending_email_names_the_day_in_the_workspace_time_zone(self):
+        # The last day at 2 a.m. UTC is still the evening before in Toronto.
+        soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2, minutes=5)
+        end = soon.replace(hour=2, minute=0, second=0, microsecond=0)
+        end += datetime.timedelta(days=1) if end < soon else datetime.timedelta()
+        self.user.update(status="active", timezone="America/Toronto",
+                         trial_start=(end - datetime.timedelta(days=retainai.TRIAL_DAYS)).isoformat())
+        with patch.object(retainai, "send_trial_ending_email", return_value=True) as send:
+            retainai.send_trial_ending_soon()
+        self.assertEqual(send.call_args.kwargs["trial_end_date"],
+                         (end - datetime.timedelta(days=1)).strftime("%B %d, %Y"))
 
     def test_unfinished_signup_keeps_its_free_trial(self):
         for name, sign_in in self.sign_ins():

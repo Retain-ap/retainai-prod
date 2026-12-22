@@ -327,8 +327,8 @@ def invite_member():
     owner = actor["owner"] or {}
     email_sent = _send_invite_email(
         to_email=email,
-        inviter_name=(owner.get("name") or "").strip(),
-        business_name=(owner.get("business") or owner.get("businessName") or "").strip(),
+        inviter_name=str(owner.get("name") or "").strip(),
+        business_name=str(owner.get("business") or owner.get("businessName") or "").strip(),
         role=role,
         accept_url=accept_url,
     )
@@ -380,8 +380,8 @@ def resend_invite():
     owner = actor["owner"] or {}
     email_sent = _send_invite_email(
         to_email=_norm(new_invite.get("email")),
-        inviter_name=(owner.get("name") or "").strip(),
-        business_name=(owner.get("business") or owner.get("businessName") or "").strip(),
+        inviter_name=str(owner.get("name") or "").strip(),
+        business_name=str(owner.get("business") or owner.get("businessName") or "").strip(),
         role=new_invite.get("role") or "member",
         accept_url=_invite_url(new_token),
     )

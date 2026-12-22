@@ -4,7 +4,7 @@ import { LuTrash2, LuX } from "react-icons/lu";
 import { QRCodeSVG } from "qrcode.react";
 import { apiUrl } from "../apiBase";
 import { readLocal } from "../browserStorage";
-import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
+import { createLeadsApi, leadKey, leadPatchChanges, sameValue, saveFreshLeadChanges } from "../leadSync";
 import { daysFromToday, plural, shortDay, visitState } from "../visitState";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { withoutPlaceholder } from "./contactEmail";
@@ -253,7 +253,7 @@ function Client({
       if (typeof onUpdateLead === "function") {
         const result = await onUpdateLead(mergedLead, patch);
         if (result === false) throw new Error("Your changes could not be saved");
-        return mergedLead;
+        return result?.id || result?.email ? result : mergedLead;
       }
 
       if (!userEmail) throw new Error("Missing user email");
@@ -337,7 +337,13 @@ function Client({
     setReminders(next);
     sayReminder("Saving…");
     try {
-      await persistLeadPatch({ reminders: next, updated_at: new Date().toISOString() });
+      const stored = await persistLeadPatch({ reminders: next, updated_at: new Date().toISOString() });
+      // Someone else changed them first and theirs were kept: the dashboard says so.
+      if (!sameValue(remindersOf(stored), next)) {
+        setReminders((now) => (now === next ? remindersOf(stored) : now));
+        sayReminder("");
+        return false;
+      }
       sayReminder("Reminders saved");
       return true;
     } catch (error) {

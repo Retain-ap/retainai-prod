@@ -41,7 +41,7 @@ export function longDay(dateKey, today = "") {
 }
 
 export const clientName = (lead) =>
-  lead?.name || [lead?.first_name, lead?.last_name].filter(Boolean).join(" ") || lead?.email || lead?.phone || "Unnamed client";
+  String(lead?.name || [lead?.first_name, lead?.last_name].filter(Boolean).join(" ") || lead?.email || lead?.phone || "Unnamed client");
 
 /**
  * Clients who came back, by calendar month. Someone comes back in a month when

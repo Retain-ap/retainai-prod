@@ -203,6 +203,18 @@ class WhatsAppTests(unittest.TestCase):
         a.wa_send_text("14165550202", "Second number", self.owner)
         self.assertEqual(post.call_count, 2)
 
+    def test_a_template_written_with_names_is_filled_in_by_name(self):
+        post = self.connected()
+        def sent(text, values):
+            meta = a.wa_extract_template_metadata({"name": "notice", "language": "en", "status": "APPROVED",
+                                                   "components": [{"type": "BODY", "text": text}]})
+            a.wa_send_template(self.number, "notice", "en", values, len(values), self.owner, a._wa_parameter_names(meta))
+            return post.call_args.kwargs["json"]["template"]["components"][0]["parameters"]
+        self.assertEqual(sent("Hi {{first_name}}, {{business}} has openings.", ["Lily", "Maple Hair"]), [
+            {"type": "text", "text": "Lily", "parameter_name": "first_name"},
+            {"type": "text", "text": "Maple Hair", "parameter_name": "business"}])
+        self.assertEqual(sent("Hi {{1}}.", ["Lily"]), [{"type": "text", "text": "Lily"}])
+
     def test_accepted_but_disk_unavailable(self):
         self.connected()
         with patch.object(a, "save_chats", side_effect=OSError()), patch.object(a, "add_notification", side_effect=OSError()):

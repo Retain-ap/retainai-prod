@@ -78,6 +78,21 @@ test("does not claim a reminder was saved when the parent persistence rejects", 
   warn.mockRestore();
 });
 
+test("does not say reminders were saved when someone else's were kept, and gives the text back", async () => {
+  const lead = { id: "lead-1", name: "Jamie", email: "jamie@example.com", reminders: [] };
+  const theirs = { id: "rem-theirs", text: "Bring the colour chart", date: "2026-11-01T12:00:00Z", done: false };
+  const onUpdateLead = vi.fn().mockResolvedValue({ ...lead, reminders: [theirs] });
+  render(<LeadDrawer lead={lead} onClose={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onUpdateLead={onUpdateLead} />);
+
+  const field = screen.getByPlaceholderText(/Add a reminder/i);
+  fireEvent.change(field, { target: { value: "Call tomorrow" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+  expect(await screen.findByText("Bring the colour chart")).toBeInTheDocument();
+  await waitFor(() => expect(field).toHaveValue("Call tomorrow"));
+  expect(screen.queryByText("Reminders saved")).not.toBeInTheDocument();
+});
+
 test("asks before overriding a customer's own unsubscribe", async () => {
   const onUpdateLead = vi.fn();
   const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
