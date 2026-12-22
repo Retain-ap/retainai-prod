@@ -11,6 +11,10 @@ const NO_CENTS = new Set(["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga"
 /** Whether amounts in this currency are whole numbers: Stripe takes no cents in it. */
 export const hasNoCents = (currency) => NO_CENTS.has(String(currency || "").toLowerCase());
 
+/** What is wrong with a price such as 12.50 in a currency without cents, or "". */
+export const priceProblem = (price, currency) => (hasNoCents(currency) && !Number.isInteger(Number(price || 0))
+  ? `${currency.toUpperCase()} has no cents. Enter a whole number for the price.` : "");
+
 export const invoiceStatus = (invoice) => String(invoice?.status || "").toLowerCase();
 
 const numberOr = (value, fallback) => (typeof value === "number" ? value : fallback);
