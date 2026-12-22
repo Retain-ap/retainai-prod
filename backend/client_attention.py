@@ -168,7 +168,8 @@ def out_of_touch(leads, appointments, owner, days, now, zone=UTC):
     That is everyone without contact or a completed visit in the last `days` days,
     except those who are booked, not due yet, or added in the last week and not past
     due. Where nothing is recorded the last contact is None and the days run from
-    when the client was added; without that date there is nothing to count.
+    when the client was added. Without that date either, they are always named and
+    the days are None too: nothing says anyone was ever in touch.
     """
     leads = [lead for lead in leads if isinstance(lead, dict)] if isinstance(leads, list) else []
     today = now.astimezone(zone).date()
@@ -193,6 +194,7 @@ def out_of_touch(leads, appointments, owner, days, now, zone=UTC):
             continue
         last = _last_seen(lead, rows, zone, now)
         since = last or added
-        if since and (now - since).days >= days:
-            result.append((lead, last, (now - since).days))
+        passed = (now - since).days if since else None
+        if passed is None or passed >= days:
+            result.append((lead, last, passed))
     return result

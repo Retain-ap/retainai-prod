@@ -2185,11 +2185,12 @@ def send_warning_summary_email(user_email, warning_leads, interval):
         # Set by lead_reminders.overdue_leads; empty where nothing is recorded.
         safe_last_seen = html.escape(str(lead.get("last_seen_on") or ""))
         safe_days = html.escape(str(lead.get("days_since_contact") or "?"))
+        added = f" <span style='color:#8d949f;'>Added {safe_days} days ago.</span>" if lead.get("days_since_contact") else ""
         last_seen = (
             f"<span style='color:#aeb3bd;'>Last contact or visit:</span> <span style='color:#ffffff;'>{safe_last_seen}</span> "
             f"<span style='color:#8d949f;'>&nbsp;({safe_days} days ago)</span><br>"
         ) if safe_last_seen else (
-            f"<span style='color:#aeb3bd;'>No contact or visit recorded.</span> <span style='color:#8d949f;'>Added {safe_days} days ago.</span><br>"
+            f"<span style='color:#aeb3bd;'>No contact or visit recorded.</span>{added}<br>"
         )
         safe_notes = html.escape(_lead_notes(lead, 500) or "No notes recorded")
         lead_list_html += (

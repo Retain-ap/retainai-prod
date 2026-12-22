@@ -148,10 +148,13 @@
       { "id": "year-one", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "0001-01-01T00:00:00Z" },
       { "id": "day-one", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "0001-01-01" },
       { "id": "visit-in-year-one", "createdAt": "2026-08-01T12:00:00Z", "appointments": [{ "date": "0001-01-01", "time": "10:00", "done": true }] },
-      { "id": "year-9999", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "9999-12-31T23:59:59Z" }
+      { "id": "year-9999", "createdAt": "2026-08-01T12:00:00Z", "last_contacted": "9999-12-31T23:59:59Z" },
+      { "id": "added-in-year-one", "createdAt": "0001-01-01" },
+      { "id": "without-any-date" },
+      { "id": "without-a-date-added", "last_contacted": "2026-11-17T12:00:00Z" }
     ],
-    "attention": ["spoken-to-in-october", "year-one", "day-one", "visit-in-year-one", "year-9999"],
-    "attentionAfter14": ["spoken-to-in-october", "year-one", "day-one", "visit-in-year-one", "year-9999"],
+    "attention": ["spoken-to-in-october", "year-one", "day-one", "visit-in-year-one", "year-9999", "added-in-year-one", "without-any-date"],
+    "attentionAfter14": ["spoken-to-in-october", "year-one", "day-one", "visit-in-year-one", "year-9999", "added-in-year-one", "without-any-date"],
     "lastSeen": { "spoken-to-in-october": "2026-10-01", "year-one": "", "day-one": "", "visit-in-year-one": "", "year-9999": "" }
   },
   {
