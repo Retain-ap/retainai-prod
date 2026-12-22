@@ -3,7 +3,7 @@ import { LuArrowDown, LuSearch } from "react-icons/lu";
 import { EASE_OUT, MOTION, prefersCalm } from "../motion";
 import FlipScope from "./FlipScope";
 import TabMarker from "./TabMarker";
-import { FIRSTNAME, fieldHintForKind, fmtNA, friendlyLabelForKind, shownText, templateParts, templateTitle } from "./messageText";
+import { FIRSTNAME, fieldHintForKind, fmtNA, friendlyLabelForKind, languageName, shownText, templateParts, templateTitle } from "./messageText";
 
 // The pieces Messages is laid out from. Each one shows what it is given; the
 // requests and the rules about what may be sent are in Messages.jsx.
@@ -11,6 +11,7 @@ import { FIRSTNAME, fieldHintForKind, fmtNA, friendlyLabelForKind, shownText, te
 export const callName = (client) => FIRSTNAME(client?.name) || "this client";
 export const messageKey = (message, index) => String(message.id || message.message_id || `${message.time || ""}-${index}`);
 const isMine = (message) => message.direction === "outbound" || message.from === "user";
+const didNotGo = (message) => message.status === "failed" || message.status === "unknown";
 
 /* ---------- when ---------- */
 const dayOf = (value) => {
@@ -171,7 +172,7 @@ function Bubble({ message, name, last, actions }) {
   const mine = isMine(message);
   const text = shownText(message.text);
   if (!text) return null;
-  const failed = message.status === "failed" || message.status === "unknown";
+  const failed = didNotGo(message);
   return (
     <li className={`msg-bubble${mine ? " is-mine" : ""}${failed ? " is-failed" : ""}`} data-last={last || undefined}>
       <div className="msg-words">
@@ -279,6 +280,12 @@ function useLatest(threadKey, lastKey) {
 export function History({ threadKey, name, messages, keys, before, empty, children, actionsFor }) {
   const lastKey = messages.length ? keys[messages.length - 1] : "";
   const { scroller, column, onScroll, toLatest, away, news } = useLatest(threadKey, lastKey);
+  const newest = messages[messages.length - 1];
+  const below = !news || !newest ? "Latest message"
+    : !isMine(newest) ? "New message"
+    : newest.status === "failed" ? "Message not sent"
+    : newest.status === "unknown" ? "Message not confirmed"
+    : "Your message";
   let day = "";
   return (
     <div className="msg-history">
@@ -286,9 +293,9 @@ export function History({ threadKey, name, messages, keys, before, empty, childr
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
       <div className="msg-scroll" ref={scroller} onScroll={onScroll} tabIndex={0} role="region" aria-label={`Messages with ${name}`}>
         <div className="msg-column" ref={column}>
-          {before}
+          {messages.length ? before : null}
           {messages.length ? (
-            <div role="log">
+            <div role="log" aria-relevant="additions">
               <ol>
                 {messages.map((message, index) => {
                   const words = dayWords(message.time);
@@ -297,20 +304,20 @@ export function History({ threadKey, name, messages, keys, before, empty, childr
                   return (
                     <React.Fragment key={keys[index]}>
                       {divider ? <li className="msg-day"><span>{divider}</span></li> : null}
-                      <Bubble message={message} name={name} last={index === messages.length - 1} actions={actionsFor(message)} />
+                      <Bubble message={message} name={name} last={index === messages.length - 1} actions={actionsFor(message, index)} />
                     </React.Fragment>
                   );
                 })}
               </ol>
             </div>
-          ) : empty}
+          ) : <>{empty}{before}</>}
           {children}
         </div>
       </div>
       {away && messages.length ? (
         <button type="button" className="product-button msg-latest" onClick={toLatest}>
           <LuArrowDown aria-hidden="true" />
-          {news ? "New message" : "Latest message"}
+          {below}
         </button>
       ) : null}
     </div>
@@ -325,6 +332,9 @@ export function TemplateForm({
   const label = (index) => friendlyLabelForKind(info.kinds?.[index], index, chosen.name);
   const parts = templateParts(info.body, values);
   const listed = templates.some((item) => item.name === chosen.name && item.languageUI === chosen.language);
+  // The language is only worth reading when there is a choice of them.
+  const mixed = new Set(templates.map((item) => item.languageUI)).size > 1;
+  const named = (name, language) => `${templateTitle(name)}${mixed ? ` in ${languageName(language)}` : ""}`;
   return (
     <section className="msg-template" aria-label="Approved template">
       <h3>Send approved template</h3>
@@ -351,10 +361,10 @@ export function TemplateForm({
               value={`${chosen.name}|${chosen.language}`}
               onChange={(event) => onChoose(...event.target.value.split("|"))}
             >
-              {!listed && chosen.name ? <option value={`${chosen.name}|${chosen.language}`}>{templateTitle(chosen.name)} ({chosen.language})</option> : null}
+              {!listed && chosen.name ? <option value={`${chosen.name}|${chosen.language}`}>{named(chosen.name, chosen.language)}</option> : null}
               {templates.map((item) => (
                 <option key={`${item.name}-${item.languageUI}`} value={`${item.name}|${item.languageUI}`}>
-                  {templateTitle(item.name)} ({item.languageUI}){item.status === "APPROVED" ? "" : ", not approved"}
+                  {named(item.name, item.languageUI)}{item.status === "APPROVED" ? "" : ", not approved"}
                 </option>
               ))}
             </select>
@@ -413,9 +423,9 @@ export function OtherWays({ client, draft = "", lead = true, onDraft }) {
   const words = encodeURIComponent(draft.trim());
   const phone = dialable(client?.phone || client?.whatsapp);
   const email = client?.email && !client.email_delivery ? client.email : "";
-  const text = phone ? { key: "text", label: `Text ${callName(client)}`, href: `sms:${phone}${words ? `?&body=${words}` : ""}` } : null;
-  const mail = email ? { key: "email", label: `Email ${callName(client)}`, href: `mailto:${email}${words ? `?body=${words}` : ""}` } : null;
-  const call = phone ? { key: "call", label: `Call ${callName(client)}`, href: `tel:${phone}` } : null;
+  const text = phone ? { key: "text", verb: "Text", href: `sms:${phone}${words ? `?&body=${words}` : ""}` } : null;
+  const mail = email ? { key: "email", verb: "Email", href: `mailto:${email}${words ? `?body=${words}` : ""}` } : null;
+  const call = phone ? { key: "call", verb: "Call", href: `tel:${phone}` } : null;
   const onPhone = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
   const ways = (onPhone ? [text, call, mail] : [mail, text, call]).filter(Boolean);
   return (
@@ -423,7 +433,8 @@ export function OtherWays({ client, draft = "", lead = true, onDraft }) {
       {ways.length ? (
         <div className="msg-ways">
           {ways.map((way, index) => (
-            <a key={way.key} className={`product-button${lead && index === 0 ? " primary" : ""}`} href={way.href}>{way.label}</a>
+            // The name gives way on a phone, so the three stay side by side.
+            <a key={way.key} className={`product-button${lead && index === 0 ? " primary" : ""}`} href={way.href}>{way.verb}{" "}<span>{callName(client)}</span></a>
           ))}
           {onDraft ? <button type="button" className="product-button quiet" onClick={onDraft}>Draft in AI Studio</button> : null}
         </div>

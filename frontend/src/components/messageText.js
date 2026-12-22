@@ -545,6 +545,15 @@ export function templateTitle(name) {
   return words ? words[0].toUpperCase() + words.slice(1) : "";
 }
 
+/** "fr_CA" as "French (Canada)". */
+export function languageName(code) {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language", languageDisplay: "standard" }).of(String(code || "").replace("_", "-")) || code;
+  } catch {
+    return code;
+  }
+}
+
 function parseTemplateEchoText(text) {
   const raw = String(text || "").trim();
   if (!raw) return null;

@@ -1,5 +1,6 @@
 // src/components/Messages.jsx
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { LuChevronLeft } from "react-icons/lu";
 import { API_BASE } from "../config";
 import { writeLocal } from "../browserStorage";
@@ -47,6 +48,8 @@ import "./Messages.css";
 
 // Below this the list and the conversation take turns on the screen.
 const ONE_AT_A_TIME = "(max-width: 999px)";
+const HAS_KEYBOARD = "(hover: hover) and (pointer: fine)";
+const SEND_KEYS = /Mac/i.test(window.navigator?.platform || "") ? "⌘ + Enter" : "Ctrl + Enter";
 // An open conversation is a place of its own on a phone, so the phone's Back
 // returns to the list. It is a note on the history entry: the address stays.
 const PLACE = "retainaiConversation";
@@ -101,15 +104,28 @@ function useAboveKeyboard(pane, active) {
   }, [pane, active]);
 }
 
-/** Why a message was refused. Nothing reached the client, so it is safe to try again. */
-function refusalReason(status, data) {
-  if (status === 403) return "This client can’t receive WhatsApp messages.";
-  if (data?.code === "TEMPLATE_REQUIRED_OUTSIDE_24H") return "The 24 hours to reply are over. WhatsApp requires an approved template.";
-  if (data?.code === "TEMPLATE_NOT_APPROVED_ANY_LOCALE") return "Choose an approved template to send this message.";
-  if (status === 429) return "WhatsApp is limiting messages right now. Try again in a few minutes.";
-  if (status === 401) return "WhatsApp no longer accepts this connection. Reconnect WhatsApp in Settings.";
-  return "WhatsApp couldn’t send your message. Check the number and try again.";
+/**
+ * What became of a message that didn't go out. `failed`: it was refused and
+ * nothing reached the client, so it is safe to try again. `unknown`: WhatsApp
+ * didn't answer in time and may have sent it. Meta's codes are read the way the
+ * server reads them for automations (backend/wa_delivery.py).
+ */
+function refusal(status, data) {
+  const failed = (note, final = false) => ({ status: "failed", note, final });
+  const code = Number(data?.code) || 0;
+  if (status >= 500 && !data?.code) return { status: "unknown", note: UNCONFIRMED };
+  if (data?.code === "TEMPLATE_REQUIRED_OUTSIDE_24H") return failed("The 24 hours to reply are over. WhatsApp requires an approved template.");
+  if (data?.code === "TEMPLATE_NOT_APPROVED_ANY_LOCALE") return failed("Choose an approved template to send this message.");
+  if (status === 429 || [4, 80007, 130429, 131048, 131056].includes(code)) return failed("WhatsApp is limiting messages right now. Try again in a few minutes.");
+  if (status === 401 && !data?.code) return failed("Your sign-in has ended. Sign in again to send this message.");
+  if (status === 401 || (status === 403 && data?.code) || [10, 190, 368, 131031, 131042].includes(code) || (code >= 200 && code <= 299)) {
+    return failed("WhatsApp no longer accepts this connection. Reconnect WhatsApp in Settings.");
+  }
+  if (status === 409) return failed("WhatsApp isn’t connected. Connect it in Settings, then try again.");
+  if (status === 403) return failed("This client can’t receive WhatsApp messages.", true);
+  return failed("WhatsApp couldn’t send your message. Check the number and try again.");
 }
+const UNCONFIRMED = "We couldn’t confirm the send. Check WhatsApp before trying again.";
 
 // Meta's reasons for a message it accepted and then could not deliver.
 const UNDELIVERED = {
@@ -118,6 +134,8 @@ const UNDELIVERED = {
   131049: "WhatsApp held this back because the client has had many business messages lately.",
 };
 const undeliveredReason = (message) => UNDELIVERED[message.errors?.[0]?.code] || "WhatsApp couldn’t deliver this message.";
+
+const CHANNELS = { whatsapp: "WhatsApp", email: "Email", sms: "Text message" };
 
 const optedOut = (client) => Boolean(client?.wa_opt_out)
   && (!client.wa_opt_out_number || digits(client.wa_opt_out_number).slice(-10) === digits(client.whatsapp || client.phone).slice(-10));
@@ -148,6 +166,7 @@ export default function Messages({
   const { isWorkspaceOwner } = getWorkspaceCapabilities(user);
   const clients = useMemo(() => (Array.isArray(leads) ? leads : []), [leads]);
   const oneAtATime = useMedia(ONE_AT_A_TIME);
+  const hasKeyboard = useMedia(HAS_KEYBOARD);
 
   /* ---------- visits: the time zone for bookings, and each client's line ---------- */
   const fallbackTimeZone = user?.timezone || getBrowserTimeZone();
@@ -292,9 +311,18 @@ export default function Messages({
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
   }, [oneAtATime, closeConversation]);
-  const back = () => (placeInHistory() ? window.history.back() : closeConversation());
+  const back = useCallback(() => (placeInHistory() ? window.history.back() : closeConversation()), [closeConversation]);
 
   const openId = lead ? String(lead.id) : "";
+  useEffect(() => {
+    if (!oneAtATime || !openId) return undefined;
+    // Messages in the bottom bar, pressed again, goes back to the list.
+    const again = (event) => {
+      if (event.target.closest?.('.crm-bottom-bar [aria-current="page"]')) back();
+    };
+    document.addEventListener("click", again);
+    return () => document.removeEventListener("click", again);
+  }, [oneAtATime, openId, back]);
   useLayoutEffect(() => {
     if (openId && focusHeading.current) {
       focusHeading.current = false;
@@ -375,14 +403,14 @@ export default function Messages({
     const twin = (item, row) => (item.messageId
       ? String(row.message_id || row.id || "") === item.messageId
       : item.status === "sent" && !item.unsaved && row.direction === "outbound" && row.text === item.text && Date.parse(row.time) > Date.parse(item.time) - 60000);
-    const waiting = local.filter((item) => !thread.some((row) => twin(item, row)));
-    return {
-      messages: [...thread, ...waiting],
-      keys: [
-        ...thread.map((row, index) => local.find((item) => twin(item, row))?.id || messageKey(row, index)),
-        ...waiting.map((item) => item.id),
-      ],
-    };
+    const lines = thread.map((row, index) => ({ row, key: local.find((item) => twin(item, row))?.id || messageKey(row, index) }));
+    local.filter((item) => !thread.some((row) => twin(item, row))).forEach((item) => {
+      // One that didn't go out, or wasn't saved, keeps its place as others follow.
+      const stays = item.unsaved || item.status === "failed" || item.status === "unknown";
+      const next = stays ? lines.findIndex(({ row }) => Date.parse(row.time) > Date.parse(item.time)) : -1;
+      lines.splice(next < 0 ? lines.length : next, 0, { row: item, key: item.id });
+    });
+    return { messages: lines.map((line) => line.row), keys: lines.map((line) => line.key) };
   }, [thread, outbox, activeThreadKey]);
 
   const lastInbound = useMemo(() => [...thread].reverse().find((row) => row.from === "lead" && typeof row.text === "string"), [thread]);
@@ -668,6 +696,7 @@ export default function Messages({
       if (!response.ok) throw new Error(data?.error || "Could not match replies");
       if (data.matched_count > 0) {
         notify(`${data.matched_count} client ${data.matched_count === 1 ? "reply was" : "replies were"} restored.`);
+        stayWithMessages(".msg-bar");
         setUnmatchedCount((count) => Math.max(0, count - data.matched_count));
         syncNow();
       } else {
@@ -698,7 +727,7 @@ export default function Messages({
       const res = await fetch(`${API}/api/whatsapp/send`, { ...JSON_POST, body: JSON.stringify(item.payload) });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        settle(item.id, { status: "failed", note: refusalReason(res.status, data), final: res.status === 403 });
+        settle(item.id, refusal(res.status, data));
         if (item.payload.template_name) setTemplateSent("");
         if (activeThreadKeyRef.current === item.threadKey) refreshWindow(true);
         return;
@@ -717,7 +746,7 @@ export default function Messages({
         if (activeThreadKeyRef.current === item.threadKey) syncNow();
       }, 250);
     } catch {
-      settle(item.id, { status: "unknown", note: "We couldn’t confirm the send. Check WhatsApp before trying again." });
+      settle(item.id, { status: "unknown", note: UNCONFIRMED });
     }
   };
 
@@ -782,18 +811,25 @@ export default function Messages({
   };
 
   const takeBack = (item) => {
-    setOutbox((items) => items.filter((other) => other.id !== item.id));
-    if (item.payload.template_name) return;
-    writeDraft(draftKey, (text) => (text.trim() ? `${item.text}\n\n${text}` : item.text));
-    box.current?.focus();
+    const isTemplate = Boolean(item.payload.template_name);
+    if (isTemplate) stayWithMessages(".msg-after");
+    // The message box may only appear once there is something in it.
+    flushSync(() => {
+      setOutbox((items) => items.filter((other) => other.id !== item.id));
+      if (!isTemplate) writeDraft(draftKey, (text) => (text.trim() ? `${item.text}\n\n${text}` : item.text));
+    });
+    if (!isTemplate) box.current?.focus();
   };
-  const actionsFor = (message) => {
+  const actionsFor = (message, index) => {
     if (message._local) {
       if (message.status !== "failed" && message.status !== "unknown") return null;
       const isTemplate = Boolean(message.payload.template_name);
+      // The same request is only accepted while the same rule applies: words
+      // within the 24 hours, a template outside them.
+      const again = message.status === "failed" && !message.final && !blocked && gate.known && gate.inside24h !== isTemplate;
       return (
         <div>
-          {message.status === "failed" && !message.final ? <button type="button" className="product-button" onClick={() => deliver(message)}>Try again</button> : null}
+          {again ? <button type="button" className="product-button" onClick={() => { stayWithMessages(".msg-after"); deliver(message); }}>Try again</button> : null}
           {message.final || isTemplate
             ? <button type="button" className="product-button quiet" onClick={() => takeBack(message)}>Remove</button>
             : <button type="button" className="product-button quiet" onClick={() => takeBack(message)}>Edit message</button>}
@@ -802,9 +838,18 @@ export default function Messages({
     }
     if (message.status !== "failed" || blocked || !inside) return null;
     const text = shownText(message.text);
+    // Offered until the same words have gone out again.
+    if (messages.slice(index + 1).some((row) => row.direction === "outbound" && shownText(row.text) === text)) return null;
     return (
       <div>
-        <button type="button" className="product-button" disabled={sending} onClick={() => queue(text, { message: text, skip_personalization: true })}>Send it again</button>
+        <button
+          type="button"
+          className="product-button"
+          disabled={sending}
+          onClick={() => { stayWithMessages(".msg-after"); queue(text, { message: text, skip_personalization: true }); }}
+        >
+          Send it again
+        </button>
       </div>
     );
   };
@@ -946,11 +991,16 @@ export default function Messages({
     <div className="ui-notice">
       <span>WhatsApp isn’t connected. You can still call, text or email from here.</span>
     </div>
-  ) : !disconnected && unmatchedCount > 0 ? (
+  ) : oneAtATime && !disconnected && unmatchedCount > 0 ? (
     <div className="ui-notice">
       <span>Some replies need matching. Open the client who wrote them, then check for earlier replies.</span>
     </div>
   ) : null;
+  const checkReplies = (className) => (
+    <BusyButton className={className} busy={reconciling} busyText="Matching" disabled={reconciling} onClick={reconcileReplies}>
+      Check for earlier replies
+    </BusyButton>
+  );
 
   const noticeBar = banner ? (
     <div className={`ui-notice${banner.bad ? " bad" : ""}`} role={banner.bad ? "alert" : "status"}>
@@ -991,7 +1041,7 @@ export default function Messages({
   );
   const aiButton = (
     <BusyButton busy={drafting === activeThreadKey} busyText="Drafting" disabled={Boolean(drafting)} onClick={onDraftAI} title="Draft a reply from this conversation">
-      AI Reply
+      Draft with AI
     </BusyButton>
   );
 
@@ -1040,7 +1090,7 @@ export default function Messages({
               <ul className="msg-auto" aria-label="Messages sent by automations">
                 {[...autoLog].reverse().map((it, index) => (
                   <li key={index}>
-                    <span>{it.channel ? String(it.channel).replace(/^./, (letter) => letter.toUpperCase()) : "Automation"}, {new Date(it.created_at || Date.now()).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                    <span>{CHANNELS[String(it.channel || "").toLowerCase()] || "Automation"}, {new Date(it.created_at || Date.now()).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
                     <p>{htmlToText(it.text || it.subject || it.html || "")}</p>
                   </li>
                 ))}
@@ -1054,19 +1104,20 @@ export default function Messages({
               </div>
             ) : null}
 
+            {!disconnected && health && unmatchedCount > 0 ? (
+              <div className="ui-notice msg-bar">
+                <span>Some replies need matching. Is one from {first}?</span>
+                {checkReplies("")}
+              </div>
+            ) : null}
+
             <History
               threadKey={activeThreadKey}
               name={first}
               messages={messages.map((row) => (row.status === "failed" && !row._local ? { ...row, note: undeliveredReason(row) } : row))}
               keys={keys}
               actionsFor={actionsFor}
-              before={!disconnected && health && stored ? (
-                <div className="msg-earlier">
-                  <BusyButton className="quiet" busy={reconciling} busyText="Matching" disabled={reconciling} onClick={reconcileReplies}>
-                    Check for earlier replies
-                  </BusyButton>
-                </div>
-              ) : null}
+              before={!disconnected && health && stored && !unmatchedCount ? <div className="msg-earlier">{checkReplies("quiet")}</div> : null}
               empty={disconnected ? null : stored
                 ? <p className="msg-quiet">No messages with {first} yet.</p>
                 : syncFailed === activeThreadKey ? null : <p className="msg-quiet" role="status">Loading messages…</p>}
@@ -1079,23 +1130,24 @@ export default function Messages({
                     "no-number": "No WhatsApp number for this client",
                     "opted-out": "This client can’t receive WhatsApp messages",
                   }[blocked]}</h3>
+                  {blocked === "unchecked" ? (
+                    <div className="msg-check">
+                      <p>Try again in a moment.</p>
+                      <button type="button" className="product-button primary" onClick={() => { stayWithMessages(".msg-check"); setHealth(null); setHealthTick((n) => n + 1); }}>Check WhatsApp again</button>
+                    </div>
+                  ) : null}
                   <p>{{
                     disconnected: `You can still reach ${first} from this device. RetainAI doesn’t send these for you.`,
-                    unchecked: `Try again in a moment, or reach ${first} from this device. RetainAI doesn’t send these for you.`,
+                    unchecked: `You can also reach ${first} from this device. RetainAI doesn’t send these for you.`,
                     "no-number": `Add a phone number to ${first}’s details to write to them here.`,
                     "opted-out": `${first} asked not to get them. To start again, ${first} has to reply START on WhatsApp.`,
                   }[blocked]}</p>
-                  <OtherWays client={lead} draft={input} onDraft={draftWithStudio} />
+                  <OtherWays client={lead} draft={input} lead={blocked !== "unchecked"} onDraft={draftWithStudio} />
                   {input.trim() ? <p className="ui-hint">What you had written goes with the text or the email.</p> : null}
                   {blocked === "disconnected" ? (
                     <div className="msg-connect">
                       <p>Connect WhatsApp to send appointment details and keep client replies together in one conversation.</p>
                       {integrations}
-                    </div>
-                  ) : null}
-                  {blocked === "unchecked" ? (
-                    <div className="msg-connect">
-                      <button type="button" className="product-button" onClick={() => { setHealth(null); setHealthTick((n) => n + 1); }}>Check WhatsApp again</button>
                     </div>
                   ) : null}
                 </section>
@@ -1131,18 +1183,25 @@ export default function Messages({
                     info={info}
                     values={values}
                     missing={fieldsMissing}
-                    onValue={(index, value) => setValues((all) => Array.from({ length: info.count }, (_, i) => (i === index ? value : all[i] ?? "")))}
+                    onValue={(index, value) => {
+                      const next = Array.from({ length: info.count }, (_, i) => (i === index ? value : values[i] ?? ""));
+                      setValues(next);
+                      if (fieldsMissing && next.every((item) => item.trim())) {
+                        setFieldsMissing(false);
+                        setBanner(activeThreadKey, null);
+                      }
+                    }}
                     onAutofill={() => setValues(knownValues({ input, suggestion }))}
                     onClear={() => setValues(Array.from({ length: info.count || 0 }, () => ""))}
                   >
                     {showNotes ? (
                       <div className="msg-notes">
-                        {messageBox(usable ? "Optional notes for AI Reply or autofill" : `Write to ${first} by text or email`, "msg-notes-hint")}
+                        {messageBox(usable ? "Optional notes for AI or autofill" : `Write to ${first} by text or email`, "msg-notes-hint")}
                         <div>
                           {aiButton}
                           <p className="ui-hint" id="msg-notes-hint">
                             {usable
-                              ? "This box is optional while using a template. It helps AI Reply and Autofill, and is not sent on its own."
+                              ? "This box is optional while using a template. It helps Draft with AI and Autofill, and is not sent on its own."
                               : "What you write here goes with the text or the email. RetainAI doesn’t send these for you."}
                           </p>
                         </div>
@@ -1157,11 +1216,11 @@ export default function Messages({
             {blocked ? null : (
               <footer className="msg-foot">
                 {noticeBar}
-                {checking ? <p className="msg-quiet" role="status">Checking WhatsApp…</p> : null}
+                {checking ? <p className="msg-quiet msg-checking" role="status">Checking WhatsApp…</p> : null}
                 {!checking && inside ? (
                   <>
                     <div className="msg-compose">
-                      {messageBox("Type a message", "msg-until")}
+                      {messageBox(hasKeyboard ? `Type a message (${SEND_KEYS} to send)` : "Type a message", "msg-until")}
                       {aiButton}
                       <BusyButton
                         className="primary"
@@ -1170,13 +1229,15 @@ export default function Messages({
                         onClick={onSend}
                         // Pressing Send leaves the keyboard up for the next message.
                         onMouseDown={(event) => { if (document.activeElement === box.current) event.preventDefault(); }}
-                        title="Send (Ctrl or ⌘ + Enter)"
+                        title={`Send (${SEND_KEYS})`}
                       >
                         Send
                       </BusyButton>
                     </div>
                     <p className="ui-hint" id="msg-until">
-                      {ends ? `You can write freely until ${ends}. After that, only approved templates.` : "You can write freely for 24 hours after a client’s message."}
+                      {ends
+                        ? <>You can write freely until {ends}. <span>After that, only approved templates.</span></>
+                        : "You can write freely for 24 hours after a client’s message."}
                     </p>
                   </>
                 ) : null}

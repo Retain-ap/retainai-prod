@@ -38,7 +38,7 @@ test("AI Reply without a business name keeps the typed reply and offers Settings
   render(<Messages user={owner} leads={[lead]} onOpenBusinessSettings={openSettings} />);
   const box = await composer();
   fireEvent.change(box, { target: { value: "Typed reply" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI Reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft with AI" }));
 
   const action = await screen.findByRole("link", { name: "Add business name in Settings" });
   expect(action).toHaveAttribute("href", "/app?tab=profile");
@@ -55,7 +55,7 @@ test("a reply edited after the refusal is held as last typed, with no further AI
   render(<Messages user={owner} leads={[lead]} onOpenBusinessSettings={vi.fn()} />);
   const box = await composer();
   fireEvent.change(box, { target: { value: "First words" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI Reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft with AI" }));
   const action = await screen.findByRole("link", { name: "Add business name in Settings" });
   const aiCalls = () => global.fetch.mock.calls.filter(([url]) => String(url).includes("/api/generate-message")).length;
   expect(aiCalls()).toBe(1);
