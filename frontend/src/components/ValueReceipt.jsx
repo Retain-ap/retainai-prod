@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "../apiBase";
 import { formatDateKey, formatTimeKey } from "./appointmentDateTime";
+import { formatPhone } from "./clientText";
 import StripeSetupLink from "./StripeSetupLink";
 import TabMarker from "./TabMarker";
+import { namesakes } from "./clientVisits";
 import "./product-system.css";
 import "./ValueReceipt.css";
 
@@ -83,7 +85,7 @@ function bookingsFor(appointments, leadId, leads) {
       label: [
         formatDateKey(appt.date, { year: "numeric", month: "short", day: "numeric" }) || appt.date,
         formatTimeKey(appt.time, { hour: "numeric", minute: "2-digit" }) || appt.time,
-        `${appt.title || "Appointment"} (${appt._backend.status || "scheduled"})`,
+        `${appt.title || "Booking"} (${appt._backend.status || "scheduled"})`,
       ].filter(Boolean).join(", "),
     }));
 }
@@ -236,11 +238,14 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
     setError("");
     try {
       const receipt = await call(`value-receipt?${asked}`);
-      if (turn === newest.current) setLoaded({ query: asked, receipt });
+      if (turn !== newest.current) return null;
+      setLoaded({ query: asked, receipt });
+      return receipt;
     } catch (err) {
-      if (turn !== newest.current) return;
+      if (turn !== newest.current) return null;
       setLoaded(null);
       setError(err.message);
+      return null;
     }
   }, []);
 
@@ -281,10 +286,15 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
     if (busy) return;
     setBusy("save"); setFormError("");
     try {
-      await call("value-receipt/payments", { method: "POST", body: JSON.stringify(form) });
+      const { record } = await call("value-receipt/payments", { method: "POST", body: JSON.stringify(form) });
       setForm(null);
       setNotice("Payment recorded. It is shown as owner-recorded, not verified.");
-      await load();
+      const now = await load();
+      if (!record || !now) return;
+      // The list that holds it is the one to show.
+      const saved = (now.items || []).find((item) => item.id === record.id);
+      if (saved) setShow(saved.linked ? "linked" : "unlinked");
+      else setNotice("Payment recorded. Its date is outside the period shown here.");
     } catch (err) { setFormError(err.message); }
     finally { setBusy(""); }
   }
@@ -356,6 +366,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
   const items = all.filter((item) => (show === "linked" ? item.linked : !item.linked));
   const linkedAny = currencies.some(([, total]) => total.linked_verified_minor || total.linked_owner_recorded_minor);
   const clients = leads.filter((lead) => lead.id);
+  const which = namesakes(clients);
   const lastRead = receipt.stripe_connected ? `Stripe last read ${receipt.sync?.last_synced_at ? shortDate(receipt.sync.last_synced_at) : "never"}.` : "";
   const change = (patch) => setForm({ ...form, ...patch });
 
@@ -390,7 +401,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
       ) : null}
 
       <div className="value-actions">
-        <button ref={recordButton} type="button" className={`product-button${formOpen ? "" : " primary"}`} aria-expanded={formOpen} onClick={() => { setNotice(""); setFormError(""); setForm({ lead_id: clients[0]?.id || "", amount: "", currency: "cad", paid_at: localDay(0), paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() }); }} disabled={Boolean(busy) || formOpen || !clients.length}>Record a payment</button>
+        <button ref={recordButton} type="button" className={`product-button${formOpen ? "" : " primary"}`} aria-expanded={formOpen} onClick={() => { setNotice(""); setFormError(""); setForm({ lead_id: "", amount: "", currency: "cad", paid_at: localDay(0), paid_time: "", appointment_id: "", reference: "", idempotency_key: newKey() }); }} disabled={Boolean(busy) || formOpen || !clients.length}>Record a payment</button>
         {receipt.stripe_connected
           ? <button type="button" className="product-button" onClick={sync} aria-disabled={Boolean(busy) || undefined}>{busy === "sync" ? "Reading Stripe" : "Update from Stripe"}</button>
           : <StripeSetupLink status={receipt.stripe_status} />}
@@ -400,10 +411,16 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
 
       {form ? (
         <form className="value-form" onSubmit={savePayment} aria-label="Record a payment">
-          <p className="ov-copy">For payments taken outside Stripe, such as cash, a card terminal or an <span className="value-whole">e-transfer</span>. They are shown as owner-recorded, never as verified.</p>
+          <p className="ov-copy">For payments taken outside Stripe, such as cash, a card terminal or an <span className="value-whole">e-transfer.</span> They are shown as owner-recorded, never as verified.</p>
           <div className="ui-field">
             <label htmlFor="value-client">Client</label>
-            <select ref={client} id="value-client" className="product-input" value={form.lead_id} onChange={(e) => change({ lead_id: e.target.value, appointment_id: "" })}>{clients.map((lead) => <option key={lead.id} value={lead.id}>{lead.name || lead.email || lead.id}</option>)}</select>
+            <select ref={client} id="value-client" className="product-input" required value={form.lead_id} onChange={(e) => change({ lead_id: e.target.value, appointment_id: "" })}>
+              <option value="">Choose a client</option>
+              {clients.map((lead) => {
+                const name = lead.name || lead.email || formatPhone(lead.phone) || "Unnamed client";
+                return <option key={lead.id} value={lead.id}>{lead.name && which(lead) ? `${name}, ${which(lead)}` : name}</option>;
+              })}
+            </select>
           </div>
           <div className="ui-field">
             <label htmlFor="value-amount">Amount</label>
@@ -429,7 +446,7 @@ export default function ValueReceipt({ leads = [], appointments = [] }) {
             <label htmlFor="value-booking">Booking this payment is for (optional)</label>
             <select id="value-booking" className="product-input" value={form.appointment_id} onChange={(e) => change({ appointment_id: e.target.value })}>
               <option value="">No booking (won't be linked)</option>
-              {bookingsFor(appointments, form.lead_id, leads).map((booking) => <option key={booking.id} value={booking.id}>{booking.label}</option>)}
+              {(form.lead_id ? bookingsFor(appointments, form.lead_id, leads) : []).map((booking) => <option key={booking.id} value={booking.id}>{booking.label}</option>)}
             </select>
             <p id="value-time-help" className="ui-hint">A payment is linked only through the booking you choose here. Without a time, a booking made the same day can't be linked, because their order is unknown.</p>
           </div>

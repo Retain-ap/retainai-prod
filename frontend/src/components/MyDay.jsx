@@ -16,12 +16,16 @@ import {
   withoutNewRequestTag,
 } from "./myDay";
 import { rebookingSuggestions } from "../rebooking";
+import { formatPhone } from "./clientText";
+import { namesakes } from "./clientVisits";
+import { mayDraft } from "./emailPermission";
 import { followUpContext } from "./followUpContext";
 import { longGone, rhythmWords, visitState } from "../visitState";
 import { VisitAxis, VisitRow, firstVisit } from "./VisitLine";
 import FlipScope, { focusInPlace } from "./FlipScope";
 import { useNotify } from "./Notices";
 import ServiceSetupPanel from "./ServiceSetupPanel";
+import usePressOnce from "./usePressOnce";
 import "./product-system.css";
 import "./MyDay.css";
 
@@ -45,6 +49,8 @@ async function getJson(url, options = {}) {
   return data;
 }
 
+const nameOf = (lead) => lead.name || lead.email || formatPhone(lead.phone) || "Client";
+
 const requestRow = (lead) => [...document.querySelectorAll("[data-request]")]
   .find((row) => row.dataset.request === String(lead.id || lead.email))?.querySelector(".product-button");
 
@@ -65,6 +71,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
   timeZone,
   onUpdateLead,
   onOpenSection,
+  onAddBooking,
   onOpenAppointments,
   onOpenClient,
   onOpenClients,
@@ -139,6 +146,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
   // Said at the bottom of the screen: the row it is about may be far down the list.
   const notify = useNotify();
   const list = useRef(null);
+  const once = usePressOnce();
   // Finds what the keyboard moves to once the row it was on has gone.
   const nextFocus = useRef(null);
   const shownLeads = useMemo(
@@ -157,6 +165,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
     () => rebookingSuggestions({ leads: shownLeads, appointments: shownAppointments, user, today, timeZone: zone }),
     [shownLeads, shownAppointments, user, today, zone]
   );
+  const which = useMemo(() => namesakes(leads), [leads]);
   const clients = useMemo(() => clientSummary(leads, now, zone), [leads, now, zone]);
   const money = useMemo(() => moneySummary(invoices || [], now, zone), [invoices, now, zone]);
   // Someone who is in today is in the bookings above, not also in the lists of
@@ -250,7 +259,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
       nextFocus.current = () => (after && requestRow(after)) || document.getElementById("myday-requests") || document.getElementById("myday-title");
       try {
         await onUpdateLead({ ...lead, ...patch }, patch);
-        notify(`${lead.name || lead.email || lead.phone || "The request"} is done. They stay in Clients.`);
+        notify(`${lead.name || lead.email || formatPhone(lead.phone) || "The request"} is done. They stay in Clients.`);
       } catch {
         setRequestError("Couldn't mark the request as done. Please try again.");
       }
@@ -321,6 +330,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
   const bookingRow = (visit, index) => {
     const id = visit.id || `${visit.date}-${visit.time}-${index}`;
+    const name = appointmentName(visit);
     const client = leads.find((lead) => lead.id && String(lead.id) === String(visit.lead?.id || visit.lead_id || ""));
     const item = rhythmByLead.get(String(client?.id || "")) || null;
     const done = visit.done || String(visit.status || "").toLowerCase() === "completed";
@@ -331,7 +341,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
         id={`b-${id}`}
         className={`is-booking${fresh === visit.id ? " is-fresh" : ""}`}
         state={done && item ? "done" : ""}
-        name={appointmentName(visit)}
+        name={name}
         detail={<><b>{visit.time ? formatTimeKey(visit.time, { hour: "numeric", minute: "2-digit" }) : "Any time"}</b>{visit.title ? ` ${visit.title}` : ""}</>}
         item={done ? item : item?.bookedFor === today ? item : { ...(item || firstVisit(today)), bookedFor: today }}
         today={today}
@@ -341,8 +351,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
           <span className="myday-done"><LuCheck aria-hidden="true" /> Complete</span>
         ) : onBookingOutcome && visit._backend?.id && started ? (
           <>
-            <button type="button" className="product-button" onClick={() => recordOutcome(visit, "completed")}>Complete</button>
-            <button type="button" className="product-button quiet" onClick={() => recordOutcome(visit, "no_show")}>No-show</button>
+            <button type="button" className="product-button" aria-label={`Complete ${name}`} onClick={() => recordOutcome(visit, "completed")}>Complete</button>
+            <button type="button" className="product-button quiet" aria-label={`No-show ${name}`} onClick={() => recordOutcome(visit, "no_show")}>No-show</button>
           </>
         ) : null}
       />
@@ -353,7 +363,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
     <VisitRow
       key={item.lead.id || item.lead.email}
       id={`c-${item.lead.id || item.lead.email}`}
-      name={item.lead.name || item.lead.email || item.lead.phone || "Client"}
+      name={nameOf(item.lead)}
+      which={which(item.lead)}
       detail={rhythmWords(item)}
       item={item}
       today={today}
@@ -366,13 +377,13 @@ export default function MyDay({ clientFeed, appointmentFeed,
     const { lead } = item;
     return (
       <>
-        {onDraftFollowUp && lead.email && !lead.email_opt_out ? (
-          <button type="button" className="product-button primary" onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
+        {onDraftFollowUp && mayDraft(lead) ? (
+          <button type="button" className="product-button primary" aria-label={`Draft follow-up ${nameOf(lead)}`} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
         ) : lead.phone ? (
-          <a className="product-button primary" href={`tel:${lead.phone}`}>Call</a>
+          <a className="product-button primary" aria-label={`Call ${nameOf(lead)}`} href={`tel:${lead.phone}`}>Call</a>
         ) : null}
         {onMarkContacted && lead.id ? (
-          <button type="button" className="product-button quiet" onClick={() => markContacted(item)}>Mark as contacted</button>
+          <button type="button" className="product-button quiet" aria-label={`Mark as contacted ${nameOf(lead)}`} onClick={() => markContacted(item)}>Mark as contacted</button>
         ) : null}
       </>
     );
@@ -405,7 +416,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
           </p>
         </div>
         <div className="myday-actions">
-          <button type="button" className="product-button" onClick={onOpenAppointments}>
+          <button type="button" className="product-button" onClick={() => (onAddBooking ? onAddBooking() : onOpenAppointments?.())}>
             <LuCalendarPlus aria-hidden="true" /> Add booking
           </button>
           {canManageBilling ? (
@@ -430,6 +441,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
           today={today}
           onOpenPlaybooks={() => onOpenSection?.("automations")}
           onOpenImports={onOpenImports}
+          onAddBooking={onAddBooking}
           onOpenAppointments={onOpenAppointments}
         />
       ) : null}
@@ -441,21 +453,22 @@ export default function MyDay({ clientFeed, appointmentFeed,
             <h2 id="myday-requests" tabIndex={-1}>New requests from your website</h2>
             <span className="va-count">{clients.requests.length}</span>
           </div>
-          <ul>
+          <ul onClickCapture={once}>
             {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead, index) => {
               const request = lead.website_requests?.[0];
               const phone = request?.phone || lead.phone;
               const email = request?.email || lead.email;
+              const name = request?.name || lead.name || email || formatPhone(phone);
               return (
                 <li key={lead.id || lead.email} data-request={lead.id || lead.email}>
                   <span className="myday-who">
-                    <strong>{request?.name || lead.name || email || phone}</strong>
+                    <strong>{name}</strong>
                     <span>{String(request?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
                   </span>
                   <span className="myday-reach">
-                    {phone ? <a className="product-button" href={`tel:${phone}`}>Call</a> : null}
-                    {email && !(email === lead.email && lead.email_delivery) ? <a className="product-button" href={`mailto:${email}`}>Email</a> : null}
-                    <button type="button" className="product-button quiet" onClick={() => markHandled(lead, clients.requests[index + 1] || clients.requests[index - 1])}>
+                    {phone ? <a className="product-button" aria-label={`Call ${name}`} href={`tel:${phone}`}>Call</a> : null}
+                    {email && !(email === lead.email && lead.email_delivery) ? <a className="product-button" aria-label={`Email ${name}`} href={`mailto:${email}`}>Email</a> : null}
+                    <button type="button" className="product-button quiet" aria-label={`Done ${name}`} onClick={() => markHandled(lead, clients.requests[index + 1] || clients.requests[index - 1])}>
                       Done
                     </button>
                   </span>
@@ -472,12 +485,12 @@ export default function MyDay({ clientFeed, appointmentFeed,
       ) : null}
 
       <div ref={list}>
-        <FlipScope dep={order}>
+        <FlipScope dep={order} onClickCapture={once}>
           <VisitAxis today={today} ruler={hasRows} className={`${hasRows ? "" : "is-empty"}${drawing ? " is-drawing" : ""}`}>
             <section className="va-section" aria-labelledby="myday-today">
               <div className="va-head">
                 <h2 id="myday-today" tabIndex={-1}>Today's bookings</h2>
-                {!unavailable(appointmentFeed) && <span className="va-count">{bookings.today.length} today</span>}
+                {!unavailable(appointmentFeed) && bookings.today.length ? <span className="va-count">{bookings.today.length}</span> : null}
               </div>
               {unavailable(appointmentFeed) ? null : bookings.today.length === 0 ? (
                 <p className="va-note">

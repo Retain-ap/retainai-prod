@@ -41,8 +41,8 @@ test("past due clients are listed longest wait first, each with the one next ste
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent(/^Lily Pham.*23 days late/);
   expect(rows[1]).toHaveTextContent(/^Maya Okafor.*9 days late/);
-  expect(within(rows[0]).getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:416 555 0117");
-  fireEvent.click(within(rows[1]).getByRole("button", { name: "Draft follow-up" }));
+  expect(within(rows[0]).getByRole("link", { name: /^Call/ })).toHaveAttribute("href", "tel:416 555 0117");
+  fireEvent.click(within(rows[1]).getByRole("button", { name: /^Draft follow-up/ }));
   expect(draft).toHaveBeenCalledWith(maya, expect.stringMatching(/last completed visit/i));
 });
 
@@ -50,12 +50,12 @@ test("a contacted client moves to waiting at once, and the keyboard goes to the 
   let finish;
   const mark = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
   const view = render(<Today onMarkContacted={mark} />);
-  const button = within(rowOf("Lily Pham")).getByRole("button", { name: "Mark as contacted" });
+  const button = within(rowOf("Lily Pham")).getByRole("button", { name: /^Mark as contacted/ });
   button.focus();
   fireEvent.click(button);
   expect(within(section("Contacted, waiting to book")).getByText("Lily Pham")).toBeInTheDocument();
   expect(within(section("Contacted, waiting to book")).getByText("Contacted today")).toBeInTheDocument();
-  expect(within(rowOf("Maya Okafor")).getByRole("link", { name: "Call" })).toHaveFocus();
+  expect(within(rowOf("Maya Okafor")).getByRole("link", { name: /^Call/ })).toHaveFocus();
   // The server's own record takes over without a step back in between.
   view.rerender(<Today onMarkContacted={mark} leads={[maya, { ...lily, last_outreach_at: NOW.toISOString() }, theo]} />);
   await act(async () => finish());
@@ -64,7 +64,7 @@ test("a contacted client moves to waiting at once, and the keyboard goes to the 
 
 test("a contact the server refuses goes back to past due and says why", async () => {
   render(<Today onMarkContacted={vi.fn().mockRejectedValue(new Error("This client is no longer in your client list."))} />);
-  fireEvent.click(within(rowOf("Lily Pham")).getByRole("button", { name: "Mark as contacted" }));
+  fireEvent.click(within(rowOf("Lily Pham")).getByRole("button", { name: /^Mark as contacted/ }));
   expect(await screen.findByText("This client is no longer in your client list.")).toBeInTheDocument();
   expect(within(section("Past due")).getByText("Lily Pham")).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Contacted, waiting to book" })).toBeNull();
@@ -76,24 +76,24 @@ test("completing a booking ticks it and works out the next date before the serve
   render(<Today appointments={[...past, today()]} onBookingOutcome={outcome} />);
   const row = rowOf("Theo Park");
   expect(within(row).getByText(/Booked for Dec 22/)).toBeInTheDocument();
-  fireEvent.click(within(row).getByRole("button", { name: "Complete" }));
+  fireEvent.click(within(row).getByRole("button", { name: /^Complete/ }));
   expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ id: "now" }), "completed");
   expect(within(rowOf("Theo Park")).getByText("Complete")).toBeInTheDocument();
   expect(within(rowOf("Theo Park")).getByText("Due Jan 19")).toBeInTheDocument();
-  expect(within(rowOf("Theo Park")).queryByRole("button", { name: "Complete" })).toBeNull();
+  expect(within(rowOf("Theo Park")).queryByRole("button", { name: /^Complete/ })).toBeNull();
   await act(async () => finish());
 });
 
 test("a refused outcome puts the buttons back", async () => {
   render(<Today appointments={[...past, today()]} onBookingOutcome={vi.fn().mockRejectedValue(new Error("Could not save the booking."))} />);
-  fireEvent.click(within(rowOf("Theo Park")).getByRole("button", { name: "No-show" }));
+  fireEvent.click(within(rowOf("Theo Park")).getByRole("button", { name: /^No-show/ }));
   expect(await screen.findByText("Could not save the booking.")).toBeInTheDocument();
-  expect(within(rowOf("Theo Park")).getByRole("button", { name: "Complete" })).toBeInTheDocument();
+  expect(within(rowOf("Theo Park")).getByRole("button", { name: /^Complete/ })).toBeInTheDocument();
 });
 
 test("a booking still to come cannot be completed yet", () => {
   render(<Today appointments={[...past, today({ time: "16:30" })]} onBookingOutcome={vi.fn()} />);
-  expect(within(rowOf("Theo Park")).queryByRole("button", { name: "Complete" })).toBeNull();
+  expect(within(rowOf("Theo Park")).queryByRole("button", { name: /^Complete/ })).toBeNull();
   expect(within(rowOf("Theo Park")).getByText("4:30 PM")).toBeInTheDocument();
 });
 
@@ -108,7 +108,7 @@ test("clients away much longer get their own link instead of filling the list", 
 
 test("the last past due client hands the keyboard to the list's own heading", async () => {
   render(<Today leads={[maya]} appointments={visits(maya, ["2026-08-09", "2026-09-20", "2026-11-01"])} onMarkContacted={vi.fn().mockResolvedValue({})} />);
-  const button = within(rowOf("Maya Okafor")).getByRole("button", { name: "Mark as contacted" });
+  const button = within(rowOf("Maya Okafor")).getByRole("button", { name: /^Mark as contacted/ });
   button.focus();
   fireEvent.click(button);
   await waitFor(() => expect(screen.getByRole("heading", { name: "Past due" })).toHaveFocus());
@@ -118,7 +118,7 @@ test("a no-show hands the keyboard to the booking beside it", () => {
   const second = today({ id: "later", lead: lily, lead_id: "lily", time: "13:00", _backend: { id: "later" } });
   const outcome = vi.fn(() => new Promise(() => {}));
   render(<Today appointments={[...past, today(), second]} onBookingOutcome={outcome} onOpenClient={vi.fn()} />);
-  const button = within(rowOf("Theo Park")).getByRole("button", { name: "No-show" });
+  const button = within(rowOf("Theo Park")).getByRole("button", { name: /^No-show/ });
   button.focus();
   fireEvent.click(button);
   expect(within(section("Today's bookings")).getByRole("button", { name: "Lily Pham" })).toHaveFocus();
@@ -133,6 +133,49 @@ test("a weekly client who was in today is not also listed as due again", () => {
   expect(screen.queryByRole("heading", { name: "Due this week" })).toBeNull();
 });
 
+test("the second half of a double-click does not reach the next booking or client", () => {
+  const second = today({ id: "later", lead: lily, lead_id: "lily", time: "13:00", _backend: { id: "later" } });
+  const outcome = vi.fn(() => new Promise(() => {}));
+  const mark = vi.fn(() => new Promise(() => {}));
+  const { unmount } = render(<Today appointments={[...past, today(), second]} onBookingOutcome={outcome} />);
+  fireEvent.click(screen.getByRole("button", { name: "No-show Theo Park" }), { detail: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "No-show Lily Pham" }), { detail: 2 });
+  expect(outcome).toHaveBeenCalledTimes(1);
+  unmount();
+  render(<Today onMarkContacted={mark} />);
+  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted Lily Pham" }), { detail: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Mark as contacted Maya Okafor" }), { detail: 2 });
+  expect(mark).toHaveBeenCalledTimes(1);
+});
+
+test("a client whose email bounces is called, not sent a draft that would be refused", () => {
+  const cut = { ...maya, email_delivery: { reason: "Returned." } };
+  render(<Today leads={[cut]} appointments={visits(cut, ["2026-08-09", "2026-09-20", "2026-11-01"])} onDraftFollowUp={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: /^Draft follow-up/ })).toBeNull();
+  expect(screen.getByRole("link", { name: "Call Maya Okafor" })).toBeInTheDocument();
+});
+
+test("two past due clients with one name are told apart", () => {
+  const twin = { id: "twin", name: "Maya Okafor", phone: "4165550188" };
+  render(<Today leads={[maya, twin]} appointments={[maya, twin].flatMap((lead) => visits(lead, ["2026-08-09", "2026-09-20", "2026-11-01"]))} />);
+  const rows = within(section("Past due")).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(section("Past due")).toHaveTextContent("(416) 555-0188, usually every 42 days");
+  expect(section("Past due")).toHaveTextContent("maya@example.com, usually every 42 days");
+});
+
+test("Add booking opens the booking form, or the list where there is no form", () => {
+  const add = vi.fn();
+  const list = vi.fn();
+  const { rerender } = render(<Today onAddBooking={add} onOpenAppointments={list} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  expect(add.mock.calls).toEqual([[]]);
+  expect(list).not.toHaveBeenCalled();
+  rerender(<Today onOpenAppointments={list} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  expect(list).toHaveBeenCalledTimes(1);
+});
+
 test("a finished website request says so and moves to the next one", async () => {
   const ask = (id, name) => ({ id, name, phone: "416 555 0100", tags: ["new request"], website_requests: [{ at: "2026-12-22T10:00:00Z", name, phone: "416 555 0100", note: "A trim" }] });
   const first = ask("r1", "Priya Nair");
@@ -143,10 +186,10 @@ test("a finished website request says so and moves to the next one", async () =>
   }
   render(<Live />);
   const region = () => within(section("New requests from your website"));
-  const done = region().getAllByRole("button", { name: "Done" })[0];
+  const done = region().getAllByRole("button", { name: /^Done/ })[0];
   const name = region().getAllByText(/Priya Nair|Sam Cole/)[0].textContent;
   done.focus();
   fireEvent.click(done);
   expect(await screen.findByText(`${name} is done. They stay in Clients.`)).toBeInTheDocument();
-  expect(region().getByRole("link", { name: "Call" })).toHaveFocus();
+  expect(region().getByRole("link", { name: /^Call/ })).toHaveFocus();
 });

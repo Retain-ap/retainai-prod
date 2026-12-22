@@ -161,7 +161,7 @@ function ClientForm({ contact, tags, onDismiss, onCancel, onSave, changed }) {
       </div>
 
       <div className="ui-actions client-form-actions">
-        <button type="submit" className="product-button primary">Save</button>
+        <button type="submit" className="product-button primary">{lead ? "Save changes" : "Add client"}</button>
         <button type="button" className="product-button" onClick={onCancel}>Cancel</button>
       </div>
     </form>

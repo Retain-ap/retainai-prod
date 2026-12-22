@@ -6,13 +6,22 @@ import { longGone, plural, rhythmWords, shortDay, visitWords } from "../visitSta
 import { VisitAxis, VisitRow } from "./VisitLine";
 import FlipScope from "./FlipScope";
 import { useNotify } from "./Notices";
+import { emailPermission, mayDraft } from "./emailPermission";
 import { followUpContext } from "./followUpContext";
 import { leadName, money, recordedValue } from "./clientHealth";
+import usePressOnce from "./usePressOnce";
 
 const SHOWN = 12;
 const keyOf = (lead) => String(lead.id || lead.email);
 // "Contacted Dec 20" may break before the date, never inside it.
 const lineWords = (item, today) => visitWords(item, today).replace(/ (?=\d)/g, "\u00a0");
+
+/** Why no email can be sent to this client, or nothing. */
+function noEmail(lead) {
+  if (!lead.email) return "No email address";
+  if (lead.email_delivery) return "Email isn't reaching them";
+  return emailPermission(lead) === "withdrawn" ? "Unsubscribed from email" : "";
+}
 
 const places = (list) => new Map([...list.querySelectorAll(".va-row, .va-head, .va-note, .due-note")].map((node) => [node, node.getBoundingClientRect().top]));
 
@@ -144,13 +153,14 @@ function Details({ id, row, onSaveInterval, onLateError, onRelationship }) {
  * the people already contacted. What explains or changes one client is behind
  * that row's details.
  */
-export default function DueToRebook({ today, due, quiet, waiting, onContacted, onDraftFollowUp, onUpdateLead, onOpenClient, onRelationship }) {
+export default function DueToRebook({ today, due, quiet, waiting, onContacted, onDraftFollowUp, onUpdateLead, onOpenClient, onRelationship, which = () => "" }) {
   const notify = useNotify();
   const [openRow, setOpenRow] = useState("");
   const [all, setAll] = useState({});
   // Said at the foot of the page, which is in view wherever the row was.
   const sayError = (message) => notify(message, { tone: "bad" });
   const list = useRef(null);
+  const once = usePressOnce();
   const nextFocus = useRef("");
   const before = useRef(null);
 
@@ -225,14 +235,14 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
     const { lead, item } = row;
     const button = `product-button${main ? " primary" : ""}`;
     const key = keyOf(lead);
-    const canDraft = item && onDraftFollowUp && lead.email && !lead.email_opt_out;
+    const canDraft = item && onDraftFollowUp && mayDraft(lead);
     const phone = lead.phone || lead.phone_number;
     return (
       <>
         {canDraft ? (
-          <button type="button" className={button} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
-        ) : phone ? <a className={button} href={`tel:${phone}`}>Call</a> : null}
-        {onContacted && lead.id ? <button type="button" className="product-button quiet" onClick={() => contact(row)}>Mark as contacted</button> : null}
+          <button type="button" className={button} aria-label={`Draft follow-up ${leadName(lead)}`} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
+        ) : phone ? <a className={button} aria-label={`Call ${leadName(lead)}`} href={`tel:${phone}`}>Call</a> : null}
+        {onContacted && lead.id ? <button type="button" className="product-button quiet" aria-label={`Mark as contacted ${leadName(lead)}`} onClick={() => contact(row)}>Mark as contacted</button> : null}
         <button
           type="button"
           className="due-toggle"
@@ -250,7 +260,7 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
 
   return (
     <div ref={list} className="due">
-      <FlipScope dep={[...everyone.map((row) => keyOf(row.lead)), "|", ...waiting.map((item) => keyOf(item.lead))].join()}>
+      <FlipScope dep={[...everyone.map((row) => keyOf(row.lead)), "|", ...waiting.map((item) => keyOf(item.lead))].join()} onClickCapture={once}>
         <VisitAxis today={today} ruler={everyone.length + waiting.length > 0} className={everyone.length + waiting.length ? "" : "is-empty"}>
           {shown.map(({ key, title, note, rows }) => {
             const visible = all[key] ? rows : rows.slice(0, SHOWN);
@@ -270,10 +280,10 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
                           id={id}
                           className={openRow === id ? "is-open" : ""}
                           name={leadName(row.lead)}
+                          which={which(row.lead)}
                           detail={<>
                             {row.detail}
-                            {row.lead.email_opt_out ? <span className="due-reach">Unsubscribed from email</span>
-                              : !row.lead.email ? <span className="due-reach">No email address</span> : null}
+                            {noEmail(row.lead) ? <span className="due-reach">{noEmail(row.lead)}</span> : null}
                           </>}
                           item={row.item}
                           label={Boolean(row.item)}
@@ -308,6 +318,7 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
                     key={keyOf(item.lead)}
                     id={keyOf(item.lead)}
                     name={leadName(item.lead)}
+                    which={which(item.lead)}
                     detail={rhythmWords(item)}
                     item={item}
                     words={lineWords(item, today)}

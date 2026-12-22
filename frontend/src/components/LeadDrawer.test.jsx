@@ -1,8 +1,10 @@
 import { vi } from "vitest";
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import ClientDrawer from "./ClientDrawer";
 import LeadDrawer from "./LeadDrawer";
 import LeadModal from "./LeadModal";
+import { NoticeProvider } from "./Notices";
 
 test("retired recordings keep real text in the editor and drawer without demo transcripts", () => {
   const lead = { id: "1", name: "Jamie", phone: "4165551111", updates: [
@@ -15,7 +17,7 @@ test("retired recordings keep real text in the editor and drawer without demo tr
   expect(screen.queryByText(/demo/i)).not.toBeInTheDocument();
   expect(screen.getByText("Please call after lunch")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Add a note (optional)" }), { target: { value: "A new note" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(onSave.mock.calls[0][0].updates).toEqual([...lead.updates, expect.objectContaining({
     id: expect.any(String), type: "note", text: "A new note",
   })]);
@@ -30,7 +32,7 @@ test.each(["", "people_123@google.local"])("phone-only client with email %s can 
   render(<LeadModal lead={{ id: "p", phone: "4165551111", email }} tags={[]} onSave={onSave} />);
   expect(screen.getByLabelText("Email")).toHaveValue("");
   fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: "4165552222" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: "p", email: "", phone: "4165552222" }));
 });
 
@@ -41,7 +43,7 @@ test.each([[[]], [[{ type: "note", text: "Existing", date: "2025-01-01" }]]])(
     const onSave = vi.fn();
     const { unmount } = render(<LeadModal lead={lead} tags={[]} onSave={onSave} />);
     fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: "4165552222" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(onSave.mock.calls[0][0]).toMatchObject({ phone: "4165552222", notes: lead.notes, updates });
     unmount();
     render(<LeadDrawer lead={onSave.mock.calls[0][0]} />);
@@ -105,13 +107,18 @@ test("asks before overriding a customer's own unsubscribe", async () => {
   expect(screen.getByText(/unsubscribed using the email link/i)).toBeInTheDocument();
   const select = screen.getByLabelText("Follow-up email status");
   fireEvent.change(select, { target: { value: "confirmed" } });
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(fetchMock).not.toHaveBeenCalled();
   expect(select).toHaveValue("withdrawn");
 
   confirm.mockReturnValue(true);
   fireEvent.change(select, { target: { value: "confirmed" } });
-  await waitFor(() => expect(select).toHaveValue("confirmed"));
+  fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save permission" })).toBeNull());
+  expect(select).toHaveValue("confirmed");
+  expect(select).toHaveFocus();
   expect(fetchMock.mock.calls[0][0]).toMatch(/leads\/email-permission$/);
   expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
     status: "confirmed", email: lead.email, lead_id: lead.id,
@@ -321,6 +328,110 @@ describe("what can be done for one client", () => {
     warn.mockRestore();
   });
 
+  test("a note that fails after its client was closed is announced, and is in the box when they are opened again", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let fail;
+    const save = vi.fn(() => new Promise((_done, reject) => { fail = reject; }));
+    const drawer = (open) => <NoticeProvider><LeadDrawer open={open} lead={{ ...lily, id: "late-note" }} visits={late} today={today} onUpdateLead={save} /></NoticeProvider>;
+    const { rerender } = render(drawer(true));
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to lanolin" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    rerender(drawer(false));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => fail(new Error("offline")));
+    expect(screen.getByText("The note for Lily was not saved. Open their details again to save it.")).toBeInTheDocument();
+    rerender(drawer(true));
+    expect(await screen.findByRole("textbox", { name: "Note" })).toHaveValue("Allergic to lanolin");
+    expect(screen.getByText("This note was not saved")).toBeInTheDocument();
+    warn.mockRestore();
+  });
+
+  test("a failed note or reminder joins what was typed since, and never replaces it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fails = [];
+    const save = vi.fn(() => new Promise((_done, reject) => { fails.push(reject); }));
+    render(<LeadDrawer lead={lily} visits={late} today={today} onUpdateLead={save} />);
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "First" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Second, half" } });
+    await act(async () => fails[0](new Error("offline")));
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("First\nSecond, half");
+    const box = screen.getByRole("textbox", { name: "New reminder" });
+    fireEvent.change(box, { target: { value: "Call Monday" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(box, { target: { value: "Order" } });
+    await act(async () => fails[1](new Error("offline")));
+    expect(box).toHaveValue("Call Monday Order");
+    warn.mockRestore();
+  });
+
+  test("walking through the email permissions saves none of them until Save is pressed", async () => {
+    const answers = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ permission: { email_consent_status: "withdrawn", email_opt_out: true } }) });
+    vi.stubGlobal("fetch", answers);
+    const close = vi.fn();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<LeadDrawer lead={{ ...lily, email_consent_status: "unknown" }} visits={late} today={today} onClose={close} />);
+    const select = screen.getByLabelText("Follow-up email status");
+    fireEvent.change(select, { target: { value: "confirmed" } });
+    fireEvent.change(select, { target: { value: "withdrawn" } });
+    expect(answers).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(ask).toHaveBeenCalledWith("Close without saving the email permission?");
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
+    expect(select).toHaveFocus();
+    expect(select).toBeEnabled();
+    expect(await screen.findByText("Email permission saved")).toBeInTheDocument();
+    expect(answers).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(close).toHaveBeenCalledTimes(1);
+    ask.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  test("Book opens a booking for this client, or the list where there is no form", () => {
+    const add = vi.fn();
+    const list = vi.fn();
+    const { unmount } = render(<LeadDrawer lead={lily} visits={late} today={today} onAddBooking={add} onOpenAppointments={list} />);
+    fireEvent.click(screen.getByRole("button", { name: "Book" }));
+    expect(add.mock.calls).toEqual([["l"]]);
+    expect(list).not.toHaveBeenCalled();
+    unmount();
+    render(<LeadDrawer lead={lily} visits={late} today={today} onOpenAppointments={list} />);
+    fireEvent.click(screen.getByRole("button", { name: "Book" }));
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  test("while a delete is on its way the client keeps their visits, and the button says so", async () => {
+    let finish;
+    const remove = vi.fn();
+    const visit = (day) => ({ lead_id: "l", date: day, time: "10:00", status: "completed" });
+    function Live() {
+      const [leads, setLeads] = React.useState([lily]);
+      const [open, setOpen] = React.useState(lily);
+      return (
+        <ClientDrawer
+          lead={open} setLead={setOpen} leads={leads} timeZone="UTC"
+          appointments={["2026-09-06", "2026-10-04", "2026-11-01"].map(visit)}
+          onDeleteLead={(id) => { remove(id); setLeads([]); return new Promise((resolve) => { finish = () => { setLeads([lily]); resolve(false); }; }); }}
+        />
+      );
+    }
+    render(<Live />);
+    expect(screen.getByText("28 days")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete client" }));
+    expect(screen.getByText("28 days")).toBeInTheDocument();
+    expect(screen.queryByText(/No completed visits yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Deleting" }));
+    expect(remove).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(screen.getByRole("button", { name: "Delete client" })).toBeInTheDocument();
+    expect(screen.getByText("28 days")).toBeInTheDocument();
+  });
+
   test("a birthday stays on its own day", () => {
     render(<LeadDrawer lead={{ ...lily, birthday: "1990-05-01" }} visits={late} today={today} />);
     expect(screen.getByText("May 1, 1990")).toBeInTheDocument();
@@ -337,6 +448,6 @@ test("tags are switches, and a new one can be written while editing", () => {
   fireEvent.change(screen.getByRole("textbox", { name: "New tag" }), { target: { value: "  Colour " } });
   fireEvent.keyDown(screen.getByRole("textbox", { name: "New tag" }), { key: "Enter" });
   expect(save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(save.mock.calls[0][0].tags).toEqual(["Repeat", "Colour"]);
 });

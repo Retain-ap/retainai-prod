@@ -1,5 +1,6 @@
 import { rebookingSuggestions, visitsByLead } from "../rebooking";
 import { longGone, visitState } from "../visitState";
+import { fold, formatPhone } from "./clientText";
 
 const keyOf = (lead) => String(lead?.id || lead?.email || "").toLowerCase();
 const DAY = 24 * 60 * 60 * 1000;
@@ -37,6 +38,17 @@ function allVisits({ leads = [], appointments = [], user, today, timeZone }) {
     });
   });
   return out;
+}
+
+/**
+ * For clients who share a name: a function that gives the email address or
+ * phone number to show beside it, and nothing for everyone else.
+ */
+export function namesakes(leads) {
+  const nameOf = (lead) => fold(lead.name).trim();
+  const count = new Map();
+  leads.forEach((lead) => count.set(nameOf(lead), (count.get(nameOf(lead)) || 0) + 1));
+  return (lead) => (nameOf(lead) && count.get(nameOf(lead)) > 1 ? lead.email || formatPhone(lead.phone || lead.whatsapp) || "" : "");
 }
 
 /** The list a client belongs to: due, quiet, soon, waiting, booked, ok or none. */

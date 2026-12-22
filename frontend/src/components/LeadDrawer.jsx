@@ -8,8 +8,11 @@ import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from 
 import { daysFromToday, plural, shortDay, visitState } from "../visitState";
 import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { withoutPlaceholder } from "./contactEmail";
+import { formatPhone } from "./clientText";
 import { contactUpdates } from "./contactUpdates";
+import { emailPermission, mayDraft, mayEmail } from "./emailPermission";
 import { followUpContext } from "./followUpContext";
+import { useNotify } from "./Notices";
 import VisitLine from "./VisitLine";
 import "./product-system.css";
 import "./LeadDrawer.css";
@@ -36,12 +39,16 @@ function formatBirthday(value) {
   return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" });
 }
 
-// A number saved as one run of digits, written the way it is read here. One
-// that was typed with its own spaces, or is from elsewhere, is left alone.
-function formatPhone(value) {
-  const [, area, exchange, line] = /^(?:\+?1)?([2-9]\d{2})(\d{3})(\d{4})$/.exec(String(value || "").trim()) || [];
-  return area ? `(${area}) ${exchange}-${line}` : value;
-}
+// What could not be saved once its client was closed: it is back in the box the
+// next time they are opened.
+const kept = new Map();
+const keep = (key, text) => kept.set(key, joined(kept.get(key), text));
+const takeKept = (key) => {
+  const text = kept.get(key) || "";
+  kept.delete(key);
+  return text;
+};
+const joined = (first, second, between = "\n") => [first, second].filter((text) => text?.trim()).join(between);
 
 const newId = (kind) => `${kind}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
@@ -193,23 +200,22 @@ function Facts({ item, today, known }) {
  * parent keeps passing the last client with open={false}.
  */
 export default function LeadDrawer({ lead, open = true, onClose, ...rest }) {
-  // A note or reminder still being written: a stray press must not lose it.
-  const unsaved = useRef(false);
-  const mayLeave = () => !unsaved.current || window.confirm("Close without saving what you wrote?");
-  if (!lead) return null;
+  // The question to ask first while something here is not saved: a stray press must not lose it.
+  const unsaved = useRef("");
+  const mayLeave = () => !unsaved.current || window.confirm(unsaved.current);
   return (
-    <Dialog open={open} className="ui-dialog" onClose={() => { if (mayLeave()) onClose?.(); }}>
+    <Dialog open={open && Boolean(lead)} className="ui-dialog" onClose={() => { if (mayLeave()) onClose?.(); }}>
       <DialogBackdrop transition className="ui-dialog-scrim client-scrim" />
       <DialogPanel transition className="client-drawer">
-        <Client key={lead.id || lead.email} lead={lead} onClose={onClose} unsaved={unsaved} mayLeave={mayLeave} {...rest} />
+        {lead ? <Client key={lead.id || lead.email} lead={lead} open={open} onClose={onClose} unsaved={unsaved} mayLeave={mayLeave} {...rest} /> : null}
       </DialogPanel>
     </Dialog>
   );
 }
 
 function Client({
-  lead: contact, visits = null, visitsKnown = true, today,
-  onClose, onEdit, onDelete, onContacted, onDraftFollowUp, onOpenAppointments,
+  lead: contact, open, visits = null, visitsKnown = true, today,
+  onClose, onEdit, onDelete, onContacted, onDraftFollowUp, onAddBooking, onOpenAppointments,
   onUpdateLead, onEmailPermissionChange, user, unsaved, mayLeave,
 }) {
   const lead = useMemo(() => withoutPlaceholder(contact), [contact]);
@@ -220,7 +226,9 @@ function Client({
   const [reminderNote, sayReminder] = useSaved();
   const [noteNote, sayNote] = useSaved();
   const [emailNote, sayEmail] = useSaved();
-  const emailConsentStatus = permission?.email_opt_out ? "withdrawn" : (permission?.email_consent_status || "unknown");
+  const emailConsentStatus = emailPermission(permission);
+  const notify = useNotify();
+  const name = lead.name || lead.email || "this client";
 
   useEffect(() => {
     setSavedUpdates(updatesOf(lead));
@@ -256,6 +264,16 @@ function Client({
     [lead, onUpdateLead, userEmail]
   );
 
+  // On screen, a save that fails is said in its own section. Closed since, it is
+  // said over the page.
+  const here = useRef(false);
+  const noteKey = `note ${userEmail} ${leadKey(lead)}`;
+  const reminderKey = `reminder ${userEmail} ${leadKey(lead)}`;
+  const failed = useCallback((say, text, later) => {
+    if (here.current) say(text, true);
+    else notify(later, { tone: "bad" });
+  }, [notify]);
+
   // ---------- notes ----------
   const notes = useMemo(
     () => contactUpdates({ ...lead, updates: savedUpdates })
@@ -279,8 +297,8 @@ function Client({
     event.preventDefault();
     const text = noteText.trim();
     if (!text) return;
-    const before = savedUpdates;
-    const next = [...before, { id: newId("note"), type: "note", text, date: new Date().toISOString(), author: "user" }];
+    const note = { id: newId("note"), type: "note", text, date: new Date().toISOString(), author: "user" };
+    const next = [...savedUpdates, note];
     setSavedUpdates(next);
     stopWriting();
     sayNote("Saving…");
@@ -289,10 +307,12 @@ function Client({
       sayNote("Note saved");
     } catch (error) {
       console.warn("Failed to save the note:", error);
-      setSavedUpdates(before);
-      setNoteText(text);
-      setWriting(true);
-      sayNote("Could not save the note", true);
+      setSavedUpdates((now) => now.filter((item) => item.id !== note.id));
+      if (here.current) {
+        setNoteText((typed) => joined(text, typed));
+        setWriting(true);
+      } else keep(noteKey, text);
+      failed(sayNote, "Could not save the note", `The note for ${name} was not saved. Open their details again to save it.`);
     }
   };
 
@@ -303,7 +323,7 @@ function Client({
   const reminderList = useRef(null);
   useEffect(() => { if (removed) undoButton.current?.focus({ preventScroll: true }); }, [removed]);
 
-  const persistReminders = async (next) => {
+  const persistReminders = async (next, later = `The change to the reminders for ${name} was not saved.`) => {
     const before = reminders;
     setReminders(next);
     sayReminder("Saving…");
@@ -313,8 +333,8 @@ function Client({
       return true;
     } catch (error) {
       console.warn("Failed to persist reminders:", error);
-      setReminders(before);
-      sayReminder("Could not save reminders", true);
+      setReminders((now) => (now === next ? before : now));
+      failed(sayReminder, "Could not save reminders", later);
       return false;
     }
   };
@@ -325,8 +345,13 @@ function Client({
     if (!text) return;
     setNewReminder("");
     setRemoved(null);
-    const saved = await persistReminders([...reminders, { id: newId("rem"), text, date: new Date().toISOString(), done: false }]);
-    if (!saved) setNewReminder((typed) => typed || text);
+    const saved = await persistReminders(
+      [...reminders, { id: newId("rem"), text, date: new Date().toISOString(), done: false }],
+      `The reminder for ${name} was not saved. Open their details again to save it.`
+    );
+    if (saved) return;
+    if (here.current) setNewReminder((typed) => joined(text, typed, " "));
+    else keep(reminderKey, text);
   };
 
   const removeReminder = async (reminder) => {
@@ -347,15 +372,38 @@ function Client({
   const toggleReminder = (reminder) =>
     persistReminders(reminders.map((item) => (item === reminder ? { ...item, done: !item.done } : item)));
 
-  const isWriting = Boolean(noteText.trim() || newReminder.trim());
   useEffect(() => {
-    unsaved.current = isWriting;
-    return () => { unsaved.current = false; };
-  }, [unsaved, isWriting]);
+    here.current = open;
+    if (!open) return undefined;
+    const note = takeKept(noteKey);
+    const reminder = takeKept(reminderKey);
+    if (note) {
+      setNoteText((typed) => joined(note, typed));
+      setWriting(true);
+      sayNote("This note was not saved", true);
+    }
+    if (reminder) {
+      setNewReminder((typed) => joined(reminder, typed, " "));
+      sayReminder("This reminder was not saved", true);
+    }
+    return () => { here.current = false; };
+  }, [open, noteKey, reminderKey, sayNote, sayReminder]);
 
   // ---------- email permission ----------
   const customerUnsubscribed =
     !!permission?.email_opt_out && permission?.email_consent_source === "customer_unsubscribe_link";
+
+  // Chosen in the list, and saved with its own button: arrow keys walk through
+  // the options, and none of them may be stored on the way.
+  const [choice, setChoice] = useState("");
+  const chosen = choice || emailConsentStatus;
+  const permissionSelect = useRef(null);
+  const question = noteText.trim() || newReminder.trim() ? "Close without saving what you wrote?"
+    : chosen !== emailConsentStatus && !savingConsent ? "Close without saving the email permission?" : "";
+  useEffect(() => {
+    unsaved.current = question;
+    return () => { unsaved.current = ""; };
+  }, [unsaved, question]);
 
   const updateEmailPermission = useCallback(
     async (nextStatus) => {
@@ -366,6 +414,7 @@ function Client({
           "This client unsubscribed using the link in your email. Only continue if they have given you new permission to email them."
         )
       ) {
+        setChoice("");
         return;
       }
       setSavingConsent(true);
@@ -390,6 +439,7 @@ function Client({
             ...result.permission,
           };
           setPermission(current);
+          setChoice("");
           onEmailPermissionChange?.(lead, current);
           window.dispatchEvent(new Event("leads:changed"));
         }
@@ -399,12 +449,12 @@ function Client({
         sayEmail("Email permission saved");
       } catch (error) {
         console.warn("Failed to save email permission:", error);
-        sayEmail(error.message || "Could not save email permission", true);
+        failed(sayEmail, error.message || "Could not save email permission", `The email permission for ${name} was not saved.`);
       } finally {
         setSavingConsent(false);
       }
     },
-    [customerUnsubscribed, emailConsentStatus, permission, lead, onEmailPermissionChange, sayEmail]
+    [customerUnsubscribed, emailConsentStatus, permission, lead, name, failed, onEmailPermissionChange, sayEmail]
   );
 
   // ---------- history ----------
@@ -415,7 +465,7 @@ function Client({
     add("Client added", lead.createdAt || lead.created_at, lead.source ? `Source: ${lead.source}` : "");
     add("Last message sent", lead.last_outbound_at || lead.last_contacted);
     add("Client replied", lead.last_inbound_at || lead.last_reply_at);
-    (lead.appointments || []).forEach((item) => add(`Appointment ${item.status || "scheduled"}`, item.start || item.date || item.created_at, item.service || item.notes || ""));
+    (lead.appointments || []).forEach((item) => add(`Booking ${item.status || "scheduled"}`, item.start || item.date || item.created_at, item.service || item.notes || ""));
     (lead.invoice_events || lead.invoices || []).forEach((item) => add(`Invoice ${item.status || "updated"}`, item.created_at || item.date, item.amount ? `$${item.amount}` : ""));
     contactUpdates({ ...lead, updates: savedUpdates }).forEach((item) => add(item.type === "ai" ? "AI draft" : "Note added", item.date || item.created_at, item.text || ""));
     reminders.forEach((item) => add(item.done ? "Reminder completed" : "Reminder added", item.date, item.text));
@@ -425,8 +475,8 @@ function Client({
 
   // ---------- what can be done ----------
   const phone = lead.phone || lead.whatsapp || "";
-  const canEmail = !!lead.email && !lead.email_delivery && emailConsentStatus === "confirmed";
-  const canDraft = Boolean(onDraftFollowUp && lead.email && !lead.email_delivery && emailConsentStatus !== "withdrawn");
+  const canEmail = mayEmail({ ...lead, ...permission });
+  const canDraft = Boolean(onDraftFollowUp) && mayDraft({ ...lead, ...permission });
   const state = visitState(visits);
   const due = state === "late" || state === "soon";
   const mainAction = due ? (canDraft ? "draft" : phone ? "call" : "book") : state === "booked" ? "" : "book";
@@ -437,6 +487,18 @@ function Client({
   };
 
   const edit = () => { if (mayLeave()) onEdit?.(); };
+  const book = () => leave(() => (onAddBooking ? onAddBooking(lead.id) : onOpenAppointments()));
+
+  const [deleting, setDeleting] = useState(false);
+  const remove = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete();
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <>
@@ -469,8 +531,8 @@ function Client({
           {phone ? <Reach label="Call" href={`tel:${phone}`} phone={phone} primary={mainAction === "call"} /> : null}
           {phone ? <Reach label="Text" href={`sms:${phone.replace(/[^\d+]/g, "")}`} phone={phone} /> : null}
           {canEmail ? <a className="product-button" href={`mailto:${lead.email}`}>Email</a> : null}
-          {onOpenAppointments ? (
-            <button type="button" className={`product-button${mainAction === "book" ? " primary" : ""}`} onClick={() => leave(onOpenAppointments)}>Book</button>
+          {onAddBooking || onOpenAppointments ? (
+            <button type="button" className={`product-button${mainAction === "book" ? " primary" : ""}`} onClick={book}>Book</button>
           ) : null}
         </div>
         {onContacted && state !== "booked" && state !== "waiting" ? (
@@ -585,14 +647,15 @@ function Client({
 
         {lead.email ? (
           <Section title="Email permission" note={emailNote}>
-            <div className="ui-field client-permission" data-status={emailConsentStatus} data-chosen={PERMISSION[emailConsentStatus]}>
+            <div className="ui-field client-permission" data-status={chosen} data-chosen={PERMISSION[chosen]}>
               <label htmlFor="client-permission">Follow-up email status</label>
               <select
                 id="client-permission"
+                ref={permissionSelect}
                 className="product-input"
-                value={emailConsentStatus}
-                disabled={savingConsent}
-                onChange={(event) => updateEmailPermission(event.target.value)}
+                value={chosen}
+                aria-disabled={savingConsent || undefined}
+                onChange={(event) => { if (!savingConsent) setChoice(event.target.value); }}
                 aria-describedby="client-permission-note"
               >
                 <option value="unknown" disabled={emailConsentStatus === "withdrawn"}>{PERMISSION.unknown}</option>
@@ -600,6 +663,21 @@ function Client({
                 <option value="withdrawn">{PERMISSION.withdrawn}</option>
               </select>
             </div>
+            {chosen !== emailConsentStatus ? (
+              <button
+                type="button"
+                className="product-button client-permission-save"
+                aria-disabled={savingConsent || undefined}
+                onClick={() => {
+                  if (savingConsent) return;
+                  // The button leaves once this is saved, so the keyboard goes back first.
+                  permissionSelect.current?.focus({ preventScroll: true });
+                  updateEmailPermission(chosen);
+                }}
+              >
+                Save permission
+              </button>
+            ) : null}
             {customerUnsubscribed ? (
               <p role="status" className="client-unsubscribed">
                 This client unsubscribed using the email link
@@ -642,12 +720,12 @@ function Client({
                 </li>
               ))}
             </ol>
-          ) : <p className="client-none">Messages, appointments, invoices, notes and reminders will be listed here.</p>}
+          ) : <p className="client-none">Messages, bookings, invoices, notes and reminders will be listed here.</p>}
         </details>
 
         {onDelete ? (
           <div className="client-delete">
-            <button type="button" className="product-button danger" onClick={onDelete}>Delete client</button>
+            <button type="button" className="product-button danger" aria-disabled={deleting || undefined} onClick={remove}>{deleting ? "Deleting" : "Delete client"}</button>
           </div>
         ) : null}
       </div>

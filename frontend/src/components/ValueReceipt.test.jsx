@@ -79,6 +79,11 @@ test("records an owner payment with an idempotency key and reads Stripe on reque
   render(<ValueReceipt leads={[{ id: "a", name: "Ana" }]} appointments={appointments} />);
   fireEvent.click(await screen.findByRole("button", { name: "Record a payment" }));
   const form = screen.getByRole("form", { name: "Record a payment" });
+  const client = within(form).getByLabelText("Client");
+  expect(client).toHaveValue("");
+  expect(client).toBeRequired();
+  expect(within(form).getAllByRole("option", { name: /booking/i })).toHaveLength(1);
+  fireEvent.change(client, { target: { value: "a" } });
   fireEvent.change(within(form).getByLabelText("Amount"), { target: { value: "80.00" } });
   const booking = within(form).getByLabelText("Booking this payment is for (optional)");
   expect(within(booking).getAllByRole("option").map((option) => option.value)).toEqual(["", "appt-a"]); // only this customer's live bookings
@@ -94,6 +99,32 @@ test("records an owner payment with an idempotency key and reads Stripe on reque
   fireEvent.click(screen.getByRole("button", { name: "Update from Stripe" }));
   expect(await screen.findByText(/Read 2 paid Stripe invoices: 1 new, 1 updated/)).toBeInTheDocument();
   expect(calls.some((call) => call.url.endsWith("/value-receipt/sync") && call.method === "POST")).toBe(true);
+});
+
+test("a payment that isn't linked is shown in the list that holds it", async () => {
+  const cash = { ...receipt.items[1], id: "manual:new", customer_name: "Fay", linked: false, reason: "No booking selected for this payment", followup: null, confirmation: null };
+  let body = receipt;
+  let record = cash;
+  global.fetch = vi.fn(async (url) => {
+    if (!String(url).endsWith("/value-receipt/payments")) return { ok: true, status: 200, json: async () => body };
+    if (record === cash) body = { ...receipt, items: [cash, ...receipt.items] };
+    return { ok: true, status: 201, json: async () => ({ ok: true, created: true, record: { id: record.id } }) };
+  });
+  render(<ValueReceipt leads={[{ id: "f", name: "Fay" }]} />);
+  const save = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Record a payment" }));
+    fireEvent.change(screen.getByLabelText("Client"), { target: { value: "f" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "80.00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save payment" }));
+  };
+  await save();
+  expect(await screen.findByRole("heading", { name: "Fay" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Not linked" })).toHaveAttribute("aria-pressed", "true");
+  // Received before the period on screen: it is in neither list, so that is said.
+  record = { id: "manual:old" };
+  await waitFor(() => expect(screen.getByRole("button", { name: "Record a payment" })).toBeEnabled());
+  await save();
+  expect(await screen.findByText("Payment recorded. Its date is outside the period shown here.")).toBeInTheDocument();
 });
 
 test("tells team members that revenue is owner-only", async () => {

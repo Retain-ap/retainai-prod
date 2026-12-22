@@ -4,6 +4,7 @@ import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import React, { useMemo, useState } from "react";
 import { LuChevronDown, LuCircle, LuCircleCheck } from "react-icons/lu";
 import { dayStart, visitsByLead } from "../rebooking";
+import { useNotify } from "./Notices";
 import "./product-system.css";
 import "./Overview.css";
 
@@ -13,7 +14,7 @@ const REVIEWED_KEYS = { general: "retainai:service-playbooks-reviewed", salon_ba
 // Ready-made salon/barber playbooks. Each opens an existing automation template
 // for the owner to review; nothing is switched on from here.
 export const SALON_PLAYBOOKS = [
-  { key: "reminder", template: "appointment-reminder", name: "Day-before appointment reminder", copy: "Email clients the day before their appointment." },
+  { key: "reminder", template: "appointment-reminder", name: "Reminder the day before", copy: "Email clients the day before their booking." },
   { key: "reviews", template: "salon-review", name: "Thank-you and review request", copy: "Ask clients how their visit went." },
   { key: "winback", template: "salon-lapsed", name: "Win back lapsed clients", copy: "Check in after 60 days without activity." },
   { key: "birthday", name: "Birthday note", copy: "Sent only to clients whose email consent is confirmed." },
@@ -55,11 +56,11 @@ export function setupMetrics({ leads = [], appointments = [], rebooking = [], to
 export const salonMetrics = setupMetrics;
 
 const COPY = {
-  general: { title: "Service business setup", playbooks: "Review the reminder and follow-up playbooks" },
+  general: { title: "Set up RetainAI", playbooks: "Review the reminder and follow-up playbooks" },
   salon_barber: { title: "Salon and barber setup", playbooks: "Review the salon playbooks" },
 };
 
-export default function ServiceSetupPanel({ otherwise = null, user, onSettings, preset = "general", leads, appointments, rebooking, today, onOpenPlaybooks, onOpenImports, onOpenAppointments }) {
+export default function ServiceSetupPanel({ otherwise = null, user, onSettings, preset = "general", leads, appointments, rebooking, today, onOpenPlaybooks, onOpenImports, onAddBooking, onOpenAppointments }) {
   const copy = COPY[preset] || COPY.general;
   const reviewedKey = REVIEWED_KEYS[preset] || REVIEWED_KEYS.general;
   const [reviewed, setReviewed] = useState(() => {
@@ -68,6 +69,17 @@ export default function ServiceSetupPanel({ otherwise = null, user, onSettings, 
   const metrics = useMemo(() => setupMetrics({ leads, appointments, rebooking, today }), [leads, appointments, rebooking, today]);
   const storageKey = "retainai:onboarding-dismissed:" + user?.email;
   const [hidden, setHidden] = useState(() => readLocal(storageKey) === "1");
+  const notify = useNotify();
+  const hide = () => {
+    writeLocal(storageKey, "1");
+    setHidden(true);
+    notify("Setup is hidden.", {
+      undo: () => {
+        writeLocal(storageKey, "");
+        setHidden(false);
+      },
+    });
+  };
   const details = Boolean((user?.business || user?.businessName)?.trim() && user?.businessType?.trim());
   if (hidden || (user?.email && !getWorkspaceCapabilities(user).isWorkspaceOwner) ||
       (details && leads.length && appointments.length)) return otherwise;
@@ -77,14 +89,13 @@ export default function ServiceSetupPanel({ otherwise = null, user, onSettings, 
     { label: "Import your client list", done: leads.length > 0, action: onOpenImports, actionLabel: "Import" },
     {
       // Calendly is optional and may not be available on this server yet, so
-      // appointments added in RetainAI complete this step too.
+      // bookings added in RetainAI complete this step too.
       id: "bookings",
       label: "Bring in your bookings",
       done: appointments.length > 0,
-      // Calendly may not be available, so the action adds a RetainAI appointment.
-      action: onOpenAppointments,
-      actionLabel: "Add appointment",
-      hint: "Add appointments in RetainAI, or sync them from Calendly if it is available on the Import page.",
+      action: onAddBooking ? () => onAddBooking() : onOpenAppointments && (() => onOpenAppointments()),
+      actionLabel: "Add booking",
+      hint: "Add bookings in RetainAI, or sync them from Calendly if it is available on the Import page.",
     },
   ];
   const tips = [
@@ -125,7 +136,7 @@ export default function ServiceSetupPanel({ otherwise = null, user, onSettings, 
           <h2>{copy.title}</h2>
           <span>{steps.filter((step) => step.done).length} of {steps.length} done</span>
         </div>
-        <button type="button" className="product-button quiet" onClick={() => { writeLocal(storageKey, "1"); setHidden(true); }}>Hide setup</button>
+        <button type="button" className="product-button quiet" onClick={hide}>Hide setup</button>
       </div>
       <ul className="setup-steps">
         {steps.map((step) => (
@@ -155,8 +166,8 @@ export default function ServiceSetupPanel({ otherwise = null, user, onSettings, 
         <p>
           Counts only: no names, notes or messages appear here.{" "}
           {metrics.fromCalendly
-            ? `${metrics.fromCalendly} booking${metrics.fromCalendly === 1 ? "" : "s"} imported from Calendly, plus appointments added in RetainAI.`
-            : "No bookings imported from a booking platform yet; appointments you add in RetainAI are used."}
+            ? `${metrics.fromCalendly} booking${metrics.fromCalendly === 1 ? "" : "s"} imported from Calendly, plus the ones added in RetainAI.`
+            : "No bookings imported from a booking platform yet; the ones you add in RetainAI are used."}
         </p>
       </details>
     </section>

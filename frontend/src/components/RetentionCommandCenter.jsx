@@ -3,8 +3,9 @@ import FeedNotice, { unavailable } from "./FeedNotice";
 import { clientActivity } from "./clientActivity";
 import { upcomingWeek, appointmentName } from "./myDay";
 import { dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
-import { dueForRebooking, rebookingSuggestions, waitingToBook } from "../rebooking";
+import { dueForRebooking, waitingToBook } from "../rebooking";
 import { plural, visitState, visitWords } from "../visitState";
+import { clientVisits, namesakes } from "./clientVisits";
 import { HEALTH_LABELS, HEALTH_RULES, clientHealth, leadName, money, recordedValue } from "./clientHealth";
 import { useNotify } from "./Notices";
 import ServiceSetupPanel, { SALON_PLAYBOOKS } from "./ServiceSetupPanel";
@@ -18,7 +19,7 @@ import "./Overview.css";
 
 const PLAYBOOKS = [
   { key: "winback", template: "cold-recovery-7d", name: "Win back inactive clients", copy: "Check in after seven days without activity." },
-  { key: "reminder", template: "appointment-reminder", name: "Day-before appointment reminder", copy: "Email clients the day before their appointment." },
+  { key: "reminder", template: "appointment-reminder", name: "Reminder the day before", copy: "Email clients the day before their booking." },
   { key: "reviews", template: "home-review", name: "Request client reviews", copy: "Ask clients how their visit went." },
   { key: "birthday", name: "Birthday outreach", copy: "Send birthday greetings to clients who agreed to email." },
 ];
@@ -47,19 +48,20 @@ function People({ title, id, rows, today, action, onOpenClient, onRelationship }
     <section className="ov-people" aria-labelledby={id}>
       <div className="ov-head"><h2 id={id}>{title}</h2><span className="va-count">{rows.length}</span></div>
       <ul ref={list}>
-        {visible.map(({ lead, health, item }) => (
+        {visible.map(({ lead, health, item, which }) => (
           <li key={lead.id || lead.email}>
             <div className="ov-who">
               {onOpenClient
                 ? <button type="button" className="va-name" aria-haspopup="dialog" onClick={() => onOpenClient(lead)}>{leadName(lead)}</button>
                 : <strong className="va-name">{leadName(lead)}</strong>}
+              {which ? <span>{which}</span> : null}
               <span>
                 {!health.last ? "No contact or visit recorded"
                   : `Last contact or visit ${health.days ? `${plural(health.days, "day")} ago` : "today"}`}
               </span>
             </div>
             <span className={`ov-next is-${visitState(item)}`}>{visitWords(item, today)}</span>
-            <span className="ov-health"><b>Score {health.score}</b> <span>{health.label}</span></span>
+            <span className="ov-health"><b>Score {health.score}</b>{health.steady ? null : <> <span>{health.label}</span></>}</span>
             <span className="ov-do">
               {action && onOpenClient ? <button type="button" className="product-button" aria-label={`Open client ${leadName(lead)}`} onClick={() => onOpenClient(lead)}>Open client</button> : null}
               <button type="button" className="product-button quiet" aria-label={`Relationship with ${leadName(lead)}`} aria-haspopup="dialog" onClick={() => onRelationship(lead)}>Relationship</button>
@@ -72,7 +74,7 @@ function People({ title, id, rows, today, action, onOpenClient, onRelationship }
   );
 }
 
-export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onUpdateLead, onOpenClient, onOpenImports, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
+export default function RetentionCommandCenter({ clientFeed, appointmentFeed, onSettings, onAttention, leads = [], appointments = [], user, onOpenAutomations, onUpdateLead, onOpenClient, onOpenImports, onAddBooking, onOpenAppointments, onDraftFollowUp, onMarkContacted }) {
   const [tab, setTab] = useState("summary");
   const [showWeek, setShowWeek] = useState(false);
   const [person, setPerson] = useState(null);
@@ -90,19 +92,25 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
     () => leads.map((lead) => (contacted[lead.id] ? { ...lead, last_outreach_at: contacted[lead.id] } : lead)),
     [leads, contacted]
   );
-  const rhythm = useMemo(
-    () => rebookingSuggestions({ leads: shownLeads, appointments, user, today, timeZone: zone }),
+  const visits = useMemo(
+    () => clientVisits({ leads: shownLeads, appointments, user, today, timeZone: zone }),
     [shownLeads, appointments, user, today, zone]
   );
+  // Everyone with a completed visit. A first visit that is still ahead says no rhythm yet.
+  const rhythm = useMemo(() => [...visits.values()].filter((item) => item.completedVisits), [visits]);
+  const which = useMemo(() => namesakes(shownLeads), [shownLeads]);
   const people = useMemo(() => {
     const activity = clientActivity(shownLeads, appointments, zone);
-    const visits = new Map(rhythm.map((item) => [item.lead, item]));
-    return shownLeads.map((lead) => ({ lead, health: clientHealth(lead, activity.get(lead)), item: visits.get(lead) || null }))
+    return shownLeads.map((lead) => {
+      const item = visits.get(lead) || null;
+      return { lead, item, health: clientHealth(lead, activity.get(lead), item), which: which(lead) };
+    })
       // Someone who is already booked needs the owner least.
       .sort((a, b) => Boolean(a.item?.bookedFor) - Boolean(b.item?.bookedFor) || a.health.score - b.health.score);
-  }, [shownLeads, appointments, rhythm, zone]);
+  }, [shownLeads, appointments, visits, which, zone]);
 
   const attention = people.filter(({ health }) => ["risk", "inactive", "attention"].includes(health.kind));
+  const steady = people.filter(({ health }) => health.kind === "steady");
   const inTouch = people.filter(({ health }) => ["healthy", "vip"].includes(health.kind));
   const score = people.length ? Math.round(people.reduce((sum, { health }) => sum + health.score, 0) / people.length) : null;
   const due = dueForRebooking(rhythm);
@@ -201,7 +209,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
               otherwise={hasData ? null : (
                 <div className="ov-empty">
                   {onOpenImports ? <button type="button" className="product-button primary" onClick={() => onOpenImports()}>Import clients</button> : null}
-                  {onOpenAppointments ? <button type="button" className="product-button" onClick={() => onOpenAppointments()}>Add appointment</button> : null}
+                  {onAddBooking || onOpenAppointments ? <button type="button" className="product-button" onClick={() => (onAddBooking ? onAddBooking() : onOpenAppointments())}>Add booking</button> : null}
                 </div>
               )}
               preset={salonPreset ? "salon_barber" : "general"}
@@ -211,13 +219,14 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
               today={today}
               onOpenPlaybooks={() => openTab("playbooks")}
               onOpenImports={onOpenImports}
+              onAddBooking={onAddBooking}
               onOpenAppointments={onOpenAppointments}
             />
             {hasData ? (
               <>
                 <div className="metric-grid ov-metrics">
                   <button type="button" className="metric-card" onClick={() => openTab("due")}><span>Due to rebook</span><strong>{dueLeads.length}</strong><small>{valued.length ? `${total} recorded for ${valued.length} of ${dueLeads.length}` : "No client values recorded"}</small></button>
-                  <button type="button" className="metric-card" onClick={onAttention}><span>Needs attention</span><strong>{attention.length}</strong><small>No contact or visit in 7 days</small></button>
+                  <button type="button" className="metric-card" onClick={onAttention}><span>Needs attention</span><strong>{attention.length}</strong><small>No contact in 7 days, and not on schedule</small></button>
                   <button type="button" className="metric-card" aria-expanded={showWeek} aria-controls={showWeek ? "overview-week-list" : undefined} onClick={() => setShowWeek(!showWeek)}><span>Next 7 days</span><strong>{upcoming.length}</strong><small>{upcoming.length === 1 ? "Booking ahead" : "Bookings ahead"}</small></button>
                   <div className="metric-card"><span>Health score</span><strong>{score ?? "None yet"}</strong><small>{score === null ? "It appears with your first client" : "Average, out of 100"}</small></div>
                 </div>
@@ -225,17 +234,17 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                   <section id="overview-week-list" className="ov-week" aria-labelledby="overview-week">
                     <div className="ov-head"><h2 id="overview-week">Next 7 days</h2></div>
                     {upcoming.length ? (
-                      <ul aria-label="Appointments in the next 7 days">
+                      <ul aria-label="Bookings in the next 7 days">
                         {upcoming.map((row, index) => (
                           <li key={row.id || index}>
                             <time dateTime={`${row.date}T${row.time}`}>{formatDateKey(row.date, { weekday: "short", month: "short", day: "numeric" })}, {formatTimeKey(row.time, { hour: "numeric", minute: "2-digit" })}</time>
                             <b>{appointmentName(row)}</b>
-                            <span>{row.title || "Appointment"}</span>
+                            <span>{row.title || "Booking"}</span>
                           </li>
                         ))}
                       </ul>
                     ) : <p>No bookings in the next 7 days.</p>}
-                    <button type="button" className="product-button" onClick={onOpenAppointments}>Open appointments</button>
+                    <button type="button" className="product-button" onClick={() => onOpenAppointments?.()}>Open bookings</button>
                   </section>
                 ) : null}
 
@@ -282,7 +291,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                       An email address and a phone number add 4 each, and VIP status 12, up to 100.
                     </p>
                     <dl className="ov-mix">
-                      {["healthy", "attention", "risk", "inactive"].map((kind) => (
+                      {["healthy", "steady", "attention", "risk", "inactive"].map((kind) => (
                         <div key={kind}>
                           <dt><b>{HEALTH_LABELS[kind]}</b> <span>{HEALTH_RULES[kind]}</span></dt>
                           <dd>{kind === "healthy" ? inTouch.length : people.filter(({ health }) => health.kind === kind).length}</dd>
@@ -312,18 +321,20 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
               onUpdateLead={onUpdateLead}
               onOpenClient={openClient}
               onRelationship={showRelationship}
+              which={which}
             />
           </>
         )}
 
         {tab === "health" && (
           <>
-            <p className="ov-copy">Scores go by how recent the last contact or visit was, and whether you can reach the client. Anyone already booked comes last.</p>
+            <p className="ov-copy">Scores go by how recent the last contact or visit was, and whether you can reach the client. Anyone who is booked, not due yet or newly added is listed last.</p>
             {people.length ? (
               <>
-                {!attention.length ? <p className="ov-empty">Everyone has been in touch or came in within the last 7 days.</p> : null}
+                {!attention.length ? <p className="ov-empty">No one needs attention. Everyone has been in touch in the last 7 days, is booked, or is not due yet.</p> : null}
                 <People id="overview-attention" title="Needs attention" rows={attention} today={today} action onOpenClient={openClient} onRelationship={showRelationship} />
                 <People id="overview-in-touch" title="In touch" rows={inTouch} today={today} onOpenClient={openClient} onRelationship={showRelationship} />
+                <People id="overview-steady" title={HEALTH_LABELS.steady} rows={steady} today={today} onOpenClient={openClient} onRelationship={showRelationship} />
               </>
             ) : (
               <div className="ov-empty">

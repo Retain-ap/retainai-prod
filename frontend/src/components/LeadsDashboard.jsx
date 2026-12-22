@@ -3,14 +3,18 @@ import { LuDownload, LuPlus, LuSearch } from "react-icons/lu";
 import { plural, rhythmWords } from "../visitState";
 import { dayKeyNow, getBrowserTimeZone } from "./appointmentDateTime";
 import { clientActivity } from "./clientActivity";
-import { clientGroup, clientVisits } from "./clientVisits";
+import { onSchedule } from "./clientHealth";
+import { fold, formatPhone } from "./clientText";
+import { clientGroup, clientVisits, namesakes } from "./clientVisits";
 import ClientDrawer from "./ClientDrawer";
 import { importSourcePath } from "./contactImportSources";
+import { mayDraft } from "./emailPermission";
 import FeedNotice, { unavailable } from "./FeedNotice";
-import FlipScope from "./FlipScope";
+import FlipScope, { focusInPlace } from "./FlipScope";
 import { followUpContext } from "./followUpContext";
 import ImportSourceChooser from "./ImportSourceChooser";
 import TabMarker from "./TabMarker";
+import usePressOnce from "./usePressOnce";
 import { VisitAxis, VisitRow } from "./VisitLine";
 import "./product-system.css";
 import "./LeadsDashboard.css";
@@ -37,7 +41,7 @@ const TABS = [
 const RANK = { due: 0, quiet: 1, soon: 2, waiting: 3 };
 const rank = (group) => RANK[group] ?? 4;
 
-const nameOf = (lead) => lead.name || lead.email || lead.phone || "Unnamed client";
+const nameOf = (lead) => lead.name || lead.email || formatPhone(lead.phone) || "Unnamed client";
 const keyOf = (lead) => String(lead.id || lead.email || "");
 // The name a row goes by on the page, the same one Today gives it.
 const rowId = (key) => `c-${key}`;
@@ -64,6 +68,7 @@ const ClientRow = memo(function ClientRow({ row, today, attention, lines, onOpen
     <VisitRow
       id={rowId(row.key)}
       name={row.name}
+      which={row.which}
       detail={attention ? row.contact : row.detail}
       item={row.item}
       today={today}
@@ -73,11 +78,11 @@ const ClientRow = memo(function ClientRow({ row, today, attention, lines, onOpen
       actions={act ? (
         <>
           {row.draft ? (
-            <button type="button" className="product-button" onClick={() => onDraft(row.key)}>Draft follow-up</button>
+            <button type="button" className="product-button" aria-label={`Draft follow-up ${row.name}`} onClick={() => onDraft(row.key)}>Draft follow-up</button>
           ) : row.phone ? (
-            <a className="product-button" href={`tel:${row.phone}`}>Call</a>
+            <a className="product-button" aria-label={`Call ${row.name}`} href={`tel:${row.phone}`}>Call</a>
           ) : null}
-          <button type="button" className="product-button quiet" onClick={() => onContacted(row.key)}>Mark as contacted</button>
+          <button type="button" className="product-button quiet" aria-label={`Mark as contacted ${row.name}`} onClick={() => onContacted(row.key)}>Mark as contacted</button>
         </>
       ) : null}
     />
@@ -95,7 +100,7 @@ export default function LeadsDashboard({
   filter = "", onFilter, attentionOnly, onAttention, onShowAll,
   drawerLead, setDrawerLead,
   onAddLead, onEditLead, onDeleteLead, onUpdateLead, onImportLeads,
-  onEmailPermissionChange, onContactedLead, onDraftFollowUp, onOpenAppointments,
+  onEmailPermissionChange, onContactedLead, onDraftFollowUp, onAddBooking, onOpenAppointments,
 }) {
   const [search, setSearch] = useState("");
   const [tag, setTag] = useState("");
@@ -106,10 +111,11 @@ export default function LeadsDashboard({
   // Without the bookings no one's line is known, so nothing is said about it.
   const visitsKnown = !unavailable(appointmentFeed);
   // The first time, wait for them too: names drawn before their lines would
-  // all change places a moment later. If they fail, the names come alone.
-  const [bookingsFailed, setBookingsFailed] = useState(false);
-  if (appointmentFeed?.error && !bookingsFailed) setBookingsFailed(true);
-  const waiting = Boolean(loading || unavailable(clientFeed) || (!visitsKnown && !bookingsFailed));
+  // all change places a moment later. If they fail, or someone is already
+  // being looked for, the names come alone.
+  const [namesAlone, setNamesAlone] = useState(false);
+  if ((appointmentFeed?.error || search.trim() || tag) && !namesAlone) setNamesAlone(true);
+  const waiting = Boolean(loading || unavailable(clientFeed) || (!visitsKnown && !namesAlone));
 
   // Pressing "Mark as contacted" moves the row at once. Each entry lives only
   // until the dashboard's own data says the same, or says it failed.
@@ -125,6 +131,7 @@ export default function LeadsDashboard({
   const rows = useMemo(() => {
     const visits = visitsKnown ? clientVisits({ leads: shownLeads, appointments, user, today, timeZone: zone }) : new Map();
     const activity = clientActivity(shownLeads, appointments, zone);
+    const which = namesakes(shownLeads);
     return shownLeads.map((lead) => {
       const item = visits.get(lead) || null;
       const reached = activity.get(lead);
@@ -134,17 +141,19 @@ export default function LeadsDashboard({
         item,
         group: clientGroup(item),
         name: nameOf(lead),
-        detail: item ? (item.completedVisits ? rhythmWords(item) : "First visit") : lead.email || lead.phone || "",
+        which: which(lead),
+        detail: item ? (item.completedVisits ? rhythmWords(item) : "First visit")
+          : which(lead) ? "" : lead.email || formatPhone(lead.phone) || "",
         words: item || !visitsKnown ? "" : "No completed visits",
         contact: contactWords(reached),
         days: reached.days,
-        needsAttention: reached.status !== "active",
-        draft: Boolean(canDraft && lead.email && !lead.email_opt_out && lead.email_consent_status !== "withdrawn" && !lead.email_delivery),
+        needsAttention: reached.status !== "active" && !onSchedule(lead, item),
+        draft: canDraft && mayDraft(lead),
         phone: lead.phone || lead.whatsapp || "",
-        text: [lead.name, lead.email, ...(lead.tags || [])].join(" ").toLowerCase(),
+        text: fold([lead.name, lead.email, ...(lead.tags || [])].join(" ")),
         digits: digits(lead.phone || lead.whatsapp),
       };
-      row.sign = [row.key, row.name, row.detail, row.words, row.contact, row.group, row.draft, row.phone,
+      row.sign = [row.key, row.name, row.which, row.detail, row.words, row.contact, row.group, row.draft, row.phone,
         item?.dueDate, item?.bookedFor, item?.contactedOn, item?.visitDates.join()].join("|");
       return row;
     }).sort(byGroup);
@@ -157,7 +166,7 @@ export default function LeadsDashboard({
   const chosenTag = tags.includes(tag) ? tag : "";
 
   // Typing stays quick on a long list: the rows catch up with the words.
-  const query = useDeferredValue(search.trim().toLowerCase());
+  const query = useDeferredValue(fold(search.trim()));
   const matches = useCallback((row) => {
     if (chosenTag && !(row.lead.tags || []).includes(chosenTag)) return false;
     if (!query) return true;
@@ -205,6 +214,7 @@ export default function LeadsDashboard({
   }, [sections, drawn.count]);
 
   const list = useRef(null);
+  const once = usePressOnce();
   const nextFocus = useRef("");
   const latest = useRef({});
   useLayoutEffect(() => { latest.current = { rows, listed, onContactedLead, onDraftFollowUp, setDrawerLead }; });
@@ -242,6 +252,20 @@ export default function LeadsDashboard({
     if (document.activeElement && document.activeElement !== document.body) return;
     (row?.querySelector(".va-name") || list.current)?.focus({ preventScroll: true });
   });
+
+  const remove = async (id) => {
+    const at = listed.findIndex((row) => String(row.lead.id) === String(id));
+    const next = listed[at + 1] || listed[at - 1];
+    const gone = await onDeleteLead?.(id);
+    // The drawer hands the keyboard back once it has left. Its row is gone, so give it to the next.
+    const settle = () => {
+      if (document.querySelector('[role="dialog"]')) { setTimeout(settle, 40); return; }
+      const row = [...(list.current?.querySelectorAll("[data-flip]") || [])].find((item) => next && item.dataset.flip === rowId(next.key));
+      requestAnimationFrame(() => focusInPlace(row?.querySelector(".va-name") || list.current));
+    };
+    if (gone) settle();
+    return gone;
+  };
 
   // Only a client changing group makes the rows travel, not a search or a filter.
   const order = useMemo(() => rows.map((row) => `${row.group}${row.key}`).join(), [rows]);
@@ -372,7 +396,7 @@ export default function LeadsDashboard({
 
           {!waiting && current === "attention" && listed.length ? (
             <p className="clients-why">
-              <strong>Needs attention.</strong> {plural(listed.length, "client")} with no contact or completed visit in the last 7 days, whether or not they are due.
+              <strong>Needs attention.</strong> {plural(listed.length, "client")} with no contact or completed visit in the last 7 days. Anyone who is booked, not due yet or newly added is left out.
             </p>
           ) : null}
         </>
@@ -383,7 +407,7 @@ export default function LeadsDashboard({
       {!waiting && !empty ? (
         <div ref={list} tabIndex={-1} className="clients-list" role="region" aria-label="Client list">
           {listed.length ? (
-            <FlipScope dep={order}>
+            <FlipScope dep={order} onClickCapture={once}>
               <VisitAxis today={today} ruler={visitsKnown} className={visitsKnown ? "" : "is-plain"}>
                 {visible.map((section) => (
                   <section key={section.key} className="va-section" aria-labelledby={`clients-${section.key}`}>
@@ -415,14 +439,16 @@ export default function LeadsDashboard({
                 {query || chosenTag
                   ? `No matching clients${current ? " in this list" : ""}.`
                   : current === "attention"
-                    ? "No clients need attention. You have been in touch with everyone in the last 7 days."
+                    ? "No clients need attention. Everyone has been in touch in the last 7 days, is booked, or is not due yet."
                     : TABS.find((tab) => tab.key === current)?.none}
               </p>
               {query || chosenTag ? <button type="button" className="product-button" onClick={clear}>Clear search</button> : null}
               {current && current !== "attention" ? <button type="button" className="product-button" onClick={showAll}>Show all clients</button> : null}
             </div>
           )}
-          {listed.length ? <p className="ui-sr" role="status">{query || chosenTag ? `${plural(listed.length, "client")} found.` : ""}</p> : null}
+          <p className="ui-sr" role="status">
+            {!query && !chosenTag ? "" : listed.length ? `${plural(listed.length, "client")} found.` : "No matching clients."}
+          </p>
         </div>
       ) : null}
 
@@ -437,11 +463,12 @@ export default function LeadsDashboard({
         visitsKnown={visitsKnown}
         user={user}
         onEditLead={onEditLead}
-        onDeleteLead={onDeleteLead}
+        onDeleteLead={remove}
         onContactedLead={(lead) => markContacted(keyOf(lead))}
         onUpdateLead={onUpdateLead}
         onEmailPermissionChange={onEmailPermissionChange}
         onDraftFollowUp={onDraftFollowUp}
+        onAddBooking={onAddBooking}
         onOpenAppointments={onOpenAppointments}
       />
     </div>

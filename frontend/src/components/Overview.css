@@ -13,6 +13,7 @@
 .ov-copy b { color: var(--ui-ink); font-weight: 600; }
 .ov-total { display: block; margin-top: 4px; }
 .ov-empty { max-width: 65ch; margin: 20px 0 0; line-height: 1.5; }
+.ov-empty + .salon-setup { margin-top: 24px; }
 .ov-empty p { margin: 0 0 12px; }
 .ov-empty .product-button { margin: 0 8px 0 0; }
 .ov-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
