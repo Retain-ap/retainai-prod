@@ -7893,6 +7893,8 @@ def get_whatsapp_messages():
             row["status"] = statuses[message_id].get("status") or row.get("status")
             if row["status"] == "failed":
                 row["errors"] = statuses[message_id].get("errors") or []
+            if statuses[message_id].get("mode") == "template":
+                row["type"] = "template"
         enriched.append(row)
     msgs = enriched
     payload = {
@@ -8313,6 +8315,7 @@ def send_whatsapp_message():
                     "from": "user",
                     "direction": "outbound",
                     "text": sent_text,
+                    "type": "template" if mode == "template" else "text",
                     "time": datetime.datetime.utcnow().isoformat() + "Z",
                     "status": "sent_request",
                 }
@@ -9647,7 +9650,7 @@ def build_wa_params(count: int, lead: dict, profile: dict, run: dict, rendered_t
     vals = (vals + [""] * count)[:count]
     return vals
 
-def append_automation_chat_message(user_email: str, lead_id: str, text: str, provider_id=None):
+def append_automation_chat_message(user_email: str, lead_id: str, text: str, provider_id=None, kind="text"):
     try:
         if not user_email or not lead_id:
             return
@@ -9657,6 +9660,7 @@ def append_automation_chat_message(user_email: str, lead_id: str, text: str, pro
             "from": "user",
             "direction": "outbound",
             "text": _wa_readable_text(text),
+            "type": kind,
             "time": now_utc().isoformat().replace("+00:00", "") + "Z",
             "status": "automation_sent",
         }
@@ -9833,7 +9837,8 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
 
         mark_sent(run, CHANNEL_WHATSAPP)
         if fresh:
-            append_automation_chat_message(user_email, lead_id, shown, details["provider_id"])
+            append_automation_chat_message(user_email, lead_id, shown, details["provider_id"],
+                                           "template" if mode == "approved_template" else "text")
             add_notification(
                 user_email=user_email, subject="Automation WhatsApp sent",
                 message=f"Automation sent a WhatsApp message to {lead.get('name') or lead.get('email') or 'a client'}.",
@@ -11520,8 +11525,8 @@ def create_flow_route():
         errors = flow_activation_errors(flow, user)
         if errors:
             return _activation_refused(errors)
-    flows = load_user_flows(user)
-    flows.append(flow)
+    # Sent again with the same id, because the first answer was lost, it is the same automation.
+    flows = [f for f in load_user_flows(user) if f.get("id") != flow["id"]] + [flow]
     save_user_flows(user, flows)
     return jsonify({"ok": True, "flow": flow})
 

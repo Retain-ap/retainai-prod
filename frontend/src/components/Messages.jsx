@@ -26,12 +26,12 @@ import {
   cleanAIText,
   digits,
   htmlToText,
-  inferParamKindsFromBody,
   latestLeadSignal,
   loadJSON,
   normApi,
   normalizeThreadMessages,
   numberPlaceholders,
+  paramKinds,
   parseApptFromText,
   ping,
   pushTemplateRenderCache,
@@ -60,7 +60,7 @@ const placeInHistory = () => String(window.history.state?.[PLACE] || "");
 const JSON_GET = { credentials: "include", cache: "no-store", headers: { Accept: "application/json" } };
 const JSON_POST = { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" } };
 const NO_GATE = { key: "", known: false, inside24h: false, templateApproved: false };
-const NO_INFO = { key: "", count: null, body: "", example: null, kinds: [], error: "" };
+const NO_INFO = { key: "", count: null, body: "", example: null, keys: [], kinds: [], error: "" };
 
 const without = (map, key) => {
   const { [key]: _gone, ...rest } = map;
@@ -592,7 +592,8 @@ export default function Messages({
           count,
           body: text,
           example: Array.isArray(example) && example.length ? example[0] : null,
-          kinds: count ? inferParamKindsFromBody(text, count, templateName) : [],
+          keys: found.body_param_keys || [],
+          kinds: count ? paramKinds(text, count, templateName, found.body_param_keys) : [],
         });
       } catch {
         if (!stop) setInfo({ ...NO_INFO, error: "Could not load this template’s details." });
@@ -731,6 +732,14 @@ export default function Messages({
   const sending = outbox.some((item) => item.threadKey === activeThreadKey && item.status === "sending");
   const box = useRef(null);
   const form = useRef(null);
+  // The box goes away by itself on a STOP, a lost connection or the end of the
+  // 24 hours. Whoever was in it is taken to the messages, not the top of the page.
+  const heldFocus = useRef(null);
+  useLayoutEffect(() => {
+    if (!heldFocus.current || heldFocus.current.isConnected) return;
+    heldFocus.current = null;
+    if (document.activeElement === document.body) pane.current?.querySelector(".msg-scroll")?.focus({ preventScroll: true });
+  }, [blocked, inside]);
 
   const settle = (id, change) => setOutbox((items) => items.map((item) => (item.id === id ? { ...item, ...change } : item)));
   const deliver = async (item) => {
@@ -1081,7 +1090,15 @@ export default function Messages({
         />
 
         {lead ? (
-          <section className="msg-pane" key={openId} ref={pane} aria-labelledby="msg-with">
+          <section
+            className="msg-pane"
+            key={openId}
+            ref={pane}
+            aria-labelledby="msg-with"
+            onFocus={(event) => { heldFocus.current = event.target; }}
+            // Another window in front takes nothing away here: the box is still the active element.
+            onBlur={(event) => { if (document.activeElement !== event.target) heldFocus.current = null; }}
+          >
             <header className="msg-head">
               {oneAtATime ? (
                 <button type="button" className="msg-back" onClick={back} aria-label="Back to clients">

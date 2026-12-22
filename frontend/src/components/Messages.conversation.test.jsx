@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -45,7 +46,7 @@ beforeEach(() => {
     }
     if (url.pathname.endsWith("/templates")) data = { data: server.templates };
     if (url.pathname.endsWith("/template-info")) {
-      data = { templates: [{ name: server.templates[0]?.name, body_param_count: 4, body_param_keys: server.paramKeys, components: [{ type: "BODY", text: server.body }] }] };
+      data = { templates: [{ name: server.templates[0]?.name, body_param_count: server.paramCount || 4, body_param_keys: server.paramKeys, components: [{ type: "BODY", text: server.body }] }] };
     }
     if (url.pathname.endsWith("/send")) {
       server.sends.push(JSON.parse(options.body));
@@ -159,6 +160,21 @@ test.each([
   expect(Boolean(screen.queryByRole("button", { name: "Send it again" }))).toBe(again);
 });
 
+test("an approved template that failed is not offered as ordinary words", async () => {
+  server.chats.ada = [
+    { ...row("a1", "outbound", "Hi Ada, we have openings this week.", 5, "failed"), type: "template" },
+    { ...row("a2", "outbound", "See you at noon.", 4, "failed"), type: "text" },
+    row("a3", "inbound", "Are you open on Friday?", 3),
+  ];
+  render(<Messages user={owner} leads={[ada]} />);
+  await box();
+  await screen.findAllByText(/couldn’t deliver this message/);
+  const line = (words) => within(screen.getByRole("log")).getAllByRole("listitem").find((item) => item.textContent.includes(words));
+  expect(line("openings this week")).toHaveTextContent(/Hi Ada, we have openings this week\.Template/);
+  expect(within(line("openings this week")).queryByRole("button")).toBeNull();
+  expect(within(line("See you at noon")).getByRole("button", { name: "Send it again" })).toBeEnabled();
+});
+
 test("what was written to one client stays with that client", async () => {
   server.chats.ben = [row("b1", "inbound", "Hello", 1)];
   render(<Messages user={owner} leads={[ada, ben]} />);
@@ -233,6 +249,24 @@ test("a template with named placeholders reads as the client will get it, before
   fireEvent.click(screen.getByRole("button", { name: "Send template" }));
   expect(await within(await screen.findByRole("log")).findByText(words)).toBeVisible();
   expect(server.sends[0]).toMatchObject({ template_params: ["Ada", "Riley Marsh", "Friday, June 5", "3:00 PM"] });
+});
+
+test("a named placeholder is filled by its own name, and an unknown one is left to the owner", async () => {
+  server.chats = {};
+  server.templates = [{ name: "visit_reminder", language: "en", status: "APPROVED" }];
+  server.body = "Hi {{first_name}}, your {{service}} at {{business_name}} is on {{ visit_day }} at {{visit_time}}. {{booking_link}} {{owner_name}}";
+  server.paramKeys = ["first_name", "service", "business_name", "visit_day", "visit_time", "booking_link", "owner_name"];
+  server.paramCount = 7;
+  render(<Messages user={owner} leads={[{ ...ada, tags: ["VIP"] }]} />);
+  await screen.findByLabelText("Client first name");
+  const fields = within(screen.getByRole("group", { name: "Fill the required fields" })).getAllByRole("textbox");
+  expect(fields.map((field) => [field.labels[0].textContent, field.value])).toEqual([
+    ["Client first name", "Ada"], ["Service", ""], ["Business name", "Northside Hair"], ["Visit date", ""], ["Visit time", ""],
+    ["Booking link", ""], ["Owner name", ""],
+  ]);
+  expect(fields[5]).not.toHaveAttribute("placeholder");
+  expect(screen.getByRole("region", { name: "Approved template" }))
+    .toHaveTextContent("Hi Ada, your Service at Northside Hair is on Visit date at Visit time. Booking link Owner name");
 });
 
 test("a send the server answers with a coded failure is never offered as a plain retry", async () => {
@@ -359,11 +393,42 @@ test("a STOP closes the message box and a START opens it, without reloading the 
   }
 });
 
+test("whoever is writing when a STOP arrives is taken to the messages, not the top of the page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    server.permission = { wa_opt_out: false, wa_opt_out_number: "" };
+    render(<Messages user={owner} leads={[ada]} />);
+    const writing = await box();
+    act(() => writing.focus());
+    fireEvent.change(writing, { target: { value: "half a message" } });
+    server.permission = { wa_opt_out: true, wa_opt_out_number: "14165550101" };
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(writing).not.toBeInTheDocument();
+    const messages = screen.getByRole("region", { name: "Messages with Ada" });
+    expect(messages).toHaveFocus();
+    server.permission = { wa_opt_out: false, wa_opt_out_number: "14165550101" };
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(await box()).toHaveValue("half a message");
+    expect(messages).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a client without a number or email says what is missing", async () => {
   render(<Messages user={owner} leads={[{ id: "cy", name: "Cy Example" }]} />);
   expect(await screen.findByRole("heading", { name: "No WhatsApp number for this client" })).toBeVisible();
   expect(screen.getByText(/There is no phone number or email for Cy yet/)).toBeVisible();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("the count of clients found is heard, and does not make the page longer than the window", async () => {
+  render(<Messages user={owner} leads={[ada, ben]} />);
+  fireEvent.change(await screen.findByLabelText("Search clients"), { target: { value: "ada" } });
+  expect(screen.getByText("1 client found.")).toHaveAttribute("role", "status");
+  // It is hidden by position, so the list that scrolls has to be what it is placed in.
+  const styles = fs.readFileSync("src/components/Messages.css", "utf8");
+  expect(styles).toMatch(/\.msg-clients-scroll \{(?=[^}]*position: relative)[^}]*overflow-y: auto/);
 });
 
 test("the client's name opens their details only when the page can", async () => {

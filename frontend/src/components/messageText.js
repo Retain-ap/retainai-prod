@@ -394,6 +394,23 @@ export function inferParamKindsFromBody(bodyText, count, templateName = "") {
   return kinds;
 }
 
+// What a placeholder written with a name stands for. Any other name keeps its own words and starts empty.
+const KIND_OF_NAME = [
+  ["lead_name", /^((client|customer|guest|lead)_)?(first_)?name$/],
+  ["user_name", /^sender(_name)?$/],
+  ["business", /^(business|company|salon)(_name)?$/],
+  ["service", /^service(_name)?$/],
+  ["date", /^((appointment|booking|visit|call)_)?(date|day)$/],
+  ["time", /^((appointment|booking|visit|call)_)?(time|hour)$/],
+];
+const isNamed = (key) => /\D/.test(key || "");
+
+/** What each field of an approved template holds. Only numbered fields are guessed from the words around them. */
+export function paramKinds(bodyText, count, templateName, keys) {
+  if (!(keys || []).some(isNamed)) return inferParamKindsFromBody(bodyText, count, templateName);
+  return keys.map((key) => KIND_OF_NAME.find(([, names]) => names.test(LOWER(key)))?.[0] || null);
+}
+
 function valueForKind(kind, { user, lead, input, suggestion }) {
   switch (kind) {
     case "lead_name":
@@ -416,8 +433,7 @@ function valueForKind(kind, { user, lead, input, suggestion }) {
       return "";
     case "location":
       return lead?.location || user?.location || "";
-    case "service":
-      return Array.isArray(lead?.tags) && lead.tags.length ? lead.tags[0] : "";
+    case "service": // A client's tags are not services: "VIP", "Needs Attention".
     case "price":
       return "";
     case "email":
@@ -429,7 +445,7 @@ function valueForKind(kind, { user, lead, input, suggestion }) {
   }
 }
 
-export function friendlyLabelForKind(kind, i, templateName = "") {
+export function friendlyLabelForKind(kind, i, templateName = "", key = "") {
   const n = LOWER(templateName);
 
   if (kind === "provider_name") return /technician|tech/.test(n) ? "Technician name" : "Your name";
@@ -467,7 +483,7 @@ export function friendlyLabelForKind(kind, i, templateName = "") {
     case "phone":
       return "Phone";
     default:
-      return `Field ${i + 1}`;
+      return isNamed(key) ? templateTitle(key) : `Field ${i + 1}`;
   }
 }
 
@@ -509,7 +525,7 @@ export function fieldHintForKind(kind, templateName = "") {
     case "phone":
       return "(416) 555-0142";
     default:
-      return "Enter value";
+      return "";
   }
 }
 
@@ -631,6 +647,7 @@ export function normalizeThreadMessages(rawMessages, userEmail, leadId) {
         direction:
           m?.direction ||
           (m?.from === "user" ? "outbound" : "inbound"),
+        ...(m?.type === "template" ? { _rendered_template: true } : {}),
       }))
     : [];
   const payloadIndexes = [];
