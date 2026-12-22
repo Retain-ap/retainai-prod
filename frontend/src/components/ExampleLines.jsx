@@ -71,7 +71,7 @@ export function ExampleList({ large = true }) {
                 detail={rhythmDetail(item)}
                 item={item}
                 today={TODAY}
-                words={visitState(item) === "booked" ? "Booked today, 9:30 am" : ""}
+                words={visitState(item) === "booked" ? <>Booked today<span className="lp-time">, 9:30{"\u00a0"}AM</span></> : ""}
               />
             ))}
           </ul>
@@ -89,7 +89,7 @@ export function RhythmLine({ label = false }) {
     <div className="lp-rhythm-line">
       <span className="lp-gaps" aria-hidden="true">
         {visits.slice(1).map((day, index) => (
-          <span key={day} style={{ "--n": visits[index], "--w": day - visits[index] }}>{day - visits[index]} days</span>
+          <span key={day} style={{ "--n": visits[index], "--w": day - visits[index] }}><b>{day - visits[index]} days</b></span>
         ))}
       </span>
       <VisitLine item={LILY} today={TODAY} label={label} />
@@ -106,14 +106,14 @@ export function RhythmFigure() {
           <span className="lp-today" aria-hidden="true"><b>Today</b></span>
           <RhythmLine label />
         </div>
-        <figcaption>Example data. Lily Pham’s visits come about every 28 days. She was expected on November 29, and today is December 22.</figcaption>
+        <figcaption>Example data. Lily Pham comes in about every 28 days. She was expected on November 29, so on December 22 she is 23 days late.</figcaption>
       </VisitAxis>
     </figure>
   );
 }
 
 const HOW = [
-  ["Completed visits are counted", "Each time you complete a booking, its date joins the client’s line. Cancelled bookings and no-shows do not."],
+  ["Completed visits are counted", <>Each time you complete a booking, its date joins the client’s line. Cancelled bookings and <span className="lp-whole">no-shows</span> do not.</>],
   ["The middle gap is the rhythm", "Lily’s gaps run from 27 to 29 days. RetainAI takes the middle one, 28, so a single early or late visit does not throw it off."],
   ["The expected day passes", "Lily was expected on November 29 and has nothing booked. On December 22 she is 23 days late, so she is on your list."],
 ];
@@ -162,7 +162,7 @@ function TryRow({ id, detail, before, after, doneState = "", action, doneText, s
             actions={(
               <>
                 {done ? <span key="done" className="lp-done"><LuCheck aria-hidden="true" /> {doneText}</span> : null}
-                <button key="press" type="button" className={`product-button${done ? " quiet" : ""}`} onClick={() => setDone(!done)}>
+                <button key="press" type="button" className="product-button" onClick={() => setDone(!done)}>
                   {done ? "Undo" : action}
                 </button>
               </>

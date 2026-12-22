@@ -125,3 +125,12 @@ test("/partners serves its terms and live product benefits before JavaScript", (
   expect(text).toContain("earnings are not guaranteed");
   expect(doc.querySelectorAll("h1")).toHaveLength(1);
 });
+
+test("the header links work before JavaScript, and each one has somewhere to land", () => {
+  const load = (route) => new DOMParser().parseFromString(buildRouteHtml(homepage, route, routeMeta[route], { indexable: true }), "text/html");
+  const links = [...load("/about").querySelectorAll(".lp-nav-links a")].map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["/#how-it-works", "/features", "/pricing", "/pricing#faq", "/retention-crm-for-service-businesses"]);
+  expect(links.filter((link) => !routeMeta[link.split("#")[0]])).toEqual([]);
+  expect(load("/").getElementById("how-it-works")).not.toBeNull();
+  expect(load("/pricing").getElementById("faq")).not.toBeNull();
+});

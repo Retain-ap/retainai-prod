@@ -61,6 +61,8 @@ export function OwnerBlock({ proof = proofContent, walkthrough = false }) {
   );
 }
 
+const inWords = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-CA", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+
 /**
  * The real workspace, photographed. `productCapture.phone` (src, alt, width,
  * height) is optional: with it, phones get the phone picture at a size they
@@ -80,7 +82,7 @@ export function ProductCapture({ proof = proofContent }) {
           <img src={phone.src} alt={phone.alt} width={phone.width} height={phone.height} loading="lazy" decoding="async" />
         </a>
       )}
-      <figcaption><strong>Actual RetainAI workspace · example data</strong><span>Captured {capture.capturedOn}. Open the image to see the details.</span></figcaption>
+      <figcaption><strong>Actual RetainAI workspace · example data</strong><span>Captured <time dateTime={capture.capturedOn}>{inWords(capture.capturedOn)}</time>. Open the image to see the details.</span></figcaption>
     </figure>
   );
 }
