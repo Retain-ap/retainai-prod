@@ -66,7 +66,8 @@ export default function TeamSettings({ user }) {
   // What is on screen stays there while the list is read again. Only the newest
   // answer counts, and a role still being saved stays as it was chosen here.
   const newestRead = useRef(0);
-  const loadTeam = useCallback(async () => {
+  const listed = useRef(false);
+  const loadTeam = useCallback(async (event) => {
     if (!userEmail) return;
     const turn = ++newestRead.current;
     try {
@@ -82,9 +83,11 @@ export default function TeamSettings({ user }) {
       setInvites(Array.isArray(inviteData?.invites) ? inviteData.invites : []);
       setServerCanManage(allowed);
       setError("");
+      listed.current = true;
       setPhase("ready");
     } catch (failure) {
       if (turn !== newestRead.current) return;
+      if (listed.current && event?.detail?.quiet) return;
       setError(failure.message);
       setPhase((current) => (current === "loading" ? "failed" : current));
     }
@@ -126,7 +129,8 @@ export default function TeamSettings({ user }) {
       savingRoles.delete(member.email);
       setHeldRoles((held) => held.filter((email) => email !== member.email));
       // The list may have been opened again since, and a lost answer may still have been saved.
-      window.dispatchEvent(new Event(TEAM_CHANGED));
+      // Quiet, because how the change went is already said.
+      window.dispatchEvent(new CustomEvent(TEAM_CHANGED, { detail: { quiet: true } }));
     }
   };
 
