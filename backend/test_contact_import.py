@@ -245,6 +245,29 @@ class ImportApiTests(unittest.TestCase):
                                                      content_type="multipart/form-data")
         self.assertEqual(anonymous.status_code, 401)
 
+    def test_google_import_logs_omit_account_and_provider_body(self):
+        from contextlib import redirect_stdout
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(app_imports, "_get_token", return_value={"access_token": "fixture"}), \
+             patch.object(app_imports, "_fetch_connections", side_effect=[{}, RuntimeError("private content")]):
+            for status in (200, 500):
+                response = self.client.post("/api/google/import-now", headers={"Origin": "http://localhost:3000"})
+                self.assertEqual(response.status_code, status)
+        for private in (self.owner, "private content"):
+            self.assertNotIn(private, output.getvalue())
+
+    def test_deleting_another_owner_preserves_history_and_undo(self):
+        import app_account
+
+        other = "another-owner@example.com"
+        preview = self._preview("clients.csv", _csv(["Name", "Email"], ["Pat", other])).get_json()
+        import_id = self._commit(preview).get_json()["import"]["id"]
+        before = app_imports._load_json_file(app_imports.IMPORT_HISTORY_FILE, {})[self.owner]
+        app_account._purge_workspace_json(other)
+        self.assertEqual(app_imports._load_json_file(app_imports.IMPORT_HISTORY_FILE, {})[self.owner], before)
+        self.assertIn(other, self._by_email())
+        self.assertEqual(self._undo(import_id).get_json()["removed_contacts"], 1)
+
     def test_undo_removes_only_that_import_and_restores_changed_contacts(self):
         self._commit(self._preview("a.csv", _csv(["Name", "Email"], ["Sam", "sam@example.com"])).get_json())
         second = self._preview("b.csv", _csv(["Name", "Email"], ["Samuel", "sam@example.com"], ["Pat", "pat@example.com"])).get_json()

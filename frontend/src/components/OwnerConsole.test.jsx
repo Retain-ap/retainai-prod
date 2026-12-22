@@ -141,3 +141,11 @@ test("checks, then updates, the customer email templates on the server", async (
   expect(await screen.findByText(/Updated/)).toBeInTheDocument();
   expect(calls).toEqual(["GET", "POST"]);
 });
+
+test("unused feature switches are neither requested nor shown", async () => {
+  global.fetch = vi.fn().mockResolvedValue(response({ accounts: [], recorded_mrr: {}, integrations: {} }));
+  render(<OwnerConsole />);
+  await screen.findByRole("tab", { name: "Customer Accounts" });
+  expect(screen.queryByRole("tab", { name: "Feature Controls" })).toBeNull();
+  expect(global.fetch.mock.calls.some(([url]) => url.includes("owner/features"))).toBe(false);
+});

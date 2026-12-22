@@ -114,7 +114,7 @@ def _receipt_for(ctx):
         window_days=window_days,
     )
     receipt["period"] = {"since": since, "until": until, "timezone": zone}
-    receipt["stripe_connected"] = bool(ctx["account_id"])
+    receipt.update(core.stripe_readiness.profile(core.DATA_ROOT, ctx["owner"]))
     receipt["currencies"] = sorted(vr.CURRENCY_EXPONENTS)
     return receipt
 
@@ -196,7 +196,8 @@ def record_payment():
     if not isinstance(body, dict):
         return jsonify({"error": "Send the payment as a JSON object."}), 400
     lead_id = str(body.get("lead_id") or "").strip()
-    lead = next((row for row in load_user_leads(ctx["workspace"]) if isinstance(row, dict) and str(row.get("id") or "") == lead_id), None)
+    contacts = [row for row in load_user_leads(ctx["workspace"]) if isinstance(row, dict)]
+    lead = next((row for row in contacts if str(row.get("id") or "") == lead_id), None)
     if not lead:
         return jsonify({"error": "Choose a customer from this workspace."}), 400
     try:
@@ -205,6 +206,7 @@ def record_payment():
         record, created = revenue_store.add_manual(
             ctx["workspace"], body, lead=lead, recorded_by=ctx["email"], now=_now(),
             timezone_name=ctx["timezone"],
+            unique_email=sum(vr._email(row.get("email")) == vr._email(lead.get("email")) for row in contacts) == 1,
             bookings=(core.load_appointments() or {}).get(ctx["workspace"]) or [], guard=ctx["guard"],
         )
     except vr.EvidenceError as exc:

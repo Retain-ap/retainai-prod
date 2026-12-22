@@ -12,6 +12,8 @@ from uuid import uuid4
 from flask import Blueprint, Response, jsonify, request, send_file, session
 from werkzeug.security import generate_password_hash
 
+from app_team import _all_members
+from export_privacy import clean_export
 from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_leads, load_users, save_users
 
 
@@ -221,14 +223,7 @@ def _account_row(email, record, leads_by_user, users):
     leads = leads_by_user.get(email, []) if isinstance(leads_by_user, dict) else []
     if not isinstance(leads, list):
         leads = []
-    team_count = sum(
-        1
-        for key, member in users.items()
-        if str(key).startswith("user::")
-        and isinstance(member, dict)
-        and _norm(member.get("org_id")) == email
-        and _norm(key.replace("user::", "")) != email
-    )
+    team_count = len(_all_members(users, email)) - 1
     trial_start = _parse_datetime(record.get("trial_start"))
     trial_end = (
         trial_start + datetime.timedelta(days=14) if trial_start else None
@@ -304,29 +299,15 @@ def _account_row(email, record, leads_by_user, users):
 
 
 def _safe_account_export(target, account, users, leads):
-    blocked = {
-        "password", "password_hash", "google_refresh_token", "meta_access_token",
-        "whatsapp_token", "access_token", "refresh_token", "totp_secret",
-        "two_factor_secret",
-    }
-    clean = lambda record: {
-        key: value
-        for key, value in record.items()
-        if key not in blocked and "token" not in key.lower() and "secret" not in key.lower()
-    }
-    team = [
-        clean(member)
-        for member in users.values()
-        if isinstance(member, dict) and _norm(member.get("org_id")) == target
-    ]
-    return {
+    team = _all_members(users, target)
+    return clean_export({
         "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "workspace": target,
-        "profile": clean(account),
+        "profile": account,
         "team": team,
         "contacts": leads.get(target, []) if isinstance(leads, dict) else [],
         "notice": "Credentials, session data, encryption secrets and access tokens are excluded.",
-    }
+    })
 
 
 @owner_bp.get("/api/owner/access")

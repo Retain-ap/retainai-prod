@@ -911,10 +911,20 @@
   color: #f7cb53;
 }
 
+.settings-content .account-card-actions button,
+.settings-content .team-primary-btn,
+.settings-content .team-secondary-btn,
+.settings-content .team-role-select,
+.settings-content .team-icon-btn,
+.settings-content .team-text-btn,
+.settings-content .team-modal button {
+  min-height: 44px;
+}
+
 .team-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 1100;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -924,6 +934,8 @@
 }
 
 .team-modal {
+  max-height: 100%;
+  overflow-y: auto;
   position: relative;
   width: min(100%, 480px);
   border: 1px solid #3a3a41;
@@ -937,8 +949,8 @@
   position: absolute;
   top: 14px;
   right: 14px;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border-radius: 8px;
   border: 1px solid #393940;
   background: #29292e;

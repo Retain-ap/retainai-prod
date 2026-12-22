@@ -71,7 +71,7 @@ test("records an owner payment with an idempotency key and reads Stripe on reque
   mockApi();
   const appointments = [
     { _backend: { id: "appt-a", lead_id: "a", status: "completed" }, lead: { id: "a" }, date: "2026-11-01", time: "10:00", title: "Cut" },
-    { _backend: { id: "appt-x", lead_id: "x", status: "completed" }, lead: { id: "x" }, date: "2026-11-01", time: "11:00", title: "Other customer" },
+    { _backend: { id: "appt-x", lead_id: "x", status: "completed" }, lead: { id: "a" }, date: "2026-11-01", time: "11:00", title: "Other customer" },
     { _backend: { id: "appt-c", lead_id: "a", status: "cancelled" }, lead: { id: "a" }, date: "2026-11-02", time: "10:00", title: "Cancelled" },
   ];
   render(<ValueReceipt leads={[{ id: "a", name: "Ana" }]} appointments={appointments} />);
@@ -109,4 +109,10 @@ test("requests the chosen period and formats currencies without mixing them", as
   expect(calls[calls.length - 1].url).toMatch(/since=\d{4}-\d{2}-\d{2}&until=\d{4}-\d{2}-\d{2}/);
   expect(formatMinor(5000, "jpy")).toMatch(/5,000/);
   expect(formatMinor(12345, "usd")).toMatch(/123\.45/);
+});
+
+test("links to Stripe setup from the empty view", async () => {
+  mockApi({ body: { ...receipt, stripe_connected: false } });
+  render(<ValueReceipt />);
+  expect(await screen.findByRole("link", { name: "Connect Stripe" })).toHaveAttribute("href", "/app?tab=integrations");
 });

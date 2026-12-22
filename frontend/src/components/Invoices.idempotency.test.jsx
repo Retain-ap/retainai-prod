@@ -42,6 +42,8 @@ function fill() {
 test("retrying the same invoice form reuses its idempotency key; a new invoice gets a new one", async () => {
   render(<Invoices user={user} leads={[]} />);
   fireEvent.click(await screen.findByRole("button", { name: "+ New Invoice" }));
+  expect(screen.getByRole("dialog", { name: "New Invoice" })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Client email" })).toBeRequired();
   fill();
   fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
   expect(await screen.findByText(/Trying again is safe/)).toBeInTheDocument();
@@ -55,4 +57,43 @@ test("retrying the same invoice form reuses its idempotency key; a new invoice g
   fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
   await waitFor(() => expect(posts).toHaveLength(3));
   expect(posts[2].idempotency_key).not.toBe(posts[0].idempotency_key);
+});
+
+test("links to Stripe setup from the empty view", async () => {
+  render(<Invoices user={{ ...user, stripe_connected: false }} leads={[]} />);
+  expect(await screen.findByRole("link", { name: "Connect Stripe" })).toHaveAttribute("href", "/app?tab=integrations");
+});
+
+test("only collectible rows offer a reminder and a pending click cannot repeat", async () => {
+  const invoices = ["paid", "void", "open", "open"].map((status, index) => ({
+    status, id: String(index), amount_remaining: index === 3 ? 0 : 50, amount_due: 80,
+  }));
+  global.fetch = vi.fn(async (url, options) => {
+    if (url.endsWith("/send")) {
+      posts.push(JSON.parse(options.body));
+      return new Promise(() => {});
+    }
+    return json({ invoices });
+  });
+  render(<Invoices user={user} leads={[]} />);
+  const button = await screen.findByRole("button", { name: /Send reminder/ });
+  expect(screen.getAllByRole("button", { name: /View invoice/ })).toHaveLength(4);
+  fireEvent.click(button);
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].idempotency_key).toBeTruthy();
+});
+
+test("Show older appends the next Stripe page without losing newer invoices", async () => {
+  global.fetch = vi.fn(async url => {
+    const older = url.includes("starting_after=in_1");
+    return json({ invoices: [{ id: older ? "in_2" : "in_1", customer_name: older ? "Ben" : "Ana", amount_due: 80 }],
+      next_cursor: older ? null : "in_1" });
+  });
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show older" }));
+  expect(await screen.findByText("Ben")).toBeInTheDocument();
+  expect(screen.getByText("Ana")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
 });

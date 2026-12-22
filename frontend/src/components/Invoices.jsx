@@ -1,3 +1,4 @@
+import StripeSetupLink from "./StripeSetupLink";
 import React, { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { EyeIcon, BellIcon, ArrowTopRightOnSquareIcon } from "@heroicons/react/24/outline";
 import { API_BASE } from "../config";
@@ -12,10 +13,14 @@ function newSubmissionKey() {
 const CURRENCIES = ["usd", "cad", "eur", "gbp", "aud"];
 
 export default function Invoices({ user, leads }) {
+  const [cursor, setCursor] = useState(null);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [invoices, setInvoices] = useState([]);
   const [account, setAccount] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [sending, setSending] = useState(false);
+  const [reminding, setReminding] = useState("");
+  const reminderKeys = useRef(new Map());
   const [message, setMessage] = useState("");
   const [dashboardUrl, setDashboardUrl] = useState("");
 
@@ -103,24 +108,28 @@ export default function Invoices({ user, leads }) {
     }
   }, [API, canManageBilling, fetchJson, user?.stripe_connected, workspaceEmail]);
 
-  const loadInvoices = useCallback(async () => {
+  const loadInvoices = useCallback(async (after = "") => {
     const requestId = ++invoicesRequestRef.current;
     if (!canManageBilling || !workspaceEmail || !user?.stripe_connected) {
       setInvoices([]);
+      setCursor(null);
+      setLoadingPage(false);
       return;
     }
 
+    setLoadingPage(true);
+    const params = new URLSearchParams({ user_email: workspaceEmail });
+    if (after) params.set("starting_after", after);
     try {
-      const js = await fetchJson(
-        `${API}/api/stripe/invoices?user_email=${encodeURIComponent(workspaceEmail)}`
-      );
+      const js = await fetchJson(`${API}/api/stripe/invoices?${params}`);
       if (requestId !== invoicesRequestRef.current) return;
-      setInvoices(Array.isArray(js?.invoices) ? js.invoices : []);
-    } catch (err) {
-      if (requestId !== invoicesRequestRef.current) return;
-      console.error("Failed to load invoices", err);
-      setInvoices([]);
-      setMessage(`❌ ${err.message || "Failed to load invoices"}`);
+      const rows = Array.isArray(js?.invoices) ? js.invoices : [];
+      setInvoices(previous => after ? [...previous, ...rows] : rows);
+      setCursor(js.next_cursor || null);
+    } catch {
+      if (requestId === invoicesRequestRef.current) setMessage("Could not load invoices. Please try again.");
+    } finally {
+      if (requestId === invoicesRequestRef.current) setLoadingPage(false);
     }
   }, [API, canManageBilling, fetchJson, user?.stripe_connected, workspaceEmail]);
 
@@ -128,6 +137,7 @@ export default function Invoices({ user, leads }) {
     accountRequestRef.current += 1;
     invoicesRequestRef.current += 1;
     setAccount(null);
+    setCursor(null);
     setInvoices([]);
     setDashboardUrl("");
     setMessage("");
@@ -152,7 +162,8 @@ export default function Invoices({ user, leads }) {
   if (!user?.stripe_connected) {
     return (
       <div style={styles.notConnected}>
-        <p>Please connect your Stripe account to view and create invoices.</p>
+        <p>{user?.stripe_status === "unknown" ? "We could not check Stripe. Try again in Settings." : "Set up Stripe to view and create invoices."}</p>
+        <StripeSetupLink status={user?.stripe_status} />
       </div>
     );
   }
@@ -231,6 +242,9 @@ export default function Invoices({ user, leads }) {
 
       if (data.success) {
         if (Array.isArray(data.invoices)) {
+          invoicesRequestRef.current += 1;
+          setLoadingPage(false);
+          setCursor(data.next_cursor || null);
           setInvoices(data.invoices);
         } else if (data.invoice) {
           setInvoices((prev) => [data.invoice, ...prev]);
@@ -267,22 +281,29 @@ export default function Invoices({ user, leads }) {
   };
 
   const handleResend = async (inv) => {
+    if (reminding) return;
+    setReminding(inv.id);
+    const scope = JSON.stringify([workspaceEmail, inv.id]);
+    if (!reminderKeys.current.has(scope)) reminderKeys.current.set(scope, newSubmissionKey());
     setMessage("");
     try {
       const data = await fetchJson(`${API}/api/stripe/invoice/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoice_id: inv.id, user_email: workspaceEmail }),
+        body: JSON.stringify({ invoice_id: inv.id, idempotency_key: reminderKeys.current.get(scope) }),
       });
 
       if (data.success) {
-        setMessage("✅ Invoice email re-sent!");
+        reminderKeys.current.delete(scope);
+        setMessage("✅ Reminder sent.");
       } else {
         setMessage(`❌ ${data.error || "Could not resend."}`);
       }
     } catch (e3) {
-      console.error(e3);
-      setMessage(`❌ ${e3.message || "Server error resending"}`);
+      setMessage(e3.message || "Could not send the reminder.");
+      await loadInvoices();
+    } finally {
+      setReminding("");
     }
   };
 
@@ -297,7 +318,7 @@ export default function Invoices({ user, leads }) {
       <div className="invoices-header" style={styles.header}>
         <div>
           <h2 style={styles.title}>Invoice workspace</h2>
-          <p style={styles.subtitle}>Create, view, and remind leads about invoices.</p>
+          <p style={styles.subtitle}>Send invoices and remind clients about unpaid balances.</p>
           {account?.id && (
             <div style={styles.accountBadge}>
               <span>Connected account:</span>
@@ -311,7 +332,7 @@ export default function Invoices({ user, leads }) {
         </div>
 
         <div className="invoices-header-actions" style={{ display: "flex", gap: 8 }}>
-          <button style={styles.secondaryBtn} onClick={loadInvoices}>
+          <button style={styles.secondaryBtn} onClick={() => loadInvoices()} disabled={loadingPage}>
             Refresh
           </button>
 
@@ -320,7 +341,7 @@ export default function Invoices({ user, leads }) {
             Open in Stripe
           </button>
 
-          <button style={styles.newInvoiceBtn} onClick={() => setShowModal(true)}>
+          <button style={styles.newInvoiceBtn} onClick={() => { setMessage(""); setShowModal(true); }}>
             + New Invoice
           </button>
         </div>
@@ -337,8 +358,8 @@ export default function Invoices({ user, leads }) {
         </div>
       )}
 
-      {message && (
-        <div style={message.startsWith("✅") ? styles.successMsg : styles.errorMsg}>
+      {!showModal && message && (
+        <div role="status" style={message.startsWith("✅") ? styles.successMsg : styles.errorMsg}>
           {message}
         </div>
       )}
@@ -347,7 +368,7 @@ export default function Invoices({ user, leads }) {
         <table style={styles.table}>
           <thead style={styles.thead}>
             <tr>
-              {["Customer", "Amount", "Due", "Status", "Actions"].map((h) => (
+              {["Client", "Amount", "Due", "Status", "Actions"].map((h) => (
                 <th key={h} style={styles.th}>{h}</th>
               ))}
             </tr>
@@ -379,8 +400,17 @@ export default function Invoices({ user, leads }) {
                   {inv.status}
                 </td>
                 <td style={{ ...styles.td, display: "flex", gap: 12 }}>
-                  <EyeIcon style={styles.icon} onClick={() => handleView(inv.invoice_url)} />
-                  <BellIcon style={styles.icon} onClick={() => handleResend(inv)} />
+                  <button type="button" style={styles.iconButton} aria-label={`View invoice ${inv.number || inv.id}`}
+                    disabled={!inv.invoice_url} onClick={() => handleView(inv.invoice_url)}>
+                    <EyeIcon aria-hidden="true" style={styles.icon} />
+                  </button>
+                  {inv.status === "open" && inv.amount_remaining > 0 && (
+                    <button type="button" style={styles.iconButton}
+                      aria-label={`Send reminder for invoice ${inv.number || inv.id}`}
+                      disabled={Boolean(reminding)} onClick={() => handleResend(inv)}>
+                      <BellIcon aria-hidden="true" style={styles.icon} />
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -388,20 +418,28 @@ export default function Invoices({ user, leads }) {
         </table>
       </div>
 
+      {cursor && (
+        <button type="button" style={{ ...styles.secondaryBtn, minHeight: 44 }} disabled={loadingPage}
+          onClick={() => { setMessage(""); loadInvoices(cursor); }}>
+          {loadingPage ? "Loading…" : "Show older"}
+        </button>
+      )}
+
       {showModal && (
         <div className="invoices-modal-backdrop" style={styles.modalBg} onClick={() => setShowModal(false)}>
-          <div className="invoices-modal" style={styles.modal} onClick={(e) => e.stopPropagation()}>
+          <div className="invoices-modal" role="dialog" aria-modal="true" aria-label="New Invoice" style={styles.modal} onClick={(e) => e.stopPropagation()}>
             <h3 style={styles.modalTitle}>New Invoice</h3>
 
+            {message && <p role="alert" style={styles.errorMsg}>{message}</p>}
             <form onSubmit={handleSubmit}>
               {[
-                { label: "Customer Name", name: "customer_name", type: "text" },
-                { label: "Customer Email", name: "customer_email", type: "email" },
+                { label: "Client name", name: "customer_name", type: "text" },
+                { label: "Client email", name: "customer_email", type: "email" },
                 { label: "Item / Service", name: "item_name", type: "text" },
               ].map((fld) => (
                 <div key={fld.name}>
-                  <label style={styles.label}>{fld.label}</label>
-                  <input
+                  <label style={styles.label} htmlFor={fld.name}>{fld.label}</label>
+                  <input id={fld.name}
                     style={styles.input}
                     required
                     type={fld.type}
@@ -415,10 +453,10 @@ export default function Invoices({ user, leads }) {
 
               <div style={{ display: "flex", gap: 16 }}>
                 <div style={{ flex: 1 }}>
-                  <label style={styles.label}>
+                  <label style={styles.label} htmlFor="invoice-Price">
                     Price ({(form.currency || "usd").toUpperCase()})
                   </label>
-                  <input
+                  <input id="invoice-Price"
                     style={styles.input}
                     required
                     type="number"
@@ -432,8 +470,8 @@ export default function Invoices({ user, leads }) {
                 </div>
 
                 <div style={{ flex: 1 }}>
-                  <label style={styles.label}>Quantity</label>
-                  <input
+                  <label style={styles.label} htmlFor="invoice-Quantity">Quantity</label>
+                  <input id="invoice-Quantity"
                     style={styles.input}
                     required
                     type="number"
@@ -447,8 +485,8 @@ export default function Invoices({ user, leads }) {
               </div>
 
               <div>
-                <label style={styles.label}>Currency</label>
-                <select
+                <label style={styles.label} htmlFor="invoice-Currency">Currency</label>
+                <select id="invoice-Currency"
                   style={{ ...styles.input, appearance: "none", cursor: "pointer" }}
                   value={form.currency}
                   onChange={(e) =>
@@ -569,6 +607,7 @@ const styles = {
   tbody: { color: "#ddd" },
   tr: { borderBottom: "1px solid #252525" },
   td: { padding: "10px 8px", fontSize: 14 },
+  iconButton: { minHeight: 44, minWidth: 44, background: "transparent", border: 0 },
   icon: { width: 20, height: 20, cursor: "pointer", color: "#635bff" },
   modalBg: {
     position: "fixed",
@@ -577,7 +616,7 @@ const styles = {
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    zIndex: 999,
+    zIndex: 1100,
   },
   modal: {
     background: "#232325",

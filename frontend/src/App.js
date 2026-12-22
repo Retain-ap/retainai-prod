@@ -6,6 +6,7 @@ import MarketingPage from "./pages/MarketingPage";
 import publicContent from "./publicContent.json";
 import Login from "./components/Login";
 import Signup from "./components/Signup";
+import SignOutGate from "./components/SignOutGate";
 import ProtectedRoute from "./components/ProtectedRoute";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
@@ -191,7 +192,7 @@ export function AppRoutes() {
       <Route path="/partners" element={<Partners />} />
       <Route path="/lost-revenue-scan" element={<LostRevenueScan />} />
       <Route path="/r/:code" element={<ReferralRedirect />} />
-      <Route path="/login" element={<Login />} />
+      <Route path="/login" element={<SignOutGate><Login /></SignOutGate>} />
       <Route path="/signup" element={<Signup />} />
       <Route
         path="/app/*"

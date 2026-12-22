@@ -212,7 +212,7 @@ describe("MyDay screen", () => {
   it("asks to connect Stripe when it isn't connected", async () => {
     render(<MyDay user={{ ...owner, stripe_connected: false }} leads={[]} appointments={[]} timeZone={ZONE} />);
     expect(await screen.findByRole("button", { name: "Turn on" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect Stripe" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Connect Stripe" })).toHaveAttribute("href", "/app?tab=integrations");
     expect(calls.some((c) => c.url.includes("/api/stripe/invoices"))).toBe(false);
     expect(screen.getByText(/Nothing booked today/)).toBeInTheDocument();
   });

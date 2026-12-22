@@ -413,7 +413,7 @@ def _upsert_leads_google(user_email, mapped):
 
     existing, changed = _ensure_unique_ids(existing)
     if changed:
-        print(f"[GOOGLE IMPORT] normalized lead IDs for {user_email}")
+        print("[GOOGLE IMPORT] normalized contact IDs")
 
     _save_leads_bucket(user_email, existing)
     return {
@@ -831,8 +831,8 @@ def google_import_now():
                     tok[k] = v
             tok["obtained_at"] = int(time.time())
             _set_token(user_email, tok)
-        except Exception as e:
-            print("[GOOGLE IMPORT NOW] refresh failed:", e)
+        except Exception:
+            print(f"[GOOGLE IMPORT NOW] refresh failed event={uuid4().hex}")
 
     try:
         sync_token = _get_sync_token(user_email)
@@ -859,7 +859,7 @@ def google_import_now():
                         pass
                     return jsonify({"status": "error", "error": "insufficient_scope"}), 400
 
-                print("[GOOGLE IMPORT NOW] 403 requesting sync token; retrying without it. Body:", resp["forbidden"])
+                print("[GOOGLE IMPORT NOW] 403 requesting sync token; retrying without it.")
                 want_sync_token = False
                 page_token = None
                 all_people = []
@@ -886,17 +886,17 @@ def google_import_now():
         if new_sync:
             _set_sync_token(user_email, new_sync)
 
-        print(f"[GOOGLE IMPORT NOW] user={user_email} fetched={len(all_people)} summary={summary} new_sync={'yes' if new_sync else 'no'}")
+        print(f"[GOOGLE IMPORT NOW] fetched={len(all_people)} event={uuid4().hex}")
         return jsonify({"status": "ok", "fetched": len(all_people), "summary": summary})
     except requests.HTTPError as e:
         try:
             body = e.response.json()
         except Exception:
             body = {"text": getattr(e.response, "text", str(e))}
-        print("[GOOGLE IMPORT NOW] HTTP error:", e, "body:", body)
+        print(f"[GOOGLE IMPORT NOW] HTTP error event={uuid4().hex}")
         return jsonify({"status": "error", "error": "people_api_failed", "details": body}), 500
-    except Exception as e:
-        print("[GOOGLE IMPORT NOW] error:", e)
+    except Exception:
+        print(f"[GOOGLE IMPORT NOW] error event={uuid4().hex}")
         return jsonify({"status": "error", "error": "people_api_failed"}), 500
 
 @imports_bp.route("/api/google/debug-list")
@@ -932,10 +932,10 @@ def google_debug_list():
             body = e.response.json()
         except Exception:
             body = {"text": getattr(e.response, "text", str(e))}
-        print("[GOOGLE DEBUG LIST] HTTP error:", e, "body:", body)
+        print(f"[GOOGLE DEBUG LIST] HTTP error event={uuid4().hex}")
         return jsonify({"error": "people_api_failed", "details": body}), 500
-    except Exception as e:
-        print("[GOOGLE DEBUG LIST] error:", e)
+    except Exception:
+        print(f"[GOOGLE DEBUG LIST] error event={uuid4().hex}")
         return jsonify({"error": "people_api_failed"}), 500
 
 @imports_bp.route("/api/google/authorize")
@@ -986,8 +986,8 @@ def google_people_oauth_callback():
     # Exchange auth code → tokens
     try:
         token_payload = _exchange_code_for_tokens(code)
-    except Exception as e:
-        print("[GOOGLE PEOPLE OAUTH] token exchange failed:", e)
+    except Exception:
+        print(f"[GOOGLE PEOPLE OAUTH] token exchange failed event={uuid4().hex}")
         return Response(_popup_finish_html(redirect_to, message="Could not obtain Google tokens."), mimetype="text/html", status=400)
 
     access_token = token_payload.get("access_token")
@@ -1025,7 +1025,7 @@ def google_people_oauth_callback():
                         pass
                     return Response(_popup_finish_html(redirect_to, message="Insufficient Google scope. Please try again."), mimetype="text/html", status=400)
 
-                print("[GOOGLE PEOPLE OAUTH] 403 when requesting sync token; retrying without sync token. Body:", body)
+                print("[GOOGLE PEOPLE OAUTH] 403 when requesting sync token; retrying without sync token.")
                 want_sync_token = False
                 page_token = None
                 all_people = []
@@ -1050,17 +1050,17 @@ def google_people_oauth_callback():
         if sync_token:
             _set_sync_token(user_email, sync_token)
 
-        print(f"[GOOGLE PEOPLE OAUTH] user={user_email} fetched={len(all_people)} summary={summary} new_sync={'yes' if sync_token else 'no'}")
+        print(f"[GOOGLE PEOPLE OAUTH] fetched={len(all_people)} event={uuid4().hex}")
     except requests.HTTPError as e:
         try:
             body = e.response.json()
         except Exception:
             body = {"text": getattr(e.response, "text", str(e))}
-        print("[GOOGLE PEOPLE OAUTH] people API failed:", e, "body:", body)
+        print(f"[GOOGLE PEOPLE OAUTH] people API failed event={uuid4().hex}")
         # Even on failure, send the user back to the app so they can retry
         return Response(_popup_finish_html(redirect_to, message="Google import failed. You can retry from the app."), mimetype="text/html", status=200)
-    except Exception as e:
-        print("[GOOGLE PEOPLE OAUTH] people API failed:", e)
+    except Exception:
+        print(f"[GOOGLE PEOPLE OAUTH] people API failed event={uuid4().hex}")
         return Response(_popup_finish_html(redirect_to, message="Google import failed. You can retry from the app."), mimetype="text/html", status=200)
 
     # Success → return to caller (dashboard by default)

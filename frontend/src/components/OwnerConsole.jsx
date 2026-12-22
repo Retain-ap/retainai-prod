@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FaChartPie,
   FaClipboardList,
-  FaCog,
   FaDatabase,
   FaHeartbeat,
   FaSearch,
@@ -65,7 +64,6 @@ export default function OwnerConsole() {
   const [queue, setQueue] = useState([]);
   const [health, setHealth] = useState(null);
   const [audit, setAudit] = useState([]);
-  const [features, setFeatures] = useState({});
   const [backups, setBackups] = useState([]);
   const [backupChecks, setBackupChecks] = useState({});
   const [emailTemplates, setEmailTemplates] = useState(null);
@@ -91,7 +89,6 @@ export default function OwnerConsole() {
         { name: "success queue", request: ownerRequest("support-queue"), apply: (data) => setQueue(data.queue || []) },
         { name: "system health", request: ownerRequest("health"), apply: setHealth },
         { name: "audit log", request: ownerRequest("audit"), apply: (data) => setAudit(data.audit || []) },
-        { name: "feature controls", request: ownerRequest("features"), apply: (data) => setFeatures(data.features || {}) },
         { name: "backups", request: ownerRequest("backups"), apply: (data) => setBackups(data.backups || []) },
       ];
       const results = await Promise.allSettled(sections.map((section) => section.request));
@@ -102,7 +99,6 @@ export default function OwnerConsole() {
         setQueue([]);
         setHealth(null);
         setAudit([]);
-        setFeatures({});
         setBackups([]);
         return;
       }
@@ -233,21 +229,6 @@ export default function OwnerConsole() {
     }
   }
 
-  async function toggleFeature(key, enabled) {
-    setBusy(`feature:${key}`);
-    try {
-      const data = await ownerRequest("features", {
-        method: "POST",
-        body: JSON.stringify({ key, enabled }),
-      });
-      setFeatures(data.features || {});
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setBusy("");
-    }
-  }
-
   // Checks or upgrades the customer SendGrid templates with the server's own key (CASL sender identity).
   async function emailTemplateRequest(apply) {
     setBusy(apply ? "templates:update" : "templates:check");
@@ -322,7 +303,6 @@ export default function OwnerConsole() {
     ["health", "System Health", <FaHeartbeat />],
     ["backups", "Backups", <FaDatabase />],
     ["audit", "Audit Log", <FaShieldAlt />],
-    ["features", "Feature Controls", <FaCog />],
   ];
 
   return (
@@ -621,24 +601,6 @@ export default function OwnerConsole() {
         </section>
       )}
 
-      {tab === "features" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
-          <div className="product-card-header"><div><h2>Feature Controls</h2><p className="product-card-copy">Release capabilities gradually without redeploying the app.</p></div></div>
-          <div className="insight-list">
-            {[
-              ["retention_briefing", "Retention intelligence"],
-              ["revenue_opportunities", "Revenue opportunities"],
-              ["smart_playbooks", "Smart playbooks"],
-              ["weekly_reports", "Weekly business reports"],
-            ].map(([key, label]) => (
-              <div className="insight-row" key={key}>
-                <div className="insight-row-main"><strong>{label}</strong><small>{key}</small></div>
-                <button className={`product-button ${features[key] ? "primary" : ""}`} disabled={busy === `feature:${key}`} onClick={() => toggleFeature(key, !features[key])}>{features[key] ? "Enabled" : "Disabled"}</button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
       </>}
     </div>
   );

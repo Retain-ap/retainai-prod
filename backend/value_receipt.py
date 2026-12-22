@@ -206,16 +206,22 @@ def _write(path, data):
     os.replace(temp, path)
 
 
-def valid_bookings_for(lead, appointments):
-    """This contact's bookings that can confirm a sale (scheduled or completed)."""
-    lead_id, email = str((lead or {}).get("id") or ""), _email((lead or {}).get("email"))
+def _matches_contact(lead, evidence, unique_email):
+    explicit_id = str(evidence.get("lead_id") or "").strip()
+    if explicit_id:
+        return explicit_id == str(lead.get("id") or "")
+    email = _email(lead.get("email"))
+    return bool(unique_email and email and email == _email(evidence.get("lead_email")))
+
+
+def valid_bookings_for(lead, appointments, *, unique_email=False):
+    """Only fall back to email when one contact owns the address."""
     rows = []
     for appt in appointments or []:
         if not isinstance(appt, dict) or not appt.get("id"):
             continue
         status = str(appt.get("status") or "scheduled").lower()
-        same = (lead_id and str(appt.get("lead_id") or "") == lead_id) or (email and _email(appt.get("lead_email")) == email)
-        if same and status in BOOKING_STATUSES and _utc(appt.get("created_at")):
+        if _matches_contact(lead, appt, unique_email) and status in BOOKING_STATUSES and _utc(appt.get("created_at")):
             rows.append(appt)
     return rows
 
@@ -277,7 +283,7 @@ class RevenueStore:
             bucket["last_sync"] = {"at": synced_at, "complete": bool(complete), "read": len(records), "not_refreshed": not_refreshed}
         return {"added": added, "updated": updated, "not_refreshed": not_refreshed, "complete": bool(complete)}
 
-    def add_manual(self, workspace, payload, *, lead, recorded_by, now, timezone_name="UTC", bookings=(), guard=None):
+    def add_manual(self, workspace, payload, *, lead, recorded_by, now, timezone_name="UTC", bookings=(), guard=None, unique_email=False):
         key = str(payload.get("idempotency_key") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
             raise EvidenceError("A valid idempotency key is required.")
@@ -304,7 +310,7 @@ class RevenueStore:
             paid_at = dt.datetime.combine(paid_on, dt.time(0), zone)
         reference = str(payload.get("reference") or "").strip()[:120]
         booking_id = str(payload.get("appointment_id") or "").strip()
-        if booking_id and booking_id not in {str(row.get("id") or "") for row in valid_bookings_for(lead, bookings)}:
+        if booking_id and booking_id not in {str(row.get("id") or "") for row in valid_bookings_for(lead, bookings, unique_email=unique_email)}:
             raise EvidenceError("Choose one of this customer's bookings, or leave the booking empty.")
         record = {
             "id": f"manual:{key}",
@@ -499,7 +505,7 @@ def collect_followups(workspace, *, log_entries, notifications, chats):
         channel = LEGACY_EMAIL_SUBJECTS.get(str((note or {}).get("subject") or ""))
         if channel and note.get("lead_email") and note.get("timestamp"):
             found.append({
-                "lead_id": "", "lead_email": _email(note["lead_email"]), "channel": channel,
+                "lead_id": str(note.get("lead_id") or ""), "lead_email": _email(note["lead_email"]), "channel": channel,
                 "source": "notification", "sent_at": note["timestamp"], "evidence": "sent-email notification",
             })
     for lead_id, thread in ((chats or {}).items() if isinstance(chats, dict) else []):
@@ -554,9 +560,9 @@ def parse_period(since, until, timezone_name, now):
 
 
 def _lead_for(record, leads_by_id, leads_by_email):
-    if record.get("lead_id") and record["lead_id"] in leads_by_id:
-        return leads_by_id[record["lead_id"]]
-    matches = leads_by_email.get(record.get("customer_email") or "") or []
+    if record.get("lead_id"):
+        return leads_by_id.get(str(record["lead_id"]))
+    matches = leads_by_email.get(_email(record.get("customer_email"))) or []
     return matches[0] if len(matches) == 1 else None
 
 
@@ -569,10 +575,13 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
         if isinstance(lead, dict) and _email(lead.get("email")):
             leads_by_email.setdefault(_email(lead["email"]), []).append(lead)
 
+    def unique_email(lead):
+        return len(leads_by_email.get(_email(lead.get("email")), [])) == 1
+
     def followups_for(lead):
-        lead_id, email = str(lead.get("id") or ""), _email(lead.get("email"))
+        unique = unique_email(lead)
         return sorted(
-            (row for row in followups if (lead_id and row.get("lead_id") == lead_id) or (email and row.get("lead_email") == email)),
+            (row for row in followups if _matches_contact(lead, row, unique)),
             key=lambda row: row["_at"],
         )
 
@@ -625,7 +634,7 @@ def build_receipt(*, records, leads, followups, appointments, start, end, window
                 confirmations.append({"kind": "invoice", "at": _utc(record["invoice_issued_at"]),
                                       "id": record.get("invoice_id") or "", "label": f"Invoice {record.get('invoice_number') or ''}".strip()})
             booking_ref = record.get("booking_ref") or ""
-            referenced = next((appt for appt in valid_bookings_for(lead, appointments) if str(appt.get("id")) == booking_ref), None) if booking_ref else None
+            referenced = next((appt for appt in valid_bookings_for(lead, appointments, unique_email=unique_email(lead)) if str(appt.get("id")) == booking_ref), None) if booking_ref else None
             if referenced:
                 confirmations.append({"kind": "booking", "at": _utc(referenced.get("created_at")), "id": booking_ref,
                                       "label": f"Booking ({str(referenced.get('status') or 'scheduled').lower()})",

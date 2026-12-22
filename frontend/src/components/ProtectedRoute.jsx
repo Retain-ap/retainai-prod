@@ -5,7 +5,13 @@ import { clearClientCache } from "../clientCache";
 import { writeLocal } from "../browserStorage";
 import { useSettings } from "./SettingsContext";
 
+import SignOutGate from "./SignOutGate";
+
 export default function ProtectedRoute({ children }) {
+  return <SignOutGate workspace><SessionCheck>{children}</SessionCheck></SignOutGate>;
+}
+
+function SessionCheck({ children }) {
   const location = useLocation();
   const { setUser } = useSettings();
   const [status, setStatus] = useState("checking");
@@ -71,6 +77,7 @@ export default function ProtectedRoute({ children }) {
               ownerAllowed = Boolean(ownerData.allowed);
             }
           } catch {}
+          if (!active) return;
           const verifiedUser = { ...data.user, platformOwner: ownerAllowed };
           writeLocal("user", JSON.stringify(verifiedUser));
           setAuthenticatedUser(verifiedUser);
