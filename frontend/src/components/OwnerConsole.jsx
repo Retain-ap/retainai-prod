@@ -1,14 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  FaChartPie,
-  FaClipboardList,
-  FaDatabase,
-  FaHeartbeat,
-  FaSearch,
-  FaShieldAlt,
-  FaUserPlus,
-  FaUsers,
-} from "react-icons/fa";
+import { LuPlus } from "react-icons/lu";
 import { apiUrl } from "../apiBase";
 import "./product-system.css";
 import PartnerLedger from "./PartnerLedger";
@@ -38,23 +29,11 @@ function when(value) {
   return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
 }
 
-function IntegrationDots({ integrations = {} }) {
-  return (
-    <div style={{ display: "flex", gap: 5 }}>
-      {Object.entries(integrations).map(([key, connected]) => (
-        <span
-          key={key}
-          title={`${key}: ${connected ? "connected" : "not connected"}`}
-          style={{
-            width: 9,
-            height: 9,
-            borderRadius: "50%",
-            background: connected ? "var(--ra-green)" : "rgba(255,255,255,.16)",
-          }}
-        />
-      ))}
-    </div>
-  );
+const INTEGRATION_NAMES = { whatsapp: "WhatsApp", google: "Google", stripe: "Stripe" };
+const integrationName = (key) => INTEGRATION_NAMES[key] || key.replaceAll("_", " ");
+
+function connectedTo(integrations = {}) {
+  return Object.keys(integrations).filter((key) => integrations[key]).map(integrationName).join(", ") || "None";
 }
 
 export default function OwnerConsole() {
@@ -296,20 +275,19 @@ export default function OwnerConsole() {
   }
 
   const tabs = [
-    ["overview", "Overview", <FaChartPie />],
-    ["accounts", "Customer Accounts", <FaUsers />],
-    ["partners", "Partners", <FaUsers />],
-    ["success", "Success Queue", <FaClipboardList />],
-    ["health", "System Health", <FaHeartbeat />],
-    ["backups", "Backups", <FaDatabase />],
-    ["audit", "Audit Log", <FaShieldAlt />],
+    ["overview", "Overview"],
+    ["accounts", "Customer Accounts"],
+    ["partners", "Partners"],
+    ["success", "Success Queue"],
+    ["health", "System Health"],
+    ["backups", "Backups"],
+    ["audit", "Audit Log"],
   ];
 
   return (
-    <div className="product-page">
+    <div className="product-page owner-console">
       <header className="product-hero">
         <div>
-          <div className="product-eyebrow">Platform owner</div>
           <h1>RetainAI Command Centre</h1>
           <p>Customer growth, account health, platform readiness and sensitive owner actions in one secured workspace.</p>
         </div>
@@ -319,7 +297,7 @@ export default function OwnerConsole() {
       </header>
 
       {mfaRequired ? (
-        <section className="product-card" role="alert" style={{ marginTop: 18 }}>
+        <section className="product-card" role="alert">
           <h2>Two-factor authentication required</h2>
           <p className="product-card-copy">
             Enable and verify an authenticator in Security settings before using the Owner Console.
@@ -329,23 +307,20 @@ export default function OwnerConsole() {
         </section>
       ) : <>
       <div className="product-tabs" role="tablist" aria-label="Owner console">
-        {tabs.map(([key, label, icon]) => (
+        {tabs.map(([key, label]) => (
           <button
             key={key}
             className={`product-tab ${tab === key ? "active" : ""}`}
             onClick={() => setTab(key)}
             role="tab"
             aria-selected={tab === key}
-            aria-label={label}
-            title={label}
           >
-            <span className="product-tab-icon" aria-hidden="true">{icon}</span>
             <span className="product-tab-label">{label}</span>
           </button>
         ))}
       </div>
 
-      {error && <div className="product-card" style={{ marginTop: 18, color: "var(--ra-red)" }}>{error}</div>}
+      {error && <p className="ui-notice bad" role="alert">{error}</p>}
 
       {tab === "partners" && <PartnerLedger endpoint={apiUrl("owner/partners")} linkBase="https://www.retainai.ca/r/" />}
       {tab === "overview" && overview && (
@@ -357,7 +332,7 @@ export default function OwnerConsole() {
             <div className="metric-card"><span>Contacts managed</span><strong>{overview.contacts_total}</strong><small>Across all customer workspaces</small></div>
             <div className="metric-card"><span>Onboarded</span><strong>{overview.onboarded_accounts}</strong><small>{overview.average_onboarding}% average completion</small></div>
             <div className="metric-card"><span>At-risk accounts</span><strong>{overview.at_risk_accounts}</strong><small>Need proactive attention</small></div>
-            <div className="metric-card"><span>Recorded MRR</span><strong>{Object.keys(overview.recorded_mrr || {}).length ? Object.entries(overview.recorded_mrr).map(([currency, amount]) => `${currency} $${amount}`).join(" · ") : "Waiting for Stripe"}</strong><small>Captured from subscription events</small></div>
+            <div className="metric-card"><span>Recorded MRR</span><strong>{Object.keys(overview.recorded_mrr || {}).length ? Object.entries(overview.recorded_mrr).map(([currency, amount]) => `${currency} $${amount}`).join(", ") : "Waiting for Stripe"}</strong><small>Captured from subscription events</small></div>
           </div>
           <div className="product-grid">
             <section className="product-card">
@@ -372,7 +347,7 @@ export default function OwnerConsole() {
               <div className="product-card-header"><div><h2>Connected ecosystem</h2><p className="product-card-copy">Customer integration adoption.</p></div></div>
               <div className="insight-list">
                 {["whatsapp", "google", "stripe"].map((key) => (
-                  <div className="insight-row" key={key}><span style={{ textTransform: "capitalize" }}>{key}</span><strong>{overview.integrations?.[key] || 0}</strong></div>
+                  <div className="insight-row" key={key}><span>{integrationName(key)}</span><strong>{overview.integrations?.[key] || 0}</strong></div>
                 ))}
               </div>
             </section>
@@ -381,17 +356,17 @@ export default function OwnerConsole() {
       )}
 
       {tab === "accounts" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
+        <section className="product-card">
           <div className="product-card-header">
             <div><h2>Customer Accounts</h2><p className="product-card-copy">Search, diagnose and safely manage RetainAI customers.</p></div>
             <button className="product-button primary" onClick={() => setShowAccountCreator((open) => !open)}>
-              <FaUserPlus /> {showAccountCreator ? "Close creator" : "Add complimentary account"}
+              {!showAccountCreator && <LuPlus aria-hidden="true" />} {showAccountCreator ? "Close creator" : "Add complimentary account"}
             </button>
           </div>
           {showAccountCreator && (
             <form className="owner-account-creator" onSubmit={createComplimentaryAccount}>
               <div className="owner-account-creator-heading">
-                <div><div className="product-eyebrow">Launch access</div><h3>Create a trusted tester account</h3><p>This skips Stripe and the trial. The password is securely hashed and never shown again.</p></div>
+                <div><h3>Create a trusted tester account</h3><p>This skips Stripe and the trial. The password is securely hashed and never shown again.</p></div>
                 <span className="status-pill active">No payment required</span>
               </div>
               <div className="owner-account-creator-grid">
@@ -410,10 +385,7 @@ export default function OwnerConsole() {
           )}
           <div className="product-card-header owner-account-tools">
             <div className="owner-filter-bar">
-              <div style={{ minWidth: 240, position: "relative" }}>
-                <FaSearch style={{ position: "absolute", left: 12, top: 13, color: "var(--ra-muted)" }} />
-                <input className="product-input" style={{ paddingLeft: 36 }} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search accounts…" />
-              </div>
+              <input className="product-input owner-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search accounts" placeholder="Search accounts" />
               <select className="product-input" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by account status">
                 <option value="all">All statuses</option>
                 <option value="at_risk">At risk</option>
@@ -441,9 +413,8 @@ export default function OwnerConsole() {
             <div className="owner-account-detail">
               <div className="product-card-header">
                 <div>
-                  <div className="product-eyebrow">Account details</div>
                   <h2>{selectedAccount.business || selectedAccount.name || selectedAccount.email}</h2>
-                  <p className="product-card-copy">{selectedAccount.email} · Created {when(selectedAccount.created_at)}</p>
+                  <p className="product-card-copy">{selectedAccount.email}, created {when(selectedAccount.created_at)}</p>
                 </div>
                 <button className="product-button" onClick={() => setSelectedEmail("")}>Close</button>
               </div>
@@ -466,8 +437,10 @@ export default function OwnerConsole() {
                 <span>Private owner support note</span>
                 <textarea className="product-input" rows="3" maxLength="1000" value={supportNote} onChange={(event) => setSupportNote(event.target.value)} placeholder="Record follow-up context, customer needs, or an internal note…" />
               </label>
+              <div className="owner-row-actions">
               <button className="product-button primary" disabled={Boolean(busy)} onClick={saveSupportNote}>Save private note</button>
-              <button className="product-button danger" style={{ marginLeft: 8 }} disabled={Boolean(busy)} onClick={() => accountAction(selectedAccount.email, "force_logout")}>Sign out all devices</button>
+              <button className="product-button danger" disabled={Boolean(busy)} onClick={() => accountAction(selectedAccount.email, "force_logout")}>Sign out all devices</button>
+              </div>
             </div>
           )}
           <div className="owner-table-wrap">
@@ -477,12 +450,12 @@ export default function OwnerConsole() {
                 {filteredAccounts.map((account) => (
                   <tr key={account.email}>
                     <td><button className="owner-account-link" onClick={() => setSelectedEmail(account.email)}><strong>{account.business || account.name || "Unnamed business"}</strong><small>{account.email}</small></button></td>
-                    <td><span className={`status-pill ${account.status}`}>{account.status.replaceAll("_", " ")}</span><small>{account.complimentary ? `Complimentary${account.complimentary_expires_at ? ` · until ${new Date(account.complimentary_expires_at).toLocaleDateString()}` : " · no expiry"}` : account.plan}</small></td>
+                    <td><span className={`status-pill ${account.status}`}>{account.status.replaceAll("_", " ")}</span><small>{account.complimentary ? `Complimentary, ${account.complimentary_expires_at ? `until ${new Date(account.complimentary_expires_at).toLocaleDateString()}` : "no expiry"}` : account.plan}</small></td>
                     <td><strong>{when(account.last_login)}</strong><small>Last login</small></td>
-                    <td><strong>{account.lead_count} contacts</strong><small>{account.team_count} teammates · {account.onboarding_score}% onboarded</small></td>
-                    <td><IntegrationDots integrations={account.integrations} /></td>
+                    <td><strong>{account.lead_count} contacts</strong><small>{account.team_count} teammates, {account.onboarding_score}% onboarded</small></td>
+                    <td>{connectedTo(account.integrations)}</td>
                     <td>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      <div className="owner-row-actions">
                         <button className="product-button" disabled={Boolean(busy)} onClick={() => exportAccount(account.email)}>Export</button>
                         {account.platform_owner ? (
                           <span className="status-pill active" title="The permanent platform owner cannot be suspended, archived, trialed, or deleted.">
@@ -524,12 +497,12 @@ export default function OwnerConsole() {
       )}
 
       {tab === "success" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
+        <section className="product-card">
           <div className="product-card-header"><div><h2>Customer Success Queue</h2><p className="product-card-copy">Proactively help customers before they need to contact support.</p></div></div>
           <div className="insight-list">
             {queue.map((item) => (
               <div className="insight-row" key={item.email}>
-                <div className="insight-row-main"><strong>{item.business || item.email}</strong><small>{item.reasons.join(" · ")}</small></div>
+                <div className="insight-row-main"><strong>{item.business || item.email}</strong><small>{item.reasons.join(", ")}</small></div>
                 <span className={`status-pill ${item.status}`}>{item.status.replaceAll("_", " ")}</span>
               </div>
             ))}
@@ -539,10 +512,10 @@ export default function OwnerConsole() {
       )}
 
       {tab === "health" && health && (
-        <section className="product-card" style={{ marginTop: 18 }}>
+        <section className="product-card">
           <div className="product-card-header"><div><h2>Live System Status</h2><p className="product-card-copy">Operational checks and plain-language recovery instructions without exposing secret values.</p></div><span className={`status-pill ${health.ok ? "active" : "past_due"}`}>{health.ok ? "All ready" : "Needs attention"}</span></div>
           <div className="system-check-grid">{(health.diagnostics || []).map((item) => <div className={`system-check ${item.ok ? "ok" : "missing"}`} key={item.key}><div><strong>{item.label}</strong><span>{item.detail || (item.ok ? "Ready" : "Needs attention")}</span></div>{!item.ok && <small>{item.action}</small>}</div>)}</div>
-          <div className="owner-detail-grid" style={{ marginTop: 18 }}>
+          <div className="owner-detail-grid">
             <div><span>Last outgoing WhatsApp</span><strong>{when(health.activity?.last_outgoing_whatsapp)}</strong></div>
             <div><span>Last incoming webhook</span><strong>{when(health.activity?.last_incoming_webhook)}</strong></div>
             <div><span>Last matched reply</span><strong>{when(health.activity?.last_matched_reply)}</strong></div>
@@ -555,7 +528,7 @@ export default function OwnerConsole() {
       )}
 
       {tab === "backups" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
+        <section className="product-card">
           <div className="product-card-header">
             <div><h2>Platform backups</h2><p className="product-card-copy">Daily archives with SHA-256 manifests, kept on the same Render disk as the data and downloadable only by the owner over HTTPS. Archives are not encrypted on the disk. For disaster recovery, follow docs/BACKUP_AND_RESTORE.md: verify, download, seal with a passphrase and keep copies off Render.</p></div>
             <button className="product-button primary" onClick={createBackup} disabled={Boolean(busy)}>{busy === "backup:create" ? "Creating…" : "Create backup now"}</button>
@@ -563,7 +536,7 @@ export default function OwnerConsole() {
           <div className="insight-list">
             {backups.map((backup) => (
               <div className="insight-row" key={backup.name}>
-                <div className="insight-row-main"><strong>{when(backup.created_at)}</strong><small>{backup.name} · {(backup.bytes / 1024 / 1024).toFixed(2)} MB · SHA-256 {backup.sha256.slice(0, 12)}…</small></div>
+                <div className="insight-row-main"><strong>{when(backup.created_at)}</strong><small>{backup.name}, {(backup.bytes / 1024 / 1024).toFixed(2)} MB, SHA-256 {backup.sha256.slice(0, 12)}…</small></div>
                 {backupChecks[backup.name] && <small className={backupChecks[backup.name].ok ? "backup-check ok" : "backup-check failed"} role="status">{backupChecks[backup.name].text}</small>}
                 <button className="product-button" disabled={Boolean(busy)} onClick={() => verifyBackup(backup.name)}>{busy === `verify:${backup.name}` ? "Verifying…" : "Verify"}</button>
                 <button className="product-button" disabled={Boolean(busy)} onClick={() => downloadBackup(backup.name)}>Download</button>
@@ -575,7 +548,7 @@ export default function OwnerConsole() {
       )}
 
       {tab === "audit" && (
-        <section className="product-card" style={{ marginTop: 18 }}>
+        <section className="product-card">
           <div className="product-card-header"><div><h2>Owner Audit Log</h2><p className="product-card-copy">A permanent record of sensitive platform actions.</p></div></div>
           <div className="owner-table-wrap">
             <table className="owner-table">
@@ -587,11 +560,11 @@ export default function OwnerConsole() {
       )}
 
       {tab === "health" && (
-        <section className="product-card" style={{ marginTop: 18 }} aria-labelledby="owner-email-templates">
+        <section className="product-card" aria-labelledby="owner-email-templates">
           <div className="product-card-header"><div><h2 id="owner-email-templates">Customer email templates</h2><p className="product-card-copy">Canada&apos;s anti-spam law requires each customer email to show the business&apos;s mailing address and contact. Check the customer templates, including appointment confirmations, then update any missing the sender details or unsubscribe link. The previous version stays in SendGrid for rollback.</p></div></div>
-          <div className="owner-actions">
-            <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => emailTemplateRequest(false)}>{busy === "templates:check" ? "Checking…" : "Check templates"}</button>
-            <button type="button" className="primary" disabled={Boolean(busy) || !emailTemplates || emailTemplates.templates?.every((row) => row.status === "ok" || row.status === "fixed")} onClick={() => emailTemplateRequest(true)}>{busy === "templates:update" ? "Updating…" : "Update templates"}</button>
+          <div className="owner-row-actions">
+            <button type="button" className="product-button" disabled={Boolean(busy)} onClick={() => emailTemplateRequest(false)}>{busy === "templates:check" ? "Checking…" : "Check templates"}</button>
+            <button type="button" className="product-button primary" disabled={Boolean(busy) || !emailTemplates || emailTemplates.templates?.every((row) => row.status === "ok" || row.status === "fixed")} onClick={() => emailTemplateRequest(true)}>{busy === "templates:update" ? "Updating…" : "Update templates"}</button>
           </div>
           {emailTemplates && (
             <ul className="owner-template-list" aria-live="polite">
