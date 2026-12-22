@@ -23,7 +23,7 @@ vi.mock("./Sidebar", () => ({
     </nav>
   ),
 }));
-vi.mock("./LeadsDashboard", () => ({ default: () => <div>Contact records</div> }));
+vi.mock("./LeadsDashboard", () => ({ default: () => <><h1>Clients</h1><div>Contact records</div></> }));
 vi.mock("./LeadModal", () => ({ default: () => null }));
 vi.mock("./Calendar", () => ({ default: () => <div>Calendar grid</div> }));
 vi.mock("./Appointments", () => ({ default: () => <div>Appointment list</div> }));

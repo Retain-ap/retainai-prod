@@ -42,6 +42,9 @@ test("past due clients are listed longest wait first, each with the one next ste
   expect(rows[0]).toHaveTextContent(/^Lily Pham.*23 days late/);
   expect(rows[1]).toHaveTextContent(/^Maya Okafor.*9 days late/);
   expect(within(rows[0]).getByRole("link", { name: /^Call/ })).toHaveAttribute("href", "tel:416 555 0117");
+  // One filled button in the list: the person to start with.
+  expect(within(rows[0]).getByRole("link", { name: /^Call/ })).toHaveClass("primary");
+  expect(within(rows[1]).getByRole("button", { name: /^Draft follow-up/ })).not.toHaveClass("primary");
   fireEvent.click(within(rows[1]).getByRole("button", { name: /^Draft follow-up/ }));
   expect(draft).toHaveBeenCalledWith(maya, expect.stringMatching(/last completed visit/i));
 });

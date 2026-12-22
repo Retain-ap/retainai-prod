@@ -70,6 +70,15 @@ test("a row opens the client from its name and keeps its own buttons separate", 
   expect(screen.getByRole("listitem")).toHaveAttribute("data-state", "late");
 });
 
+test("the row to start with has its dates written out; the others wait for a hover", () => {
+  const { container } = render(<ul><VisitRow id="a" name="Lily" item={late} today={TODAY} lead /><VisitRow id="b" name="Theo" item={late} today={TODAY} /></ul>);
+  const [first, second] = container.querySelectorAll(".va-row");
+  expect(first).toHaveClass("is-lead");
+  expect(first.querySelector(".vl")).toHaveClass("has-dates");
+  expect(second).not.toHaveClass("is-lead");
+  expect(second.querySelector(".vl")).not.toHaveClass("has-dates");
+});
+
 test("the ruler puts each month at its first day, across the new year", () => {
   const { container } = render(<VisitRuler today={TODAY} />);
   const months = Object.fromEntries([...container.querySelectorAll(".va-month")].map((node) => [node.textContent, at(node)]));

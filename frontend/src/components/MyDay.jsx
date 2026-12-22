@@ -359,8 +359,9 @@ export default function MyDay({ clientFeed, appointmentFeed,
     );
   };
 
-  const clientRow = (item, actions) => (
+  const clientRow = (item, actions, lead = false) => (
     <VisitRow
+      lead={lead}
       key={item.lead.id || item.lead.email}
       id={`c-${item.lead.id || item.lead.email}`}
       name={nameOf(item.lead)}
@@ -373,14 +374,16 @@ export default function MyDay({ clientFeed, appointmentFeed,
     />
   );
 
-  const lateActions = (item) => {
+  // One filled button in the list: the person to start with.
+  const lateActions = (item, first) => {
     const { lead } = item;
+    const button = `product-button${first ? " primary" : ""}`;
     return (
       <>
         {onDraftFollowUp && mayDraft(lead) ? (
-          <button type="button" className="product-button primary" aria-label={`Draft follow-up ${nameOf(lead)}`} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
+          <button type="button" className={button} aria-label={`Draft follow-up ${nameOf(lead)}`} onClick={() => onDraftFollowUp(lead, followUpContext(item))}>Draft follow-up</button>
         ) : lead.phone ? (
-          <a className="product-button primary" aria-label={`Call ${nameOf(lead)}`} href={`tel:${lead.phone}`}>Call</a>
+          <a className={button} aria-label={`Call ${nameOf(lead)}`} href={`tel:${lead.phone}`}>Call</a>
         ) : null}
         {onMarkContacted && lead.id ? (
           <button type="button" className="product-button quiet" aria-label={`Mark as contacted ${nameOf(lead)}`} onClick={() => markContacted(item)}>Mark as contacted</button>
@@ -486,7 +489,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
       <div ref={list}>
         <FlipScope dep={order} onClickCapture={once}>
-          <VisitAxis today={today} ruler={hasRows} className={`${hasRows ? "" : "is-empty"}${drawing ? " is-drawing" : ""}`}>
+          <VisitAxis today={today} ruler={hasRows} className={`is-list is-day${hasRows ? "" : " is-empty"}${drawing ? " is-drawing" : ""}`}>
             <section className="va-section" aria-labelledby="myday-today">
               <div className="va-head">
                 <h2 id="myday-today" tabIndex={-1}>Today's bookings</h2>
@@ -510,7 +513,7 @@ export default function MyDay({ clientFeed, appointmentFeed,
                   <h2 id="myday-late" tabIndex={-1}>Past due</h2>
                   {late.length ? <span className="va-count">{late.length}</span> : null}
                 </div>
-                {late.length ? <ul>{late.slice(0, PAST_DUE_SHOWN).map((item) => clientRow(item, lateActions(item)))}</ul> : (
+                {late.length ? <ul>{late.slice(0, PAST_DUE_SHOWN).map((item, index) => clientRow(item, lateActions(item, index === 0), index === 0))}</ul> : (
                   <p className="va-note">
                     <span>
                       {rhythm.length

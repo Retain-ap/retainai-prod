@@ -119,12 +119,13 @@ export function VisitAxis({ className = "", today, ruler = true, children, ...re
 /**
  * One client in a list of lines: who, their line, and what can be done.
  * `actions` sits above the row's own press target, so a button in it works.
- * `which` tells two clients with the same name apart.
+ * `which` tells two clients with the same name apart. `lead` writes this one
+ * larger, with its dates: the person to start with.
  */
-export function VisitRow({ id, name, which = "", detail, item, today, actions, onOpen, state = "", label = true, words = "", className = "", ...rest }) {
+export function VisitRow({ id, name, which = "", detail, item, today, actions, onOpen, state = "", label = true, words = "", lead = false, className = "", ...rest }) {
   const now = state || visitState(item);
   return (
-    <li className={`va-row ${className}`} data-flip={id} data-state={now} {...rest}>
+    <li className={`va-row${lead ? " is-lead" : ""} ${className}`} data-flip={id} data-state={now} {...rest}>
       <span className="va-rule" aria-hidden="true" />
       <div className="va-who">
         {onOpen
@@ -136,7 +137,7 @@ export function VisitRow({ id, name, which = "", detail, item, today, actions, o
           </span>
         ) : null}
       </div>
-      <VisitLine item={item} today={today} state={state} label={label} words={words} />
+      <VisitLine item={item} today={today} state={state} label={label} words={words} dates={lead ? "always" : ""} />
       {actions ? <div className="va-actions">{actions}</div> : null}
     </li>
   );

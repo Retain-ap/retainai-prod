@@ -69,10 +69,9 @@ const SECTION_LABELS = {
   owner: "Owner console",
 };
 
-// The title and one line at the top of a section. Today, Overview, Insights,
-// Settings and the owner console write their own.
+// The title and one line at the top of a section. Today, Clients, Overview,
+// Insights, Settings and the owner console write their own.
 const SECTION_META = {
-  dashboard: ["Clients", "Everyone you look after, and when each one was last in."],
   calendar: ["Calendar", "Your bookings by month, or as a list."],
   messages: ["Messages", "Your WhatsApp conversations. AI can suggest a reply; you decide what is sent."],
   notifications: ["Notifications", "Client activity, reminders and automation results."],

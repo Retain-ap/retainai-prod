@@ -308,7 +308,7 @@ export default function LeadsDashboard({
       aria-haspopup="dialog"
       aria-expanded={choosingImportSource}
     >
-      <LuDownload aria-hidden="true" /> Import clients
+      <LuDownload aria-hidden="true" /> <span>Import <span className="clients-word">clients</span></span>
     </button>
   );
   const addButton = (
@@ -319,6 +319,13 @@ export default function LeadsDashboard({
 
   return (
     <div className="clients">
+      <header className="app-section-hero clients-head">
+        <div>
+          <h1>Clients</h1>
+          <p>Everyone you look after, and when each one was last in.</p>
+        </div>
+        {empty ? null : <div className="clients-actions">{importButton}{addButton}</div>}
+      </header>
       <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />
 
       {empty ? (
@@ -356,7 +363,6 @@ export default function LeadsDashboard({
                 </label>
               ) : null}
             </div>
-            <div className="clients-actions">{importButton}{addButton}</div>
           </div>
 
           {!waiting ? (
@@ -408,7 +414,7 @@ export default function LeadsDashboard({
         <div ref={list} tabIndex={-1} className="clients-list" role="region" aria-label="Client list">
           {listed.length ? (
             <FlipScope dep={order} onClickCapture={once}>
-              <VisitAxis today={today} ruler={visitsKnown} className={visitsKnown ? "" : "is-plain"}>
+              <VisitAxis today={today} ruler={visitsKnown} className={`is-list${visitsKnown ? "" : " is-plain"}`}>
                 {visible.map((section) => (
                   <section key={section.key} className="va-section" aria-labelledby={`clients-${section.key}`}>
                     <div className={section.quiet ? "ui-sr" : "va-head"}>

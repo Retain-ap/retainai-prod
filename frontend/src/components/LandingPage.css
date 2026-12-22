@@ -513,11 +513,11 @@
   .lp-trial { margin-top: 36px; }
 }
 @container visits (max-width: 38.75rem) {
-  .va.lp-lines { --room: 7.625rem; --d: calc(var(--tx) / 72); }
+  .va.lp-lines { --room: 7.625rem; --d: calc(var(--tx) / 100); }
   .lp-large .va-who { padding-top: 12px; }
   .lp-lines .va-row:not(.lp-large) .lp-usually,
   .lp-lines .lp-time { display: none; } /* so each row's words stay on one line */
-  .lp-large-line { --dot: 20px; --ring: 28px; --bar: 64px; height: calc(var(--bar) + 3rem); }
+  .lp-large-line { --dot: 18px; --ring: 26px; --bar: 52px; height: calc(var(--bar) + 3rem); }
   .lp-large-line > p { left: calc(var(--tx) + 11px); font-size: min(2.125rem, 8.6cqw, var(--fits)); }
   .va.lp-rhythm { --room: 7.625rem; --d: calc((var(--tx) - var(--pad)) / 172); }
   .lp-gaps > span { font-size: min(0.875rem, 3.8cqw); font-stretch: 78%; }

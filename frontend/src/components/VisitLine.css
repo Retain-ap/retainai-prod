@@ -21,9 +21,11 @@
   --from: calc(var(--pad) + var(--who) + 8px);
   --span: 200;                   /* days of history that fit */
   --tx: calc(100cqw - var(--pad) - var(--act) - 18px - var(--room));
-  --d: calc((var(--tx) - var(--from)) / var(--span));
+  /* Wide enough to tell one visit from the next; older ones run off the edge. */
+  --d: max((var(--tx) - var(--from)) / var(--span), var(--day-min, 0px));
   --dot: 10px;
   --ring: 14px;
+  --disc: 18px;
   --tick: 20px;
   --bar: 16px;
   --edge: 1.5px;
@@ -75,11 +77,13 @@
 /* Booked is a full disc, completed is the same disc with a tick in it. */
 .vl-booked {
   top: 50%;
-  width: var(--ring);
-  height: var(--ring);
-  margin: calc(var(--ring) / -2) 0 0 calc(var(--ring) / -2);
+  --full: var(--disc, var(--ring));
+  width: var(--full);
+  height: var(--full);
+  margin: calc(var(--full) / -2) 0 0 calc(var(--full) / -2);
   border-radius: 50%;
   background: var(--ui-action);
+  box-shadow: 0 0 0 3px var(--row-bg, transparent);
 }
 .vl-tick {
   top: 50%;
@@ -154,7 +158,7 @@
   /* Left out too when the Today line would run through it. */
   --clear: max(-1 * var(--at) - 2rem, var(--at) + 1px);
   bottom: 6px;
-  max-width: calc(999 * min(var(--tx) + var(--at), 100% - var(--tx) - var(--at) - 2.2rem, var(--clear, 1px)));
+  max-width: calc(999 * min(var(--tx) + var(--at) - var(--from), 100% - var(--tx) - var(--at) - 2.2rem, var(--clear, 1px)));
   margin-left: 5px;
   overflow: hidden;
   font-size: var(--ui-text-s);
@@ -242,13 +246,60 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 .va-row > .vl { position: absolute; inset: 0; clip-path: inset(0 -400px 0 calc(var(--from) - 6px)); }
 .va-actions { position: relative; z-index: 2; grid-column: 3; display: flex; background: inherit; align-items: center; gap: 4px; justify-self: start; }
 .va-actions .product-button { flex: none; max-width: 100%; padding-inline: 14px; }
-.va-actions .product-button.quiet { padding-inline: 10px; font-stretch: 88%; }
+.va-actions .product-button.quiet { padding-inline: 10px; color: var(--ui-ink-2); font-stretch: 88%; }
+.va-actions .product-button.quiet:hover { color: var(--ui-ink); }
 /* Words that reach the Today rule break it instead of being crossed out. */
 .va-actions .product-button.quiet { background: inherit; }
 .va-row:focus-within .vl-date { opacity: 1; }
 @media (hover: hover) {
   .va-row:hover { --row-bg: var(--ui-field); }
   .va-row:hover .vl-date { opacity: 1; }
+}
+
+/* The first person to write to, drawn larger, with every date that fits. */
+.va-row.is-lead { --dot: 14px; --ring: 20px; --bar: 34px; --edge: 2px; min-height: 7rem; }
+.va-row.is-lead .va-name { font-family: var(--ui-font-head); font-size: 1.375rem; font-weight: 650; letter-spacing: -0.02em; }
+.is-lead :is(.vl-line, .vl-next) { height: 2px; margin-top: -1px; }
+.is-lead .vl-next { background: repeating-linear-gradient(90deg, var(--ui-ink) 0 4px, transparent 4px 9px); }
+.is-lead .vl-ring { border-width: 2.75px; }
+.is-lead .vl-bar { border-left-width: var(--edge); }
+/* A visit's date is under its mark. One that would be cut by the edge is left out. */
+.is-lead .vl-visit > .vl-date {
+  top: calc(100% + 7px);
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--ui-ink-2);
+  clip-path: inset(0 0 0 max(0px, (var(--from) + 1.25rem - var(--tx) - var(--n) * var(--d)) * 99));
+}
+/* The expected day is over the bar and ends where Today begins. */
+.is-lead .vl-ring > .vl-date {
+  right: calc(50% + var(--n) * var(--d) + 7px);
+  bottom: calc(50% + var(--bar) / 2 + 5px);
+  left: auto;
+  transform: none;
+  font-weight: 600;
+  clip-path: inset(0 0 0 max(0px, (var(--from) + 6.5rem - var(--tx)) * 99));
+}
+.is-lead .vl-ring > .vl-date::before { content: "Expected "; }
+.is-lead .vl-label {
+  --label-gap: 12px;
+  max-width: min(7.5rem, calc(100cqw - var(--tx) - var(--label-gap) - 6px));
+  font-family: var(--ui-font-head);
+  font-size: 1.75rem;
+  font-stretch: 100%;
+  font-variant-numeric: normal;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 0.95;
+}
+
+/* The app's own lists keep one row for each client on a tablet. */
+@container visits (min-width: 46.25rem) {
+  .va.is-list { --day-min: 1.8px; }
+  /* A mark at the edge of the scale is whole or not there. */
+  .is-list .vl-visit { clip-path: inset(-40px -60px -40px max(-60px, (var(--from) - 1px - var(--tx) - var(--n) * var(--d)) * 99)); }
 }
 
 /* Where the three columns no longer fit, the line takes its own row at the
@@ -271,9 +322,32 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   .va-month { --clear: max(-1 * var(--at) - 3.8rem, var(--at) - 1.5rem); }
   .va-ruler::after { display: none; }
 }
+@container visits (min-width: 46.25rem) and (max-width: 56.25rem) {
+  .va.is-list {
+    --who: 10.5rem;
+    --act: 17.25rem;
+    --room: 7.375rem;
+    --from: calc(var(--pad) + var(--who) + 8px);
+    --tx: calc(100cqw - var(--pad) - var(--act) - 10px - var(--room));
+  }
+  .is-list .va-row { grid-template-columns: var(--who) minmax(0, 1fr) var(--act); padding-block: 0; }
+  .is-list .va-who { padding: 8px 0; }
+  .is-list .va-detail { white-space: normal; }
+  .is-list .va-row > .vl { position: absolute; inset: 0; grid-area: auto; height: auto; margin: 0; clip-path: inset(0 -400px 0 calc(var(--from) - 6px)); }
+  .is-list .va-actions { grid-column: 3; margin-right: 0; }
+  .is-list .va-actions .product-button { padding-inline: 12px; }
+  .is-list .va-actions .product-button.quiet { padding-inline: 8px; font-stretch: 80%; }
+  .is-list .va-ruler { height: 2.5rem; clip-path: inset(0 0 0 calc(var(--from) - 6px)); }
+  .is-list .va-ruler::after { display: block; }
+  .is-list .va-now { bottom: 1.3125rem; }
+  .is-list .va-month { --clear: max(-1 * var(--at) - 2rem, var(--at) + 1px); }
+}
 @container visits (max-width: 38.75rem) {
-  /* "Contacted Dec 20" has to fit after today. */
+  /* "Contacted Dec 20" has to fit after today, and a few visits before it. */
   .va { --room: max(7.625rem, min(9.25rem, 46cqw)); --span: 72; }
+  .va.is-list { --span: 104; }
+  .va-row.is-lead { min-height: 0; --dot: 12px; --ring: 18px; --bar: 30px; }
+  .va-row.is-lead > .vl { height: 5.5rem; }
   .va-head { padding-block: 16px 8px; }
   .va-row { grid-template-columns: minmax(0, 1fr); padding-block: 11px; }
   .va-actions { flex-wrap: wrap; grid-column: 1; grid-row: 3; margin: 2px 0 0; }

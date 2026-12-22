@@ -34,8 +34,9 @@ Colour never carries a meaning alone: a late client also has a bar and the words
 
 - Hairlines and space separate things. No boxed cards, no shadows except on what
   floats over the page, no small capitals labels, no icons as decoration.
-- One main (green, filled) button per screen or dialog. Repeated row actions are the
-  exception on Today only.
+- One main (green, filled) button per screen or dialog. On Today it belongs to the
+  client who is furthest past due: that row is drawn larger, with its dates
+  (`<VisitRow lead>`), and the rows under it have outlined buttons.
 - Words: client (not customer or lead), booking, visit, past due, "9 days late".
   A button and the message that follows it use the same verb.
 - Motion answers a press and shows what changed: a row leaves one list and joins
@@ -45,7 +46,8 @@ Colour never carries a meaning alone: a late client also has a bar and the words
 - The screen changes before the server answers, and changes back with a reason if the
   server refuses. What can be taken back offers Undo.
 - Breakpoints for lists are container queries in rem (56.25rem and 38.75rem), so
-  larger text gets the narrow layout. Check 320, 390, 820, 1280 and 200% text.
+  larger text gets the narrow layout. Today and Clients (`is-list`) keep one row for
+  each client down to 46.25rem, so an iPad shows the whole day. Check 320, 390, 820, 1280 and 200% text.
 - `CLAUDE.md` has the stacking rules for drawers, dialogs and the fixed bars.
 
 ## Product pictures

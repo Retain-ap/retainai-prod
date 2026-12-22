@@ -59,6 +59,11 @@
    something new to say, the next expected visit. The buttons drop under the
    name when both no longer fit side by side. */
 @container visits (max-width: 38.75rem) {
+  /* The scale starts under the bookings, where the first lines are. */
+  .va.is-day { display: flex; flex-direction: column; }
+  .va.is-day > .va-section:first-of-type { order: -1; }
+  .va.is-day > .va-section:first-of-type::before,
+  .va-row.is-booking:not(:has(.vl-label)) > .va-rule { display: none; }
   .va-row.is-booking { display: flex; flex-wrap: wrap; gap: 2px 8px; }
   .va-row.is-booking .va-who { flex: 1 1 7.5rem; }
   .va-row.is-booking .va-actions { margin: 0 -8px 0 0; }
