@@ -75,6 +75,7 @@ const hasStatus = (account, wanted) => {
   if (wanted === "at_risk") return Boolean(account.risk_reasons?.length);
   // The trial count includes everyone with trial days left, whatever their status.
   if (wanted === "trial") return account.status === "trial" || account.trial_days_remaining > 0;
+  if (wanted === "past_due") return account.status === wanted || account.billing_status === wanted;
   return account.status === wanted;
 };
 
@@ -438,12 +439,13 @@ export default function OwnerConsole() {
   const [adding, setAdding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  // What went wrong with an action, by the part of the page its button is in.
+  // What went wrong with an action, by the part of the page its button is in or the address of its account.
   const [troubles, setTroubles] = useState({});
   const troubleIn = (part) => (text) => setTroubles((current) => ({ ...current, [part]: text }));
   const [missing, setMissing] = useState([]);
-  const [actionError, setActionError] = useState("");
-  const [actionDone, setActionDone] = useState("");
+  // What was done to an account, by its address. Another account can be open by the time it is.
+  const [done, setDone] = useState({});
+  const doneTo = (email, text) => setDone((current) => ({ ...current, [email]: text }));
   const [mfaRequired, setMfaRequired] = useState(false);
   const [busy, setBusy] = useState("");
   const tabs = useRef(null);
@@ -494,6 +496,7 @@ export default function OwnerConsole() {
   // The panel keeps its words while it slides away.
   const lastSelected = useRef(null);
   if (selected) lastSelected.current = selected;
+  const shown = lastSelected.current;
 
   const run = async (name, fallback, work, report) => {
     setBusy(name);
@@ -513,25 +516,25 @@ export default function OwnerConsole() {
   };
 
   const accountAction = (email, action, extra) => run(`${email}:${action}`, "That could not be done.", async () => {
-    setActionDone("");
+    doneTo(email, "");
     await ownerRequest(`accounts/${encodeURIComponent(email)}/action`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
     if (action === "delete_now") {
-      setSelectedEmail("");
+      setSelectedEmail((current) => (current === email ? "" : current));
       notify(`${email} was deleted.`);
     }
     await load();
-    setActionDone(DONE[action] || "Done.");
-  }, setActionError);
+    doneTo(email, DONE[action]);
+  }, troubleIn(email));
 
   const createAccount = (form) => run("account:create", "Could not create the account.", async () => {
     await ownerRequest("accounts", { method: "POST", body: JSON.stringify(form) });
     setAdding(false);
     notify(`${form.business || form.email} has a free account.`);
     await load();
-  }, setActionError);
+  }, troubleIn("adding"));
 
   const exportAccount = (email) => run(`${email}:export`, "Account export failed.",
-    () => saveFile(`accounts/${encodeURIComponent(email)}/export`, `retainai-${email}-export.json`, "Account export failed."), setActionError);
+    () => saveFile(`accounts/${encodeURIComponent(email)}/export`, `retainai-${email}-export.json`, "Account export failed."), troubleIn(email));
 
   // Checks or upgrades the customer SendGrid templates with the server's own key (CASL sender identity).
   const emailTemplateRequest = (apply) => run(apply ? "templates:update" : "templates:check", "The templates could not be checked.",
@@ -556,9 +559,18 @@ export default function OwnerConsole() {
   const downloadBackup = (name) => run(`backup:${name}`, "Backup download failed.",
     () => saveFile(`backups/${encodeURIComponent(name)}`, name, "Backup download failed."), (text) => text && checkedBackup(name, false, text));
 
+  // The account whose outcome was on screen when its panel closed. One still under way has not been read.
+  const read = useRef("");
+  const closeAccount = () => {
+    if (!selectedEmail) return; // pressed again while it slides away
+    read.current = busy.startsWith(`${selectedEmail}:`) ? "" : selectedEmail;
+    setSelectedEmail("");
+  };
   const openAccount = (email) => {
-    setActionError("");
-    setActionDone("");
+    if (read.current) {
+      troubleIn(read.current)("");
+      doneTo(read.current, "");
+    }
     setSelectedEmail(email);
   };
   // What was pressed goes with its tab, so the keyboard moves to the tab that opened.
@@ -610,7 +622,7 @@ export default function OwnerConsole() {
           {tab === "overview" ? (overview
             ? <Overview overview={overview} queue={queue} accounts={accounts} health={health} backups={backups} missing={missing} loading={loading} onShow={showAccounts} onOpenAccount={openAccount} onTab={goTo} />
             : loading ? <p className="owner-quiet">Loading accounts and system health.</p> : <NotLoaded what="The overview" />) : null}
-          {tab === "accounts" ? <Accounts accounts={accounts} status={status} onStatus={setStatus} missing={missing} loading={loading} onOpenAccount={openAccount} onAdd={() => { setActionError(""); setAdding(true); }} /> : null}
+          {tab === "accounts" ? <Accounts accounts={accounts} status={status} onStatus={setStatus} missing={missing} loading={loading} onOpenAccount={openAccount} onAdd={() => { troubleIn("adding")(""); setAdding(true); }} /> : null}
           {tab === "partners" ? <PartnerLedger endpoint={apiUrl("owner/partners")} linkBase="https://www.retainai.ca/r/" /> : null}
           {tab === "health" ? <Health health={health} templates={emailTemplates} busy={busy} error={troubles.templates} missing={missing} onTemplates={emailTemplateRequest} /> : null}
           {tab === "backups" ? <Backups backups={backups} checks={backupChecks} busy={busy} error={troubles.backups} missing={missing} onCreate={createBackup} onVerify={verifyBackup} onDownload={downloadBackup} /> : null}
@@ -618,9 +630,9 @@ export default function OwnerConsole() {
         </div>
       </>}
 
-      <AccountPanel open={Boolean(selected)} account={selected || lastSelected.current} busy={busy} error={actionError} done={actionDone}
-        onAction={accountAction} onExport={exportAccount} onClose={() => setSelectedEmail("")} />
-      <NewAccountDialog open={adding} busy={busy === "account:create"} error={actionError} onCreate={createAccount} onClose={() => setAdding(false)} />
+      <AccountPanel open={Boolean(selected)} account={shown} busy={busy} error={troubles[shown?.email]} done={done[shown?.email]}
+        onAction={accountAction} onExport={exportAccount} onClose={closeAccount} />
+      <NewAccountDialog open={adding} busy={busy === "account:create"} error={troubles.adding} onCreate={createAccount} onClose={() => setAdding(false)} />
     </div>
   );
 }

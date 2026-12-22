@@ -1,4 +1,4 @@
-"""One credential filter for every section of both workspace downloads."""
+"""One filter for every section of both workspace downloads: no credentials, no private note."""
 import re
 
 
@@ -6,6 +6,8 @@ _PRIVATE = (
     "password", "passwd", "token", "secret", "session", "backupcode", "recovery",
     "totp", "twofactor", "2fa", "mfa", "apikey", "privatekey", "credential",
     "securityversion", "idempotencykey", "verificationcode", "resethash",
+    # What the platform owner wrote about the customer, who may be handed either file.
+    "platformsupportnote",
 )
 
 
