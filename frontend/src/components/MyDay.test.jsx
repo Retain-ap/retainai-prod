@@ -148,13 +148,13 @@ describe("MyDay screen", () => {
     const today = screen.getByRole("region", { name: "Today's bookings" });
     expect(within(today).getByText("Bea")).toBeInTheDocument();
     expect(within(today).queryByText("Gone")).not.toBeInTheDocument();
-    expect(within(today).getByText("2 today")).toBeInTheDocument();
+    expect(within(today).getByText("2")).toBeInTheDocument();
 
     const requests = screen.getByRole("region", { name: "New requests from your website" });
     expect(within(requests).getByText("Web Wendy")).toBeInTheDocument();
     expect(within(requests).getByText(/Move-out clean/)).toBeInTheDocument();
-    expect(within(requests).getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:416 555 0100");
-    fireEvent.click(within(requests).getByRole("button", { name: "Done" }));
+    expect(within(requests).getByRole("link", { name: /^Call/ })).toHaveAttribute("href", "tel:416 555 0100");
+    fireEvent.click(within(requests).getByRole("button", { name: /^Done/ }));
     expect(onUpdateLead).toHaveBeenCalledWith(
       expect.objectContaining({ id: "l2", tags: ["website"] }),
       expect.objectContaining({ tags: ["website"] })
@@ -171,7 +171,7 @@ describe("MyDay screen", () => {
     render(<MyDay user={owner} leads={[repeat]} appointments={[]} timeZone={ZONE} />);
     const requests = within(screen.getByRole("region", { name: "New requests from your website" }));
     expect(requests.getByText("Wen")).toBeInTheDocument();
-    expect(requests.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:4165552222");
+    expect(requests.getByRole("link", { name: /^Call/ })).toHaveAttribute("href", "tel:4165552222");
   });
 
   it("shows the latest request without needing to replace long contact notes", async () => {
@@ -182,7 +182,7 @@ describe("MyDay screen", () => {
     render(<MyDay user={owner} leads={[repeat]} appointments={[]} timeZone={ZONE} onUpdateLead={onUpdateLead} />);
     expect(screen.getByText("Service: Windows")).toBeInTheDocument();
     expect(screen.queryByText("Private owner notes")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't mark/i);
   });
 
@@ -190,7 +190,7 @@ describe("MyDay screen", () => {
     const many = Array.from({ length: 6 }, (_, id) => ({ ...leads[1], id: String(id), name: "Test " + id }));
     render(<MyDay user={owner} leads={many} appointments={[]} timeZone={ZONE} />);
     fireEvent.click(screen.getByRole("button", { name: "Show all 6 requests" }));
-    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: /^Done/ })).toHaveLength(6);
     await screen.findByText("Paid this month");
   });
 

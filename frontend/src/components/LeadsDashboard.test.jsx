@@ -108,7 +108,7 @@ test("empty Insights offers clients without a health verdict", () => {
 
 test("overdue row has a plain action", () => {
   render(<LeadsDashboard leads={[{id:"a",name:"Ann"}]} attentionOnly />);
-  expect(screen.getByRole("button",{name:"Mark as contacted"})).toBeInTheDocument();
+  expect(screen.getByRole("button",{name: /^Mark as contacted/ })).toBeInTheDocument();
 });
 
 test("Insights shows one attention total and keeps the same list through a failed refresh", () => {
@@ -199,9 +199,9 @@ describe("the list of clients", () => {
     const off = leads.map((lead) => (lead.id === "Zed" ? { ...lead, email_consent_status: "withdrawn" } : lead));
     render(<LeadsDashboard leads={off} appointments={appointments} user={{ timezone: zone }} onDraftFollowUp={vi.fn()} />);
     const rowOf = (name) => within(screen.getAllByRole("listitem").find((row) => within(row).queryByRole("button", { name })));
-    expect(rowOf("Zed").queryByRole("button", { name: "Draft follow-up" })).toBeNull();
-    expect(rowOf("Zed").getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:(416) 555-0199");
-    expect(rowOf("Quinn").getByRole("button", { name: "Draft follow-up" })).toBeInTheDocument();
+    expect(rowOf("Zed").queryByRole("button", { name: /^Draft follow-up/ })).toBeNull();
+    expect(rowOf("Zed").getByRole("link", { name: /^Call/ })).toHaveAttribute("href", "tel:(416) 555-0199");
+    expect(rowOf("Quinn").getByRole("button", { name: /^Draft follow-up/ })).toBeInTheDocument();
   });
 
   test("finds a client by phone number and by tag", () => {
@@ -215,17 +215,98 @@ describe("the list of clients", () => {
     expect(names()).toEqual(["Zed"]);
   });
 
+  test("someone whose email bounces is called, not sent a draft", () => {
+    const cut = leads.map((lead) => (lead.id === "Zed" ? { ...lead, email_delivery: { reason: "Returned." } } : lead));
+    render(<LeadsDashboard leads={cut} appointments={appointments} user={{ timezone: zone }} onDraftFollowUp={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Draft follow-up Zed" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Call Zed" })).toBeInTheDocument();
+  });
+
+  test("a name is found without its accents, and an empty search says so aloud", () => {
+    const accented = leads.map((lead) => (lead.id === "Bea" ? { ...lead, name: "Zoé Bélanger" } : lead));
+    render(<LeadsDashboard leads={accented} appointments={appointments} user={{ timezone: zone }} />);
+    const said = within(screen.getByLabelText("Client list")).getByRole("status");
+    expect(said).toBeEmptyDOMElement();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "zoe bel" } });
+    expect(names()).toEqual(["Zoé Bélanger"]);
+    expect(said).toHaveTextContent("1 client found.");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "ZOÉ" } });
+    expect(names()).toEqual(["Zoé Bélanger"]);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzzz" } });
+    expect(said).toHaveTextContent("No matching clients.");
+    expect(said).toBeInTheDocument();
+  });
+
+  test("two clients with one name are told apart by email or phone number", () => {
+    const same = leads.map((lead) => ({
+      Zed: { ...lead, name: "Lily Pham" }, Sol: { ...lead, name: "lily pham ", email: "", phone: "4165550123" }, New: { ...lead, name: "Lily Pham" },
+    }[lead.id] || lead));
+    render(<LeadsDashboard leads={same} appointments={appointments} user={{ timezone: zone }} />);
+    const rows = screen.getAllByRole("listitem");
+    expect(names().slice(0, 3)).toEqual(["Lily Pham", "Quinn", "lily pham "]);
+    expect(rows[0]).toHaveTextContent("zed@example.test, usually every 28 days");
+    expect(rows[1]).not.toHaveTextContent("@");
+    expect(rows[2]).toHaveTextContent("(416) 555-0123, usually every 28 days");
+    expect(screen.getAllByText("new@example.test")).toHaveLength(1);
+  });
+
+  test("a client who is booked, not due yet or new does not need attention", () => {
+    const fresh = leads.map((lead) => (lead.id === "New" ? { ...lead, createdAt: "2026-12-21T10:00:00Z" } : lead));
+    render(<LeadsDashboard leads={fresh} appointments={appointments} user={{ timezone: zone }} attentionOnly />);
+    // Zed is late and Quinn long gone. Sol and Ada aren't due, Bea and Ora are booked, Wren was contacted.
+    expect(names()).toEqual(["Quinn", "Zed"]);
+    expect(screen.getByText(/2 clients with no contact or completed visit/)).toBeInTheDocument();
+  });
+
+  test("the second half of a double-click does not reach the next client", () => {
+    const onContactedLead = vi.fn(() => new Promise(() => {}));
+    render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onContactedLead={onContactedLead} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mark as contacted Zed" }), { detail: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as contacted Quinn" }), { detail: 2 });
+    expect(onContactedLead).toHaveBeenCalledTimes(1);
+    // The keyboard has no second half.
+    fireEvent.click(screen.getByRole("button", { name: "Mark as contacted Quinn" }), { detail: 0 });
+    expect(onContactedLead).toHaveBeenCalledTimes(2);
+  });
+
+  test("a search does not wait for the bookings", () => {
+    render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ loading: true }} user={{ timezone: zone }} />);
+    expect(screen.queryByRole("listitem")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "0199" } });
+    expect(names()).toEqual(["Zed"]);
+    expect(screen.queryByText("No completed visits")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(names()).toHaveLength(8);
+  });
+
   test("Mark as contacted moves the client at once and back again if it is not recorded", async () => {
     let settle;
     const onContactedLead = vi.fn(() => new Promise((resolve) => { settle = resolve; }));
     render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onContactedLead={onContactedLead} />);
     const zed = screen.getAllByRole("listitem").find((row) => within(row).queryByRole("button", { name: "Zed" }));
-    fireEvent.click(within(zed).getByRole("button", { name: "Mark as contacted" }));
+    fireEvent.click(within(zed).getByRole("button", { name: /^Mark as contacted/ }));
     expect(onContactedLead).toHaveBeenCalledWith(expect.objectContaining({ id: "Zed" }));
     expect(screen.getByRole("button", { name: "Waiting to book 2" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Quinn" })).toHaveFocus();
     settle();
     expect(await screen.findByRole("button", { name: "Waiting to book 1" })).toBeInTheDocument();
+  });
+
+  test("after a delete the keyboard goes to the next client", async () => {
+    function Page() {
+      const [list, setList] = React.useState(leads);
+      const [lead, setLead] = React.useState(null);
+      return <LeadsDashboard leads={list} appointments={appointments} user={{ timezone: zone }} drawerLead={lead} setDrawerLead={setLead}
+        onDeleteLead={async (id) => { setList((now) => now.filter((item) => item.id !== id)); return true; }} />;
+    }
+    render(<Page />);
+    const opener = screen.getByRole("button", { name: "Zed" });
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete client" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Quinn" })).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Zed" })).toBeNull();
   });
 
   test("waits for the first bookings, so names don't change places as they arrive", () => {

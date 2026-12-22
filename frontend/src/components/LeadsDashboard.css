@@ -64,18 +64,24 @@
 .clients-none p { max-width: 62ch; margin: 0; color: var(--ui-ink-2); line-height: 1.5; text-wrap: pretty; }
 .clients-none .product-button { margin: 14px 8px 0 0; }
 
-.clients-empty { max-width: 62ch; padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
+.clients-empty { padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
 .clients-empty h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
-.clients-empty p { margin: 8px 0 18px; color: var(--ui-ink-2); line-height: 1.55; text-wrap: pretty; }
+.clients-empty p { max-width: 62ch; margin: 8px 0 18px; color: var(--ui-ink-2); line-height: 1.55; text-wrap: pretty; }
 
 @container visits (max-width: 56.25rem) {
-  .clients-list .va-row { contain-intrinsic-size: auto none auto 98px; }
+  .clients-list .va-row { contain-intrinsic-size: auto none auto 75px; }
   .clients-list .va-row > .vl[data-state="none"] { height: auto; min-height: 26px; padding-inline: var(--pad); }
 }
 
+/* A tablet on its side: all the groups fit when "Needs attention" has its own line. */
+@media (max-width: 1240px) {
+  .clients-filters { flex-direction: column; align-items: stretch; border: 0; }
+  .clients-filters .product-tabs { margin: 0; border-bottom: 1px solid var(--ui-line); }
+  .clients-attention { margin: 4px auto 0 -10px; }
+}
 @media (max-width: 860px) {
-  .clients-filters { flex-direction: column; align-items: stretch; margin-inline: calc(var(--ui-gutter) * -1); border: 0; }
-  .clients-filters .product-tabs { margin: 0; padding-inline: calc(var(--ui-gutter) - 14px); border-bottom: 1px solid var(--ui-line); }
+  .clients-filters { margin-inline: calc(var(--ui-gutter) * -1); }
+  .clients-filters .product-tabs { padding-inline: calc(var(--ui-gutter) - 14px); }
   .clients-attention { margin: 4px auto 0 calc(var(--ui-gutter) - 10px); }
 }
 @media (max-width: 700px) {
