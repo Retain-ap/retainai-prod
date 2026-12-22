@@ -423,7 +423,7 @@ function ImportWorkspace({ user, focusGoogle = false, initialSource = "apple" })
             {SOURCES.map((item) => <button key={item.key} type="button" className={`import-source ${guide === item.key ? "active" : ""}`} aria-pressed={guide === item.key} onClick={() => setGuide(item.key)}>{item.label}</button>)}
           </div>
           <div className="import-guide" aria-live="polite">
-            <h3>{source.label}</h3>
+            <p className="import-guide-name">{source.label}</p>
             {source.ways.map((way) => <p key={way.on || source.key}>{way.on && <strong>{way.on}: </strong>}{way.steps}</p>)}
             <p className="import-guide-file">File type: {source.file}</p>
           </div>

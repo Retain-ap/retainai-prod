@@ -76,6 +76,7 @@
   .clients-attention { margin: 4px auto 0 calc(var(--ui-gutter) - 10px); }
 }
 @media (max-width: 620px) {
-  .clients-actions > * { flex: 1 1 auto; }
+  .clients-actions { flex: 1 1 100%; margin-inline: 0; }
+  .clients-actions > * { flex: 1 1 auto; justify-content: center; }
   .clients-tag { flex-basis: 128px; }
 }

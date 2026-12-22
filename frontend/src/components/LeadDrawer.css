@@ -39,6 +39,7 @@
   padding: 10px var(--ui-gutter) max(28px, env(safe-area-inset-bottom));
   overflow: hidden auto;
   overscroll-behavior: contain;
+  container: client / inline-size;
 }
 .client-body > :last-child { margin-bottom: 0; }
 
@@ -53,12 +54,12 @@
   --ring: 18px;
   --bar: 24px;
   --edge: 1.75px;
-  height: 116px;
+  height: calc(98px + 1.125rem);
 }
 .client-line .va::before {
   content: "";
   position: absolute;
-  top: 26px;
+  top: calc(8px + 1.125rem);
   bottom: 6px;
   left: var(--tx);
   width: 1.5px;
@@ -75,7 +76,7 @@
   font-weight: 700;
   line-height: 1.2;
 }
-.client-line .vl { position: absolute; inset: 20px 0 0; overflow: clip; }
+.client-line .vl { position: absolute; inset: calc(2px + 1.125rem) 0 0; overflow: clip; }
 .client-line .vl-label { --label-gap: 12px; font-size: 1.1875rem; }
 .client-line .vl-label.after-ring { --label-gap: 17px; }
 /* Dates share one line above the bar. One that would run off the left edge is
@@ -90,6 +91,17 @@
 .client-facts dt { color: var(--ui-ink-2); font-size: 0.9375rem; line-height: 1.35; }
 .client-facts dd { margin: 0; font-size: 1.125rem; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1.35; }
 .client-line-note { max-width: 56ch; margin: 8px 0 0; color: var(--ui-ink-2); font-size: 0.9375rem; line-height: 1.45; }
+
+/* Large text: the words go under the line, and the dates are read in the list below it. */
+@container client (max-width: 18rem) {
+  .client-line .va { --room: 72px; height: calc(64px + 2.8rem); }
+  .client-line .va::before { bottom: 1.7rem; }
+  .client-line .vl { bottom: 1.7rem; overflow: visible; }
+  .client-line .vl .vl-date { display: none; }
+  .client-line .va .vl .vl-label { top: auto; bottom: -1.6rem; left: var(--pad); max-width: none; margin: 0; transform: none; white-space: nowrap; }
+  .client-facts { grid-template-columns: minmax(0, 1fr); }
+  .client-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
+}
 
 /* ---------- what can be done ---------- */
 .client-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
@@ -165,6 +177,9 @@
 .client-details dt { color: var(--ui-ink-2); }
 .client-details dd { margin: 0; overflow-wrap: anywhere; }
 .client-details .is-none { color: var(--ui-ink-2); }
+@container client (max-width: 18rem) { .client-details > div { grid-template-columns: minmax(0, 1fr); } }
+/* A record of what was agreed: the whole sentence fits on a phone. */
+#client-permission { font-stretch: 76%; padding-left: 11px; }
 
 .client-history { padding-top: 6px; }
 .client-history summary { min-height: var(--ui-target); padding: 9px 0; font-family: var(--ui-font-head); font-size: var(--ui-h3); font-weight: 650; line-height: 1.4; cursor: pointer; }
