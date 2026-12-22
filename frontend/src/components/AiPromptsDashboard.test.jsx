@@ -339,3 +339,53 @@ test("empty studio and empty search each offer a way forward", () => {
   fireEvent.click(screen.getByRole("button",{name:"Clear search"}));
   expect(screen.getByText("Jordan")).toBeInTheDocument();
 });
+
+describe("with the clients' visits", () => {
+  const DAY = 86400e3;
+  const day = (ago) => new Date(Date.now() - ago * DAY).toISOString().slice(0, 10);
+  const visit = (id, email, ago) => ({ id: `${id}-${ago}`, lead_id: id, lead_email: email, status: "completed", appointment_time: `${day(ago)}T12:00:00Z` });
+  const early = { ...lead, id: "early", name: "Early Bird", email: "early@example.test" };
+  const late = { ...lead, id: "late", name: "Late Comer", email: "late@example.test", email_consent_status: "unknown" };
+  const visits = [130, 100, 70].map((ago) => visit("late", late.email, ago)).concat([62, 32, 2].map((ago) => visit("early", early.email, ago)));
+  const show = (props) => render(<AiPromptsDashboard leads={[early, late]} appointments={visits} timeZone="UTC" user={{ email: "owner@example.com", business: "Acme" }} {...props} />);
+
+  test("the client longest past their usual visit is first, and the letter starts from those dates", () => {
+    show();
+    const rows = screen.getAllByRole("button", { pressed: false }).map((row) => row.textContent);
+    expect(rows[0]).toMatch(/^Late Comer.*days late$/);
+    expect(rows[1]).toMatch(/^Early Bird/);
+    fireEvent.click(screen.getByRole("button", { name: /Late Comer/ }));
+    expect(screen.getByLabelText("Extra context").value).toMatch(/^Due to rebook: last completed visit/);
+    expect(screen.getByRole("textbox", { name: "Message draft" })).toHaveValue("");
+  });
+
+  test("a client without recorded permission can be opened from the letter, and nothing is sent", () => {
+    const onOpenClient = vi.fn();
+    const send = vi.fn();
+    show({ onOpenClient, onSendAIPromptEmail: send });
+    fireEvent.click(screen.getByRole("button", { name: /Late Comer/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Open client" }));
+    expect(onOpenClient).toHaveBeenCalledWith(late);
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+test("the same words are sent once; editing them makes a new message", async () => {
+  const send = vi.fn().mockResolvedValue(true);
+  prepareDraft(send);
+  const sent = await screen.findByRole("button", { name: "Email sent" });
+  fireEvent.click(sent);
+  expect(send).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message draft" }), { target: { value: "One more thing." } });
+  fireEvent.click(screen.getByRole("button", { name: "Send email" }));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+});
+
+test("choosing another kind of message keeps the extra context", () => {
+  render(<AiPromptsDashboard leads={[lead]} user={{ email: "owner@example.com" }} />);
+  fireEvent.click(screen.getByRole("button", { name: /Jordan/ }));
+  fireEvent.change(screen.getByLabelText("Extra context"), { target: { value: "Asked about March." } });
+  fireEvent.click(screen.getByRole("button", { name: "Birthday" }));
+  expect(screen.getByLabelText("Extra context")).toHaveValue("Asked about March.");
+  expect(screen.getByText("Happy birthday, Jordan!")).toBeInTheDocument();
+});

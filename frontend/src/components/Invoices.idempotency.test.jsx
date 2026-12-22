@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Invoices from "./Invoices";
 
 const user = { email: "owner@example.com", role: "owner", stripe_connected: true, canManageBilling: true };
@@ -41,8 +41,8 @@ function fill() {
 
 test("retrying the same invoice form reuses its idempotency key; a new invoice gets a new one", async () => {
   render(<Invoices user={user} leads={[]} />);
-  fireEvent.click(await screen.findByRole("button", { name: "+ New Invoice" }));
-  expect(screen.getByRole("dialog", { name: "New Invoice" })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  expect(screen.getByRole("dialog", { name: "New invoice" })).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Client email" })).toBeRequired();
   fill();
   fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
@@ -52,7 +52,7 @@ test("retrying the same invoice form reuses its idempotency key; a new invoice g
   expect(posts[0].idempotency_key).toBeTruthy();
   expect(posts[1].idempotency_key).toBe(posts[0].idempotency_key);
 
-  fireEvent.click(await screen.findByRole("button", { name: "+ New Invoice" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
   fill();
   fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
   await waitFor(() => expect(posts).toHaveLength(3));
@@ -63,7 +63,7 @@ test("warns when earlier email to the invoiced client was returned", async () =>
   global.fetch = vi.fn(async (url, options) => json(options?.method === "POST"
     ? { success: true, invoices: [], amount_total: 80, currency: "cad", email_warning: true } : { invoices: [] }));
   render(<Invoices user={user} leads={[]} />);
-  fireEvent.click(await screen.findByRole("button", { name: "+ New Invoice" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
   fill();
   fireEvent.click(screen.getByRole("button", { name: /send invoice/i }));
   expect(await screen.findByText(/Invoice sent for .*80\.00\..*Earlier email to this client was returned/)).toBeInTheDocument();
@@ -106,4 +106,54 @@ test("Show older appends the next Stripe page without losing newer invoices", as
   expect(await screen.findByText("Ben")).toBeInTheDocument();
   expect(screen.getByText("Ana")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+test("choosing a client fills in the name and the email, and the keyboard can do it", async () => {
+  render(<Invoices user={user} leads={[{ name: "Ana Lopes", email: "ana@example.test" }, { name: "Ben Okoro", email: "ben@example.test" }]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  const name = await screen.findByRole("combobox", { name: "Client name" });
+  fireEvent.change(name, { target: { value: "ben" } });
+  expect(await screen.findByRole("option", { name: /Ben Okoro/ })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /Ana Lopes/ })).toBeNull();
+  fireEvent.keyDown(name, { key: "ArrowDown" });
+  fireEvent.keyDown(name, { key: "Enter" });
+  expect(name).toHaveValue("Ben Okoro");
+  expect(screen.getByLabelText("Client email")).toHaveValue("ben@example.test");
+  expect(posts).toHaveLength(0);
+});
+
+test("an amount in another currency names it", async () => {
+  global.fetch = vi.fn(async (url) => {
+    if (url.includes("/account")) return json({ account: { id: "acct_1", default_currency: "cad" } });
+    if (url.includes("/dashboard-link")) return json({ url: "" });
+    return json({ invoices: [
+      { id: "in_1", status: "open", amount_due: 80, amount_remaining: 80, currency: "cad" },
+      { id: "in_2", status: "open", amount_due: 45, amount_remaining: 45, currency: "usd" },
+    ] });
+  });
+  render(<Invoices user={user} leads={[]} />);
+  expect(await screen.findByText("$80.00 and $45.00 USD")).toBeInTheDocument();
+  expect(screen.getByText("$45.00 USD")).toBeInTheDocument();
+  expect(screen.getByText("$80.00")).toBeInTheDocument();
+});
+
+test("a reminder that could not be sent says so on its own row", async () => {
+  global.fetch = vi.fn(async (url) => url.endsWith("/send")
+    ? json({ error: "The reminder could not be sent." }, 502)
+    : json({ invoices: [{ id: "in_1", number: "A-1", customer_name: "Ana", status: "open", amount_due: 80, amount_remaining: 80 }] }));
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Send reminder for invoice A-1" }));
+  expect(await within(screen.getByRole("listitem")).findByRole("alert")).toHaveTextContent("The reminder could not be sent.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send reminder for invoice A-1" })).toBeEnabled());
+});
+
+test("a failed load is not shown as having no invoices", async () => {
+  let fail = true;
+  global.fetch = vi.fn(async (url) => url.includes("/invoices") && fail ? json({}, 502) : json({ invoices: [] }));
+  render(<Invoices user={user} leads={[]} />);
+  expect(await screen.findByText("Could not load invoices. Please try again.")).toBeInTheDocument();
+  expect(screen.queryByText("No invoices yet")).toBeNull();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No invoices yet")).toBeInTheDocument();
 });
