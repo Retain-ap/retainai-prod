@@ -1,747 +1,139 @@
 // src/components/Messages.jsx
-import { bookingConfirmationWarning } from "./appointmentStatus";
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SiWhatsapp } from "react-icons/si";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LuChevronLeft } from "react-icons/lu";
 import { API_BASE } from "../config";
-import { getWorkspaceEmail, getWorkspaceCapabilities } from "../workspaceIdentity";
+import { writeLocal } from "../browserStorage";
+import { EASE_IN, MOTION, prefersCalm } from "../motion";
+import { rebookingSuggestions } from "../rebooking";
+import { rhythmWords } from "../visitState";
+import { getWorkspaceEmail, getWorkspaceCapabilities, normalizeWorkspaceEmail } from "../workspaceIdentity";
 import { BUSINESS_PROFILE_MESSAGE, BUSINESS_PROFILE_REQUIRED, BUSINESS_SETTINGS_PATH, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
+import { buildAppointmentTimestamp, compareAppointmentToNow, dayKeyNow, formatDateKey, formatTimeKey, getBrowserTimeZone } from "./appointmentDateTime";
+import { bookingConfirmationWarning } from "./appointmentStatus";
+import { unavailable } from "./FeedNotice";
+import { followUpContext } from "./followUpContext";
+import { useNotify } from "./Notices";
+import VisitLine from "./VisitLine";
 import {
-  addDaysToDateKey,
-  buildAppointmentTimestamp,
-  dayKeyNow,
-  formatDateKey,
-  formatTimeKey,
-  getBrowserTimeZone,
-  timeKeyNow,
-} from "./appointmentDateTime";
+  AUTO_LOG_KEY,
+  FIRSTNAME,
+  SUG_KEYS,
+  buildConversationHistory,
+  buildSmartAutofillValues,
+  cleanAIText,
+  digits,
+  fmtNA,
+  htmlToText,
+  inferParamKindsFromBody,
+  latestLeadSignal,
+  loadJSON,
+  normApi,
+  normalizeThreadMessages,
+  parseApptFromText,
+  ping,
+  pushTemplateRenderCache,
+  quickSuggestionFromInbound,
+  renderTemplate,
+  saveJSON,
+  shownText,
+  sigForSuggestion,
+  stripGreetingIfNeeded,
+  toApiLang,
+  toUiLang,
+} from "./messageText";
+import { BusyButton, ClientList, History, OtherWays, TemplateForm, callName, messageKey, windowEnds } from "./MessageParts";
+import "./product-system.css";
 import "./Messages.css";
 
-/** ===== THEME ===== */
-const C = {
-  bg: "#0f1115",
-  panel: "#171a1f",
-  header: "#12151a",
-  border: "#2a2f37",
-  text: "#f3f4f5",
-  sub: "#9aa3ab",
-  accent: "#f7cb53",
-  wa: "#25D366",
-  danger: "#e66565",
-  success: "#25D366",
-  in: "#20252c",
-  out: "#1d5146",
-  soft: "#1e2326",
-  softer: "#15181a",
-  mutedBlue: "#1e2a30",
-};
-const PANEL_H = "calc(100vh - 210px)";
+// Below this the list and the conversation take turns on the screen.
+const ONE_AT_A_TIME = "(max-width: 999px)";
+// An open conversation is a place of its own on a phone, so the phone's Back
+// returns to the list. It is a note on the history entry: the address stays.
+const PLACE = "retainaiConversation";
+const placeInHistory = () => String(window.history.state?.[PLACE] || "");
 
-/** ===== HELPERS ===== */
-function cleanAIText(t) {
-  const readable = (value) => {
-    if (value == null) return "";
-    if (typeof value === "string") return value;
-    if (typeof value === "number" || typeof value === "boolean") return String(value);
-    if (Array.isArray(value)) return value.map(readable).filter(Boolean).join(" ");
-    if (typeof value === "object") {
-      for (const key of ["body", "text", "message", "title", "description", "caption", "value"]) {
-        const candidate = readable(value?.[key]);
-        if (candidate) return candidate;
-      }
-      return "";
-    }
-    return String(value);
-  };
-  let s = readable(t);
-  if (s.trim() === "[object Object]") {
-    return "Legacy message details were not stored correctly.";
-  }
+const JSON_GET = { credentials: "include", cache: "no-store", headers: { Accept: "application/json" } };
+const JSON_POST = { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" } };
+const NO_GATE = { key: "", known: false, inside24h: false, templateApproved: false };
+const NO_INFO = { key: "", count: null, body: "", example: null, kinds: [], error: "" };
 
-  s = s
-    .replace(/^(Subject|Lead Name|Recipient):.*(\n|$)/gi, "")
-    .replace(/^\s*[\w ]+:\s*$/gim, "")
-    .replace(/^\s*\n+/g, "")
-    .replace(/^\s*\[template:[^\]]+\]\s*/i, "");
-
-  const introAnywhere = new RegExp(
-    String.raw`(^|[\s]*[,;:\-\u2013\u2014]\s*)` +
-      String.raw`(?:it'?s|it\u2019s|this\s+is)\s+` +
-      String.raw`[^,\n\r;:\-\u2013\u2014]{1,60}\s+` +
-      String.raw`(?:from|at)\s+` +
-      String.raw`[^,\n\r;:\-\u2013\u2014]{1,120}\s*` +
-      String.raw`[\-\u2013\u2014:]\s*`,
-    "gi"
-  );
-
-  let prev = null;
-  while (prev !== s) {
-    prev = s;
-    s = s.replace(introAnywhere, (_m, keep) => keep || "");
-  }
-
-  s = s.replace(/[ \t]{2,}/g, " ");
-  return s.trim();
-}
-
-const htmlToText = (s) => {
-  if (!s) return "";
-  let t = String(s);
-  t = t.replace(/<br\s*\/?>/gi, "\n");
-  t = t.replace(/<\/p>\s*<p>/gi, "\n\n");
-  t = t.replace(/<\/?[^>]+>/g, "");
-  return t.trim();
+const without = (map, key) => {
+  const { [key]: _gone, ...rest } = map;
+  return rest;
 };
 
-const firstName = (name = "", email = "") => {
-  const n = String(name || "").trim();
-  if (n) return n.split(/\s+/)[0];
-  const e = String(email || "").trim();
-  if (e.includes("@")) return e.split("@")[0];
-  return e || "";
-};
-
-const initials = (name, email) => {
-  const first = firstName(name, email);
-  if (!first) return "?";
-  return first.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
-};
-
-const digits = (s = "") => (s || "").replace(/\D/g, "");
-
-const fmtNA = (num) => {
-  const n = digits(num);
-  return n.length === 11 && n.startsWith("1")
-    ? `(${n.slice(1, 4)}) ${n.slice(4, 7)}-${n.slice(7)}`
-    : num || "";
-};
-
-const FIRSTNAME = (s = "") => String(s).trim().split(/\s+/)[0] || "";
-const LOWER = (s = "") => String(s).toLowerCase();
-
-const toApiLang = (ui) => String(ui || "").replace("-", "_");
-const normApi = (code) => {
-  if (!code) return "en";
-  const c = String(code).replace("-", "_").trim();
-  const p = c.split("_");
-  return p.length === 2 ? `${p[0].toLowerCase()}_${p[1].toUpperCase()}` : p[0].toLowerCase();
-};
-const toUiLang = (api) => {
-  const a = String(api || "").toLowerCase();
-  if (!a) return "en";
-  return a.startsWith("en") ? "en" : api;
-};
-
-const ping = (name) => window.dispatchEvent(new Event(name));
-
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
-function dayOfWeek(dateKey) {
-  const match = String(dateKey || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return null;
-  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))).getUTCDay();
-}
-function nextDowDateKey(fromDateKey, targetDow, allowToday = false) {
-  const currentDow = dayOfWeek(fromDateKey);
-  if (currentDow == null) return "";
-  let delta = (targetDow - currentDow + 7) % 7;
-  if (delta === 0 && !allowToday) delta = 7;
-  return addDaysToDateKey(fromDateKey, delta);
+function useMedia(query) {
+  const [matches, setMatches] = useState(() => Boolean(window.matchMedia?.(query)?.matches));
+  useEffect(() => {
+    const media = window.matchMedia?.(query);
+    if (!media?.addEventListener) return undefined;
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+  return matches;
 }
 
-function parseApptFromText(text, timeZone = getBrowserTimeZone()) {
-  if (!text) return null;
-  const t = String(text).toLowerCase();
-
-  const ampm = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
-  const hhmm = !ampm && t.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-
-  let hours = null;
-  let minutes = 0;
-
-  if (ampm) {
-    const h = parseInt(ampm[1], 10);
-    const m = ampm[2] ? parseInt(ampm[2], 10) : 0;
-    const isPM = /p/i.test(ampm[3]);
-    hours = (h % 12) + (isPM ? 12 : 0);
-    minutes = m;
-  } else if (hhmm) {
-    hours = parseInt(hhmm[1], 10);
-    minutes = parseInt(hhmm[2], 10);
-  } else {
-    const bareHour = t.match(/\bat\s*(\d{1,2})\b/);
-    if (bareHour) {
-      const h = parseInt(bareHour[1], 10);
-      if (h >= 1 && h <= 12) {
-        hours = h <= 7 ? h + 12 : h;
-      }
-    }
-  }
-
-  const dows = {
-    sunday: 0,
-    monday: 1,
-    tuesday: 2,
-    wednesday: 3,
-    thursday: 4,
-    friday: 5,
-    saturday: 6,
-  };
-
-  let targetDate = "";
-  const now = new Date();
-  const today = dayKeyNow(timeZone, now);
-  const currentTime = timeKeyNow(timeZone, now);
-
-  if (/\btoday\b/.test(t)) {
-    targetDate = today;
-  } else if (/\btomorrow\b/.test(t)) {
-    targetDate = addDaysToDateKey(today, 1);
-  } else {
-    const dowMatch = t.match(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i);
-    if (dowMatch) {
-      const dow = dows[dowMatch[1].toLowerCase()];
-      const suggestedTime = `${pad2(hours ?? 0)}:${pad2(minutes)}`;
-      const canUseToday = suggestedTime > currentTime;
-      if (/\bthis\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(t)) {
-        targetDate = nextDowDateKey(today, dow, canUseToday);
-      } else if (/\bnext\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(t)) {
-        targetDate = nextDowDateKey(today, dow, false);
-      } else {
-        targetDate = nextDowDateKey(today, dow, canUseToday);
-      }
-    }
-  }
-
-  if (!targetDate || hours == null) return null;
-
-  return {
-    date: targetDate,
-    time: `${pad2(hours)}:${pad2(minutes)}`,
-  };
-}
-
-/** ===== LOCAL PERSISTENCE ===== */
-const SUG_KEYS = (email) => ({
-  consumed: `msg_suggestions_consumed_${email || "anon"}`,
-});
-const AUTO_LOG_KEY = (userEmail, leadId) =>
-  `auto_log_${(userEmail || "anon").toLowerCase()}_${String(leadId || "lead")}`;
-const TEMPLATE_RENDER_KEY = (userEmail, leadId) =>
-  `wa_template_render_cache_${(userEmail || "anon").toLowerCase()}_${String(leadId || "lead")}`;
-
-const loadJSON = (k, fallback) => {
-  try {
-    const v = localStorage.getItem(k);
-    return v ? JSON.parse(v) : fallback;
-  } catch {
-    return fallback;
-  }
-};
-const saveJSON = (k, obj) => {
-  try {
-    localStorage.setItem(k, JSON.stringify(obj || {}));
-  } catch {}
-};
-
-const sigForSuggestion = (leadId, sug) =>
-  `${String(leadId || "lead")}|${sug?.date || ""}|${sug?.time || ""}`;
-
-/** ===== TEMPLATE PARSING / RENDERING ===== */
-const between = (txt, startIdx, endIdx, span = 40) => {
-  const left = Math.max(0, startIdx - span);
-  const right = Math.min(txt.length, endIdx + span);
-  return {
-    left: LOWER(txt.slice(left, startIdx)),
-    right: LOWER(txt.slice(endIdx, right)),
-  };
-};
-
-function inferParamKindsFromBody(bodyText, count, templateName = "") {
-  const kinds = Array.from({ length: count }, () => null);
-  const body = String(bodyText || "");
-  const nameLower = LOWER(templateName);
-
-  // Approved templates have an explicit field contract. Apply it before
-  // prose heuristics so nearby words such as "from" cannot misclassify {{2}}.
-  if (/schedule.*appointment|appointment.*schedule|technician.*visit/.test(nameLower)) {
-    return kinds.map((_, i) =>
-      i === 0 ? "lead_name" :
-      i === 1 ? "service" :
-      i === 2 ? "date" :
-      i === 3 ? "start_time" :
-      i === 4 ? "end_time" :
-      "details"
-    );
-  }
-
-  if (/outreach|welcome|intro/.test(nameLower)) {
-    return kinds.map((_, i) =>
-      i === 0 ? "lead_name" :
-      i === 1 ? "user_name" :
-      i === 2 ? "business" :
-      "details"
-    );
-  }
-
-  for (let i = 1; i <= count; i++) {
-    const re = new RegExp(`\\{\\{\\s*${i}\\s*\\}\\}`, "g");
-    const m = re.exec(body);
-    if (!m) continue;
-    const { index } = m;
-    const ctx = between(body, index, index + m[0].length, 48);
-    const around = `${ctx.left} ${ctx.right}`;
-
-    if (/\b(tech|technician|provider|stylist|artist|specialist|staff member)\b/.test(around)) {
-      kinds[i - 1] = "provider_name";
-      continue;
-    }
-    if (/(^|\s)(hi|hello|hey|dear)\s*$/.test(ctx.left) || /(client|customer|guest|lead|name)\s*$/.test(ctx.left)) {
-      kinds[i - 1] = "lead_name";
-      continue;
-    }
-    if (/(i'?m|i am|this is)\s*$/.test(ctx.left)) {
-      kinds[i - 1] = "user_name";
-      continue;
-    }
-    if (/(from|at)\s*$/.test(ctx.left) || /^(\s*(from|at)\b)/.test(ctx.right) || /\bbusiness\b/.test(around)) {
-      kinds[i - 1] = "business";
-      continue;
-    }
-    if (/\b(date|day|tomorrow|today|scheduled for|booked for|visit date|call date)\b/.test(around)) {
-      kinds[i - 1] = "date";
-      continue;
-    }
-    if (/\b(time|slot|pm|am|o'clock|appointment time|call time|visit time)\b/.test(around)) {
-      kinds[i - 1] = "time";
-      continue;
-    }
-    if (/\b(location|address|studio|office|salon|shop|site|visit location)\b/.test(around)) {
-      kinds[i - 1] = "location";
-      continue;
-    }
-    if (/\b(service|treatment|package|appointment type|visit type)\b/.test(around)) {
-      kinds[i - 1] = "service";
-      continue;
-    }
-    if (/\b(price|quote|budget|total|cost)\b/.test(around)) {
-      kinds[i - 1] = "price";
-      continue;
-    }
-    if (/\bemail\b/.test(around)) {
-      kinds[i - 1] = "email";
-      continue;
-    }
-    if (/\bphone|number|call\b/.test(around)) {
-      kinds[i - 1] = "phone";
-      continue;
-    }
-  }
-
-  for (let i = 0; i < kinds.length; i++) {
-    if (kinds[i]) continue;
-
-    if (/technician|tech/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "provider_name" :
-        i === 2 ? "business" :
-        i === 3 ? "date" :
-        i === 4 ? "time" :
-        i === 5 ? "location" :
-        i === 6 ? "service" :
-        "details";
-      continue;
-    }
-
-    if (/outreach/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "user_name" :
-        i === 2 ? "business" :
-        i === 3 ? "details" :
-        "details";
-      continue;
-    }
-
-    if (/call/.test(nameLower) && /reminder/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "business" :
-        i === 2 ? "date" :
-        i === 3 ? "time" :
-        i === 4 ? "phone" :
-        "details";
-      continue;
-    }
-
-    if (/resched|reschedule/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "business" :
-        i === 2 ? "date" :
-        i === 3 ? "time" :
-        i === 4 ? "location" :
-        "details";
-      continue;
-    }
-
-    if (/confirm|confirmation/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "business" :
-        i === 2 ? "date" :
-        i === 3 ? "time" :
-        i === 4 ? "location" :
-        "details";
-      continue;
-    }
-
-    if (/follow|reminder/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "business" :
-        i === 2 ? "date" :
-        i === 3 ? "time" :
-        "details";
-      continue;
-    }
-
-    if (/welcome|intro/.test(nameLower)) {
-      kinds[i] =
-        i === 0 ? "lead_name" :
-        i === 1 ? "user_name" :
-        i === 2 ? "business" :
-        i === 3 ? "details" :
-        "details";
-      continue;
-    }
-
-    kinds[i] =
-      i === 0 ? "lead_name" :
-      i === 1 ? "business" :
-      i === 2 ? "date" :
-      i === 3 ? "time" :
-      i === 4 ? "location" :
-      "details";
-  }
-
-  return kinds;
-}
-
-function valueForKind(kind, { user, lead, input, suggestion }) {
-  switch (kind) {
-    case "lead_name":
-      return FIRSTNAME(lead?.name) || lead?.name || (lead?.email ? lead.email.split("@")[0] : "") || "there";
-    case "user_name":
-      return user?.name || "";
-    case "provider_name":
-      return user?.name || "";
-    case "business":
-      return user?.business || user?.businessType || "";
-    case "details":
-      return (input || "").trim();
-    case "date":
-      return suggestion?.date || "";
-    case "time":
-      return suggestion?.time || "";
-    case "start_time":
-      return suggestion?.start_time || suggestion?.time || "";
-    case "end_time":
-      return suggestion?.end_time || "";
-    case "location":
-      return lead?.location || user?.location || "";
-    case "service":
-      return Array.isArray(lead?.tags) && lead.tags.length ? lead.tags[0] : "";
-    case "price":
-      return "";
-    case "email":
-      return lead?.email || user?.email || "";
-    case "phone":
-      return lead?.whatsapp || lead?.phone || "";
-    default:
-      return "";
-  }
-}
-
-function friendlyLabelForKind(kind, i, templateName = "") {
-  const n = LOWER(templateName);
-
-  if (kind === "provider_name") return /technician|tech/.test(n) ? "Technician name" : "Your name";
-  if (kind === "date" && /technician|tech|visit/.test(n)) return "Visit date";
-  if (kind === "time" && /technician|tech|visit/.test(n)) return "Visit time";
-  if (kind === "location" && /technician|tech|visit/.test(n)) return "Visit location";
-  if (kind === "date" && /call/.test(n)) return "Call date";
-  if (kind === "time" && /call/.test(n)) return "Call time";
-
-  switch (kind) {
-    case "lead_name":
-      return "Client first name";
-    case "user_name":
-      return "Your name";
-    case "business":
-      return "Business name";
-    case "details":
-      return "Message details";
-    case "date":
-      return "Appointment date";
-    case "time":
-      return "Appointment time";
-    case "start_time":
-      return "Start time";
-    case "end_time":
-      return "End time";
-    case "location":
-      return "Location";
-    case "service":
-      return "Service";
-    case "price":
-      return "Price";
-    case "email":
-      return "Email";
-    case "phone":
-      return "Phone";
-    default:
-      return `Field ${i + 1}`;
-  }
-}
-
-function fieldHintForKind(kind, templateName = "") {
-  const n = LOWER(templateName);
-
-  if (kind === "provider_name") return "Mateo";
-  if (kind === "date" && /technician|tech|visit/.test(n)) return "2026-05-24";
-  if (kind === "time" && /technician|tech|visit/.test(n)) return "2:00 PM";
-  if (kind === "location" && /technician|tech|visit/.test(n)) return "123 Main St";
-  if (kind === "date" && /call/.test(n)) return "2026-05-24";
-  if (kind === "time" && /call/.test(n)) return "7:00 PM";
-
-  switch (kind) {
-    case "lead_name":
-      return "John";
-    case "user_name":
-      return "Mateo";
-    case "business":
-      return "Makijo Nails";
-    case "details":
-      return "your appointment is confirmed";
-    case "date":
-      return "2026-05-24";
-    case "time":
-      return "7:00 PM";
-    case "start_time":
-      return "10:00 AM";
-    case "end_time":
-      return "2:00 PM";
-    case "location":
-      return "123 Main St";
-    case "service":
-      return "Nail fill";
-    case "price":
-      return "$75";
-    case "email":
-      return "lead@email.com";
-    case "phone":
-      return "(226) 201-4738";
-    default:
-      return "Enter value";
-  }
-}
-
-function renderTemplatePreview(bodyText, values = []) {
-  let out = String(bodyText || "");
-  values.forEach((v, idx) => {
-    const re = new RegExp(`\\{\\{\\s*${idx + 1}\\s*\\}\\}`, "g");
-    out = out.replace(re, v || `{{${idx + 1}}}`);
-  });
-  return cleanAIText(out).trim();
-}
-
-function parseTemplateEchoText(text) {
-  const raw = String(text || "").trim();
-  if (!raw) return null;
-
-  if (/^\[template:[^\]]+\]/i.test(raw)) {
-    return { kind: "template_echo", text: "" };
-  }
-
-  if (/^\s*\{[\s\S]*payload[\s\S]*text[\s\S]*\}\s*$/i.test(raw)) {
-    const textMatch =
-      raw.match(/(?:^|[,{]\s*)text\s*:\s*'([^']*)'/i) ||
-      raw.match(/(?:^|[,{]\s*)text\s*:\s*"([^"]*)"/i) ||
-      raw.match(/['"]text['"]\s*:\s*'([^']*)'/i) ||
-      raw.match(/['"]text['"]\s*:\s*"([^"]*)"/i);
-
-    const payloadMatch =
-      raw.match(/(?:^|[,{]\s*)payload\s*:\s*'([^']*)'/i) ||
-      raw.match(/(?:^|[,{]\s*)payload\s*:\s*"([^"]*)"/i) ||
-      raw.match(/['"]payload['"]\s*:\s*'([^']*)'/i) ||
-      raw.match(/['"]payload['"]\s*:\s*"([^"]*)"/i);
-
-    return {
-      kind: "payload_echo",
-      text: (textMatch?.[1] || payloadMatch?.[1] || "").trim(),
+/**
+ * iOS draws the keyboard over the page without telling the layout, so the
+ * open conversation is fitted to what is still visible above it.
+ */
+function useAboveKeyboard(pane, active) {
+  useEffect(() => {
+    const view = window.visualViewport;
+    const element = pane.current;
+    if (!active || !view || !element) return undefined;
+    const fit = () => {
+      const covered = Math.round(window.innerHeight - view.height - view.offsetTop);
+      const typing = view.scale < 1.05 && covered > 120;
+      element.classList.toggle("is-typing", typing);
+      element.style.setProperty("--msg-below", typing ? `${covered}px` : "");
+      element.style.setProperty("--msg-above", typing && view.offsetTop > 0 ? `${Math.round(view.offsetTop)}px` : "");
     };
-  }
-
-  return null;
-}
-
-function pushTemplateRenderCache(userEmail, leadId, renderedText, meta = {}) {
-  const key = TEMPLATE_RENDER_KEY(userEmail, leadId);
-  const existing = loadJSON(key, []);
-  const next = [
-    ...existing,
-    {
-      id: `${Date.now()}_${Math.random().toString(16).slice(2)}`,
-      text: renderedText,
-      template_name: meta.template_name || "",
-      language_code: meta.language_code || "",
-      created_at: new Date().toISOString(),
-      used: false,
-    },
-  ].slice(-30);
-  saveJSON(key, next);
-}
-
-function consumeTemplateRenderCache(userEmail, leadId, countNeeded) {
-  const key = TEMPLATE_RENDER_KEY(userEmail, leadId);
-  const existing = loadJSON(key, []);
-  if (!Array.isArray(existing) || !existing.length) {
-    return { consumed: [], nextCache: existing || [] };
-  }
-
-  const consumed = [];
-  const nextCache = existing.map((item) => {
-    if (!item.used && consumed.length < countNeeded) {
-      consumed.push(item.text || "");
-      return { ...item, used: true };
-    }
-    return item;
-  });
-
-  saveJSON(key, nextCache);
-  return { consumed, nextCache };
-}
-
-function normalizeThreadMessages(rawMessages, userEmail, leadId) {
-  const list = Array.isArray(rawMessages)
-    ? rawMessages.map((m) => ({
-        ...m,
-        from:
-          m?.from ||
-          (m?.direction === "outbound" ? "user" : "lead"),
-        direction:
-          m?.direction ||
-          (m?.from === "user" ? "outbound" : "inbound"),
-      }))
-    : [];
-  const payloadIndexes = [];
-
-  list.forEach((m, idx) => {
-    const parsed = parseTemplateEchoText(m?.text);
-    if (parsed) payloadIndexes.push({ idx, parsed });
-  });
-
-  if (!payloadIndexes.length) {
-    return list.filter((m) => cleanAIText(m?.text || "") || m?.from === "lead");
-  }
-
-  const { consumed } = consumeTemplateRenderCache(userEmail, leadId, payloadIndexes.length);
-
-  payloadIndexes.forEach((entry, i) => {
-    const rendered = consumed[i];
-    const fallbackExtracted = cleanAIText(entry?.parsed?.text || "");
-    const finalText = cleanAIText(rendered || fallbackExtracted || "");
-
-    list[entry.idx] = {
-      ...list[entry.idx],
-      from: "user",
-      text: finalText || fallbackExtracted || "",
-      _rendered_template: true,
-      _payload_cleaned: true,
+    fit();
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    return () => {
+      view.removeEventListener("resize", fit);
+      view.removeEventListener("scroll", fit);
     };
-  });
-
-  return list.filter((m) => {
-    const cleaned = cleanAIText(m?.text || "");
-    return Boolean(cleaned) || m?.from === "lead";
-  });
+  }, [pane, active]);
 }
 
-function getChatPreview(thread) {
-  if (!Array.isArray(thread) || !thread.length) return "No messages yet";
-  for (let i = thread.length - 1; i >= 0; i--) {
-    const txt = cleanAIText(thread[i]?.text || "");
-    if (txt) return txt;
-  }
-  return "No messages yet";
+/** Why a message was refused. Nothing reached the client, so it is safe to try again. */
+function refusalReason(status, data) {
+  if (status === 403) return "This client can’t receive WhatsApp messages.";
+  if (data?.code === "TEMPLATE_REQUIRED_OUTSIDE_24H") return "The 24 hours to reply are over. WhatsApp requires an approved template.";
+  if (data?.code === "TEMPLATE_NOT_APPROVED_ANY_LOCALE") return "Choose an approved template to send this message.";
+  if (status === 429) return "WhatsApp is limiting messages right now. Try again in a few minutes.";
+  if (status === 401) return "WhatsApp no longer accepts this connection. Reconnect WhatsApp in Settings.";
+  return "WhatsApp couldn’t send your message. Check the number and try again.";
 }
 
-function buildConversationHistory(thread, maxItems = 8) {
-  return (Array.isArray(thread) ? thread : [])
-    .slice(-maxItems)
-    .map((m) => ({
-      role: m?.from === "user" ? "business" : "lead",
-      text: cleanAIText(m?.text || ""),
-      time: m?.time || "",
-    }))
-    .filter((m) => m.text);
-}
+// Meta's reasons for a message it accepted and then could not deliver.
+const UNDELIVERED = {
+  131026: "This number can’t receive WhatsApp messages.",
+  131047: "It was more than 24 hours since they last wrote.",
+  131049: "WhatsApp held this back because the client has had many business messages lately.",
+};
+const undeliveredReason = (message) => UNDELIVERED[message.errors?.[0]?.code] || "WhatsApp couldn’t deliver this message.";
 
-function latestLeadSignal(thread) {
-  for (let i = thread.length - 1; i >= 0; i--) {
-    if (thread[i]?.from === "lead") {
-      return `${thread[i]?.time || ""}|${cleanAIText(thread[i]?.text || "")}`;
-    }
-  }
-  return "";
-}
+const optedOut = (client) => Boolean(client?.wa_opt_out)
+  && (!client.wa_opt_out_number || digits(client.wa_opt_out_number).slice(-10) === digits(client.whatsapp || client.phone).slice(-10));
 
-function stripGreetingIfNeeded(text, recentBusinessText = "") {
-  let out = String(text || "").trim();
-  const recent = String(recentBusinessText || "").trim().toLowerCase();
-
-  const hadRecentGreeting = /^(hi|hey|hello)\b/i.test(recent);
-  if (hadRecentGreeting) {
-    out = out.replace(/^(hi|hey|hello)\s+[a-z0-9'’._-]+[!,.:\-\s]*/i, "");
-    out = out.replace(/^(hi|hey|hello)[!,.:\-\s]*/i, "");
-  }
-
-  return out.trim();
-}
-
-function quickSuggestionFromInbound(text, leadName) {
-  const inbound = String(text || "").trim();
-  if (!inbound) return "";
-
-  const name = FIRSTNAME(leadName) || "there";
-  const t = inbound.toLowerCase();
-
-  if (/(resched|reschedule|move|another time|tomorrow|next week|what time)/i.test(t)) {
-    return `No problem at all — what time works best for you?`;
-  }
-  if (/(confirm|confirmed|okay sounds good|sounds good|works for me|perfect|see you then)/i.test(t)) {
-    return `Perfect, you're all set. Let me know if you need anything before then.`;
-  }
-  if (/(price|cost|how much|quote)/i.test(t)) {
-    return `Of course — tell me what service you're looking for and I’ll send the details over.`;
-  }
-  if (/(thanks|thank you)/i.test(t)) {
-    return `You’re very welcome, ${name}!`;
-  }
-  return `Sounds good.`;
-}
-
-function buildSmartAutofillValues(expectedParams, paramKinds, context) {
-  return Array.from({ length: expectedParams }, (_, idx) => {
-    const kind = paramKinds?.[idx];
-    return valueForKind(kind, context) || "";
-  });
-}
-
-/** ===== COMPONENT ===== */
-export default function Messages({ user, leads = [], defaultTemplate = "", language = "en", onOpenBusinessSettings, onOpenIntegrations, onAddClient }) {
+export default function Messages({
+  user,
+  leads = [],
+  clientFeed,
+  defaultTemplate = "",
+  language = "en",
+  onOpenBusinessSettings,
+  onOpenIntegrations,
+  onAddClient,
+  onOpenClient,
+  onDraftFollowUp,
+}) {
   const API = (() => {
     const env = (v) => (v && v.trim()) || "";
     const fromEnv =
@@ -750,235 +142,269 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
     if (fromEnv) return fromEnv.replace(/\/$/, "");
     return API_BASE;
   })();
+  const notify = useNotify();
   const workspaceEmail = getWorkspaceEmail(user);
-  const fallbackAppointmentTimezone = user?.timezone || getBrowserTimeZone();
-  const [appointmentTimezone, setAppointmentTimezone] = useState(fallbackAppointmentTimezone);
+  const actor = normalizeWorkspaceEmail(user?.email);
+  const { isWorkspaceOwner } = getWorkspaceCapabilities(user);
+  const clients = useMemo(() => (Array.isArray(leads) ? leads : []), [leads]);
+  const oneAtATime = useMedia(ONE_AT_A_TIME);
 
+  /* ---------- visits: the time zone for bookings, and each client's line ---------- */
+  const fallbackTimeZone = user?.timezone || getBrowserTimeZone();
+  const [calendar, setCalendar] = useState({ timeZone: "", appointments: [] });
+  const timeZone = calendar.timeZone || fallbackTimeZone;
   useEffect(() => {
-    let cancelled = false;
-    setAppointmentTimezone(fallbackAppointmentTimezone);
+    let live = true;
+    setCalendar({ timeZone: "", appointments: [] });
     if (!API || !workspaceEmail) return undefined;
-
-    fetch(`${API}/api/appointments/${encodeURIComponent(workspaceEmail)}`, {
-      credentials: "include",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    })
+    const load = () => fetch(`${API}/api/appointments/${encodeURIComponent(workspaceEmail)}`, JSON_GET)
       .then(async (response) => {
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload?.error || "Appointment timezone unavailable");
-        if (!cancelled && payload?.timezone) setAppointmentTimezone(payload.timezone);
+        if (!live || !response.ok) return;
+        setCalendar({
+          timeZone: payload?.timezone || "",
+          appointments: Array.isArray(payload?.appointments) ? payload.appointments : [],
+        });
       })
       .catch(() => {
-        // The explicit browser/profile timezone remains a safe creation fallback.
+        // The browser or profile time zone is a safe fallback for a new booking.
       });
-
+    load();
+    window.addEventListener("appointments:changed", load);
     return () => {
-      cancelled = true;
+      live = false;
+      window.removeEventListener("appointments:changed", load);
     };
-  }, [API, fallbackAppointmentTimezone, workspaceEmail]);
-
-  /** --- selection & list filter --- */
-  const [q, setQ] = useState("");
-  const filteredLeads = useMemo(() => {
-    if (!q.trim()) return leads;
-    const s = q.trim().toLowerCase();
-    return leads.filter(
-      (l) =>
-        (l.name || "").toLowerCase().includes(s) ||
-        (l.email || "").toLowerCase().includes(s) ||
-        (l.phone || "").toLowerCase().includes(s) ||
-        (l.whatsapp || "").toLowerCase().includes(s)
-    );
-  }, [leads, q]);
-
-  const [activeLeadId, setActiveLeadId] = useState(filteredLeads?.[0]?.id ?? null);
-
-  useEffect(() => {
-    if (!filteredLeads.length) {
-      setActiveLeadId(null);
-      return;
-    }
-    if (!filteredLeads.find((l) => String(l.id) === String(activeLeadId))) {
-      setActiveLeadId(filteredLeads[0]?.id ?? null);
-    }
-  }, [filteredLeads, activeLeadId]);
-
-  const lead = useMemo(
-    () => filteredLeads.find((l) => String(l.id) === String(activeLeadId)),
-    [filteredLeads, activeLeadId]
+  }, [API, workspaceEmail]);
+  const today = dayKeyNow(timeZone);
+  const visits = useMemo(
+    () => new Map(rebookingSuggestions({ leads: clients, appointments: calendar.appointments, user, today, timeZone })
+      .map((item) => [String(item.lead.id || ""), item])),
+    [clients, calendar.appointments, user, today, timeZone]
   );
 
-  const toE164 = useMemo(() => digits(lead?.whatsapp || lead?.phone), [lead]);
-
-  /** --- thread state --- */
-  const [thread, setThread] = useState([]);
-  const [conversationSummaries, setConversationSummaries] = useState({});
+  /* ---------- the list ---------- */
+  const [search, setSearch] = useState("");
+  const [listed, setTalks] = useState(null);
+  const [threads, setThreads] = useState({});
   const [unmatchedCount, setUnmatchedCount] = useState(0);
-  const [reconciling, setReconciling] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [threadSync, setThreadSync] = useState({ ok: true, lastAt: null, error: "" });
-  const chatRef = useRef(null);
-  const pollTimer = useRef(null);
-  const activeThreadKey = `${workspaceEmail}|${String(lead?.id || "")}`;
-  const activeThreadKeyRef = useRef(activeThreadKey);
-  activeThreadKeyRef.current = activeThreadKey;
-
-  const [autoLog, setAutoLog] = useState([]);
-  const [showAutoLog, setShowAutoLog] = useState(false);
-  // Held replies are keyed to this workspace, the signed-in person and the thread's
-  // customer; "" (nothing held) until all three are known.
-  const heldScope = heldDraftScope("messages", user, lead?.id);
-  const restoredReplyRef = useRef(null);
-
   useEffect(() => {
-    setThread([]);
-    // A reply held while the owner added a business name comes back to its
-    // thread; it is removed only once it is back in the box. The ref keeps it
-    // through a repeated run of this effect for the same thread.
-    const held = peekHeldDraft(heldScope);
-    if (held && typeof held.text === "string") {
-      restoredReplyRef.current = { scope: heldScope, text: held.text };
-      consumeHeldDraft(heldScope, held);
-    } else if (restoredReplyRef.current?.scope !== heldScope) {
-      restoredReplyRef.current = null;
-    }
-    setInput(restoredReplyRef.current?.text || "");
-    if (pollTimer.current) {
-      clearTimeout(pollTimer.current);
-      pollTimer.current = null;
-    }
-    setSuggestion(null);
-    setThreadSync({ ok: true, lastAt: null, error: "" });
-
-    if (workspaceEmail && lead?.id) {
-      const key = AUTO_LOG_KEY(workspaceEmail, lead.id);
-      setAutoLog(loadJSON(key, []));
-    } else {
-      setAutoLog([]);
-    }
-    setShowAutoLog(false);
-  }, [activeLeadId, heldScope, workspaceEmail, lead?.id]);
-
-  useEffect(() => {
-    if (!API || !workspaceEmail || !lead?.id) return;
+    if (!API || !workspaceEmail) return undefined;
     let stop = false;
-
-    const tick = async () => {
+    const loadTalks = async () => {
       try {
-        const r = await fetch(
-          `${API}/api/whatsapp/messages?user_email=${encodeURIComponent(workspaceEmail)}&lead_id=${encodeURIComponent(
-            lead.id
-          )}&_=${Date.now()}`,
-          {
-            credentials: "include",
-            cache: "no-store",
-            headers: {
-              Accept: "application/json",
-              "X-User-Email": workspaceEmail,
-            },
-          }
-        );
-        const j = await r.json();
-        if (!r.ok) throw new Error(j?.error || `Message sync failed (${r.status})`);
-
-        const normalized = normalizeThreadMessages(j?.messages, workspaceEmail, lead.id);
-        if (!stop) {
-          setThread(Array.isArray(normalized) ? normalized : []);
-          setThreadSync({ ok: true, lastAt: j?.server_time || new Date().toISOString(), error: "" });
-        }
-      } catch (error) {
-        if (!stop) {
-          setThreadSync({
-            ok: false,
-            lastAt: null,
-            error: error?.message || "Unable to sync WhatsApp messages",
-          });
-        }
-      }
-
-      if (!stop) {
-        const delay = typeof document !== "undefined" && document.visibilityState === "hidden" ? 10000 : 3000;
-        pollTimer.current = setTimeout(tick, delay);
-      }
-    };
-
-    tick();
-    return () => {
-      stop = true;
-      if (pollTimer.current) clearTimeout(pollTimer.current);
-    };
-  }, [API, workspaceEmail, lead?.id]);
-
-  useEffect(() => {
-    if (!API || !workspaceEmail) return;
-    let stop = false;
-    const loadSummaries = async () => {
-      try {
-        const r = await fetch(`${API}/api/whatsapp/conversations?_=${Date.now()}`, {
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        });
+        const r = await fetch(`${API}/api/whatsapp/conversations?_=${Date.now()}`, JSON_GET);
         const j = await r.json();
         if (!r.ok) throw new Error(j?.error || "Conversation list unavailable");
-        if (!stop) {
-          setConversationSummaries(j?.conversations || {});
-          setUnmatchedCount(Number(j?.unmatched_count || 0));
-        }
+        if (stop) return;
+        const next = j?.conversations || {};
+        setTalks((current) => (current && JSON.stringify(current) === JSON.stringify(next) ? current : next));
+        setUnmatchedCount(Number(j?.unmatched_count || 0));
       } catch {
-        // The open-thread error state already gives the user an actionable warning.
+        // The open conversation says when replies can't be refreshed.
+        if (!stop) setTalks((current) => current || {});
       }
     };
-    loadSummaries();
-    const timer = setInterval(loadSummaries, 10000);
+    loadTalks();
+    const timer = setInterval(loadTalks, 10000);
+    // A slow answer must not keep the page waiting to choose a conversation.
+    const patience = setTimeout(() => setTalks((current) => current || {}), 2500);
     return () => {
       stop = true;
       clearInterval(timer);
+      clearTimeout(patience);
     };
   }, [API, workspaceEmail]);
-
-  useEffect(() => {
-    chatRef.current?.scrollTo({ top: 1e9, behavior: "smooth" });
-  }, [thread.length, activeLeadId]);
-
-  /** --- 24h gate & templates --- */
-  const [gate, setGate] = useState({
-    inside24h: false,
-    canFreeText: false,
-    canTemplate: false,
-    templateApproved: false,
-    templateStatus: "",
-  });
-
-  useLayoutEffect(() => {
-    setGate({
-      inside24h: false,
-      canFreeText: false,
-      canTemplate: false,
-      templateApproved: false,
-      templateStatus: "",
+  // A conversation that has been opened is fresher than the list, which is only
+  // fetched now and then.
+  const talks = useMemo(() => {
+    if (!listed) return listed;
+    const fresh = { ...listed };
+    Object.entries(threads).forEach(([key, rows]) => {
+      const last = rows[rows.length - 1];
+      const id = key.slice(workspaceEmail.length + 1);
+      if (!last || !key.startsWith(`${workspaceEmail}|`) || Date.parse(listed[id]?.time || 0) > Date.parse(last.time || 0)) return;
+      fresh[id] = {
+        count: rows.length,
+        unread: last.direction === "inbound" ? 1 : 0,
+        text: last.text,
+        time: last.time,
+        direction: last.direction,
+        status: last.status || null,
+      };
     });
-  }, [activeThreadKey]);
+    return fresh;
+  }, [listed, threads, workspaceEmail]);
+  // People you are talking with first, the latest at the top, then everyone else.
+  const ordered = useMemo(() => {
+    const talk = (client) => talks?.[String(client.id)];
+    const at = (client) => Date.parse(talk(client)?.time || "") || 0;
+    return [
+      ...clients.filter((client) => talk(client)?.count).sort((a, b) => at(b) - at(a)),
+      ...clients.filter((client) => !talk(client)?.count),
+    ];
+  }, [clients, talks]);
 
-  const [templates, setTemplates] = useState([]);
-  const [templatesLoading, setTemplatesLoading] = useState(false);
-  const [templatesError, setTemplatesError] = useState("");
-  const [templateName, setTemplateName] = useState(defaultTemplate);
-  const [templateLangUI, setTemplateLangUI] = useState(language);
+  /* ---------- the open conversation ---------- */
+  const [chosenId, setChosenId] = useState(() => placeInHistory() || null);
+  const lead = useMemo(() => clients.find((client) => String(client.id) === String(chosenId)), [clients, chosenId]);
+  const pane = useRef(null);
+  const heading = useRef(null);
+  const returnTo = useRef("");
+  const focusHeading = useRef(false);
+  const firstId = ordered[0]?.id;
+  useEffect(() => {
+    // Side by side, the page never opens on an empty half.
+    if (!oneAtATime && !lead && talks && firstId !== undefined) setChosenId(String(firstId));
+  }, [oneAtATime, lead, talks, firstId]);
 
+  const openClient = (id, byKeyboard) => {
+    focusHeading.current = oneAtATime || byKeyboard;
+    if (String(id) === String(chosenId)) heading.current?.focus({ preventScroll: true });
+    setChosenId(String(id));
+    if (oneAtATime) window.history.pushState({ ...window.history.state, [PLACE]: String(id) }, "");
+  };
+  const closeConversation = useCallback(() => {
+    const done = () => {
+      setChosenId((id) => {
+        returnTo.current = id;
+        return null;
+      });
+    };
+    if (!pane.current || prefersCalm()) {
+      done();
+      return;
+    }
+    const leaving = pane.current.animate(
+      [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(24px)" }],
+      { duration: MOTION.fast, easing: EASE_IN, fill: "forwards" }
+    );
+    leaving.onfinish = done;
+    leaving.oncancel = done;
+  }, []);
+  useEffect(() => {
+    if (!oneAtATime) return undefined;
+    const moved = () => {
+      const place = placeInHistory();
+      if (place) setChosenId(place);
+      else closeConversation();
+    };
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  }, [oneAtATime, closeConversation]);
+  const back = () => (placeInHistory() ? window.history.back() : closeConversation());
+
+  const openId = lead ? String(lead.id) : "";
+  useLayoutEffect(() => {
+    if (openId && focusHeading.current) {
+      focusHeading.current = false;
+      heading.current?.focus({ preventScroll: true });
+    } else if (!openId && returnTo.current) {
+      const row = [...document.querySelectorAll("[data-client]")].find((item) => item.dataset.client === returnTo.current);
+      returnTo.current = "";
+      row?.focus({ preventScroll: true });
+    }
+  }, [openId]);
+  useAboveKeyboard(pane, Boolean(oneAtATime && openId));
+
+  const toE164 = digits(lead?.whatsapp || lead?.phone);
+  const activeThreadKey = `${workspaceEmail}|${openId}`;
+  const activeThreadKeyRef = useRef(activeThreadKey);
+  activeThreadKeyRef.current = activeThreadKey;
+  const first = callName(lead);
+
+  /* ---------- what has been written, kept for each client while the page is open ---------- */
+  const [drafts, setDrafts] = useState({});
+  const draftKey = `${actor}|${activeThreadKey}`;
+  const input = drafts[draftKey] || "";
+  const writeDraft = useCallback((key, change) => {
+    setDrafts((all) => ({ ...all, [key]: typeof change === "function" ? change(all[key] || "") : change }));
+  }, []);
+  // Held replies are keyed to this workspace, the signed-in person and the thread's
+  // customer; "" (nothing held) until all three are known. A reply held while the
+  // owner added a business name comes back to its thread once.
+  const heldScope = heldDraftScope("messages", user, lead?.id);
+  useEffect(() => {
+    const held = peekHeldDraft(heldScope);
+    if (!held || typeof held.text !== "string") return;
+    writeDraft(draftKey, held.text);
+    consumeHeldDraft(heldScope, held);
+  }, [heldScope, draftKey, writeDraft]);
+
+  /* ---------- messages ---------- */
+  const [outbox, setOutbox] = useState([]);
+  const [syncFailed, setSyncFailed] = useState("");
+  const [syncTick, setSyncTick] = useState(0);
+  const syncNow = () => setSyncTick((n) => n + 1);
+  const stored = threads[activeThreadKey];
+  const leadId = lead?.id;
+  useEffect(() => {
+    if (!API || !workspaceEmail || !leadId) return undefined;
+    let stop = false;
+    let timer = null;
+    const key = `${workspaceEmail}|${leadId}`;
+    const tick = async () => {
+      try {
+        const r = await fetch(
+          `${API}/api/whatsapp/messages?user_email=${encodeURIComponent(workspaceEmail)}&lead_id=${encodeURIComponent(leadId)}&_=${Date.now()}`,
+          { ...JSON_GET, headers: { ...JSON_GET.headers, "X-User-Email": workspaceEmail } }
+        );
+        const j = await r.json();
+        if (!r.ok) throw new Error(j?.error || `Message sync failed (${r.status})`);
+        if (stop) return;
+        const next = normalizeThreadMessages(j?.messages, workspaceEmail, leadId);
+        setThreads((all) => (all[key] && JSON.stringify(all[key]) === JSON.stringify(next) ? all : { ...all, [key]: next }));
+        setSyncFailed("");
+      } catch {
+        if (!stop) setSyncFailed(key);
+      }
+      if (!stop) timer = setTimeout(tick, document.visibilityState === "hidden" ? 10000 : 3000);
+    };
+    tick();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [API, workspaceEmail, leadId, syncTick]);
+
+  // A sent message stays the same line on the page from "Sending" to "Read":
+  // the stored copy takes over its place and its key.
+  const thread = useMemo(() => stored || [], [stored]);
+  const { messages, keys } = useMemo(() => {
+    const local = outbox.filter((item) => item.threadKey === activeThreadKey);
+    const twin = (item, row) => (item.messageId
+      ? String(row.message_id || row.id || "") === item.messageId
+      : item.status === "sent" && !item.unsaved && row.direction === "outbound" && row.text === item.text && Date.parse(row.time) > Date.parse(item.time) - 60000);
+    const waiting = local.filter((item) => !thread.some((row) => twin(item, row)));
+    return {
+      messages: [...thread, ...waiting],
+      keys: [
+        ...thread.map((row, index) => local.find((item) => twin(item, row))?.id || messageKey(row, index)),
+        ...waiting.map((item) => item.id),
+      ],
+    };
+  }, [thread, outbox, activeThreadKey]);
+
+  const lastInbound = useMemo(() => [...thread].reverse().find((row) => row.from === "lead" && typeof row.text === "string"), [thread]);
+  const lastInboundText = lastInbound?.text || "";
+  const leadSignal = useMemo(() => latestLeadSignal(thread), [thread]);
+  const recentBusinessText = useMemo(
+    () => cleanAIText([...thread].reverse().find((row) => row.from === "user")?.text || ""),
+    [thread]
+  );
+
+  /* ---------- the connection ---------- */
   const [health, setHealth] = useState(null);
+  const [healthTick, setHealthTick] = useState(0);
   useEffect(() => {
     setHealth(null);
-    if (!API || !workspaceEmail) return;
+  }, [API, workspaceEmail]);
+  useEffect(() => {
+    if (!API || !workspaceEmail) return undefined;
     let stop = false;
     const loadHealth = async () => {
       try {
-        const r = await fetch(`${API}/api/whatsapp/health`, {
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        });
+        const r = await fetch(`${API}/api/whatsapp/health`, JSON_GET);
         const j = await r.json();
         if (!r.ok) throw new Error(j?.error || `WhatsApp health check failed (${r.status})`);
         if (!stop) setHealth(j);
@@ -993,8 +419,15 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       stop = true;
       clearInterval(timer);
     };
-  }, [API, workspaceEmail]);
+  }, [API, workspaceEmail, healthTick]);
+  const disconnected = health?.graph_ok === false || Boolean(health?.unavailable);
 
+  /* ---------- approved templates ---------- */
+  const [templates, setTemplates] = useState([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState("");
+  const [templatesTick, setTemplatesTick] = useState(0);
+  const [template, setTemplate] = useState({ name: defaultTemplate, language });
   useEffect(() => {
     let stop = false;
     setTemplates([]);
@@ -1003,35 +436,24 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       setTemplatesLoading(true);
       setTemplatesError("");
       try {
-        const r = await fetch(`${API}/api/whatsapp/templates`, {
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        });
+        const r = await fetch(`${API}/api/whatsapp/templates`, JSON_GET);
         const j = await r.json();
         if (!r.ok) throw new Error(j?.error || `Template request failed (${r.status})`);
-
         const rows =
           Array.isArray(j?.data?.data) ? j.data.data :
           Array.isArray(j?.data) ? j.data :
           Array.isArray(j?.templates) ? j.templates :
           [];
-
-        const cleaned = rows.filter((t) => String(t?.name || "").toLowerCase() !== "hello_world");
-
-        if (!stop) {
-          setTemplates(
-            cleaned.map((t) => ({
+        if (stop) return;
+        setTemplates(
+          rows
+            .filter((t) => String(t?.name || "").toLowerCase() !== "hello_world")
+            .map((t) => ({
               name: t.name,
               languageUI: toUiLang(t.normalized_language || t.language),
               status: String(t.status || "").toUpperCase(),
             }))
-          );
-        }
-
-        if (!stop && !cleaned.length) {
-          setTemplatesError("No WhatsApp templates were found for this account.");
-        }
+        );
       } catch {
         if (!stop) setTemplatesError("Could not load WhatsApp templates.");
       } finally {
@@ -1041,608 +463,419 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
     return () => {
       stop = true;
     };
-  }, [API, workspaceEmail]);
-
+  }, [API, workspaceEmail, templatesTick]);
   useEffect(() => {
-    if (!templates.length) return;
-    const hasCurrent = templateName && templates.some((t) => t.name === templateName && t.languageUI === templateLangUI);
-    if (hasCurrent) return;
-
+    if (!templates.length || templates.some((t) => t.name === template.name && t.languageUI === template.language)) return;
     const preferredName = (health?.default_template || defaultTemplate || "").trim();
-    const preferredLangUI = toUiLang(health?.default_lang_api || language);
-
+    const preferredLanguage = toUiLang(health?.default_lang_api || language);
     const choice =
       (preferredName &&
-        templates.find((t) => t.name === preferredName && t.languageUI === preferredLangUI && t.status === "APPROVED")) ||
+        templates.find((t) => t.name === preferredName && t.languageUI === preferredLanguage && t.status === "APPROVED")) ||
       (preferredName && templates.find((t) => t.name === preferredName && t.status === "APPROVED")) ||
       templates.find((t) => t.status === "APPROVED") ||
       templates[0];
+    if (choice) setTemplate({ name: choice.name, language: choice.languageUI });
+  }, [templates, health, defaultTemplate, language, template]);
 
-    if (choice) {
-      setTemplateName(choice.name);
-      setTemplateLangUI(choice.languageUI);
-    }
-  }, [templates, health, defaultTemplate, language, templateName, templateLangUI]);
-
+  /* ---------- the 24-hour window ---------- */
+  const templateName = (template.name || "").trim();
+  const templateLanguage = normApi(toApiLang(template.language));
+  const [gateFor, setGateFor] = useState(NO_GATE);
+  const gate = gateFor.key === activeThreadKey ? gateFor : NO_GATE;
   const refreshWindow = async (force = false) => {
     if (!API || !workspaceEmail || !lead?.id) return;
-    const requestThreadKey = activeThreadKey;
-    const langApi = normApi(toApiLang(templateLangUI));
-    const tpl = (templateName || "").trim();
+    const key = activeThreadKey;
     try {
-      const url = `${API}/api/whatsapp/window-state?user_email=${encodeURIComponent(
-        workspaceEmail
-      )}&lead_id=${encodeURIComponent(lead.id)}&template_name=${encodeURIComponent(tpl)}&language_code=${encodeURIComponent(
-        langApi
-      )}${force ? "&force=1" : ""}`;
-      const r = await fetch(url, {
-        credentials: "include",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "X-User-Email": workspaceEmail,
-        },
-      });
+      const r = await fetch(
+        `${API}/api/whatsapp/window-state?user_email=${encodeURIComponent(workspaceEmail)}&lead_id=${encodeURIComponent(lead.id)}&template_name=${encodeURIComponent(templateName)}&language_code=${encodeURIComponent(templateLanguage)}${force ? "&force=1" : ""}`,
+        { ...JSON_GET, headers: { ...JSON_GET.headers, "X-User-Email": workspaceEmail } }
+      );
       const d = await r.json();
       if (!r.ok) throw new Error(d?.error || `Messaging window check failed (${r.status})`);
-      if (activeThreadKeyRef.current !== requestThreadKey) return;
-      setGate({
-        inside24h: !!d.inside24h,
-        canFreeText: !!d.canFreeText,
-        canTemplate: !!d.canTemplate,
-        templateApproved: !!d.templateApproved,
-        templateStatus: String(d.templateStatus || "").toUpperCase(),
+      if (activeThreadKeyRef.current !== key) return;
+      setGateFor({
+        key,
+        known: true,
+        template: `${templateName}|${templateLanguage}`,
+        inside24h: Boolean(d.inside24h),
+        templateApproved: Boolean(d.templateApproved),
       });
-    } catch {}
-  };
-
-  useEffect(() => {
-    refreshWindow(false);
-  }, [API, workspaceEmail, lead?.id, templateName, templateLangUI]); // eslint-disable-line
-
-  useEffect(() => {
-    refreshWindow(true);
-  }, []); // eslint-disable-line
-
-  /** --- template params --- */
-  const [expectedParams, setExpectedParams] = useState(null);
-  const [paramValues, setParamValues] = useState([]);
-  const [templateBodyText, setTemplateBodyText] = useState("");
-  const [templateExample, setTemplateExample] = useState(null);
-  const [paramKinds, setParamKinds] = useState([]);
-  const [templateInfoLoading, setTemplateInfoLoading] = useState(false);
-  const [templateInfoError, setTemplateInfoError] = useState("");
-
-  useEffect(() => {
-    if (!API) return;
-    let stop = false;
-    const name = (templateName || "").trim();
-    const languageCode = normApi(toApiLang(templateLangUI));
-
-    if (!name || name.toLowerCase() === "hello_world") {
-      setExpectedParams(null);
-      setTemplateBodyText("");
-      setTemplateExample(null);
-      setParamValues([]);
-      setParamKinds([]);
-      setTemplateInfoError("");
-      return;
+    } catch {
+      // Without an answer, assume the stricter rule: a template is needed.
+      if (activeThreadKeyRef.current === key) setGateFor((current) => (current.key === key && current.known ? current : { ...NO_GATE, key, known: true }));
     }
+  };
+  const forceFirst = useRef(true);
+  useEffect(() => {
+    if (!openId) return;
+    refreshWindow(forceFirst.current);
+    forceFirst.current = false;
+  }, [API, workspaceEmail, openId, templateName, templateLanguage]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!leadSignal) return undefined;
+    const timer = setTimeout(() => refreshWindow(true), 250);
+    return () => clearTimeout(timer);
+  }, [leadSignal, activeThreadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Until the answer for a newly chosen template is in, go by the list.
+  const approved = gate.template === `${templateName}|${templateLanguage}`
+    ? gate.templateApproved
+    : templates.some((t) => t.name === template.name && t.languageUI === template.language && t.status === "APPROVED");
 
+  /* ---------- the chosen template's fields ---------- */
+  const [info, setInfo] = useState(NO_INFO);
+  const [values, setValues] = useState([]);
+  const [fieldsMissing, setFieldsMissing] = useState(false);
+  const [templateSent, setTemplateSent] = useState("");
+  useEffect(() => {
+    setInfo(NO_INFO);
+    if (!API || !templateName || templateName.toLowerCase() === "hello_world") return undefined;
+    let stop = false;
     (async () => {
-      setTemplateInfoLoading(true);
-      setTemplateInfoError("");
       try {
         const r = await fetch(
-          `${API}/api/whatsapp/template-info?name=${encodeURIComponent(name)}&language_code=${encodeURIComponent(languageCode)}`,
-          { credentials: "include", cache: "no-store", headers: { Accept: "application/json" } }
+          `${API}/api/whatsapp/template-info?name=${encodeURIComponent(templateName)}&language_code=${encodeURIComponent(templateLanguage)}`,
+          JSON_GET
         );
         const j = await r.json();
         if (!r.ok) throw new Error(j?.error || `Template details request failed (${r.status})`);
         if (stop) return;
-        const t = (j.templates || [])[0];
-
-        if (t) {
-          const count = typeof t.body_param_count === "number" ? t.body_param_count : null;
-          setExpectedParams(count);
-
-          const comps = Array.isArray(t.components) ? t.components : [];
-          const body = comps.find((c) => String(c.type || "").toUpperCase() === "BODY");
-          const bodyText = body?.text || "";
-          setTemplateBodyText(bodyText);
-
-          const ex = body?.example?.body_text;
-          setTemplateExample(Array.isArray(ex) && ex.length ? ex[0] : null);
-
-          if (typeof count === "number" && count > 0) {
-            const inferred = inferParamKindsFromBody(bodyText || "", count, name);
-            setParamKinds(inferred);
-            setParamValues(
-              buildSmartAutofillValues(count, inferred, {
-                user: {
-                  name: user?.name,
-                  business: user?.business,
-                  businessType: user?.businessType,
-                  location: user?.location,
-                  email: workspaceEmail,
-                },
-                lead: {
-                  name: lead?.name,
-                  email: lead?.email,
-                  location: lead?.location,
-                  tags: lead?.tags,
-                  whatsapp: lead?.whatsapp,
-                  phone: lead?.phone,
-                },
-                input: "",
-                suggestion: null,
-              })
-            );
-          } else {
-            setParamKinds([]);
-            setParamValues([]);
-          }
-        } else {
-          setExpectedParams(null);
-          setTemplateBodyText("");
-          setTemplateExample(null);
-          setParamKinds([]);
-          setParamValues([]);
-          setTemplateInfoError("Could not read this template’s placeholders.");
+        const found = (j.templates || [])[0];
+        if (!found) {
+          setInfo({ ...NO_INFO, error: "Could not read this template’s placeholders." });
+          return;
         }
+        const count = typeof found.body_param_count === "number" ? found.body_param_count : null;
+        const body = (Array.isArray(found.components) ? found.components : []).find((c) => String(c.type || "").toUpperCase() === "BODY");
+        const example = body?.example?.body_text;
+        setInfo({
+          ...NO_INFO,
+          count,
+          body: body?.text || "",
+          example: Array.isArray(example) && example.length ? example[0] : null,
+          kinds: count ? inferParamKindsFromBody(body?.text || "", count, templateName) : [],
+        });
       } catch {
-        if (stop) return;
-        setExpectedParams(null);
-        setTemplateBodyText("");
-        setTemplateExample(null);
-        setParamKinds([]);
-        setParamValues([]);
-        setTemplateInfoError("Could not load this template’s details.");
-      } finally {
-        if (!stop) setTemplateInfoLoading(false);
+        if (!stop) setInfo({ ...NO_INFO, error: "Could not load this template’s details." });
       }
     })();
     return () => {
       stop = true;
     };
-  }, [
-    API,
-    templateName,
-    templateLangUI,
-    lead?.id,
-    lead?.name,
-    lead?.email,
-    lead?.location,
-    lead?.tags,
-    lead?.whatsapp,
-    lead?.phone,
-    user?.name,
-    user?.business,
-    user?.businessType,
-    user?.location,
-    workspaceEmail,
-  ]);
-
-  /** --- composer --- */
-  const [input, setInput] = useState("");
-  const [banner, setBanner] = useState(null);
-
-  const lastInbound = useMemo(() => {
-    for (let i = thread.length - 1; i >= 0; i--) {
-      if (thread[i]?.from === "lead" && typeof thread[i]?.text === "string") {
-        return thread[i].text;
-      }
-    }
-    return "";
-  }, [thread]);
-
-  const leadSignal = useMemo(() => latestLeadSignal(thread), [thread]);
-
-  const recentBusinessText = useMemo(() => {
-    for (let i = thread.length - 1; i >= 0; i--) {
-      if (thread[i]?.from === "user") return cleanAIText(thread[i]?.text || "");
-    }
-    return "";
-  }, [thread]);
-
-  const conversationHistory = useMemo(() => buildConversationHistory(thread, 8), [thread]);
-
-  const disconnected = health?.graph_ok === false || health?.unavailable;
-  const canSendBase = Boolean(!disconnected && API && workspaceEmail && lead?.id && toE164);
-
-  const reconcileReplies = async () => {
-    if (!API || !lead?.id || reconciling) return;
-    setReconciling(true);
-    setBanner(null);
-    try {
-      const response = await fetch(`${API}/api/whatsapp/reconcile`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lead_id: lead.id }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data?.error || "Could not match replies");
-      if (data.matched_count > 0) {
-        setBanner(`${data.matched_count} client ${data.matched_count === 1 ? "reply was" : "replies were"} restored.`);
-        setUnmatchedCount((count) => Math.max(0, count - data.matched_count));
-        setThreadSync((current) => ({ ...current, lastAt: null }));
-      } else {
-        setBanner("No other replies match this client’s phone number.");
-      }
-    } catch (error) {
-      setBanner("We couldn’t match replies. Please try again.");
-    } finally {
-      setReconciling(false);
-    }
+  }, [API, templateName, templateLanguage]);
+  const sender = {
+    name: user?.name,
+    business: user?.business || user?.businessName || user?.business_name,
+    businessType: user?.businessType,
+    location: user?.location,
+    email: workspaceEmail,
   };
+  const knownValues = (more = {}) => (info.count > 0
+    ? buildSmartAutofillValues(info.count, info.kinds, { user: sender, lead, input: "", suggestion: null, ...more })
+    : []);
+  // Start each client, and each template, from the names already on file.
+  useEffect(() => {
+    setValues(knownValues());
+    setFieldsMissing(false);
+  }, [info, openId, gate.inside24h]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (gate.inside24h) setTemplateSent("");
+  }, [gate.inside24h]);
 
-  /** ---- appointment suggestion state (+ persistence) ---- */
-  const [suggestion, setSuggestion] = useState(null);
+  /* ---------- a notice for this conversation ---------- */
+  const [banners, setBanners] = useState({});
+  const banner = banners[activeThreadKey];
+  const setBanner = (key, content) => setBanners((all) => (content ? { ...all, [key]: content } : without(all, key)));
+
+  /* ---------- a time the client mentioned ---------- */
   const [suggestionSaving, setSuggestionSaving] = useState(false);
   const [consumedMap, setConsumedMap] = useState({});
-
   useEffect(() => {
     setConsumedMap(loadJSON(SUG_KEYS(workspaceEmail).consumed, {}));
   }, [workspaceEmail]);
-
-  useEffect(() => {
-    const s = parseApptFromText(lastInbound, appointmentTimezone);
-    if (!s || !workspaceEmail || !lead?.id) {
-      setSuggestion(null);
-      return;
+  const suggestion = useMemo(() => {
+    if (!workspaceEmail || !lead?.id) return null;
+    const found = parseApptFromText(lastInboundText, timeZone, lastInbound?.time);
+    if (!found || consumedMap[sigForSuggestion(lead.id, found)]) return null;
+    // "Tomorrow at 3" from last week is not a booking to make now.
+    return compareAppointmentToNow(found.date, found.time, timeZone) < 0 ? null : found;
+  }, [workspaceEmail, lead?.id, lastInboundText, lastInbound?.time, timeZone, consumedMap]);
+  // When the buttons someone is on go away, the keyboard stays with the messages.
+  const stayWithMessages = (leaving) => {
+    if (document.activeElement?.closest(leaving)) {
+      pane.current?.querySelector(".msg-scroll")?.focus({ preventScroll: true });
     }
-    const sig = sigForSuggestion(lead.id, s);
-    if (consumedMap[sig]) {
-      setSuggestion(null);
-      return;
-    }
-    setSuggestion({ ...s });
-  }, [appointmentTimezone, lastInbound, workspaceEmail, lead?.id, consumedMap]);
-
-  useEffect(() => {
-    if (!API || !workspaceEmail || !lead?.id) return;
-    if (!leadSignal) return;
-
-    const t = setTimeout(() => {
-      refreshWindow(true);
-    }, 250);
-
-    return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leadSignal, API, workspaceEmail, lead?.id, templateName, templateLangUI]);
-
-  useEffect(() => {
-    if (!gate.inside24h) return;
-    setTemplateInfoError("");
-    if (typeof expectedParams === "number" && expectedParams > 0) {
-      setParamValues(Array.from({ length: expectedParams }, () => ""));
-    }
-  }, [gate.inside24h, expectedParams]);
-
+  };
   const markConsumed = (sug) => {
     if (!sug || !workspaceEmail || !lead?.id) return;
     const key = SUG_KEYS(workspaceEmail).consumed;
-    const sig = sigForSuggestion(lead.id, sug);
-    const next = { ...consumedMap, [sig]: true };
+    const next = { ...loadJSON(key, {}), ...consumedMap, [sigForSuggestion(lead.id, sug)]: true };
     setConsumedMap(next);
     saveJSON(key, next);
+    stayWithMessages(".msg-suggestion");
   };
-
-  const autofillParams = () => {
-    if (typeof expectedParams !== "number" || expectedParams <= 0) return;
-    const values = buildSmartAutofillValues(expectedParams, paramKinds, {
-      user,
-      lead,
-      input,
-      suggestion,
-    });
-    setParamValues(values);
-  };
-
   const onConfirmSuggestion = async () => {
     if (!suggestion || !workspaceEmail || !lead?.id || suggestionSaving) return;
-    const appointmentThreadKey = activeThreadKey;
-    const suggestionSnapshot = { ...suggestion };
+    const key = activeThreadKey;
+    const wanted = { ...suggestion };
     setSuggestionSaving(true);
+    setBanner(key, null);
     try {
-      const appointment_time = buildAppointmentTimestamp(
-        suggestionSnapshot.date,
-        suggestionSnapshot.time
-      );
+      const appointment_time = buildAppointmentTimestamp(wanted.date, wanted.time);
       if (!appointment_time) throw new Error("The suggested appointment date or time is invalid.");
-
-      const payload = {
-        lead_email: lead?.email || "",
-        lead_first_name: FIRSTNAME(lead?.name || "") || "Client",
-        user_name: user?.name || "",
-        user_email: workspaceEmail,
-        business_name: user?.business || user?.businessType || "",
-        appointment_time,
-        timezone: appointmentTimezone,
-        appointment_location: lead?.location || user?.location || "TBD",
-        duration: 30,
-        notes: "Auto-created from WhatsApp confirmation",
-        lead_id: String(lead?.id || ""),
-        status: "scheduled",
-      };
-
       const res = await fetch(`${API}/api/appointments/${encodeURIComponent(workspaceEmail)}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        ...JSON_POST,
+        body: JSON.stringify({
+          lead_email: lead?.email || "",
+          lead_first_name: FIRSTNAME(lead?.name || "") || "Client",
+          user_name: user?.name || "",
+          user_email: workspaceEmail,
+          business_name: sender.business || user?.businessType || "",
+          appointment_time,
+          timezone: timeZone,
+          appointment_location: lead?.location || user?.location || "TBD",
+          duration: 30,
+          notes: "Auto-created from WhatsApp confirmation",
+          lead_id: String(lead?.id || ""),
+          status: "scheduled",
+        }),
       });
-
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (activeThreadKeyRef.current === appointmentThreadKey) {
-          setBanner("We couldn’t add the appointment. Check the details and try again.");
-        }
+        setBanner(key, { bad: true, text: "We couldn’t add the appointment. Check the details and try again." });
         return;
       }
-
-      if (activeThreadKeyRef.current !== appointmentThreadKey) {
-        const consumedKey = SUG_KEYS(workspaceEmail).consumed;
-        const existing = loadJSON(consumedKey, {});
-        saveJSON(consumedKey, {
-          ...existing,
-          [sigForSuggestion(lead.id, suggestionSnapshot)]: true,
-        });
-        ping("appointments:changed");
-        return;
-      }
-      setBanner(bookingConfirmationWarning(j) || `Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
-      markConsumed(suggestionSnapshot);
-      setSuggestion(null);
+      const warning = bookingConfirmationWarning(j);
+      if (warning) setBanner(key, { text: warning });
+      else notify(`Appointment added for ${formatDateKey(wanted.date, { weekday: "long", month: "long", day: "numeric" })} at ${formatTimeKey(wanted.time, { hour: "numeric" })}.`);
+      markConsumed(wanted);
       ping("appointments:changed");
-
-      setTimeout(async () => {
-        try {
-          const r = await fetch(
-            `${API}/api/whatsapp/messages?user_email=${encodeURIComponent(workspaceEmail)}&lead_id=${encodeURIComponent(
-              lead.id
-            )}&_=${Date.now()}`,
-            {
-              credentials: "include",
-              cache: "no-store",
-              headers: {
-                Accept: "application/json",
-                "X-User-Email": workspaceEmail,
-              },
-            }
-          );
-          const jj = await r.json();
-          if (!r.ok || activeThreadKeyRef.current !== appointmentThreadKey) return;
-          const normalized = normalizeThreadMessages(jj?.messages, workspaceEmail, lead.id);
-          setThread(Array.isArray(normalized) ? normalized : []);
-        } catch {}
-      }, 250);
-    } catch (e) {
-      if (activeThreadKeyRef.current === appointmentThreadKey) {
-        setBanner("Check your calendar before trying again.");
-      }
+      setTimeout(syncNow, 250);
+    } catch {
+      setBanner(key, { bad: true, text: "We couldn’t confirm the appointment. Check your calendar before trying again." });
     } finally {
       setSuggestionSaving(false);
     }
   };
 
-  const onSend = async () => {
-    if (!canSendBase || loading) return;
-    const sendThreadKey = activeThreadKey;
-    const isStillActiveThread = () => activeThreadKeyRef.current === sendThreadKey;
-    const text = input.trim();
-    let successfulTemplateRender = null;
-    setLoading(true);
-    setBanner(null);
-
+  /* ---------- earlier replies ---------- */
+  const [reconciling, setReconciling] = useState(false);
+  const reconcileReplies = async () => {
+    if (!API || !lead?.id || reconciling) return;
+    setReconciling(true);
     try {
-      const payload = {
-        to: toE164,
-        user_email: workspaceEmail,
-        lead_id: lead.id,
-      };
-
-      if (gate.inside24h) {
-        if (!text) {
-          setBanner("Type a message to send inside the 24-hour session.");
-          setLoading(false);
-          return;
-        }
-        payload.message = text;
-        payload.skip_personalization = true;
-
-        setThread((prev) => [
-          ...prev,
-          {
-            from: "user",
-            text,
-            time: new Date().toISOString(),
-            _optimistic: true,
-          },
-        ]);
+      const response = await fetch(`${API}/api/whatsapp/reconcile`, { ...JSON_POST, body: JSON.stringify({ lead_id: lead.id }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.error || "Could not match replies");
+      if (data.matched_count > 0) {
+        notify(`${data.matched_count} client ${data.matched_count === 1 ? "reply was" : "replies were"} restored.`);
+        setUnmatchedCount((count) => Math.max(0, count - data.matched_count));
+        syncNow();
       } else {
-        if (!templateName) {
-          setBanner("Pick a template to send outside the 24-hour window.");
-          setLoading(false);
-          return;
-        }
-
-        if (!gate.templateApproved) {
-          setBanner("Choose an approved template to send this message.");
-          setLoading(false);
-          return;
-        }
-
-        payload.template_name = templateName;
-        payload.language_code = normApi(toApiLang(templateLangUI));
-
-        if (typeof expectedParams === "number" && expectedParams > 0) {
-          const list = (paramValues || []).map((v) => String(v || "").trim()).slice(0, expectedParams);
-          const missing = list.filter((v) => !v).length;
-          if (missing) {
-            setBanner(`This template needs ${expectedParams} field${expectedParams > 1 ? "s" : ""}. Please fill all of them.`);
-            setLoading(false);
-            return;
-          }
-          payload.template_params = list;
-        }
-
-        const rendered = renderTemplatePreview(templateBodyText, paramValues).trim();
-        if (rendered) {
-          successfulTemplateRender = {
-            rendered,
-            template_name: templateName,
-            language_code: normApi(toApiLang(templateLangUI)),
-          };
-
-          setThread((prev) => [
-            ...prev,
-            {
-              from: "user",
-              text: rendered,
-              time: new Date().toISOString(),
-              _rendered_template: true,
-              _optimistic: true,
-            },
-          ]);
-        }
+        notify("No other replies match this client’s phone number.");
       }
-
-      const res = await fetch(`${API}/api/whatsapp/send`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-
-      if (!res.ok || !data.ok) {
-        if (isStillActiveThread()) {
-          setBanner(res.status === 403 ? "This client can’t receive WhatsApp messages."
-            : "WhatsApp couldn’t send your message. Check the number and try again.");
-          setThread((prev) => prev.filter((m) => !m?._optimistic));
-        }
-        return;
-      }
-
-      if (successfulTemplateRender) {
-        pushTemplateRenderCache(
-          workspaceEmail,
-          lead.id,
-          successfulTemplateRender.rendered,
-          {
-            template_name: successfulTemplateRender.template_name,
-            language_code: successfulTemplateRender.language_code,
-          }
-        );
-      }
-
-      if (!isStillActiveThread()) return;
-      setBanner(data.saved === false
-        ? "Message sent but not saved. Please don’t send it again."
-        : data.mode === "template" ? "Template sent successfully." : null);
-      localStorage.setItem("retainai:onboarding-test-message", "1");
-      setInput("");
-
-      if (typeof expectedParams === "number" && expectedParams > 0) {
-        setParamValues(Array.from({ length: expectedParams }, () => ""));
-      }
-
-      setTimeout(async () => {
-        try {
-          const r = await fetch(
-            `${API}/api/whatsapp/messages?user_email=${encodeURIComponent(workspaceEmail)}&lead_id=${encodeURIComponent(
-              lead.id
-            )}&_=${Date.now()}`,
-            {
-              credentials: "include",
-              cache: "no-store",
-              headers: {
-                Accept: "application/json",
-                "X-User-Email": workspaceEmail,
-              },
-            }
-          );
-          const j = await r.json();
-          if (!r.ok) return;
-          const normalized = normalizeThreadMessages(j?.messages, workspaceEmail, lead.id);
-          if (isStillActiveThread()) {
-            setThread(Array.isArray(normalized) ? normalized : []);
-          }
-        } catch {}
-      }, 250);
-    } catch (e) {
-      if (isStillActiveThread()) {
-        setBanner("We couldn’t confirm the send. Check WhatsApp before trying again.");
-        setThread((prev) => prev.filter((m) => !m?._optimistic));
-      }
+    } catch {
+      notify("We couldn’t match replies. Please try again.", { tone: "bad" });
     } finally {
-      setLoading(false);
+      setReconciling(false);
     }
   };
 
-  const onKeyDown = (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) onSend();
+  /* ---------- sending ---------- */
+  const inside = gate.known && gate.inside24h;
+  const blocked = health?.unavailable ? "unchecked"
+    : health?.graph_ok === false ? "disconnected"
+    : !toE164 ? "no-number"
+    : optedOut(lead) ? "opted-out"
+    : "";
+  const sending = outbox.some((item) => item.threadKey === activeThreadKey && item.status === "sending");
+  const box = useRef(null);
+  const form = useRef(null);
+
+  const settle = (id, change) => setOutbox((items) => items.map((item) => (item.id === id ? { ...item, ...change } : item)));
+  const deliver = async (item) => {
+    settle(item.id, { status: "sending", note: "" });
+    try {
+      const res = await fetch(`${API}/api/whatsapp/send`, { ...JSON_POST, body: JSON.stringify(item.payload) });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        settle(item.id, { status: "failed", note: refusalReason(res.status, data), final: res.status === 403 });
+        if (item.payload.template_name) setTemplateSent("");
+        if (activeThreadKeyRef.current === item.threadKey) refreshWindow(true);
+        return;
+      }
+      if (item.payload.template_name) {
+        pushTemplateRenderCache(workspaceEmail, item.payload.lead_id, item.text, item.payload);
+      }
+      settle(item.id, {
+        status: "sent",
+        messageId: String(data.message_id || ""),
+        unsaved: data.saved === false,
+        note: data.saved === false ? "Message sent but not saved. Please don’t send it again." : "",
+      });
+      writeLocal("retainai:onboarding-test-message", "1");
+      setTimeout(() => {
+        if (activeThreadKeyRef.current === item.threadKey) syncNow();
+      }, 250);
+    } catch {
+      settle(item.id, { status: "unknown", note: "We couldn’t confirm the send. Check WhatsApp before trying again." });
+    }
   };
 
+  const queue = (text, payload, extra = {}) => {
+    const item = {
+      id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      _local: true,
+      threadKey: activeThreadKey,
+      from: "user",
+      direction: "outbound",
+      text,
+      time: new Date().toISOString(),
+      status: "sending",
+      payload: { to: toE164, user_email: workspaceEmail, lead_id: lead.id, ...payload },
+      ...extra,
+    };
+    setOutbox((items) => [...items, item]);
+    deliver(item);
+  };
+
+  const onSend = () => {
+    if (blocked || !inside || sending) return;
+    const text = input.trim();
+    if (!text) {
+      setBanner(activeThreadKey, { text: "Type a message to send inside the 24-hour session." });
+      box.current?.focus();
+      return;
+    }
+    setBanner(activeThreadKey, null);
+    writeDraft(draftKey, "");
+    queue(text, { message: text, skip_personalization: true });
+  };
+
+  const onSendTemplate = () => {
+    if (blocked || inside || sending) return;
+    if (!templateName) {
+      setBanner(activeThreadKey, { text: "Pick a template to send outside the 24-hour window." });
+      return;
+    }
+    if (!approved) {
+      setBanner(activeThreadKey, { bad: true, text: "Choose an approved template to send this message." });
+      form.current?.querySelector("select")?.focus();
+      return;
+    }
+    const filled = values.map((value) => String(value || "").trim()).slice(0, info.count || 0);
+    if (info.count > 0 && filled.some((value) => !value)) {
+      setFieldsMissing(true);
+      setBanner(activeThreadKey, { bad: true, text: `This template needs ${info.count} field${info.count > 1 ? "s" : ""}. Please fill all of them.` });
+      form.current?.querySelectorAll("fieldset input")[filled.findIndex((value) => !value)]?.focus();
+      return;
+    }
+    setBanner(activeThreadKey, null);
+    setFieldsMissing(false);
+    queue(
+      renderTemplate(info.body, filled) || `Template: ${templateName}`,
+      { template_name: templateName, language_code: templateLanguage, ...(info.count > 0 ? { template_params: filled } : {}) },
+      { _rendered_template: true }
+    );
+    setValues(knownValues());
+    setTemplateSent(activeThreadKey);
+    stayWithMessages(".msg-foot");
+  };
+
+  const takeBack = (item) => {
+    setOutbox((items) => items.filter((other) => other.id !== item.id));
+    if (item.payload.template_name) return;
+    writeDraft(draftKey, (text) => (text.trim() ? `${item.text}\n\n${text}` : item.text));
+    box.current?.focus();
+  };
+  const actionsFor = (message) => {
+    if (message._local) {
+      if (message.status !== "failed" && message.status !== "unknown") return null;
+      const isTemplate = Boolean(message.payload.template_name);
+      return (
+        <div>
+          {message.status === "failed" && !message.final ? <button type="button" className="product-button" onClick={() => deliver(message)}>Try again</button> : null}
+          {message.final || isTemplate
+            ? <button type="button" className="product-button quiet" onClick={() => takeBack(message)}>Remove</button>
+            : <button type="button" className="product-button quiet" onClick={() => takeBack(message)}>Edit message</button>}
+        </div>
+      );
+    }
+    if (message.status !== "failed" || blocked || !inside) return null;
+    const text = shownText(message.text);
+    return (
+      <div>
+        <button type="button" className="product-button" disabled={sending} onClick={() => queue(text, { message: text, skip_personalization: true })}>Send it again</button>
+      </div>
+    );
+  };
+
+  /* ---------- a drafted reply ---------- */
+  const [drafting, setDrafting] = useState("");
   const onDraftAI = async () => {
-    if (!API || !lead) return;
-    setBanner(null);
-
-    const fallback = quickSuggestionFromInbound(lastInbound, lead?.name);
-
+    if (!API || !lead || drafting) return;
+    const key = activeThreadKey;
+    const into = draftKey;
+    setBanner(key, null);
+    setDrafting(key);
+    const fallback = quickSuggestionFromInbound(lastInboundText, lead?.name);
+    const place = (reply, written) => {
+      if (!reply) {
+        setBanner(key, { bad: true, text: "No reply could be drafted right now. Please try again." });
+        return;
+      }
+      writeDraft(into, (text) => (text.trim() ? `${text.trim()}\n\n${reply}` : reply));
+      if (!written) setBanner(key, { text: "AI didn’t answer, so this is a standard reply. Check it before you send it." });
+      if (activeThreadKeyRef.current === key) box.current?.focus();
+    };
     try {
-      const body = {
-        lead: {
-          id: lead.id,
-          name: lead.name || "",
-          email: lead.email || "",
-          phone: lead.phone || lead.whatsapp || "",
-          tags: lead.tags || [],
-          notes: lead.notes || "",
-        },
-        last_message: lastInbound || "",
-        conversation_history: conversationHistory,
-        user_name: user?.name || "",
-      };
-
       const r = await fetch(`${API}/api/generate-message`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        ...JSON_POST,
+        body: JSON.stringify({
+          lead: {
+            id: lead.id,
+            name: lead.name || "",
+            email: lead.email || "",
+            phone: lead.phone || lead.whatsapp || "",
+            tags: lead.tags || [],
+            notes: lead.notes || "",
+          },
+          last_message: lastInboundText,
+          conversation_history: buildConversationHistory(thread, 8),
+          user_name: user?.name || "",
+        }),
       });
-
       const j = await r.json();
       if (isBusinessProfileRequired(j)) {
         // No local template either: the owner adds their business name first.
         // The typed reply stays in the box and is held while Settings is open.
         // A marker, not markup: the Settings link is rendered from current state,
         // so it holds the reply as it is when clicked, edits included.
-        setBanner({ kind: BUSINESS_PROFILE_REQUIRED, message: BUSINESS_PROFILE_MESSAGE });
+        setBanner(key, { kind: BUSINESS_PROFILE_REQUIRED, bad: true, text: BUSINESS_PROFILE_MESSAGE });
         return;
       }
-      const rawDraft = j?.reply ? cleanAIText(j.reply) : fallback;
-      const softened = stripGreetingIfNeeded(rawDraft, recentBusinessText);
-      const finalDraft = softened || rawDraft || fallback;
-
-      setInput((prev) => (prev?.trim() ? prev.trim() + "\n\n" + finalDraft : finalDraft));
+      const written = j?.reply ? cleanAIText(j.reply) : "";
+      const reply = written || fallback;
+      place(stripGreetingIfNeeded(reply, recentBusinessText) || reply, Boolean(written));
     } catch {
-      const finalDraft = stripGreetingIfNeeded(fallback, recentBusinessText) || fallback;
-      setInput((prev) => (prev?.trim() ? prev.trim() + "\n\n" + finalDraft : finalDraft));
+      place(stripGreetingIfNeeded(fallback, recentBusinessText) || fallback, false);
+    } finally {
+      setDrafting("");
     }
   };
 
-  /** --- Listen to Automations sends and show instantly in thread + log --- */
+  /* ---------- messages automations send while this page is open ---------- */
+  const [autoLog, setAutoLog] = useState([]);
+  const [showAutoLog, setShowAutoLog] = useState(false);
+  useEffect(() => {
+    setAutoLog(workspaceEmail && leadId ? loadJSON(AUTO_LOG_KEY(workspaceEmail, leadId), []) : []);
+    setShowAutoLog(false);
+  }, [workspaceEmail, leadId]);
   useEffect(() => {
     const handler = (e) => {
       const items = (e?.detail?.items || []).filter(Boolean);
       if (!items.length || !lead || !workspaceEmail) return;
-
       const leadEmail = String(lead.email || "").toLowerCase();
       const leadPhone = digits(lead.whatsapp || lead.phone);
-
       const matched = items.filter((it) => {
         const toLower = String(it.to || "").toLowerCase();
         const toDigits = digits(it.to || "");
@@ -1652,833 +885,310 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         );
       });
       if (!matched.length) return;
-
-      const bubbles = matched.map((it) => ({
-        from: "user",
-        text: htmlToText(it.text || it.subject || it.html || ""),
-        time: it.created_at || new Date().toISOString(),
+      const key = `${workspaceEmail}|${lead.id}`;
+      setThreads((all) => ({
+        ...all,
+        [key]: [
+          ...(all[key] || []),
+          ...matched.map((it) => ({
+            from: "user",
+            direction: "outbound",
+            text: htmlToText(it.text || it.subject || it.html || ""),
+            time: it.created_at || new Date().toISOString(),
+          })),
+        ],
       }));
-
-      setThread((prev) => [...prev, ...bubbles]);
-
-      const key = AUTO_LOG_KEY(workspaceEmail, lead.id);
       setAutoLog((prev) => {
         const next = [...prev, ...matched];
-        try {
-          localStorage.setItem(key, JSON.stringify(next));
-        } catch {}
+        saveJSON(AUTO_LOG_KEY(workspaceEmail, lead.id), next);
         return next;
       });
     };
-
     window.addEventListener("app:message-sent", handler);
     return () => window.removeEventListener("app:message-sent", handler);
   }, [lead, workspaceEmail]);
 
-  /** --- UI when no leads --- */
-  if (!Array.isArray(leads) || !leads.length) {
+  /* ---------- the page ---------- */
+  if (!clients.length) {
+    if (unavailable(clientFeed)) {
+      return (
+        <div className="messages-page">
+          {clientFeed.loading
+            ? <p role="status" className="ui-loading">Loading clients…</p>
+            : <div role="alert" className="ui-notice bad"><span>Could not load your clients.</span><button type="button" className="product-button" onClick={clientFeed.reload}>Try again</button></div>}
+        </div>
+      );
+    }
     return (
-      <div className="messages-page messages-setup">
+      <div className="messages-page msg-setup">
         <h2>Message your clients</h2>
         <p>Add your first client to start a conversation.</p>
-        <button style={btn("primary")} onClick={onAddClient}>Add a client</button>
+        <button type="button" className="product-button primary" onClick={onAddClient}>Add a client</button>
       </div>
     );
   }
 
-  const hasTemplateParams = typeof expectedParams === "number" && expectedParams > 0;
-  const templatePreview = renderTemplatePreview(templateBodyText, paramValues);
-  const lastPreview = getChatPreview(thread);
+  const visit = lead ? visits.get(openId) : null;
+  const number = fmtNA(lead?.whatsapp || lead?.phone);
+  const showSent = templateSent === activeThreadKey;
+  const usable = templates.length > 0;
+  // Words typed here can only go out as a template's details, or in another app.
+  const showNotes = !showSent && (!usable || info.kinds.includes("details") || input.trim());
+  const ends = inside ? windowEnds(lastInbound?.time) : "";
+  const checking = !blocked && (health === null || !gate.known);
+  const draftWithStudio = onDraftFollowUp && lead ? () => onDraftFollowUp(lead, visit ? followUpContext(visit) : "") : undefined;
 
-  return (
-    <div className="messages-page" style={{ width: "100%", minHeight: "100vh", background: C.bg }}>
-      <div className="messages-layout" style={{ display: "grid", gridTemplateColumns: "300px 1fr", gap: 18 }}>
-        {/* LEFT – chat list */}
-        <div
-          className="messages-contact-list"
-          style={{
-            background: C.panel,
-            border: `1px solid ${C.border}`,
-            borderRadius: 12,
-            overflow: "hidden",
-            height: PANEL_H,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <div
-            style={{
-              height: 50,
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "0 12px",
-              borderBottom: `1px solid ${C.border}`,
-              color: C.text,
-              fontWeight: 800,
-            }}
-          >
-            <SiWhatsapp style={{ color: C.wa }} aria-hidden="true" />
-            Chats
-          </div>
+  const integrations = isWorkspaceOwner
+    ? <button type="button" className="product-button" onClick={onOpenIntegrations}>Open Integrations in Settings</button>
+    : <p>Ask your workspace owner to connect WhatsApp.</p>;
 
-          <div style={{ padding: 10, borderBottom: `1px solid ${C.border}` }}>
-            <input
-              aria-label="Search clients"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search..."
-              style={{
-                width: "100%",
-                background: C.bg,
-                color: C.text,
-                border: `1px solid ${C.border}`,
-                borderRadius: 10,
-                padding: "8px 10px",
-                fontSize: 14,
-                outline: "none",
-              }}
-            />
-          </div>
-
-          <div style={{ overflowY: "auto", flex: 1 }}>
-            {!disconnected && lead && (
-              <div
-                style={{
-                  margin: 10,
-                  padding: "10px 11px",
-                  borderRadius: 10,
-                  color: "#f7d978",
-                  background: "rgba(247, 203, 83, 0.09)",
-                  border: "1px solid rgba(247, 203, 83, 0.25)",
-                  fontSize: 12,
-                  lineHeight: 1.45,
-                }}
-              >
-                {unmatchedCount > 0 && "Some replies need matching."}
-                <button
-                  type="button"
-                  onClick={reconcileReplies}
-                  disabled={!lead?.id || reconciling}
-                  style={{
-                    display: "block",
-                    marginTop: 8,
-                    padding: "7px 9px",
-                    borderRadius: 8,
-                    border: "1px solid rgba(247, 203, 83, 0.4)",
-                    background: "rgba(247, 203, 83, 0.12)",
-                    color: "#f7d978",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
-                  {reconciling ? "Matching…" : "Check for earlier replies"}
-                </button>
-              </div>
-            )}
-            {filteredLeads.map((ld) => {
-              const active = String(ld.id) === String(activeLeadId);
-              const summary = conversationSummaries[String(ld.id)] || {};
-              const preview = active ? lastPreview : cleanAIText(summary.text || "") || "No messages yet";
-              const unread = Number(summary.unread || 0);
-              return (
-                <button
-                  key={ld.id}
-                  onClick={() => setActiveLeadId(ld.id)}
-                  style={{
-                    width: "100%",
-                    background: active ? C.header : "transparent",
-                    border: 0,
-                    borderBottom: `1px solid ${C.border}`,
-                    color: C.text,
-                    textAlign: "left",
-                    cursor: "pointer",
-                    padding: "10px 12px",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 12,
-                  }}
-                >
-                  <div
-                    style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: "50%",
-                      background: C.header,
-                      display: "grid",
-                      placeItems: "center",
-                      color: C.accent,
-                      fontWeight: 800,
-                      border: `1px solid ${C.border}`,
-                      flex: "0 0 34px",
-                    }}
-                  >
-                    {initials(ld.name, ld.email)}
-                  </div>
-                  <div style={{ overflow: "hidden", minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {ld.name || ld.email}
-                      </div>
-                      {unread > 0 && (
-                        <span style={{ background: C.wa, color: "#07130d", borderRadius: 999, padding: "1px 6px", fontSize: 10, fontWeight: 900 }}>
-                          {unread}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 12, color: C.sub }}>{fmtNA(ld.phone || ld.whatsapp)}</div>
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: "#7f8a92",
-                        marginTop: 3,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {preview}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* RIGHT – thread + composer */}
-        <div
-          className="messages-thread"
-          key={activeLeadId}
-          style={{
-            background: C.panel,
-            border: `1px solid ${C.border}`,
-            borderRadius: 12,
-            height: PANEL_H,
-            display: "flex",
-            flexDirection: "column",
-            overflowY: "auto",
-          }}
-        >
-          {/* Header */}
-          <div
-            style={{
-              minHeight: 56,
-              flexWrap: "wrap",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "0 12px",
-              borderBottom: `1px solid ${C.border}`,
-              background: C.header,
-              color: C.text,
-            }}
-          >
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: "50%",
-                background: C.panel,
-                display: "grid",
-                placeItems: "center",
-                color: C.accent,
-                fontWeight: 800,
-                border: `1px solid ${C.border}`,
-                flex: "0 0 36px",
-              }}
-            >
-              {initials(lead?.name, lead?.email)}
-            </div>
-
-            <div style={{ minWidth: 0, flex: "1 1 160px", overflowWrap: "anywhere" }}>
-              <div style={{ fontWeight: 800 }}>{lead?.name || lead?.email}</div>
-              <div style={{ fontSize: 12, color: C.sub }}>{fmtNA(lead?.phone || lead?.whatsapp)}</div>
-            </div>
-
-            <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <button
-                onClick={() => setShowAutoLog((s) => !s)}
-                style={{
-                  background: "transparent",
-                  color: C.accent,
-                  border: `1px solid ${C.accent}`,
-                  padding: "6px 10px",
-                  borderRadius: 999,
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: "pointer",
-                }}
-                title="Show messages sent by automations"
-              >
-                Automation sends ({autoLog.length})
-              </button>
-
-            </div>
-          </div>
-
-          {disconnected && (
-            <div className="messages-setup">
-              <h2>{health.unavailable ? "We couldn’t check WhatsApp" : "WhatsApp isn’t connected"}</h2>
-              <p>Send appointment details and keep client replies together in one conversation.</p>
-              {getWorkspaceCapabilities(user).isWorkspaceOwner ? (
-                <button style={btn("primary")} onClick={onOpenIntegrations}>Open Settings → Integrations</button>
-              ) : (
-                <p>Ask your workspace owner to connect WhatsApp.</p>
-              )}
-              <div className="messages-alternatives">
-                {lead?.email && !lead.email_delivery && <a href={`mailto:${lead.email}`}>Email client</a>}
-                {lead?.phone && <a href={`sms:${String(lead.phone).replace(/[^+0-9]/g, "")}`}>Text client</a>}
-              </div>
-            </div>
-          )}
-
-          {!disconnected && !threadSync.ok && (
-            <div
-              style={{
-                padding: "9px 12px",
-                background: "rgba(255, 96, 96, 0.10)",
-                borderBottom: "1px solid rgba(255, 96, 96, 0.24)",
-                color: "#ffb1b1",
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              We couldn’t refresh replies. Please try again shortly.
-            </div>
-          )}
-
-          {!disconnected && !gate.inside24h && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 8,
-                alignItems: "center",
-                padding: "10px 12px",
-                borderBottom: `1px solid ${C.border}`,
-                background: C.panel,
-              }}
-            >
-              <div
-                style={{
-                  width: "100%",
-                  display: "grid",
-                  gridTemplateColumns: "1fr auto",
-                  gap: 10,
-                  alignItems: "center",
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ color: C.text, fontSize: 13, fontWeight: 800 }}>
-                    Send approved template
-                  </div>
-                  <div style={{ color: C.sub, fontSize: 12, marginTop: 3 }}>
-                    After 24 hours without a client reply, WhatsApp requires an approved template.
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    onClick={autofillParams}
-                    style={btn("ghost")}
-                    title="Autofill common fields"
-                    disabled={!hasTemplateParams}
-                  >
-                    Autofill
-                  </button>
-                  <button
-                    onClick={() => setParamValues(Array.from({ length: expectedParams || 0 }, () => ""))}
-                    style={btn("outline")}
-                    title="Clear fields"
-                    disabled={!hasTemplateParams}
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ width: "100%" }}>
-                <select
-                  aria-label="Message template"
-                  value={`${templateName}|${templateLangUI}`}
-                  onChange={(e) => {
-                    const [n, l] = e.target.value.split("|");
-                    setTemplateName(n);
-                    setTemplateLangUI(l);
-                    setTimeout(() => refreshWindow(true), 0);
-                  }}
-                  style={{
-                    width: "100%",
-                    background: C.bg,
-                    color: C.text,
-                    border: `1px solid ${C.border}`,
-                    borderRadius: 10,
-                    padding: "10px 12px",
-                    fontSize: 13,
-                  }}
-                  disabled={templatesLoading}
-                >
-                  {!templates.find((t) => t.name === templateName && t.languageUI === templateLangUI) && templateName && (
-                    <option value={`${templateName}|${templateLangUI}`}>
-                      {templateName} ({templateLangUI})
-                    </option>
-                  )}
-                  {templates.map((t) => (
-                    <option key={`${t.name}-${t.languageUI}`} value={`${t.name}|${t.languageUI}`}>
-                      {t.name} ({t.languageUI}) {t.status === "APPROVED" ? "✓" : "•"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {templatesLoading && (
-                <div style={{ width: "100%", color: C.sub, fontSize: 12 }}>Loading templates...</div>
-              )}
-
-              {!!templatesError && (
-                <div style={{ width: "100%", color: C.danger, fontSize: 12 }}>{templatesError}</div>
-              )}
-
-              {!templatesLoading && !templates.length && (
-                <div style={{ width: "100%", color: C.sub, fontSize: 12 }}>
-                  No templates available yet. Create and approve one in Meta first.
-                </div>
-              )}
-
-              {!gate.templateApproved && templateName && (
-                <div style={{ width: "100%", color: C.danger, fontSize: 12, fontWeight: 700 }}>
-                  This template is not approved for sending right now.
-                </div>
-              )}
-
-              {templateInfoLoading && (
-                <div style={{ width: "100%", color: C.sub, fontSize: 12 }}>Loading template details...</div>
-              )}
-
-              {!!templateInfoError && (
-                <div style={{ width: "100%", color: C.danger, fontSize: 12 }}>{templateInfoError}</div>
-              )}
-
-              {!!templateBodyText && (
-                <div
-                  style={{
-                    width: "100%",
-                    background: C.bg,
-                    border: `1px solid ${C.border}`,
-                    borderRadius: 10,
-                    padding: "10px 12px",
-                  }}
-                >
-                  <div style={{ color: C.sub, fontSize: 11, marginBottom: 6, fontWeight: 700 }}>
-                    Template message
-                  </div>
-                  <div style={{ color: C.text, fontSize: 13, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>
-                    {templateBodyText}
-                  </div>
-                </div>
-              )}
-
-              {hasTemplateParams && (
-                <>
-                  <div style={{ width: "100%", color: C.text, fontSize: 13, fontWeight: 800, marginTop: 2 }}>
-                    Fill the required fields
-                  </div>
-
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                      gap: 8,
-                      width: "100%",
-                    }}
-                  >
-                    {Array.from({ length: expectedParams }).map((_, i) => (
-                      <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <label style={{ fontSize: 12, color: C.sub, fontWeight: 700 }}>
-                          {friendlyLabelForKind(paramKinds?.[i], i, templateName)}
-                        </label>
-                        <input
-                          aria-label={friendlyLabelForKind(paramKinds?.[i], i, templateName)}
-                          value={paramValues?.[i] ?? ""}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setParamValues((prev) => {
-                              const next = Array.from({ length: expectedParams }, (_, idx) => prev?.[idx] ?? "");
-                              next[i] = v;
-                              return next;
-                            });
-                          }}
-                          placeholder={templateExample?.[i] ?? fieldHintForKind(paramKinds?.[i], templateName)}
-                          style={{
-                            background: C.bg,
-                            color: C.text,
-                            border: `1px solid ${C.border}`,
-                            borderRadius: 10,
-                            padding: "10px 12px",
-                            fontSize: 13,
-                            outline: "none",
-                          }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-
-              {!!templateBodyText && (
-                <div
-                  style={{
-                    width: "100%",
-                    background: C.softer,
-                    border: `1px solid ${C.border}`,
-                    borderRadius: 10,
-                    padding: "10px 12px",
-                  }}
-                >
-                  <div style={{ color: C.sub, fontSize: 11, marginBottom: 6, fontWeight: 700 }}>
-                    What the client will receive
-                  </div>
-                  <div style={{ color: C.text, fontSize: 13, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>
-                    {templatePreview || "Complete the fields above to preview the final message."}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Automation sends panel */}
-          {showAutoLog && (
-            <div
-              style={{
-                padding: "8px 12px",
-                borderBottom: `1px solid ${C.border}`,
-                background: C.soft,
-                maxHeight: 160,
-                overflowY: "auto",
-              }}
-            >
-              {autoLog.length === 0 ? (
-                <div style={{ color: C.sub, fontSize: 12 }}>No automated messages yet for this client.</div>
-              ) : (
-                autoLog
-                  .slice()
-                  .reverse()
-                  .map((it, idx) => (
-                    <div
-                      key={idx}
-                      className="ra-keep-grid"
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "90px 1fr",
-                        gap: 10,
-                        padding: "6px 0",
-                        borderBottom: idx === autoLog.length - 1 ? "0" : `1px dashed ${C.border}`,
-                      }}
-                    >
-                      <div style={{ color: C.sub, fontSize: 12 }}>
-                        {it.channel?.toUpperCase() || "AUTO"} ·{" "}
-                        {new Date(it.created_at || Date.now()).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </div>
-                      <div style={{ color: C.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
-                        {htmlToText(it.text || it.subject || it.html || "")}
-                      </div>
-                    </div>
-                  ))
-              )}
-            </div>
-          )}
-
-          {/* Appointment suggestion banner */}
-          {suggestion && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                padding: "10px 12px",
-                borderBottom: `1px solid ${C.border}`,
-                background: C.soft,
-                flexWrap: "wrap",
-              }}
-            >
-              <span style={{ color: C.accent, fontWeight: 900 }}>Suggested appointment</span>
-              <span style={{ color: C.text, fontWeight: 800 }}>
-                {formatDateKey(suggestion.date, {
-                  weekday: "short",
-                  month: "short",
-                  day: "numeric",
-                })}{" "}
-                at {formatTimeKey(suggestion.time)}
-              </span>
-              <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                <button
-                  style={{ ...btn("primary"), opacity: suggestionSaving ? 0.65 : 1 }}
-                  onClick={onConfirmSuggestion}
-                  disabled={suggestionSaving}
-                >
-                  {suggestionSaving ? "Adding…" : "Add to Calendar"}
-                </button>
-                <button
-                  style={btn("ghost")}
-                  disabled={suggestionSaving}
-                  onClick={() => {
-                    markConsumed(suggestion);
-                    setSuggestion(null);
-                  }}
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Thread */}
-          <div
-            className="messages-history"
-            ref={chatRef}
-            style={{
-              overflowY: "auto",
-              padding: "14px 16px",
-              backgroundImage:
-                "radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), radial-gradient(rgba(255,255,255,0.02) 1px, transparent 1px)",
-              backgroundSize: "24px 24px, 48px 48px",
-              backgroundPosition: "0 0, 12px 12px",
-              paddingBottom: 110,
-            }}
-          >
-            {!disconnected && thread.length === 0 && (
-              <div style={{ textAlign: "center", color: C.sub, marginTop: 8 }}>
-                No messages yet. Say hello 👋
-              </div>
-            )}
-            {thread.map((m, i) => (
-              <Bubble
-                key={m.id || m.message_id || i}
-                from={m.from}
-                direction={m.direction}
-                text={m.text}
-                time={m.time}
-                status={m.status}
-                renderedTemplate={m._rendered_template}
-              />
-            ))}
-          </div>
-
-          {/* Composer */}
-          {!disconnected && <div style={{ background: C.panel, borderTop: `1px solid ${C.border}` }}>
-            {banner && (
-              <div
-                style={{
-                  padding: "6px 10px",
-                  fontSize: 12,
-                  color: "#d2b48c",
-                  background: "#3a2a18",
-                  borderBottom: `1px solid ${C.border}`,
-                }}
-              >
-                {banner?.kind === BUSINESS_PROFILE_REQUIRED ? (
-                  <span role="alert">
-                    {banner.message}{" "}
-                    <a
-                      href={BUSINESS_SETTINGS_PATH}
-                      style={{ color: "#f7cb53", fontWeight: 700 }}
-                      onClick={(event) => {
-                        holdDraft(heldScope, { text: input });
-                        if (typeof onOpenBusinessSettings === "function") {
-                          event.preventDefault();
-                          onOpenBusinessSettings();
-                        }
-                      }}
-                    >
-                      Add business name in Settings
-                    </a>
-                  </span>
-                ) : <span role="status">{banner}</span>}
-              </div>
-            )}
-
-            <div style={{ padding: 10 }}>
-              {!gate.inside24h && hasTemplateParams && (
-                <div
-                  style={{
-                    marginBottom: 10,
-                    color: C.sub,
-                    fontSize: 12,
-                    lineHeight: 1.4,
-                  }}
-                >
-                  The box below is optional while using a template. It helps AI Reply and autofill.
-                </div>
-              )}
-
-              <div className="messages-compose" style={{ display: "flex", gap: 10 }}>
-                <textarea aria-label="Message"
-                  rows={3}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={onKeyDown}
-                  placeholder={
-                    !toE164
-                      ? "No WhatsApp number for this client"
-                      : gate.inside24h
-                      ? "Type a message... (Ctrl/⌘ + Enter to send)"
-                      : hasTemplateParams
-                      ? "Optional notes for AI reply or autofill..."
-                      : "Outside 24h — choose an approved template above"
-                  }
-                  style={{
-                    flex: 1,
-                    resize: "none",
-                    background: C.bg,
-                    color: C.text,
-                    border: `1px solid ${C.border}`,
-                    borderRadius: 12,
-                    padding: "12px 14px",
-                    fontSize: 15,
-                    outline: "none",
-                    boxSizing: "border-box",
-                  }}
-                  disabled={!canSendBase}
-                  maxLength={2000}
-                />
-
-                <button
-                  onClick={onDraftAI}
-                  disabled={!canSendBase}
-                  style={btn("ghost", !canSendBase)}
-                  title="Draft from the live conversation"
-                >
-                  AI Reply
-                </button>
-
-                <button
-                  onClick={onSend}
-                  disabled={!canSendBase || loading || (!gate.inside24h && !templateName)}
-                  style={btn("primary", !canSendBase || loading || (!gate.inside24h && !templateName))}
-                  title="Send (Ctrl/⌘ + Enter)"
-                >
-                  {loading ? "Sending..." : "Send"}
-                </button>
-              </div>
-            </div>
-          </div>}
-        </div>
-      </div>
+  const listNotice = oneAtATime && health?.graph_ok === false ? (
+    <div className="ui-notice">
+      <span>WhatsApp isn’t connected. You can still call, text or email from here.</span>
     </div>
-  );
-}
+  ) : !disconnected && unmatchedCount > 0 ? (
+    <div className="ui-notice">
+      <span>Some replies need matching. Open the client who wrote them, then check for earlier replies.</span>
+    </div>
+  ) : null;
 
-function btn(kind, disabled = false) {
-  const base = {
-    minWidth: 120,
-    borderRadius: 999,
-    padding: "12px 18px",
-    fontWeight: 900,
-    cursor: disabled ? "not-allowed" : "pointer",
-  };
-
-  if (kind === "primary") {
-    return {
-      ...base,
-      border: 0,
-      background: C.accent,
-      color: "#1a1a1a",
-      opacity: disabled ? 0.7 : 1,
-    };
-  }
-
-  if (kind === "outline") {
-    return {
-      ...base,
-      background: "transparent",
-      color: C.accent,
-      border: `2px solid ${C.accent}`,
-      opacity: disabled ? 0.7 : 1,
-    };
-  }
-
-  return {
-    ...base,
-    border: 0,
-    background: C.mutedBlue,
-    color: C.text,
-    opacity: disabled ? 0.7 : 1,
-  };
-}
-
-function Bubble({ from, direction, text, time, status, renderedTemplate }) {
-  const you = direction === "outbound" || from === "user";
-  const safe = cleanAIText(text);
-
-  if (!safe) return null;
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: you ? "flex-end" : "flex-start",
-        marginBottom: 8,
-      }}
-    >
-      <div
-        style={{
-          maxWidth: "88%",
-          background: you ? C.out : C.in,
-          color: C.text,
-          border: `1px solid ${C.border}`,
-          borderRadius: you ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
-          padding: "10px 12px",
-          boxShadow: "0 1px 1px rgba(0,0,0,0.25)",
-        }}
-      >
-        <div
-          style={{
-            fontSize: 10,
-            fontWeight: 900,
-            color: you ? "#b8decf" : "#f7d978",
-            marginBottom: 5,
-            textTransform: "uppercase",
-            letterSpacing: 0.5,
+  const noticeBar = banner ? (
+    <div className={`ui-notice${banner.bad ? " bad" : ""}`} role={banner.bad ? "alert" : "status"}>
+      <span>{banner.text}</span>
+      {banner.kind === BUSINESS_PROFILE_REQUIRED ? (
+        <a
+          className="product-button"
+          href={BUSINESS_SETTINGS_PATH}
+          onClick={(event) => {
+            holdDraft(heldScope, { text: input });
+            if (typeof onOpenBusinessSettings === "function") {
+              event.preventDefault();
+              onOpenBusinessSettings();
+            }
           }}
         >
-          {you ? "You" : "Client"}
-        </div>
-        {renderedTemplate && (
-          <div
-            style={{
-              fontSize: 11,
-              fontWeight: 800,
-              color: "#b6d7c8",
-              marginBottom: 5,
-              textTransform: "uppercase",
-              letterSpacing: 0.3,
-            }}
-          >
-            Template message
-          </div>
-        )}
-        <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 15 }}>{safe}</div>
-        <div style={{ fontSize: 11, color: C.sub, textAlign: "right", marginTop: 6 }}>
-          {time
-            ? new Date(time).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            : ""}
-          {you && ({ sent: " · Sent", sent_request: " · Sent", automation_sent: " · Sent",
-            delivered: " · Delivered", read: " · Read", failed: " · Failed" }[status] || "")}
-        </div>
+          Add business name in Settings
+        </a>
+      ) : null}
+    </div>
+  ) : null;
+
+  const messageBox = (placeholder, describedBy) => (
+    <textarea
+      ref={box}
+      className="product-input"
+      aria-label="Message"
+      aria-describedby={describedBy}
+      rows={2}
+      maxLength={2000}
+      placeholder={placeholder}
+      value={input}
+      onChange={(event) => writeDraft(draftKey, event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && inside) onSend();
+      }}
+    />
+  );
+  const aiButton = (
+    <BusyButton busy={drafting === activeThreadKey} busyText="Drafting" disabled={Boolean(drafting)} onClick={onDraftAI} title="Draft a reply from this conversation">
+      AI Reply
+    </BusyButton>
+  );
+
+  return (
+    <div className={`messages-page${oneAtATime && lead ? " is-open" : ""}`}>
+      <div className="msg-layout">
+        <ClientList
+          clients={ordered}
+          talks={talks || {}}
+          chosenId={lead ? openId : ""}
+          covered={Boolean(oneAtATime && lead)}
+          search={search}
+          onSearch={setSearch}
+          onOpen={openClient}
+          notice={listNotice}
+        />
+
+        {lead ? (
+          <section className="msg-pane" key={openId} ref={pane} aria-labelledby="msg-with">
+            <header className="msg-head">
+              {oneAtATime ? (
+                <button type="button" className="msg-back" onClick={back} aria-label="Back to clients">
+                  <LuChevronLeft aria-hidden="true" />
+                </button>
+              ) : null}
+              <div className="msg-who">
+                <h2 id="msg-with" ref={heading} tabIndex={-1}>
+                  {onOpenClient
+                    ? <button type="button" onClick={() => onOpenClient(lead)}>{lead.name || lead.email}</button>
+                    : lead.name || lead.email}
+                </h2>
+                <p>
+                  <span>{number || "No phone number"}</span>
+                  {visit ? <span>{rhythmWords(visit)}</span> : null}
+                </p>
+              </div>
+              {visit ? <div className="msg-visits"><div><VisitLine item={visit} today={today} /></div></div> : null}
+              {autoLog.length ? (
+                <button type="button" className="product-button" aria-expanded={showAutoLog} onClick={() => setShowAutoLog((on) => !on)}>
+                  Automation sends ({autoLog.length})
+                </button>
+              ) : null}
+            </header>
+
+            {showAutoLog ? (
+              <ul className="msg-auto" aria-label="Messages sent by automations">
+                {[...autoLog].reverse().map((it, index) => (
+                  <li key={index}>
+                    <span>{it.channel ? String(it.channel).replace(/^./, (letter) => letter.toUpperCase()) : "Automation"}, {new Date(it.created_at || Date.now()).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                    <p>{htmlToText(it.text || it.subject || it.html || "")}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {!disconnected && syncFailed === activeThreadKey ? (
+              <div className="ui-notice bad msg-bar" role="alert">
+                <span>We couldn’t refresh replies. Please try again shortly.</span>
+                <button type="button" className="product-button" onClick={syncNow}>Try again</button>
+              </div>
+            ) : null}
+
+            <History
+              threadKey={activeThreadKey}
+              name={first}
+              messages={messages.map((row) => (row.status === "failed" && !row._local ? { ...row, note: undeliveredReason(row) } : row))}
+              keys={keys}
+              actionsFor={actionsFor}
+              before={!disconnected && health && stored ? (
+                <div className="msg-earlier">
+                  <BusyButton className="quiet" busy={reconciling} busyText="Matching" disabled={reconciling} onClick={reconcileReplies}>
+                    Check for earlier replies
+                  </BusyButton>
+                </div>
+              ) : null}
+              empty={disconnected ? null : stored
+                ? <p className="msg-quiet">No messages with {first} yet.</p>
+                : syncFailed === activeThreadKey ? null : <p className="msg-quiet" role="status">Loading messages…</p>}
+            >
+              {blocked ? (
+                <section className="msg-blocked" aria-label="Reach this client">
+                  <h3>{{
+                    disconnected: "WhatsApp isn’t connected",
+                    unchecked: "We couldn’t check WhatsApp",
+                    "no-number": "No WhatsApp number for this client",
+                    "opted-out": "This client can’t receive WhatsApp messages",
+                  }[blocked]}</h3>
+                  <p>{{
+                    disconnected: `You can still reach ${first} from this device. RetainAI doesn’t send these for you.`,
+                    unchecked: `Try again in a moment, or reach ${first} from this device. RetainAI doesn’t send these for you.`,
+                    "no-number": `Add a phone number to ${first}’s details to write to them here.`,
+                    "opted-out": `${first} asked not to get them. To start again, ${first} has to reply START on WhatsApp.`,
+                  }[blocked]}</p>
+                  <OtherWays client={lead} draft={input} onDraft={draftWithStudio} />
+                  {input.trim() ? <p className="ui-hint">What you had written goes with the text or the email.</p> : null}
+                  {blocked === "disconnected" ? (
+                    <div className="msg-connect">
+                      <p>Connect WhatsApp to send appointment details and keep client replies together in one conversation.</p>
+                      {integrations}
+                    </div>
+                  ) : null}
+                  {blocked === "unchecked" ? (
+                    <div className="msg-connect">
+                      <button type="button" className="product-button" onClick={() => { setHealth(null); setHealthTick((n) => n + 1); }}>Check WhatsApp again</button>
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
+
+              {!blocked && suggestion ? (
+                <div className="msg-suggestion">
+                  <p>Suggested appointment <strong>{formatDateKey(suggestion.date, { weekday: "short", month: "short", day: "numeric" })} at {formatTimeKey(suggestion.time, { hour: "numeric" })}</strong></p>
+                  <div>
+                    <BusyButton busy={suggestionSaving} busyText="Adding" disabled={suggestionSaving} onClick={onConfirmSuggestion}>Add to calendar</BusyButton>
+                    <button type="button" className="product-button quiet" disabled={suggestionSaving} onClick={() => markConsumed(suggestion)}>Dismiss</button>
+                  </div>
+                </div>
+              ) : null}
+
+              {!blocked && !checking && !inside && showSent ? (
+                <div className="msg-template">
+                  <p>You can write freely for 24 hours once {first} replies.</p>
+                  <button type="button" className="product-button" onClick={() => { stayWithMessages(".msg-template"); setTemplateSent(""); }}>Send another template</button>
+                </div>
+              ) : null}
+
+              {!blocked && !checking && !inside && !showSent ? (
+                <div ref={form}>
+                  <TemplateForm
+                    templates={templates}
+                    loading={templatesLoading}
+                    error={templatesError}
+                    onReload={() => setTemplatesTick((n) => n + 1)}
+                    chosen={template}
+                    onChoose={(name, lang) => setTemplate({ name, language: lang })}
+                    approved={approved}
+                    info={info}
+                    values={values}
+                    missing={fieldsMissing}
+                    onValue={(index, value) => setValues((all) => Array.from({ length: info.count }, (_, i) => (i === index ? value : all[i] ?? "")))}
+                    onAutofill={() => setValues(knownValues({ input, suggestion }))}
+                    onClear={() => setValues(Array.from({ length: info.count || 0 }, () => ""))}
+                  >
+                    {showNotes ? (
+                      <div className="msg-notes">
+                        {messageBox(usable ? "Optional notes for AI Reply or autofill" : `Write to ${first} by text or email`, "msg-notes-hint")}
+                        <div>
+                          {aiButton}
+                          <p className="ui-hint" id="msg-notes-hint">
+                            {usable
+                              ? "This box is optional while using a template. It helps AI Reply and Autofill, and is not sent on its own."
+                              : "What you write here goes with the text or the email. RetainAI doesn’t send these for you."}
+                          </p>
+                        </div>
+                        {usable ? null : <OtherWays client={lead} draft={input} />}
+                      </div>
+                    ) : null}
+                  </TemplateForm>
+                </div>
+              ) : null}
+            </History>
+
+            {blocked ? null : (
+              <footer className="msg-foot">
+                {noticeBar}
+                {checking ? <p className="msg-quiet" role="status">Checking WhatsApp…</p> : null}
+                {!checking && inside ? (
+                  <>
+                    <div className="msg-compose">
+                      {messageBox("Type a message", "msg-until")}
+                      {aiButton}
+                      <BusyButton
+                        className="primary"
+                        busy={sending}
+                        busyText="Sending"
+                        onClick={onSend}
+                        // Pressing Send leaves the keyboard up for the next message.
+                        onMouseDown={(event) => { if (document.activeElement === box.current) event.preventDefault(); }}
+                        title="Send (Ctrl or ⌘ + Enter)"
+                      >
+                        Send
+                      </BusyButton>
+                    </div>
+                    <p className="ui-hint" id="msg-until">
+                      {ends ? `You can write freely until ${ends}. After that, only approved templates.` : "You can write freely for 24 hours after a client’s message."}
+                    </p>
+                  </>
+                ) : null}
+                {!checking && !inside && !showSent && usable ? (
+                  <div className="msg-send-template">
+                    <BusyButton className="primary" busy={sending} busyText="Sending" disabled={sending || !templateName} onClick={onSendTemplate}>Send template</BusyButton>
+                  </div>
+                ) : null}
+              </footer>
+            )}
+          </section>
+        ) : oneAtATime ? null : <section className="msg-pane" aria-label="Conversation"><p className="msg-quiet" role="status">Loading messages…</p></section>}
       </div>
     </div>
   );

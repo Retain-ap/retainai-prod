@@ -31,7 +31,7 @@ afterEach(() => {
 
 const owner = { email: "owner@example.com" };
 const threadScope = (user = owner) => heldDraftScope("messages", user, "lead-1");
-const composer = () => screen.findByPlaceholderText(/24h|Type a message|Optional notes/);
+const composer = () => screen.findByRole("textbox", { name: "Message" });
 
 test("AI Reply without a business name keeps the typed reply and offers Settings instead of a template", async () => {
   const openSettings = vi.fn();
@@ -110,8 +110,8 @@ test.each(["owner", "member"])("disconnected WhatsApp for %s keeps email and tex
   }) }));
   render(<Messages user={{ ...owner, role }} leads={[lead]} onOpenIntegrations={open} />);
   expect(await screen.findByText(/WhatsApp isn’t connected/i)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Email client" })).toHaveAttribute("href", "mailto:jordan@example.com");
-  expect(screen.getByRole("link", { name: "Text client" })).toHaveAttribute("href", "sms:+14165550100");
+  expect(screen.getByRole("link", { name: "Email Jordan" })).toHaveAttribute("href", "mailto:jordan@example.com");
+  expect(screen.getByRole("link", { name: "Text Jordan" })).toHaveAttribute("href", "sms:+14165550100");
   expect(screen.queryByText(/UNKNOWN|webhook|WHATSAPP_TOKEN|Render/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   const settings = screen.queryByRole("button", { name: /integrations/i });
