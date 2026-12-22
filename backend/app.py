@@ -8926,12 +8926,12 @@ def _ai_email_address_changed(owner_email, lead, seen, send_key):
         return jsonify({"ok": True, "sent": True, "to": seen}), 200
     if earlier and earlier.get("status") != "rejected":
         return _ai_email_held()
-    name = _bounded_ai_text(lead.get("name"), 120) or "This client"
+    name = _bounded_ai_text(lead.get("name"), 120) or "this client"
     address = str(lead.get("email") or "").strip()[:320]
     return jsonify({
         "ok": False, "sent": False, "code": "client_email_changed",
-        "error": f"{name}’s email address is now {address}. Check it, then send." if address
-        else f"{name} no longer has an email address. Add one, then send.",
+        "error": f"The email address saved for {name} is {address}. Check it, then send." if address
+        else f"No email address is saved for {name}. Save one, then send.",
     }), 409
 
 

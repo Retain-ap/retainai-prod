@@ -255,7 +255,7 @@ class AiDraftingTests(unittest.TestCase):
             for key in (None, "another-0001"):
                 status, answer = send(key)
                 self.assertEqual((status, answer["sent"], answer["code"]), (409, False, "client_email_changed"))
-                self.assertEqual(answer["error"], "Jordan Lee’s email address is now jordan.lee@example.com. Check it, then send.")
+                self.assertEqual(answer["error"], "The email address saved for Jordan Lee is jordan.lee@example.com. Check it, then send.")
             # A send that had already gone to the old address is settled as what it was.
             status, answer = send("arrived-0001")
             self.assertEqual((status, answer["sent"], answer["to"]), (200, True, old))
@@ -274,7 +274,7 @@ class AiDraftingTests(unittest.TestCase):
             lead["email"] = ""
             status, answer = send("another-0003", seen=new)
             self.assertEqual((status, answer["code"]), (409, "client_email_changed"))
-            self.assertEqual(answer["error"], "Jordan Lee no longer has an email address. Add one, then send.")
+            self.assertEqual(answer["error"], "No email address is saved for Jordan Lee. Save one, then send.")
 
             # Changed between the first look and the handover to the mail service.
             lead["email"] = old
