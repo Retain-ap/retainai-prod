@@ -15,9 +15,6 @@ FILE_APPTS   = os.path.join(DATA_ROOT, "appointments.json")          # { "<works
 FILE_PENDING = os.path.join(DATA_ROOT, "appointments_pending.json")  # { "pending":      { "<user_email>": [ ... ] } }
 FILE_NOTIFS  = os.path.join(DATA_ROOT, "notifications.json")         # { "<workspace_email>": [ ... ] }
 
-WHATSAPP_TOKEN       = os.getenv("WHATSAPP_TOKEN", "")
-WHATSAPP_PHONE_ID    = os.getenv("WHATSAPP_PHONE_ID", "")
-WHATSAPP_API_VERSION = os.getenv("WHATSAPP_API_VERSION", "v20.0")
 DEFAULT_TIMEZONE = (
     os.getenv("APPOINTMENT_TIMEZONE")
     or os.getenv("AUTOMATION_TIMEZONE")
@@ -88,26 +85,13 @@ def _notify_locked(user_email: str, title: str, body: str):
     _write_json(FILE_NOTIFS, db)
 
 # =========================================================
-# (Optional) WhatsApp sender (no-op in dev without creds)
+# Use the same connection and opt-out check as manual messages.
 # =========================================================
-def _wa_send_text(phone_e164: str, text: str) -> bool:
-    if not phone_e164 or not text:
-        return False
-    if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
-        print("[WA] (simulated) ->", phone_e164, ":", text[:200])
-        return True
+def _wa_send_text(workspace: str, phone_e164: str, text: str) -> bool:
+    from app import wa_send_text
     try:
-        import requests
-        url = f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{WHATSAPP_PHONE_ID}/messages"
-        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-        payload = {"messaging_product": "whatsapp", "to": phone_e164, "type": "text", "text": {"body": text[:1024]}}
-        r = requests.post(url, headers=headers, json=payload, timeout=20)
-        if not (200 <= r.status_code < 300):
-            print("[WA] send failed:", r.status_code, r.text)
-            return False
-        return True
-    except Exception as e:
-        print("[WA] exception:", e)
+        return 200 <= wa_send_text(phone_e164, text[:1024], workspace).status_code < 300
+    except Exception:
         return False
 
 # =========================================================
@@ -367,7 +351,7 @@ def process_incoming_message(
     if intent_name == "reject":
         _notify(ie, "Client not ready", f"{lead.get('name') or lead.get('email')} said no / not now.")
         if e164:
-            _wa_send_text(e164, "No problem — we can revisit scheduling anytime. Thanks!")
+            _wa_send_text(ie, e164, "No problem — we can revisit scheduling anytime. Thanks!")
         return {"ok": True, "action": "noted_reject"}
 
     if intent_name == "affirm":
@@ -386,7 +370,7 @@ def process_incoming_message(
         _add_pending(ie, sug)
         _notify(ie, "Appointment interest", f"{lead.get('name') or lead.get('email')} is ready to book. Pick a time.")
         if e164:
-            _wa_send_text(e164, "Great! I’ll send over a couple of times shortly.")
+            _wa_send_text(ie, e164, "Great! I’ll send over a couple of times shortly.")
         return {"ok": True, "action": "pending_created", "pending": sug}
 
     if intent_name == "propose_time":
@@ -408,7 +392,7 @@ def process_incoming_message(
         _notify(ie, "Client proposed a time",
                 f"{lead.get('name') or lead.get('email')} suggested {pretty}. Confirm to add to calendar.")
         if e164:
-            _wa_send_text(e164, "Thanks! I’ll confirm this time and send you a calendar invite.")
+            _wa_send_text(ie, e164, "Thanks! I’ll confirm this time and send you a calendar invite.")
         return {"ok": True, "action": "pending_created", "pending": sug}
 
     return {"ok": True, "action": "ignored", "intent": intent_name}
@@ -507,7 +491,7 @@ def wa_auto_confirm():
     pretty = datetime.datetime.fromisoformat(when_iso).strftime("%a %b %d, %I:%M %p")
     _notify(user_email, "Appointment booked", f"{appt['lead_first_name']} confirmed for {pretty}.")
     if sug.get("lead_phone"):
-        _wa_send_text(sug["lead_phone"],
+        _wa_send_text(user_email, sug["lead_phone"],
                       f"Confirmed for {pretty}. I’ve added it to the calendar and will see you then!")
 
     return jsonify({"ok": True, "appointment": appt})

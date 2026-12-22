@@ -133,3 +133,16 @@ describe("without a dashboard save handler", () => {
     warn.mockRestore();
   });
 });
+
+test("a failed address offers the workspace owner the client editor", () => {
+  const edit = vi.fn();
+  render(<LeadDrawer user={{ role: "owner" }} lead={{
+    id: "c", email: "old@example.test", name: "Avery", email_consent_status: "confirmed",
+    email_delivery: { reason: "The email was returned." },
+  }} onEdit={edit} />);
+  expect(screen.getByText("Email isn't reaching this client")).toBeVisible();
+  expect(screen.getByText("The email was returned.")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Email" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Correct email address" }));
+  expect(edit).toHaveBeenCalled();
+});

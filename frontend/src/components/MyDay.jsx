@@ -268,7 +268,7 @@ export default function MyDay({
                   <span>{String(lead.website_requests?.[0]?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
                   <span className="myday-contact">
                     {lead.phone ? <a href={`tel:${lead.phone}`}>Call</a> : null}
-                    {lead.email ? <a href={`mailto:${lead.email}`}>Email</a> : null}
+                    {lead.email && !lead.email_delivery ? <a href={`mailto:${lead.email}`}>Email</a> : null}
                   </span>
                 </span>
                 <button type="button" className="myday-small" onClick={() => markHandled(lead)}>

@@ -1582,7 +1582,13 @@ function CrmDashboard({ authenticatedUser }) {
         )}
 
         {section === "messages" && (
-          <Messages leads={leads} highlightLeadIds={highlightLeadIds} user={user} onOpenBusinessSettings={openBusinessSettings} />
+          <Messages leads={leads} highlightLeadIds={highlightLeadIds} user={user} onOpenBusinessSettings={openBusinessSettings}
+            onOpenIntegrations={openCalendarSettings}
+            onAddClient={() => {
+              openSection("dashboard");
+              setEditLead(null);
+              setShowLeadModal(true);
+            }} />
         )}
 
         {section === "notifications" && <NotificationsCenter user={user} />}

@@ -738,7 +738,11 @@ def owner_health():
             completed_runs += bool(run.get("done"))
             active_runs += not bool(run.get("done"))
             failed_runs += bool(run.get("error") or run.get("failure_reason"))
+    import email_suppressions
+    suppression_check = email_suppressions.diagnostic(DATA_ROOT)
+    checks["email_suppressions"] = suppression_check["ok"]
     diagnostics = [
+        suppression_check,
         {"key": "backend", "label": "Backend", "ok": True, "detail": f"Online for {int(time.time() - OWNER_MODULE_STARTED_AT)} seconds", "action": "No action required."},
         {"key": "database", "label": "Database", "ok": database_ok, "detail": "Connection verified" if database_ok else "Connection failed", "action": "Check DATABASE_URL and the persistent database service."},
         {"key": "disk", "label": "Persistent disk", "ok": disk_ok, "detail": DATA_ROOT, "action": "Attach a writable Render disk and set DATA_ROOT to its mount path."},
