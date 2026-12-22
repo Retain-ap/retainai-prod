@@ -71,6 +71,7 @@
 .import-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: 14px 16px; }
 .import-fields label { display: grid; align-content: end; gap: 6px; min-width: 0; font-weight: 600; }
 .import-fields .product-input { width: 100%; font-weight: 400; }
+.product-card-copy.import-left-out { margin-top: 14px; overflow-wrap: anywhere; }
 .import-consent { display: block; padding: 14px 16px; }
 .import-consent p { max-width: 75ch; margin: 4px 0 0; line-height: 1.5; }
 .import-workspace .product-card > .import-consent { margin-top: 22px; }
