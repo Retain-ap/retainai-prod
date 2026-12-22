@@ -2997,6 +2997,19 @@ def _record_lead_contacted(owner_email: str, lead_id: str, contacted_at: str) ->
 _CONTACT_FIELDS = ("last_contacted", "last_activity_at", "last_outreach_at", "status")
 
 
+def _contact_exchanges(email, lead):
+    """(times, mark) of the messages sent to and received from one client.
+
+    The mark changes with every message. Times alone can miss one: WhatsApp
+    gives whole seconds, and may date a reply before the press it came after.
+    """
+    times = [lead.get(field) for field in ("last_inbound_at", "last_reply_at", "last_outbound_at")]
+    thread = ((load_chats() or {}).get(email) or {}).get(str(lead.get("id") or ""))
+    thread = [row for row in (thread if isinstance(thread, list) else []) if isinstance(row, dict)]
+    mark = hashlib.sha256(json.dumps([times, len(thread)], default=str).encode("utf-8")).hexdigest()
+    return [*times, *(row.get("time") for row in thread)], mark
+
+
 @app.post("/api/leads/contacted")
 @_holds_leads_lock
 def api_mark_lead_contacted():
@@ -3016,6 +3029,7 @@ def api_mark_lead_contacted():
     for lead in leads:
         if isinstance(lead, dict) and str(lead.get("id") or "") == lead_id:
             previous = {field: lead.get(field) for field in _CONTACT_FIELDS}
+            previous["exchanges"] = _contact_exchanges(email, lead)[1]
             lead["last_contacted"] = contacted_at
             lead["last_activity_at"] = contacted_at
             lead["updated_at"] = contacted_at
@@ -3046,7 +3060,7 @@ def api_undo_lead_contacted():
     if not email or not lead_id or not recorded_at or not isinstance(previous, dict) or not set(_CONTACT_FIELDS) <= set(previous):
         return jsonify({"ok": False, "error": "leadId, at and previous are required"}), 400
     if any(value is not None and (not isinstance(value, str) or len(value) > 64)
-           for value in (previous.get(field) for field in _CONTACT_FIELDS)):
+           for value in (previous.get(field) for field in (*_CONTACT_FIELDS, "exchanges"))):
         return jsonify({"ok": False, "error": "previous is not valid"}), 400
 
     leads_by_user = load_leads() or {}
@@ -3058,11 +3072,14 @@ def api_undo_lead_contacted():
                for field in ("last_outreach_at", "last_contacted", "last_activity_at")):
             return jsonify({"ok": False, "error": "contact_changed"}), 409
         # A WhatsApp message, sent or received, leaves those three as they were.
-        thread = ((load_chats() or {}).get(email) or {}).get(lead_id)
-        exchanges = [lead.get(field) for field in ("last_inbound_at", "last_reply_at", "last_outbound_at")]
-        exchanges += [row.get("time") for row in (thread if isinstance(thread, list) else []) if isinstance(row, dict)]
+        times, mark = _contact_exchanges(email, lead)
         marked = dt_parse(recorded_at)
-        if marked and any((at := dt_parse(value)) and at > marked for value in exchanges):
+        if previous.get("exchanges"):
+            newer = previous["exchanges"] != mark
+        else:
+            # A press the server answered before it gave a mark.
+            newer = marked and any((at := dt_parse(value)) and at > marked for value in times)
+        if newer:
             return jsonify({"ok": False, "error": "contact_changed"}), 409
         for field in _CONTACT_FIELDS:
             if previous.get(field) is None:
