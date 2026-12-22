@@ -1,8 +1,8 @@
 import React, { useRef, useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { fold } from "./clientText";
-import "./product-system.css";
 import "./Invoices.css";
 
 const MATCHES_SHOWN = 6;
@@ -114,67 +114,62 @@ export default function InvoiceDialog({ open, onClose, leads, form, setForm, onS
   const code = (form.currency || "usd").toUpperCase();
 
   return (
-    <Dialog open={open} className="ui-dialog" onClose={onClose}>
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel inv-panel">
-          <form className="inv-form" onSubmit={onSubmit}>
-            <div className="ui-dialog-head">
-              <DialogTitle as="h2">New invoice</DialogTitle>
-              <button type="button" className="ui-close" aria-label="Close" onClick={onClose}><LuX aria-hidden="true" /></button>
-            </div>
+    <AppDialog open={open} onClose={onClose} className="inv-panel">
+      <form className="inv-form" onSubmit={onSubmit}>
+        <div className="ui-dialog-head">
+          <DialogTitle as="h2">New invoice</DialogTitle>
+          <button type="button" className="ui-close" aria-label="Close" onClick={onClose}><LuX aria-hidden="true" /></button>
+        </div>
 
-            <div className="inv-fields">
-              <div className="ui-field">
-                <label htmlFor="customer_name">Client name</label>
-                <ClientName
-                  leads={contactable(leads)}
-                  value={form.customer_name}
-                  onType={(name) => setForm((current) => ({ ...current, customer_name: name }))}
-                  onChoose={(lead) => setForm((current) => ({ ...current, customer_name: lead.name || lead.email || "", customer_email: lead.email || "" }))}
-                />
-              </div>
-              <div className="ui-field">
-                <label htmlFor="customer_email">Client email</label>
-                <input id="customer_email" className="product-input" type="email" required autoComplete="off" value={form.customer_email} onChange={set("customer_email")} />
-              </div>
-              <div className="ui-field">
-                <label htmlFor="item_name">Item or service</label>
-                <input id="item_name" className="product-input" type="text" required maxLength={1000} autoComplete="off" value={form.item_name} onChange={set("item_name")} />
-              </div>
-              <div className="inv-numbers">
-                <div className="ui-field">
-                  <label htmlFor="invoice-Price">Price</label>
-                  <input id="invoice-Price" className="product-input ui-num" type="number" inputMode="decimal" required step="0.01" min="0" value={form.price} onChange={set("price")} />
-                </div>
-                <div className="ui-field">
-                  <label htmlFor="invoice-Quantity">Quantity</label>
-                  <input id="invoice-Quantity" className="product-input ui-num" type="number" inputMode="numeric" required min="1" max="1000" value={form.quantity} onChange={set("quantity")} />
-                </div>
-                <div className="ui-field">
-                  <label htmlFor="invoice-Currency">Currency</label>
-                  <select id="invoice-Currency" className="product-input" value={form.currency} onChange={(event) => setForm((current) => ({ ...current, currency: event.target.value.toLowerCase() }))}>
-                    {currencies.map((currency) => <option key={currency} value={currency}>{currency.toUpperCase()}</option>)}
-                  </select>
-                </div>
-              </div>
-              {accountCurrency && code !== accountCurrency ? (
-                <p className="ui-hint inv-currency">Your Stripe account uses {accountCurrency}. Billing one client in two currencies can cause errors.</p>
-              ) : null}
+        <div className="inv-fields">
+          <div className="ui-field">
+            <label htmlFor="customer_name">Client name</label>
+            <ClientName
+              leads={contactable(leads)}
+              value={form.customer_name}
+              onType={(name) => setForm((current) => ({ ...current, customer_name: name }))}
+              onChoose={(lead) => setForm((current) => ({ ...current, customer_name: lead.name || lead.email || "", customer_email: lead.email || "" }))}
+            />
+          </div>
+          <div className="ui-field">
+            <label htmlFor="customer_email">Client email</label>
+            <input id="customer_email" className="product-input" type="email" required autoComplete="off" value={form.customer_email} onChange={set("customer_email")} />
+          </div>
+          <div className="ui-field">
+            <label htmlFor="item_name">Item or service</label>
+            <input id="item_name" className="product-input" type="text" required maxLength={1000} autoComplete="off" value={form.item_name} onChange={set("item_name")} />
+          </div>
+          <div className="inv-numbers">
+            <div className="ui-field">
+              <label htmlFor="invoice-Price">Price</label>
+              <input id="invoice-Price" className="product-input ui-num" type="number" inputMode="decimal" required step="0.01" min="0" value={form.price} onChange={set("price")} />
             </div>
+            <div className="ui-field">
+              <label htmlFor="invoice-Quantity">Quantity</label>
+              <input id="invoice-Quantity" className="product-input ui-num" type="number" inputMode="numeric" required min="1" max="1000" value={form.quantity} onChange={set("quantity")} />
+            </div>
+            <div className="ui-field">
+              <label htmlFor="invoice-Currency">Currency</label>
+              <select id="invoice-Currency" className="product-input" value={form.currency} onChange={(event) => setForm((current) => ({ ...current, currency: event.target.value.toLowerCase() }))}>
+                {currencies.map((currency) => <option key={currency} value={currency}>{currency.toUpperCase()}</option>)}
+              </select>
+            </div>
+          </div>
+          {accountCurrency && code !== accountCurrency ? (
+            <p className="ui-hint inv-currency">Your Stripe account uses {accountCurrency}. Billing one client in two currencies can cause errors.</p>
+          ) : null}
+        </div>
 
-            <div className="inv-foot">
-              {error ? <p role="alert" className="inv-error">{error}</p> : null}
-              <p className="inv-total"><span>Total in {code}</span> <strong>{money(Number.isFinite(total) && total > 0 ? total : 0, form.currency, false)}</strong></p>
-              <p className="ui-hint">Stripe emails it to your client with a link to pay. It is due in 7 days.</p>
-              <div className="ui-actions">
-                <button type="submit" className="product-button primary inv-send" aria-disabled={sending}>{sending ? "Sending" : "Send invoice"}</button>
-                <button type="button" className="product-button" onClick={onClose}>Cancel</button>
-              </div>
-            </div>
-          </form>
-        </DialogPanel>
-      </div>
-    </Dialog>
+        <div className="inv-foot">
+          {error ? <p role="alert" className="inv-error">{error}</p> : null}
+          <p className="inv-total"><span>Total in {code}</span> <strong>{money(Number.isFinite(total) && total > 0 ? total : 0, form.currency, false)}</strong></p>
+          <p className="ui-hint">Stripe emails it to your client with a link to pay. It is due in 7 days.</p>
+          <div className="ui-actions">
+            <button type="submit" className="product-button primary inv-send" aria-disabled={sending}>{sending ? "Sending" : "Send invoice"}</button>
+            <button type="button" className="product-button" onClick={onClose}>Cancel</button>
+          </div>
+        </div>
+      </form>
+    </AppDialog>
   );
 }

@@ -5,6 +5,7 @@ import {
   LuPenLine, LuRepeat, LuSearch, LuSettings, LuSun, LuUser, LuUsers, LuWorkflow,
 } from "react-icons/lu";
 import { fold, formatPhone } from "./clientText";
+import useBackToClose from "./useBackToClose";
 import "./product-system.css";
 import "./CommandPalette.css";
 
@@ -33,6 +34,7 @@ export default function CommandPalette({ setSection, clients = NO_CLIENTS, onOpe
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const search = useRef(null);
+  useBackToClose(open, () => setOpen(false));
   const [selected, setSelected] = useState(0);
   const reset = () => {
     setQuery("");

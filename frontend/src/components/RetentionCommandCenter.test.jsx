@@ -3,6 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import { NoticeProvider } from "./Notices";
+import pressBack from "./pressBack";
 import fs from "node:fs";
 
 function daysAgo(days) {
@@ -619,4 +620,14 @@ describe("a playbook that is already on", () => {
       vi.useRealTimers();
     }
   });
+});
+
+test("Back closes the relationship dialog and keeps the list", async () => {
+  render(<RetentionCommandCenter leads={[ana]} appointments={appointments} user={{ timezone: "UTC" }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Client health" }));
+  fireEvent.click(screen.getByRole("button", { name: "Relationship with Ana Rivera" }));
+  await screen.findByRole("dialog", { name: "Ana Rivera" });
+  await pressBack();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Relationship with Ana Rivera" })).toBeInTheDocument();
 });

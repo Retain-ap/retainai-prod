@@ -3,6 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Calendar from "./Calendar";
 import { NoticeProvider } from "./Notices";
+import pressBack from "./pressBack";
 
 const originalFetch = global.fetch;
 /** What a day is called in the month. */
@@ -387,4 +388,14 @@ test("Go to a day takes the keyboard to that day", () => {
   go.focus();
   fireEvent.click(go);
   expect(screen.getByRole("heading", { name: "Tuesday, September 9" })).toHaveFocus();
+});
+
+test("Back closes the note dialog and stays on the calendar", async () => {
+  render(<NoticeProvider><Calendar user={{ email: "owner@example.com" }} appointmentFeed={{ appointments: [], timezone: "America/Toronto" }}
+    leads={[]} selectedDate={new Date(2026, 8, 3, 12)} setSelectedDate={vi.fn()} /></NoticeProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+  await screen.findByRole("dialog", { name: "Add note" });
+  await pressBack();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Add note" })).toBeInTheDocument();
 });

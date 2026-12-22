@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import OwnerConsole from "./OwnerConsole";
+import pressBack from "./pressBack";
 
 function response(body, status = 200) {
   return {
@@ -291,4 +292,17 @@ test("the audit log says what was done in plain words", async () => {
   fireEvent.click(await screen.findByRole("tab", { name: "Audit log" }));
   expect(await screen.findByText("Free access ended")).toBeInTheDocument();
   expect(screen.queryByText(/revoke/i)).toBeNull();
+});
+
+test("Back closes an account, and the form for a free one, before it leaves the console", async () => {
+  serve([shop()]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  for (const opener of ["Shop", "Add free account"]) {
+    fireEvent.click(await screen.findByRole("button", { name: opener }));
+    await screen.findByRole("dialog");
+    await pressBack();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(screen.getByRole("tab", { name: "Accounts" })).toHaveAttribute("aria-selected", "true");
 });

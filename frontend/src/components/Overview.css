@@ -183,12 +183,12 @@
 
 /* ---------- One client's relationship ---------- */
 .ui-dialog-panel.rel { padding: 0; }
-.rel > * { margin-inline: 22px; }
-.rel .ui-dialog-head { position: sticky; top: 0; z-index: 2; margin: 0; padding: 12px 22px 4px; background: var(--ui-page); }
+.rel > * { margin-inline: var(--dialog-pad); }
+.rel .ui-dialog-head { position: sticky; top: 0; z-index: 2; margin: 0; padding: 12px var(--dialog-pad) 4px; background: var(--ui-page); }
 .rel .ui-dialog-head h2 { overflow-wrap: anywhere; }
 .rel-reach { display: flex; flex-wrap: wrap; gap: 0 16px; margin-block: 0; color: var(--ui-ink-2); overflow-wrap: anywhere; }
-.rel .rel-line { --ui-gutter: 22px; isolation: isolate; margin: 14px 0 0; overflow: clip; background: var(--ui-field); }
-.rel-line .va { --who: 0px; --act: 0px; --room: 132px; --span: 150; --from: 22px; --tx: calc(100cqw - var(--room)); height: 4.5rem; }
+.rel .rel-line { --ui-gutter: var(--dialog-pad); isolation: isolate; margin: 14px 0 0; overflow: clip; background: var(--ui-field); }
+.rel-line .va { --who: 0px; --act: 0px; --room: 132px; --span: 150; --from: var(--dialog-pad); --tx: calc(100cqw - var(--room)); height: 4.5rem; }
 .rel-line .vl { height: 4.5rem; padding-top: 0.75rem; }
 .rel-line .va-rule { z-index: 0; }
 .rel-line .vl-date.by-today { right: 6px; }
@@ -209,7 +209,7 @@
 /* The line runs from the first dot to the last, not past them. */
 .rel .timeline::before { display: none; }
 .rel .timeline-item:not(:last-child)::after { content: ""; position: absolute; top: calc(0.75rem + 6px); bottom: calc(-0.75rem - 6px); left: -17.75px; width: 1.5px; background: var(--ui-ink); }
-.rel .rel-foot { position: sticky; bottom: 0; z-index: 2; margin: 18px 0 0; padding: 12px 22px 16px; border-top: 1px solid var(--ui-line); background: var(--ui-page); }
+.rel .rel-foot { position: sticky; bottom: 0; z-index: 2; margin: 18px 0 0; padding: 12px var(--dialog-pad) max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); background: var(--ui-page); }
 .rel-foot .product-button { margin: 0; }
 
 /* ---------- Setup for a new workspace, on Today and here ---------- */

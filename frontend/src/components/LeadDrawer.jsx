@@ -13,6 +13,7 @@ import { contactUpdates } from "./contactUpdates";
 import { emailPermission, mayDraft, mayEmail } from "./emailPermission";
 import { followUpContext } from "./followUpContext";
 import { useNotify } from "./Notices";
+import useDialog from "./useDialog";
 import VisitLine from "./VisitLine";
 import "./product-system.css";
 import "./LeadDrawer.css";
@@ -204,8 +205,10 @@ export default function LeadDrawer({ lead, open = true, onClose, ...rest }) {
   // The question to ask first while something here is not saved: a stray press must not lose it.
   const unsaved = useRef("");
   const mayLeave = () => !unsaved.current || window.confirm(unsaved.current);
+  const dismiss = () => { if (mayLeave()) onClose?.(); };
+  const shown = open && Boolean(lead);
   return (
-    <Dialog open={open && Boolean(lead)} className="ui-dialog" onClose={() => { if (mayLeave()) onClose?.(); }}>
+    <Dialog {...useDialog(shown, dismiss)} className="ui-dialog">
       <DialogBackdrop transition className="ui-dialog-scrim client-scrim" />
       <DialogPanel transition className="client-drawer">
         {lead ? <Client key={lead.id || lead.email} lead={lead} open={open} onClose={onClose} unsaved={unsaved} mayLeave={mayLeave} {...rest} /> : null}

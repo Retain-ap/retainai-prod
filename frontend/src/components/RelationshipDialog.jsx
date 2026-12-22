@@ -1,6 +1,7 @@
 import React from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import VisitLine, { VisitAxis } from "./VisitLine";
 import { formatDateKey, parseAppointmentDateTime } from "./appointmentDateTime";
 import { formatPhone } from "./clientText";
@@ -30,14 +31,9 @@ function events(lead, item) {
  */
 export default function RelationshipDialog({ open, person, onClose, ...rest }) {
   return (
-    <Dialog open={open && Boolean(person)} onClose={onClose} className="ui-dialog">
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel rel">
-          {person ? <Relationship {...person} onClose={onClose} {...rest} /> : null}
-        </DialogPanel>
-      </div>
-    </Dialog>
+    <AppDialog open={open && Boolean(person)} onClose={onClose} className="rel">
+      {person ? <Relationship {...person} onClose={onClose} {...rest} /> : null}
+    </AppDialog>
   );
 }
 

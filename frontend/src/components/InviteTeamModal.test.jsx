@@ -3,6 +3,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import InviteTeamModal from "./InviteTeamModal";
 import CommandPalette from "./CommandPalette";
+import pressBack from "./pressBack";
 
 const originalFetch = global.fetch;
 afterEach(() => { global.fetch = originalFetch; });
@@ -37,4 +38,12 @@ test("inviting someone again says which role the open invitation has and that no
   fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
   expect(await screen.findByRole("button", { name: "Copy link" })).toHaveAccessibleDescription(/^new@example\.test already has an invitation\. They would join as a Member, and this link works until Mar 1[78]\. No new email was sent\. To make them a Manager, cancel this invitation under Team in Settings, then invite them again\./);
   expect(screen.queryByText(/Invitation ready/)).toBeNull();
+});
+
+test("Back closes the invitation form", async () => {
+  const close = vi.fn();
+  render(<InviteTeamModal open onClose={close} />);
+  await screen.findByRole("dialog", { name: "Invite a teammate" });
+  await pressBack();
+  expect(close).toHaveBeenCalled();
 });

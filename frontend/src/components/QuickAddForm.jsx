@@ -1,11 +1,10 @@
 import React, { useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { appointmentDateTimeParts, formatDateKey, localDateKey, timeKeyFromParts } from "./appointmentDateTime";
 import { BookingForm, useOpening } from "./BookingDialogs";
 import { DEFAULT_LENGTH } from "./BookingParts";
-import { keepOnEscape } from "./FlipScope";
-import "./product-system.css";
 
 /**
  * Add a booking from a day on the calendar. Always mounted, so that it can
@@ -21,34 +20,29 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
   const date = day ? localDateKey(day) : "";
 
   return (
-    <Dialog open={open} className="ui-dialog" onClose={cancel} onKeyDown={keepOnEscape(saving)}>
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel bk-panel">
-          <div className="ui-dialog-head">
-            <div>
-              <DialogTitle as="h2">Add booking</DialogTitle>
-              {full ? null : <p>{formatDateKey(date, { weekday: "long", month: "long", day: "numeric" })}</p>}
-            </div>
-            <button type="button" className="ui-close" onClick={cancel} aria-label="Close"><LuX aria-hidden="true" /></button>
-          </div>
-          <BookingForm
-            key={opening}
-            start={() => ({ leadId: "", title: "", date, time: soon(timeZone), duration: DEFAULT_LENGTH, notes: "" })}
-            leads={leads}
-            saving={saving}
-            setSaving={setSaving}
-            onSave={({ leadId, title, time, date: chosen, duration }) => onSave({ leadId, title, time, ...(full ? { date: chosen, duration } : {}) })}
-            saveWords={["Add booking", "Adding"]}
-            onClose={cancel}
-            closeWord="Cancel"
-            fields={{ timeZone, focus: "client", day: full, length: full, notes: false }}
-            sendsConfirmation
-            user={user}
-          />
-        </DialogPanel>
+    <AppDialog open={open} saving={saving} onClose={cancel} className="bk-panel">
+      <div className="ui-dialog-head">
+        <div>
+          <DialogTitle as="h2">Add booking</DialogTitle>
+          {full ? null : <p>{formatDateKey(date, { weekday: "long", month: "long", day: "numeric" })}</p>}
+        </div>
+        <button type="button" className="ui-close" onClick={cancel} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
-    </Dialog>
+      <BookingForm
+        key={opening}
+        start={() => ({ leadId: "", title: "", date, time: soon(timeZone), duration: DEFAULT_LENGTH, notes: "" })}
+        leads={leads}
+        saving={saving}
+        setSaving={setSaving}
+        onSave={({ leadId, title, time, date: chosen, duration }) => onSave({ leadId, title, time, ...(full ? { date: chosen, duration } : {}) })}
+        saveWords={["Add booking", "Adding"]}
+        onClose={cancel}
+        closeWord="Cancel"
+        fields={{ timeZone, focus: "client", day: full, length: full, notes: false }}
+        sendsConfirmation
+        user={user}
+      />
+    </AppDialog>
   );
 }
 

@@ -1,7 +1,8 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LeadModal from "./LeadModal";
+import pressBack from "./pressBack";
 
 const client = { id: "c1", name: "Kim Example", email: "kim@example.test", phone: "", tags: ["VIP"], updates: [{ id: "n1", type: "note", text: "Likes mornings", date: "2026-11-01T12:00:00Z" }] };
 
@@ -46,6 +47,17 @@ test("Escape asks before throwing away what was typed, and closes at once when n
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test("told to stay after Escape, the form gives the keyboard back to the field in use", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<LeadModal lead={client} tags={[]} onSave={vi.fn()} onClose={vi.fn()} />);
+  await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
+  const email = screen.getByLabelText("Email");
+  email.focus();
+  fireEvent.change(email, { target: { value: "other@example.test" } });
+  fireEvent.keyDown(email, { key: "Escape" });
+  await waitFor(() => expect(email).toHaveFocus());
+});
+
 test("the cross asks too, and Cancel means it", () => {
   const close = vi.fn();
   const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -70,4 +82,18 @@ test("Enter pressed twice saves once", () => {
   expect(button).toBeInTheDocument();
   fireEvent.click(button);
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+test("Back asks before throwing away what was typed, and leaves the form as it was when told to stay", async () => {
+  const close = vi.fn();
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<LeadModal lead={client} tags={[]} onSave={vi.fn()} onClose={close} />);
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "other@example.test" } });
+  await pressBack();
+  expect(ask).toHaveBeenCalledWith("Close without saving your changes?");
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Email")).toHaveValue("other@example.test");
+  ask.mockReturnValue(true);
+  await pressBack();
+  expect(close).toHaveBeenCalled();
 });

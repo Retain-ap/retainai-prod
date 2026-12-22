@@ -412,6 +412,22 @@ test("a saved plan is cancelled in Stripe, and only after a question", async () 
   expect(posts()[0][0]).toContain("billing/portal");
 });
 
+test("going to Stripe from the question does not step back in history, which would stop Stripe from loading", async () => {
+  renderRouted("/app?tab=billing", { ...user, hasBillingProfile: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel plan" }));
+  await screen.findByRole("dialog");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const go = vi.spyOn(window.history, "go");
+  const said = vi.spyOn(console, "error").mockImplementation(() => {}); // the test browser loads no other page, and says so
+  global.fetch.mockResolvedValue(response({ url: "https://billing.example.test/" }));
+  fireEvent.click(screen.getByRole("button", { name: "Go to Stripe" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(go).not.toHaveBeenCalled();
+  go.mockRestore();
+  said.mockRestore();
+});
+
 test("a member reads the business details and cannot change them", async () => {
   renderRouted("/app?tab=profile", { ...user, role: "member", canInviteTeam: false, canEditBusiness: false, canManageBilling: false });
   expect(await screen.findByText(/Only the workspace owner can edit/)).toBeInTheDocument();

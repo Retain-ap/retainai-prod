@@ -48,11 +48,6 @@ export function focusPlaceLeft(name) {
   place.focus({ preventScroll: true });
 }
 
-/** onKeyDown for a dialog that stays open while it saves: on Escape, Headless UI blurs the control in use before it asks to close. */
-export const keepOnEscape = (saving) => (event) => {
-  if (saving && event.key === "Escape") event.preventDefault();
-};
-
 /**
  * Rows glide from where they were to where they are now.
  *

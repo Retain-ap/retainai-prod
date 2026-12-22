@@ -1,9 +1,10 @@
 // src/components/Automations.jsx
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuArrowLeft, LuChevronDown, LuPlus } from "react-icons/lu";
 import { AUTOMATION_DRAFT } from "../clientCache";
 import { prefersCalm } from "../motion";
+import AppDialog from "./AppDialog";
 import api from "./AutomationsService";
 import { messagesOf, twinsOn } from "./automationsOn";
 import FlipScope from "./FlipScope";
@@ -79,31 +80,26 @@ function Problem({ children }) {
 /** Asks before something that cannot be taken back. `ask` stays set while the dialog leaves. */
 function Confirm({ open, ask, onClose }) {
   return (
-    <Dialog open={open} onClose={onClose} className="ui-dialog">
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel">
-          <div className="ui-dialog-head">
-            <DialogTitle as="h2">{ask?.title}</DialogTitle>
-          </div>
-          <p className="au-ask">{ask?.text}</p>
-          <div className="ui-actions">
-            <button
-              type="button"
-              className={`product-button ${ask?.danger ? "danger" : "primary"}`}
-              onClick={() => {
-                if (!open) return;
-                onClose();
-                ask.run();
-              }}
-            >
-              {ask?.yes}
-            </button>
-            <button type="button" className="product-button" data-autofocus onClick={onClose}>{ask?.no || "Cancel"}</button>
-          </div>
-        </DialogPanel>
+    <AppDialog open={open} onClose={onClose}>
+      <div className="ui-dialog-head">
+        <DialogTitle as="h2">{ask?.title}</DialogTitle>
       </div>
-    </Dialog>
+      <p className="au-ask">{ask?.text}</p>
+      <div className="ui-actions">
+        <button
+          type="button"
+          className={`product-button ${ask?.danger ? "danger" : "primary"}`}
+          onClick={() => {
+            if (!open) return;
+            onClose();
+            ask.run();
+          }}
+        >
+          {ask?.yes}
+        </button>
+        <button type="button" className="product-button" data-autofocus onClick={onClose}>{ask?.no || "Cancel"}</button>
+      </div>
+    </AppDialog>
   );
 }
 

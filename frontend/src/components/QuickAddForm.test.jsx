@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import QuickAddForm from "./QuickAddForm";
+import pressBack from "./pressBack";
 
 const leads = [
   { id: "mara", name: "Mara Sharma", email: "mara@example.com" },
@@ -95,4 +96,11 @@ test("Escape while it saves neither closes it nor takes the keyboard from the bu
   expect(onCancel).not.toHaveBeenCalled();
   fireEvent.keyDown(save, { key: "Escape" });
   expect(onCancel).toHaveBeenCalledTimes(1);
+});
+
+test("Back closes it and nothing is booked", async () => {
+  const { onSave, onCancel } = open();
+  await pressBack();
+  expect(onCancel).toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
 });

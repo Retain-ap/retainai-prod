@@ -161,13 +161,13 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
 /* The title and the buttons stay put; only the fields between them scroll. */
 .ui-dialog-panel.bk-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .bk-panel > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.bk-panel .ui-dialog-head { flex: none; margin: 0; padding: 16px 22px 8px; }
+.bk-panel .ui-dialog-head { flex: none; margin: 0; padding: 16px var(--dialog-pad) 8px; }
 .bk-panel .ui-dialog-head > div { min-width: 0; }
 .bk-panel .ui-dialog-head h2 { overflow-wrap: anywhere; }
 .bk-panel .ui-dialog-head p { margin: 4px 0 0; color: var(--ui-ink-2); line-height: 1.45; }
-.bk-body { container: booking-form / inline-size; flex: 1; min-height: 0; padding: 8px 22px 6px; overflow-y: auto; overscroll-behavior: contain; }
+.bk-body { container: booking-form / inline-size; flex: 1; min-height: 0; padding: 8px var(--dialog-pad) 6px; overflow-y: auto; overscroll-behavior: contain; }
 .bk-body > .ui-field:last-child { margin-bottom: 10px; }
-.bk-panel .ui-actions { flex: none; align-items: center; margin: 0; padding: 12px 22px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); }
+.bk-panel .ui-actions { flex: none; align-items: center; margin: 0; padding: 12px var(--dialog-pad) max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line); }
 .bk-save { min-width: 9rem; }
 .bk-error { margin: 0; color: var(--ui-bad); font-weight: 600; line-height: 1.4; }
 .bk-body > .bk-error { margin-bottom: 14px; }
@@ -242,11 +242,6 @@ button.bk-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   .bk-moves .product-button { padding-inline: 4px; font-stretch: 80%; }
   .bk-choices { grid-template-columns: minmax(0, 1fr); }
   .bk-facts dd { margin-bottom: 8px; }
-}
-@media (max-width: 480px) {
-  .bk-panel .ui-dialog-head { padding: 12px 18px 6px; }
-  .bk-body { padding-inline: 18px; }
-  .bk-panel .ui-actions { padding-inline: 18px; }
 }
 .bk-ask { max-width: 56ch; margin: 0 0 12px; line-height: 1.5; }
 .bk-rebook { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }

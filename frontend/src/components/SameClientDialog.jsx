@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import { DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
+import AppDialog from "./AppDialog";
 import { fold, sameContact } from "./clientText";
-import "./product-system.css";
 
 // Something in the form that the client who is already here does not have.
 const hasMore = (typed, client) => Boolean(
@@ -33,21 +33,16 @@ export default function SameClientDialog({ match, onOpenClient, onAdd, onClose }
     onOpenClient(client);
   };
   return (
-    <Dialog open={Boolean(match)} onClose={onClose} className="ui-dialog">
-      <DialogBackdrop transition className="ui-dialog-scrim" />
-      <div className="ui-dialog-layout">
-        <DialogPanel transition className="ui-dialog-panel">
-          <div className="ui-dialog-head">
-            <DialogTitle as="h2">Add a second client?</DialogTitle>
-            <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
-          </div>
-          <p>{name} already has this {has}.</p>
-          <div className="ui-actions">
-            <button type="button" className="product-button primary" data-autofocus onClick={open}>Open client</button>
-            <button type="button" className="product-button" onClick={add}>Add anyway</button>
-          </div>
-        </DialogPanel>
+    <AppDialog open={Boolean(match)} onClose={onClose}>
+      <div className="ui-dialog-head">
+        <DialogTitle as="h2">Add a second client?</DialogTitle>
+        <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
-    </Dialog>
+      <p>{name} already has this {has}.</p>
+      <div className="ui-actions">
+        <button type="button" className="product-button primary" data-autofocus onClick={open}>Open client</button>
+        <button type="button" className="product-button" onClick={add}>Add anyway</button>
+      </div>
+    </AppDialog>
   );
 }

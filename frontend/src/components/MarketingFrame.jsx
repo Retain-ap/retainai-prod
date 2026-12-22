@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { LuMenu, LuX } from "react-icons/lu";
 import { Wordmark } from "./BrandMark";
+import useBackToClose, { leavingPage } from "./useBackToClose";
 import "./LandingPage.css";
 
 // The header and footer that every public page shares.
@@ -18,6 +19,11 @@ const SECTIONS = [
  */
 export function MarketingNav({ home = false, current = "", trialHref = "/signup", onTrialClick }) {
   const menuRef = useRef(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useBackToClose(menuOpen, () => {
+    menuRef.current.open = false;
+    setMenuOpen(false);
+  });
   // The section named in the address exists only once the page has been drawn.
   useEffect(() => {
     const name = window.location.hash.slice(1);
@@ -53,6 +59,7 @@ export function MarketingNav({ home = false, current = "", trialHref = "/signup"
           className="lp-menu"
           aria-label="Site sections"
           ref={menuRef}
+          onToggle={(event) => setMenuOpen(event.currentTarget.open)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !event.currentTarget.open) return;
             event.currentTarget.open = false;
@@ -65,7 +72,9 @@ export function MarketingNav({ home = false, current = "", trialHref = "/signup"
             <LuX className="lp-menu-opened" aria-hidden="true" />
           </summary>
           <div className="lp-menu-panel" onClick={(event) => {
-            if (event.target.closest("a")) menuRef.current.open = false;
+            if (!event.target.closest("a")) return;
+            leavingPage();
+            menuRef.current.open = false;
           }}>
             {SECTIONS.map(([id, label]) => <a key={id} href={section(id)}>{label}</a>)}
             <a href="/customers" aria-current={here("/customers")}>Who it’s for</a>
