@@ -841,6 +841,8 @@ export default function Messages({
     }
     if (message.status !== "failed" || blocked || !inside) return null;
     const text = shownText(message.text);
+    // Older records of a template hold other words than the client got, or only its name.
+    if (message._rendered_template || /^Template sent: /.test(text)) return null;
     // Offered until the same words have gone out again.
     if (messages.slice(index + 1).some((row) => row.direction === "outbound" && shownText(row.text) === text)) return null;
     return (
