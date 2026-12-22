@@ -32,14 +32,19 @@ function validZone(zone) {
   return knownZones.get(zone);
 }
 
-function visitTime(row, zone) {
-  const raw = visitRaw(row);
-  const wall = writtenTime(row);
-  if (!Number.isFinite(wall) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) return wall;
+// What a written local time is as an instant. Kept, because it is slow to work
+// out and the same bookings are read again whenever any client changes.
+const instants = new Map();
+function localInstant(raw, wall, timezone) {
+  const key = `${timezone} ${raw}`;
+  if (instants.has(key)) return instants.get(key);
+  if (instants.size > 20000) instants.clear();
+  const time = readLocalInstant(wall, timezone);
+  instants.set(key, time);
+  return time;
+}
 
-  // Legacy visits store a local date and time. Match the server's workspace
-  // clock, rejecting a skipped hour instead of shifting it into a real visit.
-  const timezone = row.timezone || zone;
+function readLocalInstant(wall, timezone) {
   if (!validZone(timezone)) return NaN;
   let time = wall;
   for (let pass = 0; pass < 3; pass++) {
@@ -49,6 +54,15 @@ function visitTime(row, zone) {
     time += wall - local;
   }
   return NaN;
+}
+
+function visitTime(row, zone) {
+  const raw = visitRaw(row);
+  const wall = writtenTime(row);
+  if (!Number.isFinite(wall) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) return wall;
+  // Legacy visits store a local date and time. Match the server's workspace
+  // clock, rejecting a skipped hour instead of shifting it into a real visit.
+  return localInstant(raw, wall, row.timezone || zone);
 }
 
 /**

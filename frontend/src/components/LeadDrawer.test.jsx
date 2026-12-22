@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import LeadDrawer from "./LeadDrawer";
 import LeadModal from "./LeadModal";
 
@@ -246,9 +246,47 @@ describe("what can be done for one client", () => {
 
   test("a client with no completed visits is told apart from one who is late", () => {
     render(<LeadDrawer lead={lily} visits={null} today={today} />);
-    expect(screen.getByText("None yet")).toBeInTheDocument();
+    // One plain sentence, and not a row of facts nobody knows.
     expect(screen.getByText(/No completed visits yet/)).toBeInTheDocument();
+    expect(screen.queryByText("Usual gap")).toBeNull();
     expect(screen.queryByText(/late/)).toBeNull();
+    // With a first visit booked there is something to say.
+    cleanup();
+    render(<LeadDrawer lead={lily} visits={{ visitDates: [], completedVisits: 0, bookedFor: "2026-12-29", dueDate: "2026-12-29", daysUntilDue: 7 }} today="2026-12-22" />);
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(screen.getAllByText("Dec 29")).not.toHaveLength(0);
+  });
+
+  test("closing asks first while a note or reminder is still being written", () => {
+    const close = vi.fn();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<LeadDrawer lead={lily} visits={late} today={today} onClose={close} onEdit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(ask).toHaveBeenCalledWith("Close without saving what you wrote?");
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Allergic to");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    ask.mockRestore();
+  });
+
+  test("a number saved as bare digits is easy to read, and is dialled as it was saved", () => {
+    render(<LeadDrawer lead={{ ...lily, phone: "+14165550117" }} visits={late} today={today} />);
+    expect(screen.getByText("(416) 555-0117")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:+14165550117");
+    cleanup();
+    render(<LeadDrawer lead={{ ...lily, phone: "+442079460123" }} visits={late} today={today} />);
+    expect(screen.getByText("+442079460123")).toBeInTheDocument();
+  });
+
+  test("while the bookings are missing, nothing is said about visits", () => {
+    render(<LeadDrawer lead={lily} visits={null} visitsKnown={false} today={today} />);
+    expect(screen.getByText(/shown once your bookings have loaded/)).toBeInTheDocument();
+    expect(screen.queryByText(/No completed visits/)).toBeNull();
   });
 
   test("a deleted reminder can be put back where it was", async () => {

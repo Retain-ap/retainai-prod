@@ -45,3 +45,16 @@ test("Escape asks before throwing away what was typed, and closes at once when n
   expect(ask).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
 });
+
+test("the cross asks too, and Cancel means it", () => {
+  const close = vi.fn();
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<LeadModal lead={client} tags={[]} onSave={vi.fn()} onClose={close} />);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Kim E." } });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+});

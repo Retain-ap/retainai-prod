@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import LeadsDashboard from "./LeadsDashboard";
 import Insights from "./Insights";
 
@@ -177,7 +177,8 @@ describe("the list of clients", () => {
     ["quiet", "Gone quiet 1", ["Quinn"]],
     ["soon", "Due this week 1", ["Sol"]],
     ["waiting", "Waiting to book 1", ["Wren"]],
-    ["booked", "Booked 2", ["Bea", "Ora"]],
+    // Soonest booking first: Ora in 4 days, Bea in 6.
+    ["booked", "Booked 2", ["Ora", "Bea"]],
   ])("?filter=%s shows that group under its count", (filter, name, expected) => {
     const onFilter = vi.fn();
     const { rerender } = render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onFilter={onFilter} />);
@@ -186,6 +187,21 @@ describe("the list of clients", () => {
     rerender(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} onFilter={onFilter} filter={filter} />);
     expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
     expect(names()).toEqual(expected);
+  });
+
+  test("the filters stand in the order the list is in", () => {
+    render(<LeadsDashboard leads={leads} appointments={appointments} user={{ timezone: zone }} />);
+    expect(within(screen.getByRole("group", { name: "Show" })).getAllByRole("button").map((item) => item.textContent))
+      .toEqual(["All 8", "Past due 1", "Gone quiet 1", "Due this week 1", "Waiting to book 1", "Booked 2"]);
+  });
+
+  test("someone who turned emails off is called, not sent a draft", () => {
+    const off = leads.map((lead) => (lead.id === "Zed" ? { ...lead, email_consent_status: "withdrawn" } : lead));
+    render(<LeadsDashboard leads={off} appointments={appointments} user={{ timezone: zone }} onDraftFollowUp={vi.fn()} />);
+    const rowOf = (name) => within(screen.getAllByRole("listitem").find((row) => within(row).queryByRole("button", { name })));
+    expect(rowOf("Zed").queryByRole("button", { name: "Draft follow-up" })).toBeNull();
+    expect(rowOf("Zed").getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:(416) 555-0199");
+    expect(rowOf("Quinn").getByRole("button", { name: "Draft follow-up" })).toBeInTheDocument();
   });
 
   test("finds a client by phone number and by tag", () => {
@@ -230,5 +246,10 @@ describe("the list of clients", () => {
     expect(names()).toHaveLength(8);
     expect(screen.queryByText("No completed visits")).toBeNull();
     expect(screen.queryByRole("button", { name: /Past due|Needs attention/ })).toBeNull();
+    // Nor by an address that asks for one of the lists.
+    cleanup();
+    render(<LeadsDashboard leads={leads} appointments={[]} appointmentFeed={{ error: true, reload: vi.fn() }} user={{ timezone: zone }} attentionOnly filter="attention" />);
+    expect(names()).toHaveLength(8);
+    expect(screen.queryByText(/no contact or completed visit/)).toBeNull();
   });
 });

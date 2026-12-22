@@ -1,8 +1,8 @@
 /* Clients: find someone, choose a group, and read everyone on one scale. */
 
 .clients-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; }
-.clients-find { display: flex; flex: 1 1 340px; gap: 8px; max-width: 620px; }
-.clients-search { position: relative; flex: 1 1 200px; min-width: 0; }
+.clients-find { display: flex; flex-wrap: wrap; flex: 1 1 340px; gap: 8px; max-width: 620px; }
+.clients-search { position: relative; flex: 1 1 9rem; min-width: 0; }
 .clients-search svg {
   position: absolute;
   top: 50%;
@@ -14,7 +14,7 @@
   pointer-events: none;
 }
 .clients-search .product-input { width: 100%; padding-left: 42px; text-overflow: ellipsis; }
-.clients-tag { flex: 0 1 168px; min-width: 112px; }
+.clients-tag { flex: 0 1 10.5rem; min-width: 7rem; }
 .clients-tag .product-input { width: 100%; text-overflow: ellipsis; }
 .clients-actions,
 .clients-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -44,39 +44,57 @@
 .clients-filters .product-tab { flex: none; gap: 7px; white-space: nowrap; }
 .clients-count { color: var(--ui-ink-2); font-variant-numeric: tabular-nums; font-weight: 500; }
 .clients-attention { flex: none; margin: 0 -10px 3px auto; }
-.clients-why { max-width: 68ch; margin: 14px 0 6px; color: var(--ui-ink-2); line-height: 1.5; }
+.clients-why { max-width: 68ch; margin: 14px 0 0; color: var(--ui-ink-2); line-height: 1.5; text-wrap: pretty; }
+.clients-why strong { color: var(--ui-ink); font-weight: 650; }
 
+.clients-list { margin-top: 10px; }
 .clients-list:focus { outline: none; }
 /* Rows out of sight are measured but not drawn, so hundreds scroll freely. */
 .clients-list .va-row { content-visibility: auto; contain-intrinsic-size: auto none auto 65px; }
 /* Nobody to draw a line for: the words stand in the line's own column. */
 .clients-list .va-row > .vl[data-state="none"] { display: flex; align-items: center; padding-left: var(--from); }
+.clients-list .va-row > .vl[data-state="none"] .vl-label { position: static; max-width: none; margin: 0; transform: none; }
 /* An email address keeps its own small letters. */
 .clients-list .va-row[data-state="none"] .va-detail::first-letter { text-transform: none; }
 /* Bookings could not be read: names only, and no scale to read them against. */
 .clients-list .va.is-plain .va-rule,
 .clients-list .va.is-plain .va-section::before { display: none; }
 
-.clients-none { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 28px 0; }
-.clients-none p { flex: 1 1 100%; max-width: 62ch; margin: 0 0 4px; color: var(--ui-ink-2); line-height: 1.5; }
+.clients-none { padding: 18px 0 28px; }
+.clients-none p { max-width: 62ch; margin: 0; color: var(--ui-ink-2); line-height: 1.5; text-wrap: pretty; }
+.clients-none .product-button { margin: 14px 8px 0 0; }
 
 .clients-empty { max-width: 62ch; padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
 .clients-empty h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
-.clients-empty p { margin: 8px 0 18px; color: var(--ui-ink-2); line-height: 1.55; }
+.clients-empty p { margin: 8px 0 18px; color: var(--ui-ink-2); line-height: 1.55; text-wrap: pretty; }
 
-@container visits (max-width: 900px) {
+@container visits (max-width: 56.25rem) {
   .clients-list .va-row { contain-intrinsic-size: auto none auto 98px; }
   .clients-list .va-row > .vl[data-state="none"] { height: auto; min-height: 26px; padding-inline: var(--pad); }
 }
 
+/* On a phone the longest words ("Contacted Dec 20") need more room after
+   today than the line gives them, or they wrap and run to the edge. */
+@container visits (max-width: 38.75rem) {
+  .clients-list .va { --room: max(7.625rem, min(9.25rem, 46cqw)); }
+}
+
 @media (max-width: 860px) {
-  .clients-find { flex-basis: 100%; max-width: none; }
   .clients-filters { flex-direction: column; align-items: stretch; margin-inline: calc(var(--ui-gutter) * -1); border: 0; }
   .clients-filters .product-tabs { margin: 0; padding-inline: calc(var(--ui-gutter) - 14px); border-bottom: 1px solid var(--ui-line); }
   .clients-attention { margin: 4px auto 0 calc(var(--ui-gutter) - 10px); }
 }
+@media (max-width: 700px) {
+  .clients-find { flex-basis: 100%; max-width: none; }
+}
 @media (max-width: 620px) {
   .clients-actions { flex: 1 1 100%; margin-inline: 0; }
-  .clients-actions > * { flex: 1 1 auto; justify-content: center; }
-  .clients-tag { flex-basis: 128px; }
+  .clients-actions > * { flex: 1 1 auto; justify-content: center; padding-inline: 10px; }
+  .clients-tag { flex-basis: 8rem; }
+}
+/* The narrowest phones: each pair of buttons still shares one line. */
+@media (max-width: 350px) {
+  .clients-actions svg { display: none; }
+  .clients-list .va-actions .product-button { padding-inline: 11px; }
+  .clients-list .va-actions .product-button.quiet { padding-inline: 5px; }
 }
