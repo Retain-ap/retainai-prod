@@ -40,7 +40,7 @@ vi.mock("./Insights", () => ({ default: () => null }));
 vi.mock("./Invoices", () => ({ default: () => null }));
 vi.mock("./Automations", () => ({ default: () => <div>Automation playbooks</div> }));
 vi.mock("./InviteTeamModal", () => ({ default: () => null }));
-vi.mock("./RetentionCommandCenter", () => ({ default: ({ leads, onSettings, onOpenMessages, onOpenAppointments, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<output data-testid="outreach">{(leads || []).map((lead) => lead.last_outreach_at).join()}</output><button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
+vi.mock("./RetentionCommandCenter", () => ({ default: ({ leads, onSettings, onOpenMessages, onOpenAppointments, onAddBooking, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<output data-testid="outreach">{(leads || []).map((lead) => lead.last_outreach_at).join()}</output><button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onAddBooking}>Add booking</button><button onClick={() => onAddBooking("lead 1&2")}>Book this client</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
 vi.mock("./OwnerConsole", () => ({ default: () => <div>Platform owner console</div> }));
 vi.mock("./TrialCommandBar", () => ({ default: () => null }));
 
@@ -267,6 +267,16 @@ test("the setup checklist's Add appointment opens the appointment list; contact 
   fireEvent.click(screen.getByRole("button", { name: "Setup import contacts" }));
   expect(await screen.findByText("Settings imports")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\/import$/);
+});
+
+test("Add booking opens the bookings list with the client it was pressed for", async () => {
+  await mount("/app?section=overview");
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  expect(await screen.findByText("Appointment list")).toBeInTheDocument();
+  expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\?section=calendar&view=appointments&book=new$/);
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Book this client" }));
+  expect(screen.getByTestId("location")).toHaveTextContent(/&book=lead%201%262$/);
 });
 
 test.each([

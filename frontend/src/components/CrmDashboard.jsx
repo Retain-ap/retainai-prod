@@ -1195,6 +1195,13 @@ function CrmDashboard({ authenticatedUser }) {
     navigate("/app?section=calendar&view=appointments");
   }, [navigate]);
 
+  // Every "Add booking" button: the bookings list, which opens its form for this
+  // client. Without a client's id (or as a plain click handler) nobody is chosen yet.
+  const addBooking = useCallback((clientId) => {
+    const known = typeof clientId === "string" || typeof clientId === "number" ? String(clientId) : "";
+    navigate(`/app?section=calendar&view=appointments&book=${encodeURIComponent(known || "new")}`);
+  }, [navigate]);
+
   // Google Calendar prompts open Settings > Integrations, where the Google
   // Calendar connection lives (calendar scopes). The Contacts importer's Google
   // card only requests contacts access, so it can't connect a calendar. Opening
@@ -1417,6 +1424,7 @@ function CrmDashboard({ authenticatedUser }) {
             onOpenClient={setDrawerLead}
             onOpenImports={openImports}
             onOpenAppointments={openAppointments}
+            onAddBooking={addBooking}
             onOpenMessages={() => openSection("messages")}
             onDraftFollowUp={handleDraftFollowUp}
             onMarkContacted={handleMarkContacted}
@@ -1440,6 +1448,7 @@ function CrmDashboard({ authenticatedUser }) {
             onUpdateLead={handleUpdateLead}
             onOpenSection={openSection}
             onOpenAppointments={openAppointments}
+            onAddBooking={addBooking}
             onOpenClient={setDrawerLead}
             onOpenClients={openClients}
             onOpenImports={openImports}
@@ -1477,6 +1486,7 @@ function CrmDashboard({ authenticatedUser }) {
               onContactedLead={markContactedHere}
               onDraftFollowUp={handleDraftFollowUp}
               onOpenAppointments={openAppointments}
+              onAddBooking={addBooking}
               onImportLeads={openImports}
               onUpdateLead={handleUpdateLead}
             />
@@ -1556,6 +1566,7 @@ function CrmDashboard({ authenticatedUser }) {
                 selectedDate={selectedDate}
                 setSelectedDate={setSelectedDate}
                 onDayClick={handleQuickAdd}
+                onAddBooking={addBooking}
               />
             ) : (
               <Appointments
@@ -1660,6 +1671,7 @@ function CrmDashboard({ authenticatedUser }) {
           onEmailPermissionChange={handleEmailPermissionChange}
           onDraftFollowUp={handleDraftFollowUp}
           onOpenAppointments={openAppointments}
+          onAddBooking={addBooking}
         />
       )}
 
