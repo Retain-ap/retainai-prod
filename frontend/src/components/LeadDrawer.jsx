@@ -1,82 +1,52 @@
-// src/components/LeadDrawer.jsx
-import { withoutPlaceholder } from "./contactEmail";
-import React, { useEffect, useMemo, useState, useCallback } from "react";
-import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Dialog, DialogBackdrop, DialogPanel, DialogTitle, Popover, PopoverButton, PopoverPanel } from "@headlessui/react";
+import { LuTrash2, LuX } from "react-icons/lu";
 import { QRCodeSVG } from "qrcode.react";
 import { apiUrl } from "../apiBase";
-import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { readLocal } from "../browserStorage";
-
-
+import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
+import { daysFromToday, plural, shortDay, visitState } from "../visitState";
+import { getWorkspaceCapabilities } from "../workspaceIdentity";
+import { withoutPlaceholder } from "./contactEmail";
 import { contactUpdates } from "./contactUpdates";
+import { followUpContext } from "./followUpContext";
+import VisitLine from "./VisitLine";
+import "./product-system.css";
 import "./LeadDrawer.css";
 
-function formatDateTime(v) {
-  if (!v) return "—";
-  try {
-    return new Date(v).toLocaleString();
-  } catch {
-    return String(v);
-  }
+const NOTES_SHOWN = 3;
+
+function formatDateTime(value) {
+  if (!value) return "";
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? String(value) : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-function formatDateOnly(v) {
-  if (!v) return "—";
-  try {
-    return new Date(v).toLocaleDateString();
-  } catch {
-    return String(v);
-  }
+function formatDay(value) {
+  if (!value) return "";
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? String(value) : at.toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
-function firstTwo(value) {
-  return (value || "??").slice(0, 2).toUpperCase();
+// A birthday is a day on the calendar, not an instant: read as one it moves
+// back a day for everyone west of Greenwich.
+function formatBirthday(value) {
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || "")) || [];
+  if (!year) return formatDay(value);
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" });
 }
 
-function getStatusMeta(status) {
-  if (status === "cold") {
-    return {
-      label: "Overdue",
-      bg: "rgba(230,101,101,0.18)",
-      border: "rgba(230,101,101,0.45)",
-      color: "#ff8a8a",
-      helper: "Overdue for follow up",
-    };
-  }
-  if (status === "warning" || status === "new") {
-    return {
-      label: status === "new" ? "No contact yet" : "Follow Up",
-      bg: "rgba(247,203,83,0.18)",
-      border: "rgba(247,203,83,0.45)",
-      color: "#f7cb53",
-      helper: "Time to follow up",
-    };
-  }
-  return {
-    label: "Active",
-    bg: "rgba(27,201,130,0.18)",
-    border: "rgba(27,201,130,0.45)",
-    color: "#62e4aa",
-    helper: "Active and up to date",
-  };
-}
+const newId = (kind) => `${kind}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 
 function normalizeReminder(r) {
   if (typeof r === "string") {
-    return {
-      id: `rem_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-      text: r,
-      date: new Date().toISOString(),
-      done: false,
-    };
+    return { id: newId("rem"), text: r, date: new Date().toISOString(), done: false };
   }
-  return {
-    id: r?.id || `rem_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-    text: r?.text || "",
-    date: r?.date || new Date().toISOString(),
-    done: !!r?.done,
-  };
+  return { id: r?.id || newId("rem"), text: r?.text || "", date: r?.date || new Date().toISOString(), done: !!r?.done };
 }
+
+const remindersOf = (lead) => (Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
+const updatesOf = (lead) => (Array.isArray(lead?.updates) ? lead.updates : []);
 
 function getUserEmailFromStorage() {
   const storedUE = readLocal("userEmail");
@@ -91,72 +61,152 @@ function getUserEmailFromStorage() {
   return "";
 }
 
-export default function LeadDrawer({
-  lead: contact,
-  status,
-  onClose,
-  onEdit,
-  onDelete,
-  onUpdateLead,
-  onEmailPermissionChange,
-  user,
+const MOUSE = "(hover: hover) and (pointer: fine)";
+/** True where a mouse is the main pointer: that computer usually can't place a call. */
+function useMouse() {
+  const [mouse, setMouse] = useState(() => Boolean(window.matchMedia?.(MOUSE)?.matches));
+  useEffect(() => {
+    const media = window.matchMedia?.(MOUSE);
+    const sync = () => setMouse(media.matches);
+    media?.addEventListener?.("change", sync);
+    return () => media?.removeEventListener?.("change", sync);
+  }, []);
+  return mouse;
+}
+
+/** Call or text: a real link on a phone, a code to scan with one on a computer. */
+function Reach({ label, href, phone, primary = false }) {
+  const mouse = useMouse();
+  const look = `product-button${primary ? " primary" : ""}`;
+  if (!mouse) return <a className={look} href={href}>{label}</a>;
+  return (
+    <Popover className="client-reach">
+      <PopoverButton className={look}>{label}</PopoverButton>
+      <PopoverPanel transition className="client-code">
+        <QRCodeSVG value={href} size={168} bgColor="transparent" fgColor="currentColor" title={`Code to ${label.toLowerCase()} ${phone}`} />
+        <p>Scan to {label.toLowerCase()} <b>{phone}</b> from your phone.</p>
+        <a className="ui-link" href={href}>{label} from this computer</a>
+      </PopoverPanel>
+    </Popover>
+  );
+}
+
+/** Saves one field group of this client, and says so where it happened. */
+function useSaved() {
+  const [state, setState] = useState({ text: "", bad: false });
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const say = useCallback((text, bad = false) => {
+    clearTimeout(timer.current);
+    setState({ text, bad });
+    if (text && !bad && !text.endsWith("…")) timer.current = setTimeout(() => setState({ text: "", bad: false }), 2400);
+  }, []);
+  return [state, say];
+}
+
+function Section({ title, note, children }) {
+  const id = useId();
+  return (
+    <section className="client-section" aria-labelledby={id}>
+      <div className="client-section-head">
+        <h3 id={id}>{title}</h3>
+        {note ? <span role={note.bad ? "alert" : "status"} className={note.bad ? "is-bad" : ""}>{note.text}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * The visits on their own scale, dates written under them. The scale fits the
+ * last few visits, so the dates stay apart; an old last visit stretches it.
+ */
+function ClientLine({ item, today }) {
+  const days = item.visitDates.map((day) => -daysFromToday(day, today));
+  const last = days[days.length - 1] || 0;
+  const recent = days[Math.max(0, days.length - 4)] || 0;
+  const span = Math.max(last + 12, Math.min(136, Math.max(60, recent + 8)));
+  return (
+    <div className="client-line va-scale">
+      <div className={`va${span > 136 ? " is-long" : ""}`} style={{ "--span": span }}>
+        <span className="client-today" aria-hidden="true">Today</span>
+        <VisitLine item={item} today={today} dates="always" />
+      </div>
+    </div>
+  );
+}
+
+const GAP_FROM = {
+  personal: (item) => `Measured over ${plural(item.completedVisits, "completed visit")}.`,
+  personal_single: () => "From the one gap between 2 completed visits. More visits make it more reliable.",
+  override: () => "You set this gap for this client.",
+  workspace: () => "Only 1 completed visit so far, so this is the gap that's typical for your clients.",
+  default: () => "Only 1 completed visit so far, so this gap is assumed until there are more.",
+};
+
+function Facts({ item, today, known }) {
+  if (!known) return <p className="client-line-note">Your bookings didn't load, so this client's visits can't be shown right now.</p>;
+  const visited = Boolean(item?.completedVisits);
+  const booked = item?.bookedFor;
+  return (
+    <>
+      {item ? <ClientLine item={item} today={today} /> : null}
+      <dl className="client-facts">
+        <div><dt>Last visit</dt><dd>{visited ? shortDay(item.lastVisit, today) : "None yet"}</dd></div>
+        <div><dt>Usual gap</dt><dd>{visited ? plural(item.intervalDays, "day") : "Not known"}</dd></div>
+        <div>
+          <dt>{booked ? "Booked" : visited && item.daysUntilDue < 0 ? "Was expected" : "Next expected"}</dt>
+          <dd>{booked ? (booked === today ? "Today" : shortDay(booked, today)) : visited ? shortDay(item.dueDate, today) : "Not known"}</dd>
+        </div>
+      </dl>
+      <p className="client-line-note">
+        {visited ? GAP_FROM[item.basis]?.(item) : "No completed visits yet. Mark this client's bookings complete and RetainAI learns how often they come in."}
+      </p>
+    </>
+  );
+}
+
+/**
+ * One client, from the right of any page. Stays mounted while it leaves: the
+ * parent keeps passing the last client with open={false}.
+ */
+export default function LeadDrawer({ lead, open = true, onClose, ...rest }) {
+  if (!lead) return null;
+  return (
+    <Dialog open={open} className="ui-dialog" onClose={() => onClose?.()}>
+      <DialogBackdrop transition className="ui-dialog-scrim client-scrim" />
+      <DialogPanel transition className="client-drawer">
+        <Client key={lead.id || lead.email} lead={lead} onClose={onClose} {...rest} />
+      </DialogPanel>
+    </Dialog>
+  );
+}
+
+function Client({
+  lead: contact, visits = null, visitsKnown = true, today,
+  onClose, onEdit, onDelete, onContacted, onDraftFollowUp, onOpenAppointments,
+  onUpdateLead, onEmailPermissionChange, user,
 }) {
   const lead = useMemo(() => withoutPlaceholder(contact), [contact]);
-  const [activeTab, setActiveTab] = useState("Details");
-  const [showQR, setShowQR] = useState(false);
-
-  const [updates, setUpdates] = useState(contactUpdates(lead));
-  const [reminders, setReminders] = useState(
-    Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []
-  );
-  const [newReminder, setNewReminder] = useState("");
-  const [savingReminder, setSavingReminder] = useState(false);
-  const [saveMsg, setSaveMsg] = useState("");
-  const [savingConsent, setSavingConsent] = useState(false);
+  const [savedUpdates, setSavedUpdates] = useState(() => updatesOf(lead));
+  const [reminders, setReminders] = useState(() => remindersOf(lead));
   const [permission, setPermission] = useState(lead);
+  const [savingConsent, setSavingConsent] = useState(false);
+  const [reminderNote, sayReminder] = useSaved();
+  const [noteNote, sayNote] = useSaved();
+  const [emailNote, sayEmail] = useSaved();
   const emailConsentStatus = permission?.email_opt_out ? "withdrawn" : (permission?.email_consent_status || "unknown");
 
   useEffect(() => {
-    setUpdates(contactUpdates(lead));
-    setReminders(Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
+    setSavedUpdates(updatesOf(lead));
+    setReminders(remindersOf(lead));
     setPermission(lead);
   }, [lead]);
 
-  useEffect(() => { setSaveMsg(""); }, [lead?.id, lead?.email]);
-
-  const userEmail = useMemo(() => {
-    return getUserEmailFromStorage() || lead?.owner || "";
-  }, [lead?.owner]);
-
-  const tabs = useMemo(
-    () => [
-      { key: "Details", label: "Details" },
-      { key: "Timeline", label: "Timeline" },
-      { key: "Notes", label: "Notes" },
-      { key: "Reminders", label: `Reminders${reminders.length ? ` (${reminders.length})` : ""}` },
-    ],
-    [reminders.length]
-  );
-
-  const statusMeta = getStatusMeta(status || lead?.status);
-  const timeline = useMemo(() => {
-    const rows = [];
-    const add = (type, title, date, detail = "") => date && rows.push({ type, title, date, detail });
-    add("profile", "Customer added", lead?.createdAt || lead?.created_at, lead?.source ? `Source: ${lead.source}` : "");
-    add("message", "Last outbound contact", lead?.last_outbound_at || lead?.last_contacted);
-    add("reply", "Customer replied", lead?.last_inbound_at || lead?.last_reply_at);
-    (lead?.appointments || []).forEach((item) => add("appointment", `Appointment · ${item.status || "scheduled"}`, item.start || item.date || item.created_at, item.service || item.notes || ""));
-    (lead?.invoice_events || lead?.invoices || []).forEach((item) => add("invoice", `Invoice · ${item.status || "updated"}`, item.created_at || item.date, item.amount ? `$${item.amount}` : ""));
-    updates.forEach((item) => add(item.type || "note", item.type === "ai" ? "AI draft" : "Note added", item.date || item.created_at, item.text || ""));
-    reminders.forEach((item) => add("reminder", item.done ? "Reminder completed" : "Reminder created", item.date, item.text));
-    add("profile", "Profile updated", lead?.updated_at);
-    return rows.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [lead, reminders, updates]);
+  const userEmail = useMemo(() => getUserEmailFromStorage() || lead?.owner || "", [lead?.owner]);
 
   const persistLeadPatch = useCallback(
     async (patch) => {
-      if (!lead) return null;
-
       const mergedLead = { ...lead, ...patch };
 
       if (typeof onUpdateLead === "function") {
@@ -181,31 +231,98 @@ export default function LeadDrawer({
     [lead, onUpdateLead, userEmail]
   );
 
-  const persistReminders = useCallback(
-    async (nextReminders) => {
-      const normalized = nextReminders.map(normalizeReminder);
-      setReminders(normalized);
-      setSavingReminder(true);
-      setSaveMsg("");
-
-      try {
-        await persistLeadPatch({
-          reminders: normalized,
-          updated_at: new Date().toISOString(),
-        });
-        setSaveMsg("Reminders saved");
-        setTimeout(() => setSaveMsg(""), 1800);
-      } catch (e) {
-        console.warn("Failed to persist reminders:", e);
-        setSaveMsg("Could not save reminders");
-        setTimeout(() => setSaveMsg(""), 2200);
-      } finally {
-        setSavingReminder(false);
-      }
-    },
-    [persistLeadPatch]
+  // ---------- notes ----------
+  const notes = useMemo(
+    () => contactUpdates({ ...lead, updates: savedUpdates })
+      .map((note, index) => ({ note, index, at: Date.parse(note.date || note.created_at || "") || 0 }))
+      .sort((a, b) => b.at - a.at || b.index - a.index)
+      .map(({ note }) => note),
+    [lead, savedUpdates]
   );
+  const [allNotes, setAllNotes] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [noteText, setNoteText] = useState("");
+  const noteButton = useRef(null);
 
+  const stopWriting = () => {
+    setWriting(false);
+    setNoteText("");
+    requestAnimationFrame(() => noteButton.current?.focus({ preventScroll: true }));
+  };
+
+  const saveNote = async (event) => {
+    event.preventDefault();
+    const text = noteText.trim();
+    if (!text) return;
+    const before = savedUpdates;
+    const next = [...before, { id: newId("note"), type: "note", text, date: new Date().toISOString(), author: "user" }];
+    setSavedUpdates(next);
+    stopWriting();
+    sayNote("Saving…");
+    try {
+      await persistLeadPatch({ updates: next, updated_at: new Date().toISOString() });
+      sayNote("Note saved");
+    } catch (error) {
+      console.warn("Failed to save the note:", error);
+      setSavedUpdates(before);
+      setNoteText(text);
+      setWriting(true);
+      sayNote("Could not save the note", true);
+    }
+  };
+
+  // ---------- reminders ----------
+  const [newReminder, setNewReminder] = useState("");
+  const [removed, setRemoved] = useState(null);
+  const undoButton = useRef(null);
+  const reminderList = useRef(null);
+  useEffect(() => { if (removed) undoButton.current?.focus({ preventScroll: true }); }, [removed]);
+
+  const persistReminders = async (next) => {
+    const before = reminders;
+    setReminders(next);
+    sayReminder("Saving…");
+    try {
+      await persistLeadPatch({ reminders: next, updated_at: new Date().toISOString() });
+      sayReminder("Reminders saved");
+      return true;
+    } catch (error) {
+      console.warn("Failed to persist reminders:", error);
+      setReminders(before);
+      sayReminder("Could not save reminders", true);
+      return false;
+    }
+  };
+
+  const addReminder = async (event) => {
+    event.preventDefault();
+    const text = newReminder.trim();
+    if (!text) return;
+    setNewReminder("");
+    setRemoved(null);
+    const saved = await persistReminders([...reminders, { id: newId("rem"), text, date: new Date().toISOString(), done: false }]);
+    if (!saved) setNewReminder((typed) => typed || text);
+  };
+
+  const removeReminder = async (reminder) => {
+    const at = reminders.indexOf(reminder);
+    setRemoved({ reminder, at });
+    if (!(await persistReminders(reminders.filter((item) => item !== reminder)))) setRemoved(null);
+  };
+
+  const restoreReminder = () => {
+    const { reminder, at } = removed;
+    const next = [...reminders];
+    next.splice(at, 0, reminder);
+    setRemoved(null);
+    persistReminders(next);
+    requestAnimationFrame(() => reminderList.current?.querySelectorAll("input")[at]?.focus({ preventScroll: true }));
+  };
+
+  const toggleReminder = (reminder) =>
+    persistReminders(reminders.map((item) => (item === reminder ? { ...item, done: !item.done } : item)));
+
+  // ---------- email permission ----------
   const customerUnsubscribed =
     !!permission?.email_opt_out && permission?.email_consent_source === "customer_unsubscribe_link";
 
@@ -221,7 +338,7 @@ export default function LeadDrawer({
         return;
       }
       setSavingConsent(true);
-      setSaveMsg("");
+      sayEmail("Saving…");
       try {
         const response = await fetch(apiUrl("leads/email-permission"), {
           method: "POST",
@@ -248,741 +365,271 @@ export default function LeadDrawer({
         if (!response.ok || !result.permission) {
           throw new Error(result.error || "Could not save email permission");
         }
-        setSaveMsg("Email permission saved");
-        setTimeout(() => setSaveMsg(""), 1800);
+        sayEmail("Email permission saved");
       } catch (error) {
         console.warn("Failed to save email permission:", error);
-        setSaveMsg(error.message || "Could not save email permission");
+        sayEmail(error.message || "Could not save email permission", true);
       } finally {
         setSavingConsent(false);
       }
     },
-    [customerUnsubscribed, emailConsentStatus, permission, lead, onEmailPermissionChange]
+    [customerUnsubscribed, emailConsentStatus, permission, lead, onEmailPermissionChange, sayEmail]
   );
 
-  const addReminder = () => {
-    const t = (newReminder || "").trim();
-    if (!t) return;
+  // ---------- history ----------
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const history = useMemo(() => {
+    const rows = [];
+    const add = (title, date, detail = "") => date && rows.push({ title, date, detail });
+    add("Client added", lead.createdAt || lead.created_at, lead.source ? `Source: ${lead.source}` : "");
+    add("Last message sent", lead.last_outbound_at || lead.last_contacted);
+    add("Client replied", lead.last_inbound_at || lead.last_reply_at);
+    (lead.appointments || []).forEach((item) => add(`Appointment ${item.status || "scheduled"}`, item.start || item.date || item.created_at, item.service || item.notes || ""));
+    (lead.invoice_events || lead.invoices || []).forEach((item) => add(`Invoice ${item.status || "updated"}`, item.created_at || item.date, item.amount ? `$${item.amount}` : ""));
+    contactUpdates({ ...lead, updates: savedUpdates }).forEach((item) => add(item.type === "ai" ? "AI draft" : "Note added", item.date || item.created_at, item.text || ""));
+    reminders.forEach((item) => add(item.done ? "Reminder completed" : "Reminder added", item.date, item.text));
+    add("Details updated", lead.updated_at);
+    return rows.sort((a, b) => new Date(b.date) - new Date(a.date));
+  }, [lead, reminders, savedUpdates]);
 
-    const next = [
-      ...reminders,
-      {
-        id: `rem_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-        text: t,
-        date: new Date().toISOString(),
-        done: false,
-      },
-    ];
-
-    setNewReminder("");
-    persistReminders(next);
-  };
-
-  const removeReminder = (id) => {
-    const next = reminders.filter((r) => String(r.id) !== String(id));
-    persistReminders(next);
-  };
-
-  const toggleReminderDone = (id) => {
-    const next = reminders.map((r) =>
-      String(r.id) === String(id) ? { ...r, done: !r.done } : r
-    );
-    persistReminders(next);
-  };
-
-  if (!lead) return null;
-
+  // ---------- what can be done ----------
   const phone = lead.phone || lead.whatsapp || "";
   const canEmail = !!lead.email && !lead.email_delivery && emailConsentStatus === "confirmed";
-  const canCall = !!phone;
+  const canDraft = Boolean(onDraftFollowUp && lead.email && !lead.email_delivery && emailConsentStatus !== "withdrawn");
+  const state = visitState(visits);
+  const due = state === "late" || state === "soon";
+  const mainAction = due ? (canDraft ? "draft" : phone ? "call" : "book") : state === "booked" ? "" : "book";
+  const leave = (then) => {
+    onClose?.();
+    then();
+  };
 
   return (
-    <div
-      className="lead-drawer"
-      style={{
-        position: "fixed",
-        top: 0,
-        right: 0,
-        height: "100vh",
-        width: 430,
-        minWidth: 430,
-        background: "linear-gradient(180deg, #1f2023 0%, #1a1b1e 100%)",
-        boxShadow: "-8px 0 28px rgba(0,0,0,0.45)",
-        zIndex: 5000,
-        display: "flex",
-        flexDirection: "column",
-        borderLeft: "1px solid rgba(56,255,152,0.18)",
-        color: "#e9edef",
-      }}
-    >
-      {/* Header */}
-      <div
-        style={{
-          padding: "22px 22px 14px 22px",
-          borderBottom: "1px solid #2b2f33",
-          background: "rgba(255,255,255,0.01)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
-          <div
-            style={{
-              width: 48,
-              height: 48,
-              background: "#2a2d31",
-              border: "1px solid #34383d",
-              borderRadius: "50%",
-              fontWeight: 900,
-              color: "#cbd3da",
-              fontSize: 20,
-              display: "grid",
-              placeItems: "center",
-              flex: "0 0 48px",
-            }}
-          >
-            {firstTwo(lead.name || lead.email)}
-          </div>
+    <>
+      <header className="client-head">
+        <DialogTitle as="h2">{lead.name || lead.email || "Unnamed client"}</DialogTitle>
+        {onEdit ? <button type="button" className="product-button quiet" onClick={onEdit}>Edit</button> : null}
+        <button type="button" className="ui-close" onClick={() => onClose?.()} aria-label="Close" data-autofocus><LuX aria-hidden="true" /></button>
+      </header>
 
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div
-              style={{
-                color: "#fff",
-                fontWeight: 900,
-                fontSize: 28,
-                lineHeight: 1.05,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                marginBottom: 4,
-              }}
-            >
-              {lead.name || "Unnamed client"}
-            </div>
+      <div className="client-body">
+        <Facts item={visits} today={today} known={visitsKnown} />
 
-            <div
-              style={{
-                color: "#a7b0b8",
-                fontSize: 15,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {lead.email || "No email"}
-            </div>
-
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-              <span
-                title={statusMeta.helper}
-                style={{
-                  background: statusMeta.bg,
-                  border: `1px solid ${statusMeta.border}`,
-                  color: statusMeta.color,
-                  borderRadius: 999,
-                  padding: "6px 12px",
-                  fontSize: 12,
-                  fontWeight: 900,
-                  letterSpacing: 0.2,
-                }}
-              >
-                {statusMeta.label}
-              </span>
-
-              {!!lead.tags?.length &&
-                lead.tags.slice(0, 3).map((t) => (
-                  <span
-                    key={t}
-                    style={{
-                      background: "#25282c",
-                      color: "#d0d6dc",
-                      borderRadius: 999,
-                      padding: "6px 10px",
-                      fontSize: 12,
-                      fontWeight: 800,
-                      border: "1px solid #34383d",
-                    }}
-                  >
-                    {t}
-                  </span>
-                ))}
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            style={{
-              background: "transparent",
-              color: "#9aa3ab",
-              border: "none",
-              fontWeight: 900,
-              fontSize: 28,
-              cursor: "pointer",
-              lineHeight: 1,
-              padding: 2,
-            }}
-            title="Close"
-          >
-            ×
-          </button>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div
-        className="lead-drawer-tabs"
-        role="tablist"
-        aria-label="Customer details"
-        style={{
-          display: "flex",
-          gap: 8,
-          padding: "14px 18px 10px 18px",
-          borderBottom: "1px solid #2b2f33",
-          background: "#1c1d20",
-        }}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            className={`lead-drawer-tab${activeTab === tab.key ? " active" : ""}`}
-            role="tab"
-            aria-selected={activeTab === tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            style={{
-              background: activeTab === tab.key ? "#2a2d31" : "transparent",
-              color: activeTab === tab.key ? "#fff" : "#98a2ab",
-              border: activeTab === tab.key ? "1px solid #373c42" : "1px solid transparent",
-              borderRadius: 10,
-              fontSize: 14,
-              fontWeight: 800,
-              padding: "9px 14px",
-              cursor: "pointer",
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Body */}
-      <div
-        style={{
-          flex: 1,
-          overflowY: "auto",
-          padding: "18px 20px 18px 20px",
-          fontSize: 15,
-          color: "#d7dde2",
-        }}
-      >
-        {activeTab === "Details" && (
-          <div style={{ display: "grid", gap: 14 }}>
-            <SectionCard title="Client details">
-              <DetailRow label="Email" value={lead.email || "—"} />
-              <DetailRow label="Phone" value={phone || "—"} />
-              <DetailRow label="Birthday" value={lead.birthday ? formatDateOnly(lead.birthday) : "—"} />
-              <DetailRow label="Owner" value={lead.owner || userEmail || "—"} />
-            </SectionCard>
-
-            {lead.email && lead.email_delivery && (
-              <div role="status" style={{ padding: 14, marginTop: 12, color: "#ffdb95", background: "#382d20", borderRadius: 10 }}>
-                <strong>Email isn't reaching this client</strong>
-                <p>{lead.email_delivery.reason}</p>
-                {lead.email_delivery.date && <p>{formatDateTime(lead.email_delivery.date)}</p>}
-                {getWorkspaceCapabilities(user).isWorkspaceOwner && (
-                  <button type="button" onClick={onEdit}
-                    style={{ minHeight: 44, padding: "8px 14px", borderRadius: 8, cursor: "pointer" }}>
-                    Correct email address
-                  </button>
-                )}
-              </div>
-            )}
-
-            {lead.email && (
-              <SectionCard title="Email Permission">
-                <label style={{ display: "grid", gap: 8 }}>
-                  <span style={{ color: "#aeb6bd", fontSize: 12, fontWeight: 800 }}>
-                    Follow-up email status
-                  </span>
-                  <select
-                    value={emailConsentStatus}
-                    disabled={savingConsent}
-                    onChange={(event) => updateEmailPermission(event.target.value)}
-                    style={{
-                      width: "100%",
-                      background: "#181a1d",
-                      color: "#f4f6f7",
-                      border: "1px solid #3a3f45",
-                      borderRadius: 10,
-                      padding: "10px 12px",
-                    }}
-                  >
-                    <option value="unknown" disabled={emailConsentStatus === "withdrawn"}>Permission not recorded</option>
-                    <option value="confirmed">Customer gave permission for marketing emails</option>
-                    <option value="withdrawn">Do not send follow-up emails</option>
-                  </select>
-                </label>
-                {customerUnsubscribed && (
-                  <p role="status" style={{ margin: "10px 0 0", color: "#f2c46d", fontSize: 12, lineHeight: 1.5 }}>
-                    This customer unsubscribed using the email link
-                    {permission.email_consent_updated_at ? ` on ${formatDateTime(permission.email_consent_updated_at)}` : ""}.
-                    Get new permission before emailing them again.
-                  </p>
-                )}
-                <p style={{ margin: "10px 0 0", color: "#929da6", fontSize: 12, lineHeight: 1.5 }}>
-                  Permission applies to marketing emails from this business to this address, including birthday greetings and automated follow-ups.
-                </p>
-              </SectionCard>
-            )}
-
-            <SectionCard title="Relationship Snapshot">
-              <DetailRow
-                label="Last Contacted"
-                value={lead.last_contacted ? formatDateTime(lead.last_contacted) : "—"}
-              />
-              <DetailRow
-                label="Created"
-                value={lead.createdAt || lead.created_at ? formatDateTime(lead.createdAt || lead.created_at) : "—"}
-              />
-              <DetailRow
-                label="Last Updated"
-                value={lead.updated_at ? formatDateTime(lead.updated_at) : "—"}
-              />
-            </SectionCard>
-
-            {!!lead.tags?.length && (
-              <SectionCard title="Tags">
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {lead.tags.map((t) => (
-                    <span
-                      key={t}
-                      style={{
-                        background: "#25282c",
-                        color: "#e3e8ec",
-                        borderRadius: 999,
-                        padding: "7px 12px",
-                        fontWeight: 800,
-                        fontSize: 12,
-                        border: "1px solid #34383d",
-                      }}
-                    >
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              </SectionCard>
-            )}
-          </div>
-        )}
-
-        {activeTab === "Timeline" && <div style={{ display: "grid", gap: 10 }}>
-          {timeline.map((item, index) => <div key={`${item.type}-${item.date}-${index}`} className="ra-keep-grid" style={{ display: "grid", gridTemplateColumns: "12px 1fr", gap: 12 }}><span style={{ width: 10, height: 10, borderRadius: "50%", background: item.type === "reply" ? "#30b46c" : item.type === "appointment" ? "#f7cb53" : "#69737d", marginTop: 7 }} /><div style={{ background: "#23262a", border: "1px solid #31353a", borderRadius: 12, padding: 12 }}><strong>{item.title}</strong><div style={{ color: "#929da6", fontSize: 12, marginTop: 3 }}>{formatDateTime(item.date)}</div>{item.detail && <p style={{ margin: "8px 0 0", color: "#cbd2d8" }}>{item.detail}</p>}</div></div>)}
-          {!timeline.length && <EmptyState title="No activity yet" text="Messages, appointments, invoices, notes, reminders, and profile changes will appear here." />}
-        </div>}
-
-        {activeTab === "Notes" && (
-          <div>
-            {updates.length === 0 ? (
-              <EmptyState
-                title="No notes yet"
-                text="Notes and AI updates for this client will appear here."
-              />
-            ) : (
-              <div style={{ display: "grid", gap: 12 }}>
-                {updates.map((u, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      background: "#23262a",
-                      border: "1px solid #31353a",
-                      borderRadius: 14,
-                      padding: "14px 14px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        marginBottom: 8,
-                        color: "#9da7b0",
-                        fontSize: 12,
-                        fontWeight: 800,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.35,
-                      }}
-                    >
-                      <span>
-                        {u.type === "note" && "Note"}
-                        {u.type === "ai" && "AI Suggestion"}
-                        {!u.type && "Update"}
-                      </span>
-                      <span style={{ color: "#6f7a83", fontWeight: 600 }}>
-                        {u.date ? formatDateTime(u.date) : ""}
-                      </span>
-                    </div>
-
-                    {u.type === "note" && (
-                      <div style={{ color: "#f0f3f5", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
-                        {u.text}
-                      </div>
-                    )}
-
-                    {u.type === "ai" && (
-                      <div style={{ color: "#7ce6b1", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
-                        {u.text}
-                      </div>
-                    )}
-
-                    {!["note", "ai"].includes(u.type) && (
-                      <div style={{ color: "#f0f3f5", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
-                        {u.text || "—"}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === "Reminders" && (
-          <div>
-            <div
-              style={{
-                display: "flex",
-                gap: 10,
-                marginBottom: 16,
-                alignItems: "center",
-              }}
-            >
-              <input
-                value={newReminder}
-                onChange={(e) => setNewReminder(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") addReminder();
-                }}
-                placeholder="Add a reminder for this client…"
-                style={{
-                  flex: 1,
-                  background: "#17191b",
-                  color: "#eef2f4",
-                  border: "1px solid #34383d",
-                  borderRadius: 10,
-                  padding: "12px 13px",
-                  fontSize: 14,
-                  outline: "none",
-                }}
-              />
-              <button
-                onClick={addReminder}
-                style={{
-                  background: "#f7cb53",
-                  color: "#1f2225",
-                  fontWeight: 900,
-                  border: "none",
-                  borderRadius: 10,
-                  padding: "12px 16px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                Add
-              </button>
-            </div>
-
-            {(savingReminder || saveMsg) && (
-              <div
-                style={{
-                  marginBottom: 12,
-                  color: saveMsg === "Could not save reminders" ? "#ff8a8a" : "#8edcb6",
-                  fontSize: 13,
-                  fontWeight: 700,
-                }}
-              >
-                {savingReminder ? "Saving reminders…" : saveMsg}
-              </div>
-            )}
-
-            {reminders.length === 0 ? (
-              <EmptyState
-                title="No reminders yet"
-                text="Set reminders here so you do not lose track of follow-ups."
-              />
-            ) : (
-              <div style={{ display: "grid", gap: 10 }}>
-                {reminders.map((r) => (
-                  <div
-                    key={r.id}
-                    style={{
-                      background: r.done ? "rgba(27,201,130,0.10)" : "#23262a",
-                      border: r.done ? "1px solid rgba(27,201,130,0.28)" : "1px solid #31353a",
-                      borderRadius: 14,
-                      padding: "12px 12px",
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                    }}
-                  >
-                    <button
-                      onClick={() => toggleReminderDone(r.id)}
-                      title={r.done ? "Mark as not done" : "Mark as done"}
-                      style={{
-                        marginTop: 2,
-                        width: 20,
-                        height: 20,
-                        borderRadius: "50%",
-                        border: r.done ? "none" : "2px solid #5c6770",
-                        background: r.done ? "#1bc982" : "transparent",
-                        cursor: "pointer",
-                        flex: "0 0 20px",
-                      }}
-                    />
-
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          color: r.done ? "#9fdcbc" : "#f7cb53",
-                          fontWeight: 800,
-                          lineHeight: 1.45,
-                          textDecoration: r.done ? "line-through" : "none",
-                          wordBreak: "break-word",
-                        }}
-                      >
-                        {r.text}
-                      </div>
-                      <div
-                        style={{
-                          color: "#98a2ab",
-                          fontSize: 12,
-                          marginTop: 5,
-                        }}
-                      >
-                        Added {formatDateTime(r.date)}
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => removeReminder(r.id)}
-                      title="Delete reminder"
-                      style={{
-                        background: "transparent",
-                        border: "none",
-                        color: "#e66565",
-                        fontWeight: 900,
-                        fontSize: 18,
-                        cursor: "pointer",
-                        lineHeight: 1,
-                        padding: "2px 4px",
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Footer */}
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          padding: "16px 20px",
-          borderTop: "1px solid #2b2f33",
-          background: "#1b1c1f",
-          alignItems: "center",
-          justifyContent: "flex-end",
-          flexWrap: "wrap",
-        }}
-      >
-        {canEmail && (
-          <a
-            href={`mailto:${lead.email}`}
-            style={{
-              background: "#25282c",
-              color: "#fff",
-              textDecoration: "none",
-              fontWeight: 900,
-              border: "1px solid #3a3f45",
-              borderRadius: 10,
-              padding: "10px 16px",
-              fontSize: 15,
-            }}
-          >
-            Email
-          </a>
-        )}
-
-        <button
-          onClick={onEdit}
-          style={{
-            background: "#25282c",
-            color: "#fff",
-            fontWeight: 900,
-            border: "1px solid #7d848b",
-            borderRadius: 10,
-            padding: "10px 18px",
-            fontSize: 15,
-            cursor: "pointer",
-          }}
-        >
-          Edit
-        </button>
-
-        <button
-          onClick={onDelete}
-          style={{
-            background: "transparent",
-            color: "#ff7f7f",
-            fontWeight: 900,
-            border: "1px solid #e66565",
-            borderRadius: 10,
-            padding: "10px 18px",
-            fontSize: 15,
-            cursor: "pointer",
-          }}
-        >
-          Delete
-        </button>
-
-        {canCall && (
-          <>
+        <div className="client-actions">
+          {canDraft ? (
             <button
-              onClick={() => setShowQR(true)}
-              title="Scan to call"
-              style={{
-                background: "#1bc982",
-                color: "#16231c",
-                fontWeight: 900,
-                border: "none",
-                borderRadius: 10,
-                padding: "10px 18px",
-                fontSize: 15,
-                cursor: "pointer",
+              type="button"
+              className={`product-button is-wide${mainAction === "draft" ? " primary" : ""}`}
+              onClick={() => leave(() => onDraftFollowUp(lead, visits?.completedVisits ? followUpContext(visits) : ""))}
+            >
+              Draft follow-up
+            </button>
+          ) : null}
+          {phone ? <Reach label="Call" href={`tel:${phone}`} phone={phone} primary={mainAction === "call"} /> : null}
+          {phone ? <Reach label="Text" href={`sms:${phone.replace(/[^\d+]/g, "")}`} phone={phone} /> : null}
+          {canEmail ? <a className="product-button" href={`mailto:${lead.email}`}>Email</a> : null}
+          {onOpenAppointments ? (
+            <button type="button" className={`product-button${mainAction === "book" ? " primary" : ""}`} onClick={() => leave(onOpenAppointments)}>Book</button>
+          ) : null}
+          {onContacted && state !== "booked" && state !== "waiting" ? (
+            <button type="button" className="product-button quiet is-wide" onClick={() => leave(onContacted)}>Mark as contacted</button>
+          ) : null}
+        </div>
+        {lead.email && emailConsentStatus === "withdrawn" ? (
+          <p className="client-line-note">
+            {customerUnsubscribed ? "This client unsubscribed from your emails." : "Follow-up emails are off for this client."}
+            {phone ? " Call or text instead." : ""}
+          </p>
+        ) : null}
+
+        {lead.email && lead.email_delivery ? (
+          <div role="status" className="ui-notice bad client-bounce">
+            <span>
+              <strong>Email isn't reaching this client</strong>
+              <span>{lead.email_delivery.reason}</span>
+              {lead.email_delivery.date ? <span>{formatDateTime(lead.email_delivery.date)}</span> : null}
+            </span>
+            {getWorkspaceCapabilities(user).isWorkspaceOwner ? (
+              <button type="button" className="product-button" onClick={onEdit}>Correct email address</button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <Section title="Notes" note={noteNote}>
+          {writing ? (
+            <form
+              className="client-write"
+              onSubmit={saveNote}
+              onKeyDown={(event) => {
+                // Escape leaves the note, not the client; and never loses what was typed.
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                if (!noteText.trim()) stopWriting();
               }}
             >
-              Call
-            </button>
-
-            {showQR && (
-              <div
-                style={{
-                  position: "fixed",
-                  inset: 0,
-                  background: "rgba(0,0,0,0.72)",
-                  zIndex: 10000,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-                onClick={() => setShowQR(false)}
-              >
-                <div
-                  style={{
-                    background: "#202225",
-                    borderRadius: 22,
-                    boxShadow: "0 8px 32px rgba(0,0,0,0.42)",
-                    padding: 30,
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    border: "1px solid #33383d",
-                  }}
-                  onClick={(e) => e.stopPropagation()}
+              <label className="ui-sr" htmlFor="client-note">Note</label>
+              <textarea
+                id="client-note"
+                className="product-input"
+                rows={3}
+                autoFocus
+                value={noteText}
+                onChange={(event) => setNoteText(event.target.value)}
+                placeholder="What should you remember about this client?"
+              />
+              <div>
+                <button type="submit" className="product-button" disabled={!noteText.trim()}>Save note</button>
+                <button
+                  type="button"
+                  className="product-button quiet"
+                  onClick={stopWriting}
                 >
-                  <QRCodeSVG value={`tel:${phone}`} size={180} fgColor="#1bc982" />
-                  <div
-                    style={{
-                      color: "#d0d7dd",
-                      marginTop: 16,
-                      fontWeight: 700,
-                      fontSize: 16,
-                    }}
-                  >
-                    Scan to call {phone}
-                  </div>
-                  <button
-                    onClick={() => setShowQR(false)}
-                    style={{
-                      marginTop: 20,
-                      background: "#1bc982",
-                      color: "#16231c",
-                      fontWeight: 900,
-                      border: "none",
-                      borderRadius: 10,
-                      padding: "10px 24px",
-                      fontSize: 16,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Close
-                  </button>
-                </div>
+                  Cancel
+                </button>
               </div>
-            )}
-          </>
-        )}
+            </form>
+          ) : (
+            <>
+              {notes.length ? null : <p className="client-none">No notes yet.</p>}
+              <button type="button" ref={noteButton} className="ui-link" onClick={() => setWriting(true)}>Write a note</button>
+            </>
+          )}
+          {notes.length ? (
+            <ul className="client-notes">
+              {(allNotes ? notes : notes.slice(0, NOTES_SHOWN)).map((note, index) => (
+                <li key={note.id || `${note.date}-${index}`}>
+                  <p>{note.text || "Empty note"}</p>
+                  <span>{[note.type === "ai" ? "AI draft" : "", formatDay(note.date || note.created_at)].filter(Boolean).join(", ")}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {!allNotes && notes.length > NOTES_SHOWN ? (
+            <button type="button" className="ui-link" onClick={() => setAllNotes(true)}>Show all {notes.length} notes</button>
+          ) : null}
+        </Section>
+
+        <Section title="Reminders" note={reminderNote}>
+          {reminders.length || removed ? (
+            <ul className="client-reminders" ref={reminderList}>
+              {reminders.length === 0 && removed ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+              {reminders.map((reminder, index) => (
+                <React.Fragment key={reminder.id}>
+                  {removed?.at === index ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+                  <li className={reminder.done ? "is-done" : ""}>
+                    <label>
+                      <input type="checkbox" checked={reminder.done} onChange={() => toggleReminder(reminder)} />
+                      <span>
+                        <span className="client-reminder-text">{reminder.text}</span>
+                        <span className="client-when">Added {formatDay(reminder.date)}</span>
+                      </span>
+                    </label>
+                    <button type="button" className="ui-close" onClick={() => removeReminder(reminder)} aria-label={`Delete reminder: ${reminder.text}`}>
+                      <LuTrash2 aria-hidden="true" />
+                    </button>
+                  </li>
+                  {removed && removed.at >= reminders.length && index === reminders.length - 1
+                    ? <Removed removed={removed} button={undoButton} onUndo={restoreReminder} /> : null}
+                </React.Fragment>
+              ))}
+            </ul>
+          ) : <p className="client-none">No reminders yet. Add one so a follow-up isn't forgotten.</p>}
+          <form className="client-add" onSubmit={addReminder}>
+            <label className="ui-sr" htmlFor="client-reminder">New reminder</label>
+            <input
+              id="client-reminder"
+              className="product-input"
+              value={newReminder}
+              onChange={(event) => setNewReminder(event.target.value)}
+              placeholder="Add a reminder for this client"
+              autoComplete="off"
+            />
+            <button type="submit" className="product-button">Add</button>
+          </form>
+        </Section>
+
+        {lead.email ? (
+          <Section title="Email permission" note={emailNote}>
+            <div className="ui-field">
+              <label htmlFor="client-permission">Follow-up email status</label>
+              <select
+                id="client-permission"
+                className="product-input"
+                value={emailConsentStatus}
+                disabled={savingConsent}
+                onChange={(event) => updateEmailPermission(event.target.value)}
+                aria-describedby="client-permission-note"
+              >
+                <option value="unknown" disabled={emailConsentStatus === "withdrawn"}>Permission not recorded</option>
+                <option value="confirmed">Customer gave permission for marketing emails</option>
+                <option value="withdrawn">Do not send follow-up emails</option>
+              </select>
+            </div>
+            {customerUnsubscribed ? (
+              <p role="status" className="client-unsubscribed">
+                This customer unsubscribed using the email link
+                {permission.email_consent_updated_at ? ` on ${formatDateTime(permission.email_consent_updated_at)}` : ""}.
+                Get new permission before emailing them again.
+              </p>
+            ) : null}
+            <p id="client-permission-note" className="ui-hint">
+              Permission applies to marketing emails from this business to this address, including birthday greetings and automated follow-ups.
+            </p>
+          </Section>
+        ) : null}
+
+        <Section title="Tags">
+          {lead.tags?.length
+            ? <ul className="client-tags">{lead.tags.map((tag) => <li key={tag}>{tag}</li>)}</ul>
+            : <p className="client-none">No tags. Edit this client to add some.</p>}
+        </Section>
+
+        <Section title="Details">
+          <dl className="client-details">
+            <Detail label="Phone" value={phone} />
+            <Detail label="Email" value={lead.email} />
+            <Detail label="Birthday" value={formatBirthday(lead.birthday)} />
+            <Detail label="Owner" value={lead.owner || userEmail} />
+            <Detail label="Last contacted" value={formatDateTime(lead.last_contacted)} none="Not recorded" />
+            <Detail label="Added" value={formatDateTime(lead.createdAt || lead.created_at)} none="Not recorded" />
+            <Detail label="Last updated" value={formatDateTime(lead.updated_at)} none="Not recorded" />
+          </dl>
+        </Section>
+
+        <details className="client-history" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <summary>History <span className="client-count">{history.length}</span></summary>
+          {!historyOpen ? null : history.length ? (
+            <ol>
+              {history.map((item, index) => (
+                <li key={`${item.title}-${item.date}-${index}`}>
+                  <strong>{item.title}</strong> <span className="client-when">{formatDateTime(item.date)}</span>
+                  {item.detail ? <p>{item.detail}</p> : null}
+                </li>
+              ))}
+            </ol>
+          ) : <p className="client-none">Messages, appointments, invoices, notes and reminders will be listed here.</p>}
+        </details>
+
+        {onDelete ? (
+          <div className="client-delete">
+            <button type="button" className="product-button danger" onClick={onDelete}>Delete client</button>
+          </div>
+        ) : null}
       </div>
-    </div>
+    </>
   );
 }
 
-function SectionCard({ title, children }) {
-  return (
-    <div
-      style={{
-        background: "#23262a",
-        border: "1px solid #31353a",
-        borderRadius: 16,
-        padding: "14px 14px",
-      }}
-    >
-      <div
-        style={{
-          color: "#fff",
-          fontWeight: 900,
-          fontSize: 14,
-          marginBottom: 12,
-          letterSpacing: 0.15,
-        }}
-      >
-        {title}
-      </div>
-      <div style={{ display: "grid", gap: 10 }}>{children}</div>
-    </div>
-  );
+function Detail({ label, value, none = "Not added" }) {
+  return <div><dt>{label}</dt><dd className={value ? "" : "is-none"}>{value || none}</dd></div>;
 }
 
-function DetailRow({ label, value }) {
+/** Where a deleted reminder was, with the way back. */
+function Removed({ removed, button, onUndo }) {
   return (
-    <div
-      className="ra-keep-grid"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "120px 1fr",
-        gap: 10,
-        alignItems: "start",
-      }}
-    >
-      <div style={{ color: "#97a0a8", fontWeight: 700, fontSize: 13 }}>{label}</div>
-      <div style={{ color: "#eef2f4", fontWeight: 600, wordBreak: "break-word" }}>{value}</div>
-    </div>
-  );
-}
-
-function EmptyState({ title, text }) {
-  return (
-    <div
-      style={{
-        background: "#23262a",
-        border: "1px dashed #3a4047",
-        borderRadius: 14,
-        padding: "18px 16px",
-      }}
-    >
-      <div style={{ color: "#fff", fontWeight: 900, marginBottom: 6 }}>{title}</div>
-      <div style={{ color: "#98a2ab", lineHeight: 1.5 }}>{text}</div>
-    </div>
+    <li className="is-removed">
+      <span>Deleted “{removed.reminder.text}”.</span>
+      <button type="button" ref={button} className="product-button quiet" onClick={onUndo}>Undo</button>
+    </li>
   );
 }

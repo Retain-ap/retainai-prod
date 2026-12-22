@@ -1,47 +1,47 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import LeadDrawer from "./LeadDrawer";
-import { clientActivity } from "./clientActivity";
 import { dayKeyNow } from "./appointmentDateTime";
-import { rebookingSuggestions } from "../rebooking";
+import { clientVisits } from "./clientVisits";
 
 /**
- * One client's details beside whatever page they were opened from. Works out
- * what the page behind already knows: how recently they were in touch, and
- * their line of visits.
+ * One client's details over whatever page they were opened from, with their
+ * line of visits. Always mounted: it keeps the last client while it leaves.
  */
 export default function ClientDrawer({
-  lead, setLead, leads, appointments, timeZone, user,
+  lead, setLead, leads, appointments, timeZone, user, visitsKnown = true,
   onEditLead, onDeleteLead, onContactedLead, onUpdateLead, onEmailPermissionChange, onDraftFollowUp, onOpenAppointments,
 }) {
-  const current = lead ? leads.find((item) => item.id === lead.id) : null;
-  const activity = useMemo(
-    () => (current ? clientActivity(leads, appointments, timeZone).get(current) : undefined),
-    [current, leads, appointments, timeZone]
-  );
+  const [shown, setShown] = useState(lead || null);
+  if (lead && lead !== shown) setShown(lead);
+  const current = shown ? leads.find((item) => String(item.id ?? item.email) === String(shown.id ?? shown.email)) : null;
   const today = dayKeyNow(timeZone);
   // The whole list, because a client with one visit borrows the usual gap of the others.
   const visits = useMemo(
-    () => (current ? rebookingSuggestions({ leads, appointments, user, today, timeZone }).find((item) => item.lead === current) || null : null),
-    [current, leads, appointments, user, today, timeZone]
+    () => (current && lead ? clientVisits({ leads, appointments, user, today, timeZone }).get(current) || null : null),
+    [current, lead, leads, appointments, user, today, timeZone]
   );
-  if (!lead) return null;
+  // Leaving with the line it had, not an empty one.
+  const [line, setLine] = useState(visits);
+  if (lead && line !== visits) setLine(visits);
+
+  if (!shown) return null;
+  const close = () => setLead(null);
   return (
     <LeadDrawer
-      key={lead.email || lead.id}
-      lead={lead}
-      status={activity && (activity.last ? activity.status : "new")}
-      visits={visits}
+      open={Boolean(lead)}
+      lead={shown}
+      visits={lead ? visits : line}
+      visitsKnown={visitsKnown}
       today={today}
-      onClose={() => setLead(null)}
+      onClose={close}
       onEdit={() => {
-        setLead(null);
-        onEditLead(lead);
+        close();
+        onEditLead?.(shown);
       }}
       onDelete={async () => {
-        const deleted = await onDeleteLead(lead.id);
-        if (deleted) setLead(null);
+        if (await onDeleteLead?.(shown.id)) close();
       }}
-      onContacted={() => onContactedLead?.(lead)}
+      onContacted={onContactedLead ? () => onContactedLead(shown) : undefined}
       onDraftFollowUp={onDraftFollowUp}
       onOpenAppointments={onOpenAppointments}
       onUpdateLead={onUpdateLead}

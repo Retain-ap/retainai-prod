@@ -1606,7 +1606,7 @@ function CrmDashboard({ authenticatedUser }) {
         {section === "owner" && user?.platformOwner && <OwnerConsole />}
       </div>
 
-      {/* Clients has its own copy, beside its list. */}
+      {/* Clients has its own copy, which moves its rows as well. */}
       {section !== "dashboard" && (
         <ClientDrawer
           lead={drawerLead}
@@ -1628,17 +1628,16 @@ function CrmDashboard({ authenticatedUser }) {
         />
       )}
 
-      {showLeadModal && (
-        <LeadModal
-          lead={editLead}
-          tags={tags}
-          onClose={() => {
-            setShowLeadModal(false);
-            setEditLead(null);
-          }}
-          onSave={handleSaveLead}
-        />
-      )}
+      <LeadModal
+        open={showLeadModal}
+        lead={editLead}
+        tags={tags}
+        onClose={() => {
+          setShowLeadModal(false);
+          setEditLead(null);
+        }}
+        onSave={handleSaveLead}
+      />
 
       <InviteTeamModal open={showInviteModal} user={user} onClose={() => setShowInviteModal(false)} />
     </div>

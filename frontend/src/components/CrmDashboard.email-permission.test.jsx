@@ -61,11 +61,9 @@ test.each([200, 409])("a reminder preserves the confirmed withdrawal from a %i r
     fireEvent.change(select, { target: { value: "withdrawn" } });
     await waitFor(() => expect(select).toHaveValue("withdrawn"));
 
-    fireEvent.click(screen.getByRole("tab", { name: "Reminders" }));
     fireEvent.change(screen.getByPlaceholderText(/Add a reminder/), { target: { value: "Check booking notes" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(await screen.findByText("Reminders saved")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
     expect(screen.getByLabelText("Follow-up email status")).toHaveValue("withdrawn");
     expect(screen.queryByRole("link", { name: "Email" })).not.toBeInTheDocument();
     expect(decisions).toEqual([expect.objectContaining({ status: "withdrawn", email: initial.email })]);
