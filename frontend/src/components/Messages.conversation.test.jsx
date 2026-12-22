@@ -146,6 +146,19 @@ test("a message WhatsApp couldn't deliver is offered again once", async () => {
   expect(screen.queryByRole("button", { name: "Send it again" })).toBeNull();
 });
 
+test.each([
+  ["an automation's own words, kept in place of the template's", "[template:check_in/en] My own words", "My own words", false],
+  ["only the name of the template", "Template sent: check_in", "Template sent: check_in", false],
+  ["the words of the template", "Hi Ada, we have openings.", "Hi Ada, we have openings.", true],
+])("a template that failed is sent again only from the words the client would have got: %s", async (_case, text, shown, again) => {
+  server.chats.ada = [row("a1", "inbound", "Hello", 3), row("a2", "outbound", text, 2, "failed")];
+  render(<Messages user={owner} leads={[ada]} />);
+  await box();
+  await waitFor(() => expect(screen.getByRole("log")).toHaveTextContent(shown));
+  await screen.findByRole("button", { name: "Send" });
+  expect(Boolean(screen.queryByRole("button", { name: "Send it again" }))).toBe(again);
+});
+
 test("what was written to one client stays with that client", async () => {
   server.chats.ben = [row("b1", "inbound", "Hello", 1)];
   render(<Messages user={owner} leads={[ada, ben]} />);

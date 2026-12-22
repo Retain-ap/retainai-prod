@@ -78,6 +78,20 @@ class AutomationRuns(unittest.TestCase):
             receipts = api.dispatch_safety.read_state(api.FILE_EMAIL_DISPATCH)["workspaces"][self.owner]
             self.assertTrue(all(r["provider_id"] == "wamid.1" and r["status"] == "sent" for r in receipts.values()))
 
+    def test_a_template_is_recorded_in_the_words_the_client_got(self):
+        api.within_24h.return_value = False
+        self.client["name"] = r"Ada \1 Example"
+        api.choose_wa_template.return_value = ("check_in", "en", 2, {
+            "body_text": "Hi {{1}}, {{2}} has openings this week.", "body_param_keys": ["1", "2"]})
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "My own words", "template": {
+            "name": "check_in", "language": "en", "params": ["{{lead.full_name}}", "{{business_name}}"]}}]
+        self.tick()
+        self.wa.assert_called_once()
+        words = r"Hi Ada \1 Example, Salon has openings this week."
+        self.assertEqual(self.chat.call_args.args[2]["text"], words)
+        info = next(event["info"] for event in self.runs()["c"]["events"] if event.get("info"))
+        self.assertEqual((info["text"], info["template"]["name"]), (words, "check_in"))
+
     def test_whatsapp_waits_for_a_connection_with_one_notice(self):
         self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
         api.wa_credentials.return_value = {"token": "", "phone_id": "", "source": "disconnected"}

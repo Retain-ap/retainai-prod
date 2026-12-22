@@ -6870,11 +6870,12 @@ def _wa_render_template(body_text: str, values: List[Any], param_keys: Optional[
     clean_values = [_wa_readable_text(value) for value in (values or [])]
     keys = [str(key or "").strip() for key in (param_keys or [])]
     for index, value in enumerate(clean_values, start=1):
-        rendered = re.sub(r"\{\{\s*" + str(index) + r"\s*\}\}", value, rendered)
+        # A function, so a backslash in a client's words is not read as a code.
+        rendered = re.sub(r"\{\{\s*" + str(index) + r"\s*\}\}", lambda _match: value, rendered)
         if index - 1 < len(keys) and keys[index - 1]:
             rendered = re.sub(
                 r"\{\{\s*" + re.escape(keys[index - 1]) + r"\s*\}\}",
-                value,
+                lambda _match: value,
                 rendered,
             )
     return rendered.strip()
@@ -9707,7 +9708,7 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
                 extra={"lead_name": lead.get("name") or lead.get("first_name") or "", "type": "automation"},
             )
         _record_automation_action(run, "send_whatsapp", "sent", {
-            "to": to, "text": body, "mode": mode, "provider_id": details.get("provider_id"), **extra,
+            "to": to, "text": shown, "mode": mode, "provider_id": details.get("provider_id"), **extra,
         })
         return True
 
@@ -9760,10 +9761,14 @@ def send_whatsapp_with_window(flow, step, lead, run, caps, profile, delivery_key
         )
         raise RuntimeError(f"WhatsApp template '{tpl_name}' has an unresolved parameter.")
 
+    # The client gets the template, so its words are the ones to keep.
+    sent_text = _wa_render_template(
+        template_meta.get("body_text") or "", params, template_meta.get("body_param_keys") or [],
+    ) or f"Template sent: {tpl_name}"
     return dispatch(
         lambda: wa_send_template(to, tpl_name, used_lang, params if pcount else None,
                                  expected_body_param_count=pcount, workspace_email=user_email),
-        f"[template:{tpl_name}/{used_lang}] {body}", "approved_template",
+        sent_text, "approved_template",
         template={"name": tpl_name, "language": used_lang},
     )
 
