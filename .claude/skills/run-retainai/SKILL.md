@@ -76,11 +76,12 @@ Run these from the repository root.
 - Ports: `start.sh --backend-port 5010 --frontend-port 3010` (defaults 5000 and
   3000). The script refuses to start on a port that is in use.
 - Where things are kept: set `RETAINAI_LOCAL_DIR` to a folder outside the
-  repository (default `~/.cache/retainai-local`). Use the same value for
-  `setup.sh`, `start.sh`, `screens.cjs` and `stop.sh`. It holds `venv/`,
-  `data/`, `logs/`, `run.json` and `screenshots/`.
+  repository, with no `=` in its path (default `~/.cache/retainai-local`). Use
+  the same value for `setup.sh`, `start.sh`, `screens.cjs` and `stop.sh`. It
+  holds `venv/`, `data/`, `logs/`, `run.json` and `screenshots/`.
 - `start.sh --trial` seeds the owner on day 4 of the free trial, which shows
   the trial banner. `start.sh --keep-data` keeps the previous data and password.
+  Kept data keeps its dates too: see "Things that go wrong".
 - `screens.cjs --screens clients,calendar --viewports phone` limits the run.
   `--list` prints the names. `--out DIR` chooses the folder. `--max-frames N`
   sets how many screenfuls are saved per screen (default 4).
@@ -125,8 +126,17 @@ backend answers a request with a server error.
 ## Things that go wrong
 
 - The frontend calls the production API unless it is told otherwise.
-  `start.sh` sets `REACT_APP_API_BASE` for the Vite server; if you start Vite
-  yourself, set it too.
+  `start.sh` sets `REACT_APP_API_BASE` and `REACT_APP_API_URL` for the Vite
+  server (the app reads both names, and a value set this way wins over a
+  `frontend/.env` file); if you start Vite yourself, set both too.
+- The data is dated the day it was seeded, in America/Toronto. After that day
+  (servers left up past midnight, or `start.sh --keep-data` later) My day has
+  other visits and the newest notification is no longer under "Today".
+  `start.sh --keep-data` and `screens.cjs` then print one line saying so (also
+  for data from before the seed recorded its date). `screens.cjs` then checks
+  My day for the new website request instead of today's visits, and a "seeded
+  content is not visible" failure on My day or Notifications repeats the line.
+  Stop and start again without `--keep-data` for current dates.
 - Use `localhost`, not `127.0.0.1`. The backend is started trusting only the
   `http://localhost:<port>` origin for writes, and its session cookie is
   marked Secure.

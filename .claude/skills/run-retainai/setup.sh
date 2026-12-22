@@ -32,9 +32,13 @@ stamp="$ROOT/frontend/node_modules/.run-retainai-stamp"
 if [ -f "$ROOT/frontend/node_modules/vite/bin/vite.js" ] && [ "$(cat "$stamp" 2>/dev/null || true)" = "$want" ]; then
   say "frontend dependencies are up to date"
 else
-  # npm must run under the same Node the app needs.
+  # npm must run under the same Node the app needs. --include=dev because Vite
+  # is a development dependency, and npm leaves those out when NODE_ENV is
+  # "production" in the calling shell.
   timed "install frontend dependencies (npm ci)" env PATH="$(dirname "$NODE"):$PATH" \
-    npm ci --prefix "$ROOT/frontend" --no-audit --no-fund --loglevel=error
+    npm ci --include=dev --prefix "$ROOT/frontend" --no-audit --no-fund --loglevel=error
+  [ -f "$ROOT/frontend/node_modules/vite/bin/vite.js" ] ||
+    die "npm ci finished but frontend/node_modules/vite is missing, so the frontend cannot start. Check the npm output above."
   printf '%s' "$want" > "$stamp"
 fi
 say "setup finished"

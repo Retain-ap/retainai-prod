@@ -16,7 +16,8 @@
  * Exit code 1 when any screen shows the login page, an error or a loading
  * state, is blank, lacks the seeded content it should show, or when the local
  * backend answers one of its requests with a server error. Screenshots and
- * manifest.json are written either way.
+ * manifest.json are written either way. When the data was seeded on an earlier
+ * day, a note says so first, because "today" screens then show less of it.
  *
  * Needs: Node 18 or newer and the `playwright` package with its Chromium
  * (preinstalled in Claude cloud containers). Requests to any host other than
@@ -36,16 +37,20 @@ const VIEWPORTS = {
 // `expect` names a list in run.json ("seeded"); at least one of its entries
 // must be visible, which proves the screen shows the seeded data and not an
 // empty state. Screens without `expect` are only checked for login/error/blank.
+// `dated` marks a screen whose seeded content depends on the day: a failure
+// there on older data says so. My day shows today's visits only on the day the
+// data was seeded, so on older data the check looks for `expectWhenStale`
+// instead: the new website request, which My day lists on any day.
 const SCREENS = [
   { id: 'home', path: '/', signedIn: false },
   { id: 'login', path: '/login', signedIn: false, isLogin: true },
   { id: 'overview', path: '/app', expect: 'owner_first_name' },
-  { id: 'my-day', path: '/app?section=myday', expect: 'clients_today' },
+  { id: 'my-day', path: '/app?section=myday', expect: 'clients_today', expectWhenStale: 'clients_new_request', dated: true },
   { id: 'clients', path: '/app?section=dashboard', expect: 'clients' },
   { id: 'calendar', path: '/app?section=calendar' },
   { id: 'appointments', path: '/app?section=calendar&view=appointments', expect: 'clients' },
   { id: 'insights', path: '/app?section=analytics' },
-  { id: 'notifications', path: '/app?section=notifications', expect: 'notification_subjects' },
+  { id: 'notifications', path: '/app?section=notifications', expect: 'notification_subjects', dated: true },
   { id: 'automations', path: '/app?section=automations', expect: 'automations' },
   { id: 'invoices', path: '/app?section=invoices' },
   { id: 'settings', path: '/app?tab=profile', expect: 'business' },
@@ -110,6 +115,43 @@ function loadRun(stateDir) {
   seeded.owner_first_name = [String(seeded.owner_name || '').split(' ')[0]].filter(Boolean);
   seeded.business = [seeded.business].filter(Boolean);
   return { ...run, seeded };
+}
+
+// The seed dates everything relative to the day it ran. Once that day is over
+// in the workspace's timezone (servers left up past midnight, or a later
+// start.sh --keep-data), screens that show today or this week hold less of the
+// seeded data. This returns one sentence saying so, or '' while the data is
+// current; start.sh --keep-data prints the same sentence.
+function staleDataHint(seeded, now = new Date()) {
+  if (!seeded.seeded_on) return '';
+  const zone = seeded.timezone || 'America/Toronto';
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now).map(({ type, value }) => [type, value]));
+  const today = `${part.year}-${part.month}-${part.day}`;
+  if (today === seeded.seeded_on) return '';
+  return `the data was seeded on ${seeded.seeded_on} and today is ${today} in ${zone}, `
+    + 'so screens that show today or this week no longer match it. '
+    + 'For current dates, stop and start again without --keep-data.';
+}
+
+// For data seeded before the seed recorded its date: its age is unknown.
+const UNDATED_HINT = 'this data has no seed date, so it may be from an earlier day. '
+  + 'For current dates, stop and start again without --keep-data.';
+
+// What is wrong with a screen's seeded content, as a list of problems. On a
+// dated screen a missing entry carries the reason when the data is older than
+// today (or has no date at all), so it is not read as an app fault. Everywhere
+// else a missing entry is a fault on any day and says nothing about dates.
+function seededProblems(screen, seeded, haystack, now = new Date()) {
+  if (!screen.expect) return [];
+  const stale = staleDataHint(seeded, now);
+  const name = stale && screen.expectWhenStale ? screen.expectWhenStale : screen.expect;
+  const expected = seeded[name] || [];
+  if (!expected.length) return [`run.json has no seeded "${name}" to look for`];
+  if (expected.some((item) => haystack.includes(item))) return [];
+  const why = !screen.dated ? '' : stale || (seeded.seeded_on ? '' : UNDATED_HINT);
+  return [`seeded content is not visible (looked for: ${expected.slice(0, 4).join(', ')})${why ? `; ${why}` : ''}`];
 }
 
 // Runs in the page: what is visible, and what scrolls.
@@ -197,6 +239,8 @@ async function main() {
   const stateDir = process.env.RETAINAI_LOCAL_DIR
     || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'retainai-local');
   const run = loadRun(stateDir);
+  const stale = staleDataHint(run.seeded);
+  if (stale) console.log(`note: ${stale}\n`);
   const outDir = path.resolve(opts.out || path.join(stateDir, 'screenshots'));
   const screens = SCREENS.filter((screen) => !opts.screens || opts.screens.includes(screen.id) || screen.id === 'login');
   const viewportNames = Object.keys(VIEWPORTS).filter((name) => !opts.viewports || opts.viewports.includes(name));
@@ -251,7 +295,6 @@ async function main() {
           await settle(page);
           const seen = await page.evaluate(readPage);
           const haystack = `${seen.text}\n${seen.fields}`;
-          const expected = screen.expect ? (run.seeded[screen.expect] || []) : [];
 
           if (screen.isLogin) {
             if (!seen.passwordField) problems.push('the login form is missing');
@@ -262,11 +305,7 @@ async function main() {
           const trouble = TROUBLE.map((pattern) => (seen.text.match(pattern) || [])[0]).filter(Boolean);
           if (trouble.length) problems.push(`shows an error or loading state: "${trouble[0]}"`);
           if (seen.text.replace(/\s+/g, '').length < 40) problems.push('is blank (almost no visible text)');
-          if (screen.expect && !expected.length) {
-            problems.push(`run.json has no seeded "${screen.expect}" to look for`);
-          } else if (expected.length && !expected.some((item) => haystack.includes(item))) {
-            problems.push(`seeded content is not visible (looked for: ${expected.slice(0, 4).join(', ')})`);
-          }
+          problems.push(...seededProblems(screen, run.seeded, haystack));
 
           if (wanted) {
             const scroller = await page.evaluate(findScroller);

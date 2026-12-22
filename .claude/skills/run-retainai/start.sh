@@ -72,23 +72,57 @@ for port in "$BACKEND_PORT" "$FRONTEND_PORT"; do
   fi
 done
 
+# Kept data still carries the dates of the day it was seeded. When that day is
+# over, or the data records no date, this prints one sentence saying so, so
+# that thinner "today" and "this week" screens are not read as an app fault.
+# screens.cjs says the same.
+stale_data_hint() {
+  "$PY" - "$STATE/seed-summary.json" <<'EOF'
+import datetime, json, sys
+from zoneinfo import ZoneInfo
+try:
+    seeded = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    seeded = {}
+zone = seeded.get("timezone") or "America/Toronto"
+today = datetime.datetime.now(ZoneInfo(zone)).date().isoformat()
+if not seeded.get("seeded_on"):
+    print("this data has no seed date, so it may be from an earlier day. "
+          "For current dates, stop and start again without --keep-data.")
+elif seeded["seeded_on"] != today:
+    print(f"the data was seeded on {seeded['seeded_on']} and today is {today} in {zone}, "
+          "so screens that show today or this week no longer match it. "
+          "For current dates, stop and start again without --keep-data.")
+EOF
+}
+
 # 2. Seed the throwaway data folder (accounts, clients, appointments).
 OWNER_EMAIL="owner@example-studio.test"
 if [ "$KEEP_DATA" = 1 ] && [ -f "$DATA/retainai.db" ] && [ -f "$STATE/login.json" ]; then
   OWNER_PASSWORD="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$STATE/login.json")"
+  PASSWORD_NOTE="kept from the previous run"
   say "keeping the data folder from the previous run: $DATA"
+  stale="$(stale_data_hint || true)"
+  [ -z "$stale" ] || say "$stale"
 else
   rm -rf "$DATA"
   mkdir -p "$DATA"
   # A new password for every fresh data folder. It is never printed.
+  PASSWORD_NOTE="generated for this run"
   OWNER_PASSWORD="$("$PY" -c 'import secrets; print("Local-" + secrets.token_urlsafe(18) + "-7a")')"
   ( umask 077
     OWNER_EMAIL="$OWNER_EMAIL" OWNER_PASSWORD="$OWNER_PASSWORD" "$PY" -c \
       'import json, os, sys; json.dump({"email": os.environ["OWNER_EMAIL"], "password": os.environ["OWNER_PASSWORD"]}, open(sys.argv[1], "w"))' \
       "$STATE/login.json" )
-  timed "seed data folder" env PYTHONDONTWRITEBYTECODE=1 DATA_ROOT="$DATA" USE_SQLITE=true \
+  # `env -i`, as for the backend below: the backend's storage module lets
+  # SQLITE_PATH override DATA_ROOT, so a value exported in this shell must
+  # never reach the seed and point it at another database.
+  timed "seed data folder" env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
+    PYTHONDONTWRITEBYTECODE=1 PYTHON_DOTENV_DISABLED=1 \
+    DATA_ROOT="$DATA" USE_SQLITE=true SQLITE_PATH="$DATA/retainai.db" \
     SEED_OWNER_EMAIL="$OWNER_EMAIL" SEED_OWNER_PASSWORD="$OWNER_PASSWORD" SEED_STATUS="$STATUS" \
-    SEED_SUMMARY_FILE="$STATE/seed-summary.json" "$PY" "$HERE/seed.py" files
+    SEED_SUMMARY_FILE="$STATE/seed-summary.json" "$PY" "$HERE/seed.py" files ||
+    die "could not seed the data folder $DATA."
 fi
 
 mkdir -p "$LOGS"
@@ -99,12 +133,15 @@ if command -v setsid >/dev/null 2>&1; then DETACH="setsid"; else DETACH="nohup";
 # 3. Start the backend. `env -i` gives it an empty environment plus the few
 #    values below, so no provider key from this shell or from a .env file can
 #    reach it: it cannot send email or messages, charge cards or call an AI.
+#    Two switches keep .env files out, and both are needed:
+#    PYTHON_DOTENV_DISABLED stops app.py's own load, FLASK_SKIP_DOTENV stops
+#    Flask reading .env and .flaskenv again when the server starts.
 #    RUN_SCHEDULER=0 keeps the scheduled jobs (automations, backups) off.
 (
   cd "$ROOT/backend"
   exec $DETACH env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
-    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHON_DOTENV_DISABLED=1 \
-    DATA_ROOT="$DATA" USE_SQLITE=true RUN_SCHEDULER=0 \
+    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHON_DOTENV_DISABLED=1 FLASK_SKIP_DOTENV=1 \
+    DATA_ROOT="$DATA" USE_SQLITE=true SQLITE_PATH="$DATA/retainai.db" RUN_SCHEDULER=0 \
     HOST=127.0.0.1 PORT="$BACKEND_PORT" \
     ALLOWED_ORIGINS="$APP_URL" FRONTEND_URL="$APP_URL" PUBLIC_API_URL="$API_URL" \
     "$PY" app.py
@@ -112,13 +149,18 @@ if command -v setsid >/dev/null 2>&1; then DETACH="setsid"; else DETACH="nohup";
 BACKEND_PID=$!
 printf 'backend %s app.py\n' "$BACKEND_PID" > "$PID_FILE"
 
-# 4. Start the frontend. REACT_APP_API_BASE tells the app where the backend is;
-#    without it the app calls the production API. Other REACT_APP_* values from
-#    this shell are dropped so no real publishable key is compiled in.
+# 4. Start the frontend. REACT_APP_API_BASE and REACT_APP_API_URL tell the app
+#    where the backend is; without them it calls the production API. Both are
+#    set because some screens read the second name first, and because Vite
+#    also reads frontend/.env files: a value given here wins over those.
+#    Other REACT_APP_* values from this shell are dropped, and the push key
+#    is given empty so a frontend/.env file cannot supply one either: no real
+#    publishable key is compiled in, and the app asks the local backend.
 for name in $(env | sed -n 's/^\(REACT_APP_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 (
   cd "$ROOT/frontend"
-  REACT_APP_API_BASE="$API_URL" exec $DETACH "$NODE" node_modules/vite/bin/vite.js \
+  REACT_APP_API_BASE="$API_URL" REACT_APP_API_URL="$API_URL" REACT_APP_VAPID_PUBLIC_KEY= \
+    exec $DETACH "$NODE" node_modules/vite/bin/vite.js \
     --host 127.0.0.1 --port "$FRONTEND_PORT" --strictPort
 ) >> "$LOGS/frontend.log" 2>&1 < /dev/null &
 FRONTEND_PID=$!
@@ -188,7 +230,7 @@ RetainAI is running.
   App (open this):   $APP_URL          public home page
   Sign in at:        $APP_URL/login
     email:           $OWNER_EMAIL
-    password:        in $RUN_FILE ("owner_password"); generated for this run
+    password:        in $RUN_FILE ("owner_password"); $PASSWORD_NOTE
   Backend API:       $API_URL   (health: $API_URL/api/health)
   Pids:              backend $BACKEND_PID, frontend $FRONTEND_PID
   Logs:              $LOGS/backend.log  $LOGS/frontend.log

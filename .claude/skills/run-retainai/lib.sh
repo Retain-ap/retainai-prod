@@ -6,16 +6,30 @@
 #   run.json      addresses, pids and the generated sign-in for this run
 #   screenshots/  output of screens.cjs
 
+# With CDPATH exported, `cd` to a relative path can land in another folder and
+# prints where it went, which would end up inside HERE and STATE below.
+unset CDPATH
+
 say() { printf '[run-retainai] %s\n' "$*"; }
 die() { printf '[run-retainai] ERROR: %s\n' "$*" >&2; exit 1; }
 
-# Print how long a step took: `timed "label" command args...`
+# Print how long a step took and return the step's own exit status:
+# `timed "label" command args...`. The status is kept by hand because bash
+# ignores `set -e` inside a function called as `timed ... || handler`, so a
+# failed step would otherwise be hidden by the successful timing line. For the
+# same reason a shell function given as the step runs with `set -e` off: it
+# must check its own commands, as wait_for in start.sh does.
 timed() {
-  local label="$1" began ended; shift
+  local label="$1" began ended status=0; shift
   began=$(date +%s.%N)
-  "$@"
+  "$@" || status=$?
   ended=$(date +%s.%N)
-  say "$(awk -v a="$began" -v b="$ended" -v l="$label" 'BEGIN { printf "%s: %.1f s", l, b - a }')"
+  if [ "$status" -eq 0 ]; then
+    say "$(awk -v a="$began" -v b="$ended" -v l="$label" 'BEGIN { printf "%s: %.1f s", l, b - a }')"
+  else
+    say "$(awk -v a="$began" -v b="$ended" -v l="$label" -v s="$status" 'BEGIN { printf "%s: failed after %.1f s (exit %d)", l, b - a, s }')"
+  fi
+  return "$status"
 }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -28,12 +42,23 @@ fi
 [ -f "$ROOT/backend/app.py" ] && [ -f "$ROOT/frontend/package.json" ] ||
   die "cannot find the RetainAI repository (backend/app.py and frontend/package.json) from $HERE."
 
+# start.sh runs the venv's Python as `env NAME=value ... "$VENV/bin/python"`.
+# env reads every leading word that contains "=" as a variable, so with "=" in
+# this path it would skip the interpreter and run the next word instead.
+no_equals_sign() {
+  case "$1" in
+    *=*) die "the state folder $1 has \"=\" in its path, which the scripts cannot use. Set RETAINAI_LOCAL_DIR to a folder without it." ;;
+  esac
+}
+
 STATE="${RETAINAI_LOCAL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/retainai-local}"
+no_equals_sign "$STATE"  # before the folder is created, so a refused path leaves nothing behind
 mkdir -p "$STATE" || die "cannot create the state folder $STATE (set RETAINAI_LOCAL_DIR to a writable folder)."
 STATE="$(cd "$STATE" && pwd -P)"
 case "$STATE/" in
   "$ROOT"/*) die "the state folder $STATE is inside the repository. Set RETAINAI_LOCAL_DIR to a folder outside it." ;;
 esac
+no_equals_sign "$STATE"  # again on the real path: a link can point at such a folder
 VENV="$STATE/venv"
 DATA="$STATE/data"
 LOGS="$STATE/logs"
