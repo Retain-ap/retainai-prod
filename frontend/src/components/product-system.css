@@ -449,6 +449,7 @@ section.owner-locked p { margin: 8px 0 18px; }
   animation: ui-fade-in var(--t-press) linear;
 }
 .command-panel {
+  container: command / inline-size;
   width: min(620px, calc(100vw - 28px));
   max-height: 78dvh;
   padding: 12px;
@@ -462,6 +463,9 @@ section.owner-locked p { margin: 8px 0 18px; }
 .command-search { position: relative; }
 .command-search svg { position: absolute; top: 12px; left: 12px; width: 20px; height: 20px; color: var(--ui-ink-2); }
 .command-search .product-input { padding-left: 42px; }
+.command-none { margin: 0; }
+.command-none:not(:empty) { padding: 16px 12px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.command-none-actions { margin: 14px 12px 12px; }
 .command-results { display: grid; gap: 2px; margin-top: 8px; }
 .command-result {
   display: flex;
@@ -478,6 +482,11 @@ section.owner-locked p { margin: 8px 0 18px; }
 .command-result svg { flex: none; width: 20px; height: 20px; color: var(--ui-ink-2); }
 .command-result[aria-current="true"], .command-result:hover { background: var(--ui-field); }
 .command-result small { color: var(--ui-ink-2); font-size: var(--ui-text-s); }
+/* With larger text the description goes under the name. */
+@container command (max-width: 20rem) {
+  .command-result { flex-wrap: wrap; gap: 2px 12px; }
+  .command-result > small { min-width: 0; margin-left: 32px; overflow-wrap: anywhere; }
+}
 @keyframes ui-fade-in { from { opacity: 0; } }
 @keyframes ui-panel-in { from { opacity: 0; transform: translateY(-8px); } }
 
@@ -495,6 +504,7 @@ section.owner-locked p { margin: 8px 0 18px; }
   line-height: 1.45;
 }
 .ui-notice > span { flex: 1 1 16rem; min-width: 0; }
+.ui-notice > .ui-close { margin: 0 0 0 auto; }
 .ui-notice.due { background: var(--ui-due-soft); }
 .ui-notice.bad { background: var(--ui-bad-soft); }
 .ui-notice.good { background: var(--ui-action-soft); }
@@ -630,4 +640,21 @@ section.owner-locked p { margin: 8px 0 18px; }
   .retention-overview .product-tabs { flex-wrap: wrap; overflow: visible; }
   .retention-overview .product-tab { min-height: 44px; padding-inline: 10px; }
   .retention-overview .product-tab-label { display: inline; }
+}
+
+/* Contrast themes. What is drawn with a background would vanish, so it keeps
+   its shape in the theme's own colours. Only the drawings: on anything that
+   holds text these colours would put a box behind the words. */
+@media (forced-colors: active) {
+  .vl, .va-rule, .va-section::before, .va-ruler::after, .ui-marker, .rl-mark {
+    --ui-ink: CanvasText;
+    --ui-ink-2: CanvasText;
+    --ui-page: Canvas;
+    --ui-action: Highlight;
+    --ui-on-action: HighlightText;
+  }
+  .va-ruler::after, .ui-marker, .rl-mark { forced-color-adjust: none; }
+  svg { forced-color-adjust: auto; }
+  .cal-date[aria-pressed="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .ui-toast, .ui-dialog-panel, .command-panel, .client-drawer { border: 1px solid; }
 }

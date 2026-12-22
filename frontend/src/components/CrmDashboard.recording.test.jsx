@@ -14,9 +14,10 @@ vi.mock("./SettingsContext", () => {
 });
 vi.mock("./Sidebar", () => ({ default: ({ setSection }) => <button onClick={() => setSection("overview")}>Overview page</button> }));
 const drawer = vi.hoisted(() => ({ props: null }));
+const form = vi.hoisted(() => ({ props: null }));
 vi.mock("./ClientDrawer", () => ({ default: (props) => { drawer.props = props; return null; } }));
 vi.mock("./RetentionCommandCenter", () => ({ default: () => <h1>Overview</h1> }));
-vi.mock("./LeadModal", () => ({ default: () => null }));
+vi.mock("./LeadModal", () => ({ default: (props) => { form.props = props; return null; } }));
 vi.mock("./TrialCommandBar", () => ({ default: () => null }));
 
 const user = { email: "rec@example.test", role: "member", timezone: "America/Toronto" };
@@ -123,11 +124,75 @@ test("a delete that fails is said on the page it was made from, and cleared on t
   await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
   server.on = (path, method) => (path === "leads" && method === "POST" ? json({ error: "The list could not be saved." }, 500) : null);
   await act(async () => { await drawer.props.onDeleteLead("lily"); });
-  expect(screen.getByRole("alert")).toHaveTextContent("The list could not be saved.");
+  // At the top of the page, and where it can be seen with a client open.
+  expect(screen.getAllByText("Lily Pham was not deleted. The list could not be saved.")).toHaveLength(2);
   expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Overview page" }));
   expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
-  expect(screen.queryByRole("alert")).toBeNull();
+  // One is left: the passing notice, which leaves by itself.
+  expect(screen.getAllByText("Lily Pham was not deleted. The list could not be saved.")).toHaveLength(1);
+});
+
+test("a note whose save fails after the client was closed is kept, said, and saved on a retry", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  let fail;
+  server.on = (path, method) => (path === "leads" && method === "POST" ? new Promise((resolve) => { fail = () => resolve(json({ error: "Storage is busy." }, 500)); }) : null);
+  const notes = [{ id: "n1", text: "Patch test first" }];
+  let saving;
+  act(() => { saving = drawer.props.onUpdateLead({ ...lily, updates: notes }, { updates: notes }).catch(() => "failed"); });
+  await waitFor(() => expect(fail).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Overview page" }));
+  await screen.findByRole("heading", { name: "Overview" });
+  await act(async () => { fail(); await saving; });
+  const words = "Storage is busy. Your changes are kept on this device; retry to save them.";
+  expect(screen.getAllByText(words).some((item) => item.getAttribute("aria-live") === "assertive")).toBe(true);
+  expect(drawer.props.leads.find((lead) => lead.id === "lily").updates).toEqual(notes);
+  server.on = null;
+  fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
+  await waitFor(() => expect(server.leads.find((lead) => lead.id === "lily").updates).toEqual(notes));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry saving" })).toBeNull());
+});
+
+test("a client list read while a save was on its way does not take the saved note away", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  const notes = [{ id: "n1", text: "Patch test first" }];
+  let store;
+  let read;
+  server.on = (path, method, body) => {
+    if (path !== "leads") return null;
+    if (method === "POST") return new Promise((resolve) => { store = () => { server.leads = body.leads; server.on = null; resolve(json({ ok: true, count: 2, leads: body.leads, revision: "r2" })); }; });
+    const before = server.leads;
+    return new Promise((resolve) => { read = () => resolve(json({ leads: before, revision: "r1" })); });
+  };
+  act(() => { window.dispatchEvent(new CustomEvent("leads:changed", { detail: { workspaceEmail: user.email } })); });
+  await waitFor(() => expect(read).toBeTruthy());
+  let saving;
+  act(() => { saving = drawer.props.onUpdateLead({ ...lily, updates: notes }, { updates: notes }); });
+  await waitFor(() => expect(store).toBeTruthy());
+  await act(async () => { store(); await saving; });
+  await act(async () => { read(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(drawer.props.leads.find((lead) => lead.id === "lily").updates).toEqual(notes);
+});
+
+test("adding, changing and deleting a client is said once it is stored, with the bookings that stay", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+  server.visits = [
+    { id: "v1", lead_id: "theo", title: "Beard trim", appointment_time: "2026-12-22T16:00:00Z", timezone: "America/Toronto", status: "scheduled", done: false },
+    { id: "v2", lead_id: "theo", title: "Cut", appointment_time: "2027-01-05T16:00:00Z", timezone: "America/Toronto", status: "scheduled", done: false },
+  ];
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  act(() => form.props.onSave({ name: "Zed Tester", phone: "416 555 0119" }));
+  expect(screen.queryByText("Zed Tester added.")).toBeNull();
+  expect(await screen.findByText("Zed Tester added.")).toBeInTheDocument();
+  expect(server.leads.map((lead) => lead.name)).toContain("Zed Tester");
+  act(() => form.props.onSave({ ...lily, name: "Lily P" }));
+  expect(await screen.findByText("Lily P saved.")).toBeInTheDocument();
+  await act(async () => { await drawer.props.onDeleteLead("theo"); });
+  expect(ask).toHaveBeenLastCalledWith("Delete Theo Park? This permanently removes the client from this workspace. Their upcoming booking stays in your calendar.");
+  expect(screen.getByText("Theo Park deleted. Their upcoming booking stays in your calendar.")).toBeInTheDocument();
 });
 
 test("the tab names the page, and a page opened from a control that went with the old one starts at its title", async () => {

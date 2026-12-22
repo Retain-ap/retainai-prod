@@ -90,16 +90,20 @@ export default function Sidebar({
     if (!mobileOpen) setProfileOpen(false);
   }, [mobileOpen]);
 
-  // The account menu closes on Escape and on a press anywhere else.
+  // The account menu takes the keyboard when it opens. It closes on Escape, on
+  // a press anywhere else, and when the keyboard leaves it.
   const account = useRef(null);
+  const accountCard = useRef(null);
   useEffect(() => {
     if (!profileOpen) return undefined;
+    // The card itself: its first button may be Log out.
+    accountCard.current?.focus({ preventScroll: true });
     const onPress = (event) => {
       if (!account.current?.contains(event.target)) setProfileOpen(false);
     };
     document.addEventListener("pointerdown", onPress);
     return () => document.removeEventListener("pointerdown", onPress);
-  }, [profileOpen]);
+  }, [profileOpen, collapsed]);
 
   const handleAddToDesktop = useCallback(
     async (e) => {
@@ -230,8 +234,8 @@ export default function Sidebar({
             new KeyboardEvent("keydown", { key: "k", ctrlKey: true })
           );
         }}
-        aria-label="Search or jump to a page"
-        title="Search RetainAI (Ctrl+K)"
+        aria-label="Quick search: jump to a page"
+        title="Jump to a page (Ctrl+K)"
       >
         <LuSearch aria-hidden="true" />
         {!collapsed && <span>Quick search</span>}
@@ -272,6 +276,7 @@ export default function Sidebar({
       </nav>
 
       <div className="sidebar-foot">
+        <TabMarker active={`${section}-${collapsed}`} axis="y" />
         {capabilities.canInviteTeam && (
           <button
             type="button"
@@ -300,7 +305,9 @@ export default function Sidebar({
           {!collapsed && "Settings"}
         </button>
 
-        <div className="sidebar-account" ref={account} onKeyDown={(event) => {
+        <div className="sidebar-account" ref={account} onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setProfileOpen(false);
+        }} onKeyDown={(event) => {
           if (event.key === "Escape" && profileOpen) {
             event.stopPropagation();
             setProfileOpen(false);
@@ -308,7 +315,7 @@ export default function Sidebar({
           }
         }}>
           {profileOpen && !collapsed && (
-            <div className="sidebar-dropdown-card" role="dialog" aria-label="Account">
+            <div ref={accountCard} tabIndex={-1} className="sidebar-dropdown-card" role="dialog" aria-label="Account">
               <dl>
                 <div>
                   <dt>Business</dt>
@@ -349,7 +356,6 @@ export default function Sidebar({
             className="sidebar-profile"
             aria-haspopup="dialog"
             aria-expanded={profileOpen && !collapsed}
-            aria-label="Account menu, including Log out"
             title={collapsed ? displayName : undefined}
             onClick={toggleProfile}
           >
@@ -370,6 +376,7 @@ export default function Sidebar({
                 ) : null}
               </span>
             )}
+            <span className="ui-sr"> Account menu, including Log out</span>
             {!collapsed && <LuChevronsUpDown aria-hidden="true" className="sidebar-profile-caret" />}
           </button>
         </div>

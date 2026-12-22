@@ -9,8 +9,17 @@ export function focusInPlace(target) {
   if (!target) return;
   target.focus({ preventScroll: true });
   setTimeout(() => {
-    if (document.activeElement === target) target.scrollIntoView?.({ block: "nearest" });
+    // The whole row, not only the name in it that has the keyboard.
+    if (document.activeElement === target) (target.closest("[data-flip]") || target).scrollIntoView?.({ block: "nearest" });
   }, prefersCalm() ? 0 : MOTION.travel + 30);
+}
+
+/** Gives the keyboard to one row, by its data-flip name, or to the page's title when that row has gone. */
+export function focusRow(name) {
+  const row = name && [...document.querySelectorAll("[data-flip]")].find((item) => item.dataset.flip === name);
+  const heading = document.querySelector(".crm-main-content h1");
+  heading?.setAttribute("tabindex", "-1");
+  focusInPlace(row?.querySelector("button, a") || heading);
 }
 
 /**

@@ -155,3 +155,25 @@ test("a stalled appointment body reaches retry", async () => {
     expect(screen.getByText(/Could not refresh appointments/)).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
 });
+
+test("a booking saved from the month is confirmed as saved, and an email that did not go out stays on the page", async () => {
+  render(dashboard(member, "/app?section=calendar"));
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await act(async () => reads[0].resolve(response([])));
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add booking" }));
+  fireEvent.change(dialog.getByRole("combobox", { name: "Client" }), { target: { value: "fict" } });
+  fireEvent.click(dialog.getByRole("option", { name: "Fictional client" }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Fictional appointment" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Add booking" }));
+  await act(async () => writes[0].resolve({ ok: true, json: async () => ({
+    message: "Booking saved. Add your business mailing address in Settings before sending confirmation emails.",
+    confirmation_sent: false, confirmation_reason: "sender_address_required",
+  }) }));
+  // In the calm voice: the booking is saved.
+  await waitFor(() => expect(screen.getByText(/^Fictional client is booked for .+ at .+\. No confirmation email was sent\.$/)).toHaveAttribute("role", "status"));
+  expect(screen.getByText(/Add your business mailing address in Settings/)).toHaveTextContent("Fictional client is booked. Add your business");
+  expect(screen.getByRole("button", { name: "Open Settings" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close this message" }));
+  expect(screen.queryByText(/Add your business mailing address/)).toBeNull();
+});

@@ -34,7 +34,6 @@
   flex-wrap: nowrap;
   min-width: 0;
   margin: 0 0 -1px;
-  padding-bottom: 3px;
   border-bottom: 0;
   overflow: auto hidden;
   overscroll-behavior-inline: contain;

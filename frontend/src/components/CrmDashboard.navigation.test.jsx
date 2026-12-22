@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { BrowserRouter, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import CrmDashboard from "./CrmDashboard";
 import ProtectedRoute from "./ProtectedRoute";
 import Login from "./Login";
@@ -40,7 +40,7 @@ vi.mock("./Insights", () => ({ default: () => null }));
 vi.mock("./Invoices", () => ({ default: () => null }));
 vi.mock("./Automations", () => ({ default: () => <div>Automation playbooks</div> }));
 vi.mock("./InviteTeamModal", () => ({ default: () => null }));
-vi.mock("./RetentionCommandCenter", () => ({ default: ({ leads, onSettings, onOpenMessages, onOpenAppointments, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<output data-testid="outreach">{(leads || []).map((lead) => lead.last_outreach_at).join()}</output><button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
+vi.mock("./RetentionCommandCenter", () => ({ default: ({ leads, onSettings, onOpenMessages, onOpenAppointments, onAddBooking, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<output data-testid="outreach">{(leads || []).map((lead) => lead.last_outreach_at).join()}</output><button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onAddBooking}>Add booking</button><button onClick={() => onAddBooking("lead 1&2")}>Book this client</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
 vi.mock("./OwnerConsole", () => ({ default: () => <div>Platform owner console</div> }));
 vi.mock("./TrialCommandBar", () => ({ default: () => null }));
 
@@ -193,7 +193,7 @@ test("the owner can navigate to Overview and restore the owner landing page with
 
 test("calendar view buttons participate in browser history", async () => {
   await mount("/app?section=calendar");
-  fireEvent.click(screen.getByRole("button", { name: "Appointments", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Bookings", exact: true }));
   expect(screen.getByText("Appointment list")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("view=appointments");
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
@@ -267,6 +267,16 @@ test("the setup checklist's Add appointment opens the appointment list; contact 
   fireEvent.click(screen.getByRole("button", { name: "Setup import contacts" }));
   expect(await screen.findByText("Settings imports")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\/import$/);
+});
+
+test("Add booking opens the bookings list with the client it was pressed for", async () => {
+  await mount("/app?section=overview");
+  fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
+  expect(await screen.findByText("Appointment list")).toBeInTheDocument();
+  expect(screen.getByTestId("location")).toHaveTextContent(/^\/app\?section=calendar&view=appointments&book=new$/);
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Book this client" }));
+  expect(screen.getByTestId("location")).toHaveTextContent(/&book=lead%201%262$/);
 });
 
 test.each([
@@ -414,4 +424,65 @@ test("palette keeps keyboard focus, selects with arrows and Enter, and restores 
   expect(opener).not.toHaveFocus();
   fireEvent.keyDown(window,{key:"Escape"});
   await waitFor(() => expect(opener).toHaveFocus());
+});
+
+test("Back returns a page to where it was left, whatever the shorter page after it did to the scroll", async () => {
+  window.history.replaceState(null, "", "/app?section=dashboard");
+  const root = document.createElement("div");
+  root.id = "root";
+  document.body.append(root);
+  let height = 4000;
+  Object.defineProperty(root, "scrollHeight", { get: () => height });
+  Object.defineProperty(root, "clientHeight", { value: 800 });
+  const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+  try {
+    render(<BrowserRouter><HistoryControls /><CrmDashboard authenticatedUser={member} /></BrowserRouter>, { container: root });
+    await frame();
+    root.scrollTop = 1500;
+    fireEvent.scroll(root);
+    // The browser is at the next address before the old page has gone, and
+    // pulls the scroll up when a shorter page takes its place.
+    const go = window.history.pushState;
+    vi.spyOn(window.history, "pushState").mockImplementation(function push(...args) {
+      go.apply(this, args);
+      root.scrollTop = 26;
+      fireEvent.scroll(root);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "calendar" }));
+    expect(await screen.findByText("Calendar grid")).toBeInTheDocument();
+    await frame();
+    expect(root.scrollTop).toBe(0);
+    // The list is still being drawn when it comes back.
+    height = 900;
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    expect(await screen.findByText("Contact records")).toBeInTheDocument();
+    await frame();
+    root.scrollTop = 100;
+    height = 4000;
+    await waitFor(() => expect(root.scrollTop).toBe(1500));
+  } finally {
+    vi.restoreAllMocks();
+    root.remove();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("quick search says that it finds pages, not clients, and leads to Clients", async () => {
+  await mount("/app?section=overview");
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  const dialog = within(screen.getByRole("dialog", { name: "Command palette" }));
+  expect(dialog.getByRole("status")).toBeEmptyDOMElement();
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "Samir" } });
+  expect(dialog.getByRole("status")).toHaveTextContent("No page matches “Samir”. To find a client, search in Clients.");
+  fireEvent.click(dialog.getByRole("button", { name: "Open Clients" }));
+  expect(screen.getByText("Contact records")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the first stop for the keyboard goes past the navigation to the page's title", async () => {
+  await mount("/app?section=dashboard");
+  const title = within(screen.getByRole("main")).getByRole("heading", { level: 1, name: "Clients" });
+  fireEvent.click(screen.getByRole("link", { name: "Skip to content" }));
+  expect(title).toHaveFocus();
+  expect(screen.getByTestId("location")).toHaveTextContent("/app?section=dashboard");
 });
