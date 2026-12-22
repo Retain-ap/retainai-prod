@@ -69,13 +69,6 @@ export const htmlToText = (s) => {
 
 export const digits = (s = "") => (s || "").replace(/\D/g, "");
 
-export const fmtNA = (num) => {
-  const n = digits(num);
-  return n.length === 11 && n.startsWith("1")
-    ? `(${n.slice(1, 4)}) ${n.slice(4, 7)}-${n.slice(7)}`
-    : num || "";
-};
-
 export const FIRSTNAME = (s = "") => String(s).trim().split(/\s+/)[0] || "";
 const LOWER = (s = "") => String(s).toLowerCase();
 
@@ -559,7 +552,7 @@ function parseTemplateEchoText(text) {
   if (!raw) return null;
 
   if (/^\[template:[^\]]+\]/i.test(raw)) {
-    return { kind: "template_echo", text: "" };
+    return { kind: "template_echo", text: raw.replace(/^\[template:[^\]]+\]\s*/i, "") };
   }
 
   if (/^\s*\{[\s\S]*payload[\s\S]*text[\s\S]*\}\s*$/i.test(raw)) {
@@ -637,7 +630,8 @@ export function normalizeThreadMessages(rawMessages, userEmail, leadId) {
 
   list.forEach((m, idx) => {
     const parsed = parseTemplateEchoText(m?.text);
-    if (parsed) payloadIndexes.push({ idx, parsed });
+    if (parsed?.kind === "template_echo" && parsed.text) list[idx] = { ...m, text: parsed.text, _rendered_template: true };
+    else if (parsed) payloadIndexes.push({ idx, parsed });
   });
 
   if (!payloadIndexes.length) {

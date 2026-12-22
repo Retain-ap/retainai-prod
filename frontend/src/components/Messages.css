@@ -8,8 +8,9 @@
 .messages-page h3 { margin: 0; font-size: var(--ui-h3); line-height: 1.25; }
 /* The rules run to the edges of the page, like every list in the product. */
 .msg-layout { margin-inline: calc(var(--ui-gutter) * -1); border-top: 1px solid var(--ui-line); }
-.msg-setup > p { margin: 4px 0 16px; color: var(--ui-ink-2); }
-.msg-setup > h2 { margin: 0; font-size: var(--ui-h2); }
+.msg-setup { padding: 20px 0 32px; border-top: 1px solid var(--ui-line); }
+.msg-setup > h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
+.msg-setup > p { max-width: 62ch; margin: 8px 0 6px; color: var(--ui-ink-2); line-height: 1.55; text-wrap: pretty; }
 .msg-bad { color: var(--ui-bad); }
 
 @media (min-width: 1000px) {
@@ -136,7 +137,7 @@
 /* Their visits, on the same line as everywhere else, with its own scale. */
 .msg-visits { flex: 1 1 260px; min-width: 0; height: 3rem; margin-block: -2px; overflow: hidden; container-type: inline-size; }
 .msg-visits > div {
-  --room: 7.75rem;
+  --room: 8.5rem;
   --span: 210;
   --tx: calc(100cqw - var(--room));
   --d: calc(var(--tx) / var(--span));

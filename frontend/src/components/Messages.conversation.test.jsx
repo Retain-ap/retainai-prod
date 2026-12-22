@@ -1,8 +1,8 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Messages from "./Messages";
-import { inferParamKindsFromBody, parseApptFromText } from "./messageText";
+import { inferParamKindsFromBody, normalizeThreadMessages, parseApptFromText, pushTemplateRenderCache } from "./messageText";
 
 const owner = { email: "owner@example.com", name: "Riley Marsh", business: "Northside Hair" };
 const ada = { id: "ada", name: "Ada Example", email: "ada@example.com", phone: "+14165550101" };
@@ -29,7 +29,9 @@ beforeEach(() => {
     let data = {};
     if (url.pathname.endsWith("/health")) data = server.health;
     if (url.pathname.endsWith("/messages")) data = { messages: server.chats[id] || [] };
-    if (url.pathname.endsWith("/conversations")) {
+    if (url.pathname.includes("/api/appointments/")) data = { appointments: server.bookings || [], timezone: "UTC" };
+    if (url.pathname.endsWith("/conversations") && server.listFails) status = 503;
+    else if (url.pathname.endsWith("/conversations")) {
       data = {
         conversations: Object.fromEntries(Object.keys(server.chats).map((key) => [key, {
           count: server.chats[key].length, unread: last(key).direction === "inbound" ? 1 : 0, text: last(key).text,
@@ -174,8 +176,9 @@ test("searching the list leaves the open conversation and its draft alone", asyn
 test("a day the client asks for can be put in the calendar once, from under their message", async () => {
   server.chats.ada = [row("a2", "inbound", "Tomorrow at 3pm is perfect", 1)];
   render(<Messages user={owner} leads={[ada]} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Add to calendar" }));
-  await waitFor(() => expect(screen.queryByText(/Suggested appointment/)).toBeNull());
+  expect(await screen.findByText(/Suggested booking/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+  await waitFor(() => expect(screen.queryByText(/Suggested booking/)).toBeNull());
   const saved = global.fetch.mock.calls.filter(([url, options]) => String(url).includes("/api/appointments/") && options?.method === "POST");
   expect(saved).toHaveLength(1);
   expect(JSON.parse(saved[0][1].body)).toMatchObject({ lead_id: "ada", duration: 30, status: "scheduled" });
@@ -203,11 +206,85 @@ test("a template shows what the client will receive and goes out with every fiel
   expect(await screen.findByText(/You can write freely for 24 hours once Ada replies/)).toBeVisible();
 });
 
+test("a send the server answers with a coded failure is never offered as a plain retry", async () => {
+  server.answer = () => ({ httpStatus: 500, error: "Service temporarily unavailable", code: 2 });
+  render(<Messages user={owner} leads={[ada]} />);
+  fireEvent.change(await box(), { target: { value: "Noon works" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(/We couldn’t confirm the send/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("a template sent from anywhere is shown as the client read it", () => {
+  pushTemplateRenderCache(owner.email, "ada", "See you Friday at 3");
+  const thread = normalizeThreadMessages([
+    row("t1", "outbound", "[template:reminder] Hi Ada, see you Monday.", 5),
+    row("t2", "outbound", "[template:reminder]", 4),
+  ], owner.email, "ada");
+  expect(thread.map((item) => item.text)).toEqual(["Hi Ada, see you Monday.", "See you Friday at 3"]);
+});
+
+test("a client who does not want emails is offered a call or a text, not an email or a draft of one", async () => {
+  server.health = { graph_ok: false };
+  const props = { user: owner, onDraftFollowUp: vi.fn() };
+  const { rerender } = render(<Messages {...props} leads={[{ ...ada, email_opt_out: true }]} />);
+  expect(await screen.findByRole("link", { name: "Text Ada" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Call Ada" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Email Ada" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Draft in AI Studio" })).toBeNull();
+  expect(screen.getByText("Email is not offered because Ada does not want your emails.")).toBeVisible();
+
+  rerender(<Messages {...props} leads={[{ ...ada, phone: "", email_consent_status: "withdrawn" }]} />);
+  expect(await screen.findByRole("heading", { name: "WhatsApp isn’t connected" })).toBeVisible();
+  expect(screen.queryByText(/There is no phone number or email/)).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("on a phone the list says when the conversations could not be loaded, until they are", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const matchMedia = window.matchMedia;
+  window.matchMedia = (query) => ({ matches: query === "(max-width: 999px)", addEventListener() {}, removeEventListener() {} });
+  try {
+    server.listFails = true;
+    render(<Messages user={owner} leads={[ada, ben]} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn’t load your WhatsApp messages.");
+    server.listFails = false;
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Ada Example/ })).toHaveTextContent("Is it still at noon?");
+  } finally {
+    window.matchMedia = matchMedia;
+    vi.useRealTimers();
+  }
+});
+
+test("a client is found by a name typed without its accents", async () => {
+  render(<Messages user={owner} leads={[ada, { ...ben, name: "Benoît Bélanger" }]} />);
+  fireEvent.change(await screen.findByRole("searchbox", { name: "Search clients" }), { target: { value: "belanger" } });
+  expect(screen.getByRole("button", { name: /^Benoît Bélanger/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Ada Example/ })).toBeNull();
+});
+
+test("a phone number is written the same way however it was saved", async () => {
+  server.chats = {};
+  render(<Messages user={owner} leads={[{ ...ada, phone: "4165550101" }, ben]} />);
+  expect(await screen.findByRole("button", { name: /^Ada Example/ })).toHaveTextContent("(416) 555-0101");
+  expect(screen.getByRole("button", { name: /^Ben Example/ })).toHaveTextContent("(416) 555-0102");
+});
+
+test("a client whose first visit is still ahead is shown with it", async () => {
+  const day = new Date(Date.now() + 3 * 86400e3).toISOString().slice(0, 10);
+  server.bookings = [{ id: "v1", lead_id: "ada", appointment_time: `${day}T12:00:00Z`, status: "scheduled" }];
+  render(<Messages user={owner} leads={[ada]} />);
+  expect(await screen.findByText("First visit")).toBeVisible();
+});
+
 test("a client who opted out is offered the other ways only", async () => {
   render(<Messages user={owner} leads={[{ ...ada, wa_opt_out: true }]} />);
   expect(await screen.findByRole("heading", { name: "This client can’t receive WhatsApp messages" })).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   expect(screen.getByRole("link", { name: "Call Ada" })).toHaveAttribute("href", "tel:+14165550101");
+  screen.getAllByRole("link").forEach((link) => expect(link).not.toHaveClass("primary"));
 });
 
 test("a client without a number or email says what is missing", async () => {

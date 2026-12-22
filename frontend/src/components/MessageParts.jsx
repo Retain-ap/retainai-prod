@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LuArrowDown, LuSearch } from "react-icons/lu";
 import { EASE_OUT, MOTION, prefersCalm } from "../motion";
+import { fold, formatPhone } from "./clientText";
+import { emailPermission, mayDraft } from "./emailPermission";
 import FlipScope from "./FlipScope";
 import TabMarker from "./TabMarker";
-import { FIRSTNAME, fieldHintForKind, fmtNA, friendlyLabelForKind, languageName, shownText, templateParts, templateTitle } from "./messageText";
+import { FIRSTNAME, fieldHintForKind, friendlyLabelForKind, languageName, shownText, templateParts, templateTitle } from "./messageText";
 
 // The pieces Messages is laid out from. Each one shows what it is given; the
 // requests and the rules about what may be sent are in Messages.jsx.
@@ -73,7 +75,7 @@ function ClientRow({ client, talk, chosen, onOpen }) {
   const waiting = Number(talk?.unread || 0) > 0;
   const failed = talk?.status === "failed";
   const text = shownText(talk?.text);
-  const number = fmtNA(client.whatsapp || client.phone);
+  const number = formatPhone(client.whatsapp || client.phone);
   return (
     <li data-flip={client.id}>
       <button
@@ -98,9 +100,9 @@ function ClientRow({ client, talk, chosen, onOpen }) {
 export function ClientList({ clients, talks, chosenId, covered, search, onSearch, onOpen, notice }) {
   const list = useRef(null);
   const field = useRef(null);
-  const wanted = search.trim().toLowerCase();
+  const wanted = fold(search.trim());
   const shown = wanted
-    ? clients.filter((client) => [client.name, client.email, client.phone, client.whatsapp].some((value) => String(value || "").toLowerCase().includes(wanted)))
+    ? clients.filter((client) => [client.name, client.email, client.phone, client.whatsapp].some((value) => fold(value).includes(wanted)))
     : clients;
   const talking = shown.filter((client) => talks[String(client.id)]?.count);
   const others = shown.filter((client) => !talks[String(client.id)]?.count);
@@ -422,7 +424,8 @@ const dialable = (phone) => String(phone || "").replace(/[^+0-9]/g, "");
 export function OtherWays({ client, draft = "", lead = true, onDraft }) {
   const words = encodeURIComponent(draft.trim());
   const phone = dialable(client?.phone || client?.whatsapp);
-  const email = client?.email && !client.email_delivery ? client.email : "";
+  const unwanted = Boolean(client?.email) && emailPermission(client) === "withdrawn";
+  const email = mayDraft(client) ? client.email : "";
   const text = phone ? { key: "text", verb: "Text", href: `sms:${phone}${words ? `?&body=${words}` : ""}` } : null;
   const mail = email ? { key: "email", verb: "Email", href: `mailto:${email}${words ? `?body=${words}` : ""}` } : null;
   const call = phone ? { key: "call", verb: "Call", href: `tel:${phone}` } : null;
@@ -436,12 +439,13 @@ export function OtherWays({ client, draft = "", lead = true, onDraft }) {
             // The name gives way on a phone, so the three stay side by side.
             <a key={way.key} className={`product-button${lead && index === 0 ? " primary" : ""}`} href={way.href}>{way.verb}{" "}<span>{callName(client)}</span></a>
           ))}
-          {onDraft ? <button type="button" className="product-button quiet" onClick={onDraft}>Draft in AI Studio</button> : null}
+          {onDraft && !unwanted ? <button type="button" className="product-button quiet" onClick={onDraft}>Draft in AI Studio</button> : null}
         </div>
-      ) : (
+      ) : unwanted ? null : (
         <p>There is no phone number or email for {callName(client)} yet. Add one in Clients.</p>
       )}
-      {client?.email && client.email_delivery ? <p className="ui-hint">Email is not offered. {client.email_delivery.reason}</p> : null}
+      {unwanted ? <p className="ui-hint">Email is not offered because {callName(client)} does not want your emails.</p>
+        : client?.email && client.email_delivery ? <p className="ui-hint">Email is not offered. {client.email_delivery.reason}</p> : null}
     </>
   );
 }

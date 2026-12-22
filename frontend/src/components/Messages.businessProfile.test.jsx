@@ -124,7 +124,7 @@ test.each(["owner", "member"])("disconnected WhatsApp for %s keeps email and tex
 test("empty list opens add client", () => {
   const add = vi.fn();
   render(<Messages user={owner} leads={[]} onAddClient={add} />);
-  fireEvent.click(screen.getByRole("button", { name: "Add a client" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add your first client" }));
   expect(add).toHaveBeenCalled();
 });
 
