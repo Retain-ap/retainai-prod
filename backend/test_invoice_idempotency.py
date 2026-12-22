@@ -34,7 +34,7 @@ class InvoiceIdempotencyTests(unittest.TestCase):
         users = {self.owner: {"email": self.owner, "role": "owner", "status": "active", "security_version": 0,
                               "stripe_account_id": "acct_owner"}}
         self.users = users
-        self.account = self.enterContext(patch.object(retainai.stripe.Account, "retrieve",
+        self.account = self.enterContext(patch.object(retainai.stripe_readiness, "_retrieve",
             return_value=SimpleNamespace(charges_enabled=True, details_submitted=True)))
         self.enterContext(patch.object(retainai, "DATA_ROOT", self.enterContext(tempfile.TemporaryDirectory())))
         patcher = patch.object(retainai, "load_users", return_value=users)

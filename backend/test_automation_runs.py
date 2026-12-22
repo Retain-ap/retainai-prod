@@ -45,6 +45,7 @@ class AutomationRuns(unittest.TestCase):
             _workspace_sender_details=lambda *args: {"address": "1 Main", "contact": self.owner},
             _email_unsubscribe_url=Mock(return_value=""), send_email_sendgrid_auto=self.mail,
             add_notification=self.notify, record_followup=Mock(), append_chat_message=self.chat,
+            wa_credentials=Mock(return_value={"token": "test", "phone_id": "own", "source": "workspace"}),
             wa_send_template=self.wa, wa_send_text=self.wa, within_24h=Mock(return_value=True),
             choose_wa_template=Mock(return_value=("approved", "en", 0, {}))))
         self.enterContext(patch.dict(api._MSG_CACHE, {}))
@@ -76,6 +77,23 @@ class AutomationRuns(unittest.TestCase):
             self.wa.reset_mock()
             receipts = api.dispatch_safety.read_state(api.FILE_EMAIL_DISPATCH)["workspaces"][self.owner]
             self.assertTrue(all(r["provider_id"] == "wamid.1" and r["status"] == "sent" for r in receipts.values()))
+
+    def test_whatsapp_waits_for_a_connection_with_one_notice(self):
+        self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]
+        api.wa_credentials.return_value = {"token": "", "phone_id": "", "source": "disconnected"}
+        def saved():
+            return {self.owner: [{"subject": c.kwargs["subject"], "message": c.kwargs["message"],
+                                  "timestamp": self.now.isoformat()} for c in self.notify.call_args_list]}
+        with patch.object(api, "load_notifications", saved):
+            self.tick()
+            self.tick()
+        self.wa.assert_not_called()
+        self.assertEqual(self.runs()["c"]["step"], 0)
+        self.assertEqual(self.notify.call_count, 1)
+        api.wa_credentials.return_value = {"token": "test", "phone_id": "own", "source": "workspace"}
+        self.now += datetime.timedelta(hours=2)
+        self.tick()
+        self.wa.assert_called_once()
 
     def test_whatsapp_timeout_is_held(self):
         self.flow["steps"] = [{"type": "send_whatsapp", "text": "Hello"}]

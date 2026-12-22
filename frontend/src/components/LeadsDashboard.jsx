@@ -170,9 +170,9 @@ export default function LeadsDashboard({ clientFeed, appointmentFeed,
           filteredLeads.map((lead) => {
             const active = drawerLead?.id === lead.id;
 
-            const { status } = activity.get(lead);
+            const { status, last } = activity.get(lead);
             const badgeColor =
-              status === "cold"
+              !last ? UI.BADGE_WARN : status === "cold"
                 ? UI.BADGE_COLD
                 : status === "warning"
                 ? UI.BADGE_WARN
@@ -266,7 +266,7 @@ export default function LeadsDashboard({ clientFeed, appointmentFeed,
                       textAlign: "center",
                     }}
                   >
-                    {status === "cold"
+                    {!last ? "No contact yet" : status === "cold"
                       ? "Overdue"
                       : status === "warning"
                       ? "Follow Up"

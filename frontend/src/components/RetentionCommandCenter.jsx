@@ -1,4 +1,4 @@
-import { upcomingWeek, appointmentName } from "./myDay";
+import { upcomingWeek, appointmentName, greeting } from "./myDay";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import { clientActivity } from "./clientActivity";
 import React, { useMemo, useState } from "react";
@@ -182,7 +182,7 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
       <header className="product-hero">
         <div>
           <div className="product-eyebrow">Your daily command center</div>
-          <h1>Good morning{firstName ? `, ${firstName}` : ""}.</h1>
+          <h1>{greeting(new Date(), workspaceTimeZone)}{firstName ? `, ${firstName}` : ""}.</h1>
           <p>Here is the clearest path to stronger relationships and more repeat revenue today.</p>
         </div>
         <button className="product-button primary" onClick={() => onOpenMessages?.()}>

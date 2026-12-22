@@ -35,6 +35,20 @@ test("offline navigation returns its own retry page even with empty caches", asy
   expect(respondWith).toHaveBeenCalledTimes(1);
 });
 
+test("an online navigation is fetched untouched, as browsers refuse to rebuild one", async () => {
+  const listeners = {};
+  const self = {addEventListener: (event, fn) => { listeners[event] = fn; }};
+  const online = vi.fn().mockResolvedValue("page");
+  vm.runInNewContext(fs.readFileSync("public/service-worker.js","utf8"), {
+    self, URL, Response, fetch:online, caches:{}, setTimeout, clearTimeout,
+  });
+  const request = {method:"GET",url:"https://example.test/app",mode:"navigate"};
+  const respondWith = vi.fn();
+  listeners.fetch({request,respondWith});
+  expect(await respondWith.mock.calls[0][0]).toBe("page");
+  expect(online.mock.calls[0]).toEqual([request]);
+});
+
 test("render failures offer workspace reload", () => {
   function Broken() { throw new Error("chunk failed"); }
   const log = vi.spyOn(console,"error").mockImplementation(() => {});

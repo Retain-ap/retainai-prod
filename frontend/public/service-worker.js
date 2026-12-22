@@ -97,10 +97,13 @@ self.addEventListener("fetch", (event) => {
 
   if (isNavigationRequest(req) && !looksLikeStaticAsset(url)) {
     event.respondWith((async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      // Race a timer instead of passing options: browsers may refuse to rebuild
+      // a navigation request, which would show this page while online.
+      let timer;
       try {
-        return await fetch(req, { signal: controller.signal });
+        return await Promise.race([fetch(req), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), 12000);
+        })]);
       } catch {
         return offlinePage();
       } finally {

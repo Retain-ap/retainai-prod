@@ -52,12 +52,13 @@ export default function SignOutGate({ children, workspace = false }) {
   const [pending, setPending] = useState(locked);
   const [finished, setFinished] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     function changed(event) {
       if (event.key !== key) return;
       clearClientCache();
-      if (event.newValue) { setFinished(false); setPending(true); }
+      if (event.newValue) { setFinished(false); setFailed(false); setPending(true); }
       else setFinished(true);
     }
     window.addEventListener("storage", changed);
@@ -67,7 +68,11 @@ export default function SignOutGate({ children, workspace = false }) {
   useEffect(() => {
     if (!pending || finished) return;
     let active = true;
-    const run = () => retry().then(ok => { if (active && ok) setFinished(true); });
+    const run = () => retry().then(ok => {
+      if (!active) return;
+      if (ok) setFinished(true);
+      else setFailed(true);
+    });
     run();
     window.addEventListener("online", run);
     return () => {
@@ -78,6 +83,7 @@ export default function SignOutGate({ children, workspace = false }) {
 
   if (finished && workspace) return <Navigate to="/login" replace />;
   if (!pending || finished) return children;
+  if (!failed) return <div className="auth-gate" role="status"><p>Signing you out…</p></div>;
   return (
     <div className="auth-gate" role="alert">
       <h1>Signed out on this device</h1>

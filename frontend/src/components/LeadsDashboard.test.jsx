@@ -58,12 +58,18 @@ test("without a handler a choice still opens its import guide, never OAuth", asy
   }
 });
 
+test("only a client contacted long ago is overdue", () => {
+  render(<LeadsDashboard leads={[{id:"1",name:"New"},{id:"2",name:"Old",last_reply_at:"2026-01-05T10:00:00Z"}]} />);
+  expect(screen.getAllByText("Overdue")).toHaveLength(1);
+  expect(screen.getAllByText("No contact yet")).toHaveLength(1);
+});
+
 test("attention filter ignores stale status and includes every overdue client", () => {
   const leads = Array.from({length: 24}, (_, i) => ({id: String(i), name: "Old " + i, status: "active"}));
   leads.push({id:"25", name:"Recent", status:"cold", last_reply_at:new Date().toISOString()});
   render(<LeadsDashboard leads={leads} attentionOnly />);
   expect(screen.queryByText("Recent")).toBeNull();
-  expect(screen.getAllByText("Overdue")).toHaveLength(24);
+  expect(screen.getAllByText("No contact yet")).toHaveLength(24);
 });
 
 test("failed client list distinguishes unknown and stale results and retries", () => {

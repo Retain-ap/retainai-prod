@@ -57,3 +57,20 @@ test.each([true,false])("trial uses the correct billing action with profile %s",
   rerender(<TrialCommandBar user={{...trial,trialDaysRemaining:2,role:"member"}} />);
   expect(screen.queryByRole("complementary")).toBeNull();
 });
+
+test("a failed payment asks the owner for a new card and can't be dismissed", async () => {
+  render(<TrialCommandBar user={{...user,paymentProblem:true,hasBillingProfile:true}} />);
+  expect(screen.getByText(/last payment didn't go through/)).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Dismiss for today"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Update card"}));
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("billing/portal"),expect.objectContaining({method:"POST"}));
+  await screen.findByRole("alert");
+});
+
+test("returning from a cancelled checkout confirms nothing was charged", () => {
+  window.history.pushState({}, "", "/app?billing=canceled");
+  try {
+    render(<TrialCommandBar user={{...user,trialActive:true,trialEndsAt:"2027-01-15T16:00:00Z",trialDaysRemaining:8}} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("haven't been charged");
+  } finally { window.history.pushState({}, "", "/"); }
+});

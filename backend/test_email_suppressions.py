@@ -107,6 +107,7 @@ class SuppressionTests(unittest.TestCase):
         self.seed()
         profile = {"businessName": "Studio", "mailingAddress": "123 Main", "businessContact": self.owner}
         with patch.object(a, "_connected_acct_for", return_value=("owner", self.owner, profile, "acct")), \
+                patch.object(a.stripe_readiness, "status", return_value="ready"), \
                 patch.object(a.stripe.Customer, "list", side_effect=AssertionError()) as customers, \
                 patch.object(a.stripe.Invoice, "retrieve", return_value=Mock(
                     currency="cad", total=1200, customer={"email": self.address}, metadata={},

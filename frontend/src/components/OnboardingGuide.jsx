@@ -28,22 +28,20 @@ export default function OnboardingGuide({ user, onSettings }) {
     }
     check("google/status/" + encodeURIComponent(user.email), "calendar", data => data.connected);
     check("integrations/whatsapp", "whatsapp", data => data.connected);
-    if (user.stripe_connected || user.stripe_account_id) {
-      check("stripe/account", "stripe", data => (data.account || data).charges_enabled === true);
-    }
     check("team/invites", "team", data => data.invites?.length);
     check("team/members", "team", data => data.members?.some(member => member.role !== "owner"));
     return () => controller.abort();
-  }, [user.email, user.stripe_account_id, user.stripe_connected]);
+  }, [user.email]);
 
+  const done = { ...ready, stripe: user.stripe_connected === true };
   return options.map(([id, label, tab]) => skipped.includes(id) ? null : (
-    <li key={id} className={ready[id] ? "optional done" : "optional"}>
-      {ready[id] ? <FaCheckCircle aria-hidden="true" /> : <FaRegCircle aria-hidden="true" />}
-      <span>{ready[id] ? label + " · Done" :
+    <li key={id} className={done[id] ? "optional done" : "optional"}>
+      {done[id] ? <FaCheckCircle aria-hidden="true" /> : <FaRegCircle aria-hidden="true" />}
+      <span>{done[id] ? label + " · Done" :
         <button className="product-button" onClick={() => onSettings(tab)}>{label}</button>}
         <small>Optional</small>
       </span>
-      {!ready[id] && <button className="product-button" aria-label={"Skip " + label} onClick={() => {
+      {!done[id] && <button className="product-button" aria-label={"Skip " + label} onClick={() => {
         writeLocal(key + id, "1");
         setSkipped(previous => [...previous, id]);
       }}>Skip</button>}
