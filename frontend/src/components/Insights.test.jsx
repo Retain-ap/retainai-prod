@@ -52,9 +52,39 @@ test("who is drifting links to the same list in Clients", () => {
 });
 
 test("sources count new clients and how many came back", () => {
-  render(<Insights {...feeds} leads={leads} events={events} />);
+  const more = [...leads, { id: "d", name: "Di Fox", source: "Instagram", createdAt: "2026-06-01T12:00:00Z" }];
+  render(<Insights {...feeds} leads={more} events={events} />);
   expect(screen.getByRole("heading", { name: "Instagram brought the most new clients" })).toBeInTheDocument();
-  expect(screen.getByText("3 new clients in the last 12 months. All of them have come back for a second visit so far.")).toBeInTheDocument();
+  expect(screen.getByText("4 new clients in the last 12 months. 3 of them have come back for a second visit.")).toBeInTheDocument();
+});
+
+test("a lead of one client is not a finding about sources", () => {
+  render(<Insights {...feeds} leads={leads} events={events} />);
+  expect(screen.getByRole("heading", { name: "New clients came almost evenly from 2 sources" })).toBeInTheDocument();
+});
+
+test("a month with bookings nobody marked is not called a drop", () => {
+  const open = (lead_id, date) => ({ lead_id, date, time: "10:00", status: "scheduled" });
+  const quiet = ["d", "e", "f"].map((id) => ({ id, name: id }));
+  const was = quiet.flatMap(({ id }) => [visit(id, "2026-01-05"), visit(id, "2026-05-04")]);
+  const { rerender } = render(<Insights {...feeds} leads={quiet} events={was} />);
+  expect(screen.getByRole("heading", { name: "Fewer regulars are coming back" })).toBeInTheDocument();
+  rerender(<Insights {...feeds} leads={quiet} events={[...was, open("d", "2026-06-03"), open("e", "2026-06-04"), open("f", "2026-06-05"), open("f", "2026-06-20")]} />);
+  expect(screen.getByRole("heading", { name: "June may be busier than it looks" })).toBeInTheDocument();
+  expect(screen.getByText("3 past bookings in June are not marked completed, no-show or cancelled in Calendar, so more clients may have come back.")).toBeInTheDocument();
+});
+
+test("a few days late is not called drifting away", () => {
+  const late = [visit("a", "2026-04-29"), visit("a", "2026-05-13"), visit("a", "2026-05-25")];
+  render(<Insights {...feeds} leads={leads.slice(0, 1)} events={late} />);
+  expect(screen.getByRole("heading", { name: "Ana Roy is just past their usual visit" })).toBeInTheDocument();
+});
+
+test("showing everyone keeps the keyboard at the first new name", () => {
+  const many = Array.from({ length: 14 }, (_, index) => ({ id: `m${index}`, name: `Client ${String(index).padStart(2, "0")}` }));
+  render(<Insights {...feeds} leads={many} events={many.flatMap(({ id }) => [visit(id, "2026-05-01"), visit(id, "2026-06-05")])} onOpenClient={() => {}} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Show all 14" })[0]);
+  expect(screen.getByRole("button", { name: "Client 12" })).toHaveFocus();
 });
 
 test("with too few months it says when the comparison starts and draws no chart", () => {

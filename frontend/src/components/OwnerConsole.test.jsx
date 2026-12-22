@@ -225,3 +225,61 @@ test("the platform owner's own account offers no way to lock itself out", async 
   expect(within(panel).getByRole("button", { name: "Download" })).toBeInTheDocument();
   for (const name of ["Suspend", "Archive", "Delete now", "Schedule deletion"]) expect(within(panel).queryByRole("button", { name })).toBeNull();
 });
+
+test("a pressed button keeps the keyboard's place while it works, and a second press does nothing", async () => {
+  const sent = serve([shop()]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+  const signOut = await screen.findByRole("button", { name: "Sign out" });
+  signOut.focus();
+  fireEvent.click(signOut);
+  expect(signOut).toHaveAttribute("aria-disabled", "true");
+  expect(signOut).toHaveAccessibleName("Signing out");
+  fireEvent.click(signOut);
+  await waitFor(() => expect(signOut).not.toHaveAttribute("aria-disabled"));
+  expect(signOut).toHaveFocus();
+  expect(sent).toHaveLength(1);
+});
+
+test("Escape takes back a typed confirmation and leaves the account open", async () => {
+  serve([shop()]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Schedule deletion" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Type shop@example.com to confirm" }), { key: "Escape" });
+  expect(screen.getByRole("dialog", { name: "Shop" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Schedule deletion" })).toHaveFocus();
+});
+
+test("a closed account shows no trial days", async () => {
+  serve([shop({ status: "canceled", plan: "Pro", trial_days_remaining: 10 })]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  const row = await screen.findByRole("row", { name: /Shop/ });
+  expect(within(row).getByText("Cancelled")).toBeInTheDocument();
+  expect(within(row).getByText("Pro")).toBeInTheDocument();
+  expect(within(row).queryByText(/of trial left/)).toBeNull();
+});
+
+test("a failed template check is explained beside its button", async () => {
+  global.fetch = vi.fn().mockImplementation((url) => Promise.resolve(String(url).includes("email-templates")
+    ? response({ error: "SendGrid isn't configured on this server." }, 503)
+    : response({ accounts: [], queue: [], backups: [], audit: [], checks: {}, recorded_mrr: {}, integrations: {} })));
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "System health" }));
+  const section = screen.getByRole("region", { name: "Customer email templates" });
+  fireEvent.click(within(section).getByRole("button", { name: "Check templates" }));
+  expect(await within(section).findByRole("alert")).toHaveTextContent("SendGrid isn't configured on this server.");
+});
+
+test("the audit log says what was done in plain words", async () => {
+  global.fetch = vi.fn().mockImplementation((url) => Promise.resolve(response(String(url).includes("owner/audit")
+    ? { audit: [{ id: "1", actor: "owner@example.com", action: "revoke_complimentary", target: "shop@example.com", timestamp: "2026-12-01T10:00:00Z", details: { access_revoked: true } }] }
+    : { accounts: [], queue: [], backups: [], checks: {}, recorded_mrr: {}, integrations: {} })));
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Audit log" }));
+  expect(await screen.findByText("Free access ended")).toBeInTheDocument();
+  expect(screen.queryByText(/revoke/i)).toBeNull();
+});

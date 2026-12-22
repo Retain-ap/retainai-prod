@@ -29,7 +29,7 @@
 /* ---------- months ---------- */
 .insights-evidence { min-width: 0; }
 .insights-months {
-  --plot: 208px;
+  --plot: calc(8rem + 80px);
   position: relative;
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
@@ -78,8 +78,9 @@
 .insights-swatch.is-open { border: 1.5px solid var(--ui-action); background: var(--ui-page); }
 
 .insights-month-people { margin-top: 16px; }
-.insights-month-people > p { margin: 0; font-weight: 600; }
+.insights-people-title { margin: 0; font-weight: 600; }
 .insights-people { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; margin: 0; padding: 0; list-style: none; }
+.insights-people:focus { outline: none; }
 .insights-people li { min-width: 0; overflow-wrap: anywhere; line-height: 1.75; }
 .insights-people .ui-link { font-weight: 500; }
 
@@ -123,7 +124,11 @@
 .insights-drift-who { min-width: 0; padding: 8px 12px 8px 0; }
 .insights-stretch { align-self: stretch; }
 .insights-stretch u { position: absolute; top: 0; bottom: 0; left: calc(var(--tx) + var(--n) * var(--d)); width: 1px; background: var(--ui-line); }
-.insights-drift-late { padding-left: 16px; font-stretch: 84%; font-variant-numeric: tabular-nums; font-weight: 650; white-space: nowrap; }
+/* The names start at the edge of the row, so the ring goes around it. */
+.insights-drift button.va-name:focus-visible::after { outline-offset: 2px; }
+/* The wait ends today: a rule closes it, like the Today rule on the visit lines. */
+.insights-stretch .vl-bar::after { content: ""; position: absolute; top: -6px; right: -1px; bottom: -6px; width: 1.5px; background: var(--ui-ink); }
+.insights-drift-late { padding-left: 16px; text-align: right; font-stretch: 84%; font-variant-numeric: tabular-nums; font-weight: 650; white-space: nowrap; }
 @media (hover: hover) {
   .insights-drift li:has(button):hover { background: var(--ui-field); }
 }
@@ -176,14 +181,14 @@
 .insights-empty dl div { padding: 12px 0; border-top: 1px solid var(--ui-line); }
 .insights-empty dl div:first-child { border-top: 0; }
 .insights-empty dt { font-weight: 650; }
-.insights-empty dd { margin: 2px 0 0; color: var(--ui-ink-2); }
+.insights-empty dd { margin: 2px 0 0; color: var(--ui-ink-2); text-wrap: pretty; }
 
 /* ---------- iPad portrait and phones: the sentence, its chart, then the notes ---------- */
 @container insights (max-width: 860px) {
   .insights-finding { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 26px 0 30px; }
   .insights-says { display: contents; }
   .insights-says > .product-button { align-self: flex-start; }
-  .insights-says p { max-width: 65ch; margin-top: 8px; }
+  .insights-says p { max-width: 65ch; margin-top: 8px; text-wrap: balance; }
   .insights-says .insights-basis,
   .insights-says .insights-links { order: 1; margin-top: 14px; }
   .insights-evidence,
@@ -191,7 +196,7 @@
   .insights-sources { margin-top: 18px; }
 }
 @container insights (max-width: 560px) {
-  .insights-months { --plot: 172px; }
+  .insights-months { --plot: calc(6rem + 76px); }
   .insights-column .insights-bar { width: 72%; }
   .insights-month-name { font-stretch: 75%; }
   .insights-people { gap: 0 18px; }
@@ -213,6 +218,6 @@
   .insights-drift li { grid-template-columns: minmax(0, 1fr); }
   .insights-sources summary { grid-template-columns: minmax(0, 1fr) 20px; }
   .insights-sources summary > svg { grid-column: 2; grid-row: 1; }
-  .insights-drift-late { grid-column: 1; grid-row: auto; padding: 0; }
+  .insights-drift-late { grid-column: 1; grid-row: auto; padding: 0; text-align: left; }
   .insights-source-words { grid-column: 1 / -1; text-align: left; }
 }
