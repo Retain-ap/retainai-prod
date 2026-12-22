@@ -106,6 +106,13 @@ test("empty Insights offers clients without a health verdict", () => {
   expect(open).toHaveBeenCalled();
 });
 
+test("a name or phone saved as a number is listed with the others", () => {
+  render(<LeadsDashboard leads={[{ id: "1", name: 1001 }, { id: "2", phone: 4165550117 }, { id: "3", phone: 5550117 }, { id: "4", name: "Ana" }]} />);
+  expect(screen.getByRole("button", { name: "1001" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "(416) 555-0117" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "5550117" })).toBeInTheDocument();
+});
+
 test("overdue row has a plain action", () => {
   render(<LeadsDashboard leads={[{id:"a",name:"Ann"}]} attentionOnly />);
   expect(screen.getByRole("button",{name: /^Mark as contacted/ })).toBeInTheDocument();

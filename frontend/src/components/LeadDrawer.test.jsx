@@ -430,6 +430,36 @@ describe("what can be done for one client", () => {
     vi.unstubAllGlobals();
   });
 
+  test.each([
+    ["address changes", { email: "new@example.test", email_consent_status: "unknown" }],
+    ["permission changes", { email_consent_status: "unknown", email_consent_updated_at: "2026-12-22T10:00:00Z" }],
+  ])("a permission chosen but not saved is dropped when the client's %s elsewhere", (_what, change) => {
+    const answers = vi.fn();
+    vi.stubGlobal("fetch", answers);
+    const client = { ...lily, email_consent_status: "unknown" };
+    const { rerender } = render(<LeadDrawer lead={client} visits={late} today={today} />);
+    const select = screen.getByLabelText("Follow-up email status");
+    fireEvent.change(select, { target: { value: "confirmed" } });
+    // Read again with nothing new for them: the choice stays.
+    rerender(<LeadDrawer lead={{ ...client, last_contacted: "2026-12-21T10:00:00Z" }} visits={late} today={today} />);
+    expect(screen.getByRole("button", { name: "Save permission" })).toBeInTheDocument();
+    rerender(<LeadDrawer lead={{ ...client, ...change }} visits={late} today={today} />);
+    expect(select).toHaveValue("unknown");
+    expect(screen.queryByRole("button", { name: "Save permission" })).toBeNull();
+    expect(answers).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  test("a phone saved as a number can be read, called and edited", () => {
+    const client = { id: "n", name: "Nia", phone: 4165550117 };
+    const { unmount } = render(<LeadDrawer lead={client} visits={late} today={today} />);
+    expect(screen.getByText("(416) 555-0117")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Text" })).toHaveAttribute("href", "sms:4165550117");
+    unmount();
+    render(<LeadModal lead={client} tags={[]} onSave={vi.fn()} />);
+    expect(screen.getByLabelText("Phone number")).toHaveValue("4165550117");
+  });
+
   test("Book opens a booking for this client, or the list where there is no form", () => {
     const add = vi.fn();
     const list = vi.fn();
@@ -468,6 +498,33 @@ describe("what can be done for one client", () => {
     await act(async () => finish());
     expect(screen.getByRole("button", { name: "Delete client" })).toBeInTheDocument();
     expect(screen.getByText("28 days")).toBeInTheDocument();
+  });
+
+  test("a slow delete closes the panel of its own client only", async () => {
+    const finish = {};
+    const theo = { id: "t", name: "Theo" };
+    const opened = {};
+    function Live() {
+      const [open, setOpen] = React.useState(lily);
+      Object.assign(opened, { set: setOpen, client: open });
+      return (
+        <ClientDrawer
+          lead={open} setLead={setOpen} leads={[lily, theo]} timeZone="UTC" appointments={[]}
+          onDeleteLead={(id) => new Promise((resolve) => { finish[id] = resolve; })}
+        />
+      );
+    }
+    render(<Live />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete client" }));
+    act(() => opened.set(theo));
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to" } });
+    await act(async () => finish.l(true));
+    expect(opened.client).toBe(theo);
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Allergic to");
+    fireEvent.click(screen.getByRole("button", { name: "Delete client" }));
+    await act(async () => finish.t(true));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test("a birthday stays on its own day", () => {

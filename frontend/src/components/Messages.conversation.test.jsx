@@ -288,6 +288,12 @@ test("a phone number is written the same way however it was saved", async () => 
   expect(screen.getByRole("button", { name: /^Ben Example/ })).toHaveTextContent("(416) 555-0102");
 });
 
+test("a phone saved as a number opens like any other", async () => {
+  render(<Messages user={owner} leads={[{ ...ada, phone: 14165550101 }]} />);
+  expect(await box()).toBeInTheDocument();
+  expect(await screen.findByRole("log")).toHaveTextContent("Is it still at noon?");
+});
+
 test("a client whose first visit is still ahead is shown with it", async () => {
   const day = new Date(Date.now() + 3 * 86400e3).toISOString().slice(0, 10);
   server.bookings = [{ id: "v1", lead_id: "ada", appointment_time: `${day}T12:00:00Z`, status: "scheduled" }];

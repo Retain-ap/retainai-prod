@@ -41,7 +41,7 @@ const TABS = [
 const RANK = { due: 0, quiet: 1, soon: 2, waiting: 3 };
 const rank = (group) => RANK[group] ?? 4;
 
-const nameOf = (lead) => lead.name || lead.email || formatPhone(lead.phone) || "Unnamed client";
+const nameOf = (lead) => String(lead.name || lead.email || formatPhone(lead.phone) || "Unnamed client");
 const keyOf = (lead) => String(lead.id || lead.email || "");
 // The name a row goes by on the page, the same one Today gives it.
 const rowId = (key) => `c-${key}`;

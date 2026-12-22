@@ -42,7 +42,9 @@ export default function ClientDrawer({
         onEditLead?.(client);
       }}
       onDelete={async () => {
-        if (await onDeleteLead?.(client?.id)) close();
+        const gone = client?.id;
+        // Someone else may have been opened while this one was being deleted.
+        if (await onDeleteLead?.(gone)) setLead((open) => (String(open?.id) === String(gone) ? null : open));
       }}
       onContacted={onContactedLead ? () => onContactedLead(client) : undefined}
       onDraftFollowUp={onDraftFollowUp}

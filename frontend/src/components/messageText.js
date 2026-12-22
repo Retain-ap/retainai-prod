@@ -67,7 +67,7 @@ export const htmlToText = (s) => {
   return t.trim();
 };
 
-export const digits = (s = "") => (s || "").replace(/\D/g, "");
+export const digits = (s = "") => String(s || "").replace(/\D/g, "");
 
 export const FIRSTNAME = (s = "") => String(s).trim().split(/\s+/)[0] || "";
 const LOWER = (s = "") => String(s).toLowerCase();
@@ -397,7 +397,7 @@ export function inferParamKindsFromBody(bodyText, count, templateName = "") {
 function valueForKind(kind, { user, lead, input, suggestion }) {
   switch (kind) {
     case "lead_name":
-      return FIRSTNAME(lead?.name) || lead?.name || (lead?.email ? lead.email.split("@")[0] : "") || "there";
+      return FIRSTNAME(lead?.name) || lead?.name || String(lead?.email || "").split("@")[0] || "there";
     case "user_name":
       return user?.name || "";
     case "provider_name":
