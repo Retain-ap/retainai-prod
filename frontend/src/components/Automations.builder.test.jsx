@@ -1,15 +1,16 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Automations from "./Automations";
 import api from "./AutomationsService";
+import { NoticeProvider } from "./Notices";
 
 vi.mock("./AutomationsService", () => ({
   __esModule: true,
   default: Object.fromEntries([
     "getTemplates", "getProfile", "getWATemplates", "getHealth", "listFlows",
     "getHistory", "getDashboard", "createFlow", "updateFlow", "enableFlow",
-    "dryRun", "executeNow",
+    "deleteFlow", "dryRun", "executeNow",
   ].map((name) => [name, vi.fn()])),
 }));
 
@@ -50,11 +51,20 @@ beforeEach(() => {
     flows = flows.map((item) => item.id === id ? saved : item);
     return { flow: copy(saved) };
   });
+  api.deleteFlow.mockImplementation(async (_, id) => {
+    flows = flows.filter((item) => item.id !== id);
+    return { ok: true };
+  });
   api.dryRun.mockResolvedValue({ would: [] });
   api.executeNow.mockResolvedValue({ did: [] });
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+// What a change says afterwards is a message in the workspace, not on the page.
+const show = (as = user) => render(<NoticeProvider><Automations user={as} /></NoticeProvider>);
+const said = (text) => waitFor(() => expect(screen.getAllByRole("status").some((item) => item.textContent.includes(text))).toBe(true));
+const dialog = () => screen.findByRole("dialog");
 
 test.each([
   ["scheduler_status_unknown", "Scheduler status is unavailable."],
@@ -62,41 +72,41 @@ test.each([
   ["scheduler_offline", "Automatic scheduling needs attention."],
 ])("distinguishes enabled scheduler state %s from paused", async (status, message) => {
   api.getHealth.mockResolvedValue({ ok: false, scheduler_enabled: true, status });
-  render(<Automations user={user} />);
+  show();
   expect(await screen.findByText(message)).toBeInTheDocument();
   expect(screen.queryByText("Automatic sending is paused.")).not.toBeInTheDocument();
-  expect(screen.queryByText("Automation engine online.")).not.toBeInTheDocument();
+  expect(screen.queryByText("Automatic sending is on.")).not.toBeInTheDocument();
 });
 
 test("recognizes the scheduler owned by another worker", async () => {
   api.getHealth.mockResolvedValue({ ok: true, scheduler_enabled: true, status: "owned_by_another_worker" });
-  render(<Automations user={user} />);
-  expect(await screen.findByText("Automation engine online.")).toBeInTheDocument();
+  show();
+  expect(await screen.findByText("Automatic sending is on.")).toBeInTheDocument();
   expect(screen.queryByText("Automatic sending is paused.")).not.toBeInTheDocument();
 });
 
 async function openNew() {
-  render(<Automations user={user} />);
+  show();
   fireEvent.click(await screen.findByRole("button", { name: "New Automation" }));
 }
 
 async function openSaved(flow = savedFlow()) {
   flows = [copy(flow)];
-  render(<Automations user={user} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${flow.name}` }));
 }
 
 // jsdom versions differ on whitespace between the title and description.
 // Match both complete strings so the migrated selector remains unambiguous.
 const actionNames = {
-  "Send email": /^Send email\s*Write a message for the customer\.$/,
+  "Send email": /^Send email\s*Write a message for the client\.$/,
   "Send WhatsApp": /^Send WhatsApp\s*Send a message or an approved template\.$/,
   "Wait": /^Wait\s*Leave time before the next action\.$/,
   "Draft with AI": /^Draft with AI\s*Prepare a draft for a later message step\.$/,
   "Check for no reply": /^Check for no reply\s*Add actions that run if there is still no reply\.$/,
-  "Check for no booking": /^Check for no booking\s*Add actions that run if no appointment is booked\.$/,
+  "Check for no booking": /^Check for no booking\s*Add actions that run if nothing is booked\.$/,
   "Notify owner": /^Notify owner\s*Send the owner a reminder to follow up\.$/,
-  "Add tag": /^Add tag\s*Keep the customer's record organized\.$/,
+  "Add tag": /^Add tag\s*Mark the client's record so you can find it\.$/,
 };
 
 function addStep(label) {
@@ -107,13 +117,13 @@ function addStep(label) {
 test("saves an incomplete draft without publishing or executing it", async () => {
   await openNew();
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Later" } });
-  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose a trigger. Add at least one step.");
   expect(api.createFlow).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.createFlow).toHaveBeenCalledTimes(1));
   expect(api.createFlow.mock.calls[0][1]).toMatchObject({ name: "Later", enabled: false, steps: [] });
-  expect(await screen.findByRole("status")).toHaveTextContent("Draft saved");
+  await said("Draft saved");
   expect(localStorage.getItem("retainai:onboarding-playbook")).toBeNull();
   expect(api.enableFlow).not.toHaveBeenCalled();
   expect(api.executeNow).not.toHaveBeenCalled();
@@ -121,18 +131,18 @@ test("saves an incomplete draft without publishing or executing it", async () =>
 
 test("an email without a message cannot be published", async () => {
   await openNew();
-  fireEvent.click(screen.getByRole("button", { name: "New customer", exact: true }));
+  fireEvent.click(screen.getByRole("radio", { name: "A new client is added" }));
   addStep("Send email");
   fireEvent.change(screen.getByLabelText("Email body"), { target: { value: " " } });
-  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Before publishing: step 1: write the email message.");
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Before turning this on: step 1: write the email message.");
   expect(api.createFlow).not.toHaveBeenCalled();
   expect(api.enableFlow).not.toHaveBeenCalled();
 });
 
 test("publishes a new workflow once and marks onboarding only after the write succeeds", async () => {
   await openNew();
-  fireEvent.click(screen.getByRole("button", { name: "New customer", exact: true }));
+  fireEvent.click(screen.getByRole("radio", { name: "A new client is added" }));
   addStep("Send email");
   fireEvent.change(screen.getByLabelText("Email subject"), { target: { value: "Welcome" } });
   fireEvent.change(screen.getByLabelText("Email body"), { target: { value: "Hello {{lead.first_name}}" } });
@@ -140,12 +150,12 @@ test("publishes a new workflow once and marks onboarding only after the write su
   api.createFlow.mockImplementationOnce((_, flow) => new Promise((resolve) => {
     finish = () => { flows = [{ ...copy(flow), id: "new-1" }]; resolve({ flow: flows[0] }); };
   }));
-  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
   expect(localStorage.getItem("retainai:onboarding-playbook")).toBeNull();
   finish();
-  await screen.findByRole("button", { name: "Pause Untitled Automation" });
+  expect(await screen.findByRole("switch", { name: "Untitled Automation" })).toBeChecked();
   expect(api.createFlow).toHaveBeenCalledTimes(1);
   expect(api.createFlow.mock.calls[0][1]).toMatchObject({
     enabled: true, trigger: { type: "new_lead", within_hours: 24 },
@@ -156,14 +166,14 @@ test("publishes a new workflow once and marks onboarding only after the write su
 });
 
 test.each([
-  ["No reply", "How many days with no reply?", "7", { type: "no_reply", days: 7 }],
-  ["New customer", "Treat as a new customer for how many hours?", "48", { type: "new_lead", within_hours: 48 }],
-  ["Appointment no-show", null, null, { type: "appointment_no_show" }],
-  ["Day before an appointment", null, null, { type: "appointment_reminder" }],
-  ["Appointment completed", "Run for appointments completed within how many days?", "5", { type: "appointment_completed", within_days: 5 }],
-])("preserves the %s trigger configuration when saving", async (label, field, value, trigger) => {
+  ["No reply", "A client goes quiet", "How many days with no reply?", "7", { type: "no_reply", days: 7 }],
+  ["New customer", "A new client is added", "Treat as a new client for how many hours?", "48", { type: "new_lead", within_hours: 48 }],
+  ["Appointment no-show", "A client misses a booking", null, null, { type: "appointment_no_show" }],
+  ["Day before an appointment", "It is the day before a booking", null, null, { type: "appointment_reminder" }],
+  ["Appointment completed", "A booking is completed", "Run for bookings completed within how many days?", "5", { type: "appointment_completed", within_days: 5 }],
+])("preserves the %s trigger configuration when saving", async (_, label, field, value, trigger) => {
   await openNew();
-  fireEvent.click(screen.getByRole("button", { name: label, exact: true }));
+  fireEvent.click(screen.getByRole("radio", { name: label }));
   if (field) fireEvent.change(screen.getByLabelText(field), { target: { value } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.createFlow).toHaveBeenCalledTimes(1));
@@ -187,10 +197,11 @@ test("offers every action and retains nested data while reordering and editing a
     expect(screen.getByRole("button", { name: actionNames[label] })).toBeInTheDocument();
   }
   fireEvent.click(screen.getByRole("button", { name: /^Edit step 2:/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Move step up" }));
+  fireEvent.click(screen.getByRole("button", { name: "Move up" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1\.1:/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1\.1\.1:/ }));
   fireEvent.change(screen.getByLabelText("Email subject"), { target: { value: "Updated nested subject" } });
-  fireEvent.click(screen.getByRole("button", { name: /^Sending rules/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Stop if the customer replies" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Stop if the client replies" }));
   fireEvent.change(screen.getByLabelText("Maximum sends per client each day"), { target: { value: "3" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
@@ -216,9 +227,9 @@ test("removes the selected step without removing neighboring or nested actions",
 test("pauses the saved active workflow without publishing open edits, then saves those edits as a draft", async () => {
   await openSaved(savedFlow({ enabled: true }));
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Unsaved revision" } });
-  expect(screen.getByRole("button", { name: "Save and publish" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save", exact: true })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Pause", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
   expect(api.enableFlow).toHaveBeenCalledWith(user.email, "flow-1", false);
   expect(api.updateFlow).not.toHaveBeenCalled();
@@ -232,8 +243,8 @@ test("pauses the saved active workflow without publishing open edits, then saves
 test("save and publish updates the existing active workflow in one write", async () => {
   await openSaved(savedFlow({ enabled: true }));
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Published revision" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
-  await screen.findByRole("button", { name: "Pause Published revision" });
+  fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  expect(await screen.findByRole("switch", { name: "Published revision" })).toBeChecked();
   expect(api.updateFlow).toHaveBeenCalledWith(user.email, "flow-1", expect.objectContaining({ enabled: true, name: "Published revision" }));
   expect(api.enableFlow).not.toHaveBeenCalled();
   expect(api.createFlow).not.toHaveBeenCalled();
@@ -243,7 +254,7 @@ test("failed publication keeps edits and does not mark onboarding complete", asy
   await openSaved();
   api.updateFlow.mockRejectedValueOnce(new Error("Write unavailable"));
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Keep my edit" } });
-  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Write unavailable");
   expect(screen.getByLabelText("Automation name")).toHaveValue("Keep my edit");
   expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
@@ -254,10 +265,10 @@ test("failed pause leaves the active state and unsaved edits intact", async () =
   await openSaved(savedFlow({ enabled: true }));
   api.enableFlow.mockRejectedValueOnce(new Error("Pause unavailable"));
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Keep my edit" } });
-  fireEvent.click(screen.getByRole("button", { name: "Pause", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Pause unavailable");
   expect(screen.getByLabelText("Automation name")).toHaveValue("Keep my edit");
-  expect(screen.getByRole("button", { name: "Save and publish" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   expect(localStorage.getItem("retainai:onboarding-playbook")).toBe("1");
   expect(api.updateFlow).not.toHaveBeenCalled();
 });
@@ -266,8 +277,8 @@ test("a failed list refresh after creation retains the saved ID and avoids dupli
   await openNew();
   api.listFlows.mockRejectedValueOnce(new Error("Refresh unavailable"));
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("Automation saved. The list could not refresh");
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await said("Automation saved. The list could not refresh");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Untitled Automation" }));
   fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Updated draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
@@ -277,8 +288,8 @@ test("a failed list refresh after creation retains the saved ID and avoids dupli
 
 test("nested WhatsApp template validation blocks publication but allows saving a draft", async () => {
   await openSaved(savedFlow({ steps: [{ type: "if_no_reply", within_days: 2, then: [{ type: "send_whatsapp", text: "Hello" }] }] }));
-  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("step 1 → step 1: select an approved WhatsApp template fallback");
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("step 1.1: select an approved WhatsApp template fallback");
   expect(api.updateFlow).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
@@ -287,29 +298,35 @@ test("nested WhatsApp template validation blocks publication but allows saving a
 
 test("list publication and pausing use the saved status endpoint", async () => {
   flows = [savedFlow()];
-  render(<Automations user={user} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Publish Follow up" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Pause Follow up" }));
-  await screen.findByRole("button", { name: "Publish Follow up" });
+  show();
+  const power = await screen.findByRole("switch", { name: "Follow up" });
+  expect(power).not.toBeChecked();
+  fireEvent.click(power);
+  await said("“Follow up” is on.");
+  expect(power).toBeChecked();
+  expect(power).toBeEnabled();
+  fireEvent.click(power);
+  await said("“Follow up” is off.");
+  expect(power).not.toBeChecked();
   expect(api.enableFlow.mock.calls).toEqual([[user.email, "flow-1", true], [user.email, "flow-1", false]]);
   expect(api.updateFlow).not.toHaveBeenCalled();
 });
 
 test("preview remains non-sending and live testing still requires confirmation", async () => {
   await openSaved();
-  fireEvent.click(screen.getByText("Test this workflow"));
-  fireEvent.change(screen.getByLabelText("Test customer email"), { target: { value: "customer@example.test" } });
+  fireEvent.change(screen.getByLabelText("Client's email"), { target: { value: "customer@example.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview", exact: true }));
   await screen.findByText("No actions would run.");
   expect(api.dryRun).toHaveBeenCalledWith(user.email, expect.objectContaining({ id: "flow-1" }), { lead_email: "customer@example.test" });
   expect(api.executeNow).not.toHaveBeenCalled();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  fireEvent.click(screen.getByRole("button", { name: "Send Live Test" }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("customer@example.test"));
+  fireEvent.click(screen.getByRole("button", { name: "Send live test" }));
+  expect(await dialog()).toHaveTextContent("customer@example.test");
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(api.executeNow).not.toHaveBeenCalled();
-  confirm.mockReturnValue(true);
-  fireEvent.click(screen.getByRole("button", { name: "Send Live Test" }));
-  await screen.findByText("Nothing executed.");
+  fireEvent.click(screen.getByRole("button", { name: "Send live test" }));
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Send it now" }));
+  await screen.findByText("Nothing ran.");
   expect(api.executeNow).toHaveBeenCalledWith(user.email, expect.objectContaining({ id: "flow-1" }), {
     lead_email: "customer@example.test", ignore_waits: true, ignore_quiet_hours: true, bypass_rate_limits: true,
   });
@@ -322,11 +339,10 @@ test("shows the original email with links and keeps only the edited copy on save
   expect(screen.getByLabelText("Email body").value).toContain("{{booking_link}}");
   fireEvent.change(screen.getByLabelText("Email body"), { target: { value: "New wording" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
   expect(flows[0].steps[0]).toEqual({ type: "send_email", subject: "Hi", body: "New wording" });
   api.dryRun.mockResolvedValue({ would: [{ type: "send_email", info: { html: "New wording" } }] });
-  fireEvent.click(screen.getByText("Test this workflow"));
-  fireEvent.change(screen.getByLabelText("Test customer email"), { target: { value: "client@example.test" } });
+  fireEvent.change(screen.getByLabelText("Client's email"), { target: { value: "client@example.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   expect(await screen.findByText(/New wording/, { selector: "span" })).toBeInTheDocument();
 });
@@ -334,18 +350,19 @@ test("shows the original email with links and keeps only the edited copy on save
 test("run history separates message outcomes", async () => {
   api.getHistory.mockResolvedValue({ history: [{ id: "run", status: "completed", messages_sent: 1,
     messages_skipped: 2, messages_failed: 3, messages_held: 0 }] });
-  render(<Automations user={user} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Run History" }));
-  for (const label of ["1 sent", "2 skipped", "3 failed", "0 held"]) {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
+  for (const label of ["1 sent", "2 skipped", "3 failed"]) {
     expect(await screen.findByText(label)).toBeInTheDocument();
   }
+  expect(screen.queryByText("0 held")).not.toBeInTheDocument();
 });
 
 test("a held delivery explains the next step and never offers retry", async () => {
   api.getHistory.mockResolvedValue({ history: [{ id: "r", status: "failed", delivery_held: true,
     attempted_at: "2026-11-18T17:00:00Z", provider_id: "wamid.test", failure_reason: "Contact support." }] });
-  render(<Automations user={user} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Run History" }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
   expect(await screen.findByText(/Attempted/)).toHaveTextContent("wamid.test");
   expect(screen.getByText(/Contact support/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry run" })).not.toBeInTheDocument();
@@ -354,13 +371,14 @@ test("a held delivery explains the next step and never offers retry", async () =
 test("members can read automations and history without changing them", async () => {
   flows = [savedFlow()];
   api.getHistory.mockResolvedValue({ history: [{ id: "r", status: "failed" }] });
-  render(<Automations user={{ ...user, role: "member" }} />);
+  show({ ...user, role: "member" });
   expect(await screen.findByText("Follow up")).toBeInTheDocument();
-  for (const name of ["New Automation", "Edit", "Builder", "Publish Follow up", "Delete"]) {
+  for (const name of ["New Automation", "Edit Follow up", "Settings"]) {
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
-  fireEvent.click(screen.getByRole("button", { name: "Run History" }));
-  await screen.findByText("failed");
+  expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  await screen.findByText("Failed");
   expect(screen.queryByRole("button", { name: "Retry run" })).not.toBeInTheDocument();
 });
 
@@ -371,7 +389,7 @@ test.each(["appointment-reminder", "cold-recovery-7d", "salon-lapsed", "home-rev
       savedFlow({ id: "wrong", name: "Appointment reminder review follow up inactive" }),
       savedFlow({ id, name: "Selected playbook" }),
     ] });
-    render(<Automations user={user} />);
+    show();
     expect(await screen.findByDisplayValue("Selected playbook")).toBeInTheDocument();
     expect(api.createFlow).not.toHaveBeenCalled();
   }
@@ -380,10 +398,76 @@ test.each(["appointment-reminder", "cold-recovery-7d", "salon-lapsed", "home-rev
 test("history and summary do not race for the same run lock", async () => {
   let release;
   api.getHistory.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
-  render(<Automations user={user} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Run History" }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
   await waitFor(() => expect(api.getHistory).toHaveBeenCalled());
   expect(api.getDashboard).not.toHaveBeenCalled();
   release({ history: [] });
   await waitFor(() => expect(api.getDashboard).toHaveBeenCalled());
+});
+
+test("leaving with unsaved changes asks first, and discarding keeps the saved automation", async () => {
+  await openSaved();
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Half an idea" } });
+  fireEvent.click(screen.getByRole("button", { name: "All automations" }));
+  expect(await dialog()).toHaveTextContent("Leave without saving?");
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Automation name")).toHaveValue("Half an idea");
+  fireEvent.click(screen.getByRole("button", { name: "All automations" }));
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Discard changes" }));
+  expect(await screen.findByRole("button", { name: "Edit Follow up" })).toBeInTheDocument();
+  expect(api.updateFlow).not.toHaveBeenCalled();
+});
+
+test("leaving without changes does not ask", async () => {
+  await openSaved();
+  fireEvent.click(screen.getByRole("button", { name: "All automations" }));
+  expect(await screen.findByRole("button", { name: "Edit Follow up" })).toHaveFocus();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test("deleting asks first, and a failed delete puts the automation back with the reason", async () => {
+  await openSaved();
+  api.deleteFlow.mockRejectedValueOnce(new Error("Write unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete this automation" }));
+  expect(api.deleteFlow).not.toHaveBeenCalled();
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Write unavailable");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Follow up" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete this automation" }));
+  fireEvent.click(within(await dialog()).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText("No automations yet")).toBeInTheDocument();
+  expect(api.deleteFlow).toHaveBeenLastCalledWith(user.email, "flow-1");
+});
+
+test("a removed step can be put back where it was", async () => {
+  const steps = [{ type: "wait", days: 1 }, { type: "add_tag", tag: "Waiting" }];
+  await openSaved(savedFlow({ steps }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove", exact: true }));
+  expect(screen.queryByRole("button", { name: /^Edit step 2:/ })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: /^Edit step 2:/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+  expect(api.updateFlow.mock.calls[0][2].steps).toEqual(steps);
+});
+
+test("a list that could not load offers another try instead of looking empty", async () => {
+  flows = [savedFlow()];
+  api.listFlows.mockRejectedValueOnce(new Error("Service unavailable"));
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+  expect(screen.queryByText("No automations yet")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Follow up")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a failed status check is not reported as paused", async () => {
+  api.getHealth.mockRejectedValue(new Error("Offline"));
+  show();
+  expect(await screen.findByText("Scheduler status is unavailable.")).toBeInTheDocument();
+  expect(screen.queryByText("Automatic sending is paused.")).not.toBeInTheDocument();
 });

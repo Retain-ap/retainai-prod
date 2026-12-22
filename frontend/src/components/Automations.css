@@ -1,239 +1,358 @@
-.automation-page {
-  min-width: 0;
-  overflow-x: hidden;
-}
+/* Automations: the list, the ready-made ones, what ran, and the builder, where
+   the steps sit on one thin line in the order they happen. */
+.au-page { min-width: 0; }
+.au-tabs { margin-bottom: 22px; }
+.au-health { max-width: 75ch; margin-bottom: 22px; }
+.au-ask { margin: 0; color: var(--ui-ink-2); line-height: 1.5; overflow-wrap: anywhere; }
 
-.automation-health {
-  border: 1px solid;
-  border-radius: 14px;
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.automation-health--ok {
-  color: #80e6ad;
-  background: rgba(48, 180, 108, 0.09);
-  border-color: rgba(48, 180, 108, 0.34);
-}
-
-.automation-health--warning {
-  color: #f7d979;
-  background: rgba(247, 203, 83, 0.08);
-  border-color: rgba(247, 203, 83, 0.32);
-}
-
-.automation-save-success {
-  color: #80e6ad;
-  font-size: 12px;
-  font-weight: 800;
-  margin-top: 10px;
-}
-
-.automation-summary-grid {
-  grid-template-columns: minmax(0, 1.15fr) minmax(420px, 1fr) !important;
-}
-
-.automation-settings-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-}
-
-@media (max-width: 1250px) {
-  .automation-summary-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-
-  .automation-settings-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  }
-}
-
-.automation-notice {
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  border: 1px solid #376248;
-  border-radius: 12px;
-  background: #1b3023;
-  color: #b5efc9;
-}
-
-.automation-workspace-settings,
-.workflow-test {
-  border: 1px solid #35383c;
-  border-radius: 14px;
-  margin-bottom: 20px;
-  background: #1f2022;
-}
-
-.automation-workspace-settings > summary,
-.workflow-test > summary {
-  padding: 15px 18px;
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.automation-workspace-settings > summary span,
-.workflow-test > summary span {
-  font-weight: 400;
-  font-size: 13px;
-  color: #aab0b6;
-  margin-left: 12px;
-}
-
-.automation-workspace-settings > .automation-summary-grid {
-  padding: 0 16px 16px;
-  margin-bottom: 0 !important;
-}
-
-.workflow-builder { min-width: 0; }
-
-.workflow-toolbar {
+.au-top {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 16px 24px;
-  padding: 20px;
-  border: 1px solid #35383c;
-  border-radius: 16px 16px 0 0;
-  background: #242628;
+  gap: 14px 24px;
+  margin-bottom: 18px;
 }
+.au-top > div { flex: 1 1 200px; min-width: 0; }
+.au-top h2,
+.au-builder h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.25; overflow-wrap: anywhere; }
+.au-top p,
+.au-lead { max-width: 65ch; margin: 4px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.au-top p strong { color: var(--ui-ink); font-weight: 600; }
+.au-empty,
+.au-text { max-width: 60ch; margin: 0 0 16px; color: var(--ui-ink-2); line-height: 1.5; }
 
-.workflow-title { flex: 1 1 280px; min-width: 0; max-width: 560px; }
-.workflow-title > label { margin-top: 10px; }
-.workflow-toolbar-actions, .workflow-step-order { display: flex; flex-wrap: wrap; gap: 8px; }
-.workflow-step-order { margin-bottom: 14px; }
-.workflow-status {
-  display: inline-block;
-  border: 1px solid #555c64;
-  border-radius: 6px;
-  padding: 3px 9px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #c7ccd2;
-}
-.workflow-status.is-active { color: #8be0ad; border-color: #376248; background: #1b3023; }
-.workflow-publish-note { flex-basis: 100%; color: #b3b9c0; font-size: 13px; line-height: 1.5; margin: 0; }
-
-.automation-builder-grid {
-  display: grid;
-  grid-template-columns: minmax(260px, 1fr) minmax(320px, 430px);
-  align-items: start;
-  border: 1px solid #35383c;
-  border-top: 0;
-  border-radius: 0 0 16px 16px;
-  overflow: hidden;
-  margin-bottom: 20px;
-  background: #1d1f21;
-}
-
-.workflow-canvas {
-  min-width: 0;
-  min-height: 460px;
-  padding: 28px;
-  background-image: radial-gradient(#383b3f 0.8px, transparent 0.8px);
-  background-size: 18px 18px;
-}
-.workflow-canvas-heading { display: flex; justify-content: space-between; gap: 12px; color: #aab0b6; font-size: 11px; letter-spacing: 1px; margin-bottom: 28px; }
-.workflow-sequence { list-style: none; padding: 0; margin: 0 auto; max-width: 520px; }
-.workflow-sequence-item { position: relative; margin-bottom: 24px; }
-.workflow-sequence-item:not(:last-child)::after { content: ""; position: absolute; bottom: -24px; left: 32px; height: 24px; width: 1px; background: #6c747e; }
-.workflow-node {
-  width: 100%;
-  min-height: 88px;
-  display: flex;
+/* On or off: the word says it, the thumb shows it. */
+.au-switch {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid #4a5058;
-  border-radius: 12px;
-  text-align: left;
-  background: #272a2e;
-  color: #eef1f3;
+  justify-content: flex-end;
+  gap: 10px;
+  min-height: var(--ui-target);
+  font-weight: 600;
   cursor: pointer;
-  font: inherit;
-  box-shadow: 0 4px 12px #0002;
 }
-.workflow-node:hover, .workflow-action:hover, .workflow-rules:hover { border-color: #a6aeb9; }
-.workflow-node.is-selected, .workflow-add.is-selected, .workflow-rules.is-selected { border-color: #f7cb53; box-shadow: 0 0 0 1px #f7cb53; }
-.workflow-node-number { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 8px; background: #383b40; color: #f7cb53; font-size: 14px; font-weight: 700; }
-.workflow-node-copy { display: grid; gap: 5px; flex: 1; min-width: 0; }
-.workflow-node-kind { color: #b4bcc6; font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; }
-.workflow-node-copy strong { font-size: 14px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
-.workflow-node-edit { color: #c1c8d0; font-size: 12px; }
-.workflow-branch { list-style: none; margin: 10px 0 0 32px; padding: 0 0 0 14px; border-left: 1px solid #6c747e; color: #bac2cd; font-size: 12px; }
-.workflow-branch li { padding: 5px 0; overflow-wrap: anywhere; }
-.workflow-add { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 15px; border: 1px dashed #858d99; border-radius: 9px; background: #222529; color: #f1f3f5; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; }
-.workflow-sequence-end { margin-bottom: 28px; }
-.workflow-rules { display: grid; gap: 7px; width: 100%; max-width: 520px; margin: 36px auto 0; border: 1px solid #505761; border-radius: 10px; background: #222529; padding: 14px 16px; color: #eef1f3; text-align: left; cursor: pointer; font: inherit; font-size: 13px; }
-.workflow-rules span { color: #bac2cd; font-size: 12px; line-height: 1.5; }
-.workflow-editor { min-width: 0; padding: 22px; border-left: 1px solid #35383c; background: #1f2124; align-self: stretch; }
-.workflow-editor-heading { margin-bottom: 20px; }
-.workflow-editor-heading h2 { margin: 0; font-size: 19px; line-height: 1.4; }
-.workflow-editor-heading p { margin: 6px 0 0; color: #aab0b6; font-size: 13px; line-height: 1.5; }
-.workflow-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
-.workflow-fields > div:not(.workflow-actions):not(.workflow-step-order) { box-shadow: none !important; padding: 14px !important; }
-.workflow-actions { display: grid; gap: 10px; }
-.workflow-action { display: grid; gap: 5px; padding: 14px; min-height: 70px; text-align: left; background: #292c30; border: 1px solid #4a5058; border-radius: 10px; color: #eef1f3; cursor: pointer; font: inherit; font-size: 14px; }
-.workflow-action span { font-size: 12px; color: #bac2cd; line-height: 1.5; }
-.workflow-builder button:disabled { cursor: not-allowed; opacity: 0.55; }
-.automation-page button:focus-visible, .automation-page summary:focus-visible,
-.automation-page input:focus-visible, .automation-page textarea:focus-visible, .automation-page select:focus-visible { outline: 2px solid #f7cb53 !important; outline-offset: 3px; }
+.au-switch > span { min-width: 1.75em; text-align: right; }
+.au-switch input {
+  flex: none;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  padding: 3px;
+  border: 1.5px solid var(--ui-line-strong);
+  border-radius: 13px;
+  background: var(--ui-page);
+  cursor: inherit;
+  appearance: none;
+}
+.au-switch input::before {
+  content: "";
+  display: block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--ui-line-strong);
+  transition: transform var(--t-fast) var(--e-out);
+}
+.au-switch input:checked { border-color: var(--ui-action); background: var(--ui-action); }
+.au-switch input:checked::before { background: var(--ui-on-action); transform: translateX(18px); }
+fieldset:disabled .au-switch input { opacity: 0.55; }
+.au-switch:has([aria-disabled="true"]) { cursor: progress; }
 
-@media (max-width: 1100px) {
-  .automation-builder-grid { grid-template-columns: minmax(0, 1fr); }
-  .workflow-editor { border-left: 0; border-top: 1px solid #35383c; }
-  .workflow-canvas { min-height: 0; }
-  .workflow-editor-heading h2 { scroll-margin-top: 100px; }
+/* The list */
+.au-list { margin: 0; padding: 0; border-bottom: 1px solid var(--ui-line); list-style: none; }
+.au-row {
+  display: grid;
+  grid-template: "name switch edit" auto "does switch edit" auto "next switch edit" 1fr "error error error" auto / minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 20px;
+  padding: 14px 0;
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-page);
+}
+.au-name { grid-area: name; margin: 0; font-size: 1.0625rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.au-does { grid-area: does; max-width: 70ch; margin: 2px 0 0; line-height: 1.45; }
+.au-next { grid-area: next; align-self: start; display: flex; flex-wrap: wrap; gap: 0 12px; max-width: 75ch; margin: 3px 0 0; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.5; }
+.au-next:empty { display: none; }
+.au-next b { color: var(--ui-bad); font-weight: 600; }
+.au-next .ui-link { position: relative; min-height: 0; font-size: inherit; }
+.au-next .ui-link::after { content: ""; position: absolute; inset: -11px -6px; }
+.au-row > .au-switch { grid-area: switch; }
+.au-state { grid-area: switch; color: var(--ui-ink-2); font-weight: 600; }
+.au-edit { grid-area: edit; }
+.au-problem { margin: 8px 0 0; color: var(--ui-bad); font-weight: 600; line-height: 1.45; }
+.au-row > .au-problem { grid-area: error; }
+
+.au-row.is-template { grid-template: "name edit" auto "does edit" auto "next edit" 1fr / minmax(0, 1fr) auto; }
+.au-more { margin-top: 20px; }
+.au-group { margin-top: 28px; }
+.au-top + .au-group { margin-top: 24px; }
+.au-group h3 { margin: 0 0 8px; font-size: var(--ui-h3); line-height: 1.3; }
+
+/* What ran */
+.au-figures { display: flex; flex-wrap: wrap; gap: 18px 56px; margin: 0 0 24px; }
+.au-figures dt { color: var(--ui-ink-2); }
+.au-figures dd { margin: 0; font-family: var(--ui-font-head); font-size: 1.75rem; font-variant-numeric: tabular-nums; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; }
+.au-figures .au-figure-note { color: var(--ui-ink-2); font-family: var(--ui-font); font-size: var(--ui-text-s); font-weight: 400; letter-spacing: 0; line-height: 1.45; }
+
+.au-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 20px;
+  align-items: start;
+  padding: 14px 0;
+  border-top: 1px solid var(--ui-line);
+}
+.au-run > * { grid-column: 1; }
+.au-run p { margin: 2px 0 0; color: var(--ui-ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+.au-run-who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.au-run-who strong { font-size: 1.0625rem; font-weight: 650; overflow-wrap: anywhere; }
+.au-run .au-run-counts { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: var(--ui-text-s); }
+.au-run .au-run-why { max-width: 70ch; color: var(--ui-bad); font-weight: 600; }
+.au-run-actions { grid-column: 2; grid-row: 1 / span 5; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; margin-top: -9px; }
+.au-run > .au-events { grid-column: 1 / -1; }
+.au-events { margin: 8px 0 2px; padding: 10px 14px; background: var(--ui-field); list-style: none; }
+.au-events li { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 0 16px; padding: 4px 0; line-height: 1.45; }
+.au-events time { color: var(--ui-ink-2); font-variant-numeric: tabular-nums; }
+
+/* Settings for every automation */
+.au-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; max-width: 680px; }
+.au-settings-save { grid-column: 1 / -1; }
+.au-settings-save .product-button { min-width: 104px; }
+
+/* The builder */
+.au-back { margin: -8px 0 8px -10px; }
+.au-back svg { flex: none; width: 20px; height: 20px; }
+.au-builder h2:focus { outline: none; }
+.au-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 680px);
+  gap: 40px 56px;
+  min-width: 0;
+  margin: 24px 0 0;
+  padding: 0;
+  border: 0;
+}
+.au-main { min-width: 0; }
+
+/* The sequence. Each step draws its own piece of the line, so a step that is
+   moved takes its piece along. Marks sit on the line and interrupt it. */
+.au-steps { --au-ground: var(--ui-page); margin: 0; padding: 0; list-style: none; }
+.au-steps.is-main { margin-top: 24px; }
+.au-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  padding-bottom: 6px;
+}
+.au-step::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 15px;
+  width: 1.5px;
+  background: var(--ui-ink);
+}
+.au-step.is-trigger::before { top: 24px; }
+.au-step.is-add::before { bottom: auto; height: 12px; }
+.au-steps:not(.is-main) > .au-step:first-child::before { top: 24px; }
+.au-steps:not(.is-main) > .au-step:last-child::before { bottom: auto; height: 24px; }
+.au-steps:not(.is-main) > .au-step:only-child::before { display: none; }
+.au-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  align-self: start;
+  min-width: 24px;
+  height: 26px;
+  margin-top: 11px;
+  background: var(--au-ground);
+  font-weight: 650;
+}
+.au-mark i { width: 11px; height: 11px; border-radius: 50%; background: var(--ui-ink); }
+.au-mark svg { width: 18px; height: 18px; }
+.au-step > :not(.au-mark) { grid-column: 2; min-width: 0; }
+
+.au-head { margin: 0; font-size: 1rem; font-weight: 400; }
+.au-head > button:not(.product-button) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px;
+  gap: 0 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.au-says { font-size: 1.0625rem; font-weight: 650; }
+.au-detail { grid-column: 1; color: var(--ui-ink-2); font-family: var(--ui-font); letter-spacing: normal; }
+.au-head svg { grid-column: 2; grid-row: 1; width: 20px; height: 20px; color: var(--ui-ink-2); transition: transform var(--t-fast) var(--e-out); }
+.au-step.is-open > .au-head svg { transform: rotate(180deg); }
+.au-step.is-open > .au-head { background: var(--ui-field); }
+@media (hover: hover) {
+  .au-head > button:not(.product-button):hover { background: var(--ui-field); }
+  .au-panel .au-head > button:not(.product-button):hover { background: var(--ui-field-2); }
+}
+
+/* The start of the sequence keeps its name; the sentence under it opens. */
+.is-trigger > .au-head { position: relative; }
+.is-trigger > .au-head h3,
+.is-add > .au-head h3 { margin: 0; font-size: 1.0625rem; font-weight: 650; line-height: 1.45; }
+.is-trigger > .au-head h3 { position: absolute; top: 11px; left: 12px; pointer-events: none; }
+.is-trigger > .au-head > button { padding-top: calc(11px + 1.54rem); }
+.is-trigger > .au-head svg { position: absolute; top: 14px; right: 12px; }
+
+.au-panel {
+  --au-ground: var(--ui-field);
+  padding: 6px 12px 14px;
+  background: var(--ui-field);
+  animation: au-open var(--t-fast) linear;
+}
+@keyframes au-open { from { opacity: 0; } }
+.au-panel h4,
+.au-aside h4 { margin: 14px 0 8px; font-size: 1rem; font-weight: 650; }
+.au-panel textarea { min-height: 96px; line-height: 1.5; resize: vertical; }
+.au-panel-actions { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 8px -10px -6px; }
+.ui-field .au-number { max-width: 112px; }
+.au-times { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.au-times .ui-field { flex: 0 1 112px; min-width: 88px; }
+
+.au-inserts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; margin: -12px 0 12px; color: var(--ui-ink-2); font-size: var(--ui-text-s); }
+.au-inserts .product-button { padding-inline: 8px; font-size: inherit; }
+
+.au-template { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--ui-line); }
+.au-template .ui-hint { margin-bottom: 12px; }
+.au-template .ui-field .ui-hint { margin: 0; }
+.au-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 10rem); gap: 0 16px; }
+.au-gap { max-width: 26rem; }
+.au-approved { margin: 0 0 16px; }
+.au-approved figcaption { margin-bottom: 4px; font-weight: 600; }
+.au-approved blockquote { margin: 0; padding: 12px; background: var(--ui-page); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.au-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; margin: 0; color: var(--ui-ink-2); line-height: 1.45; }
+.au-ready.is-ready { color: var(--ui-action); font-weight: 600; }
+
+/* Steps inside a check: the same line, one level in. */
+.au-branch .au-steps { --au-ground: var(--ui-field); }
+.au-branch .au-step { grid-template-columns: 36px minmax(0, 1fr); }
+.au-branch .au-step::before { left: 17px; }
+.au-branch .au-mark { padding-inline: 2px; font-size: var(--ui-text-s); }
+.au-branch .au-step.is-open > .au-head,
+.au-branch .au-panel { background: var(--ui-page); }
+.au-branch .au-panel { --au-ground: var(--ui-page); }
+.au-branch-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.au-branch-add svg { flex: none; width: 18px; height: 18px; }
+
+/* Radio rows and the list of steps to add */
+.au-option + .au-option { border-top: 1px solid var(--ui-line); }
+.au-option > label { display: flex; align-items: center; gap: 12px; min-height: 48px; line-height: 1.4; cursor: pointer; }
+.au-option input[type="radio"] { flex: none; width: 20px; height: 20px; margin: 0; }
+.au-option-more { padding: 2px 0 2px 32px; }
+
+.is-add { align-items: start; padding-bottom: 0; }
+.is-add > .product-button { justify-self: start; margin: 2px 0 0 12px; }
+.is-add > .au-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 2px 2px 2px 12px; }
+.is-add > .au-head h3:focus { outline: none; }
+.au-choices { margin: 0; padding: 0 12px 8px; background: var(--ui-field); list-style: none; }
+.au-choices li { border-top: 1px solid var(--ui-line); }
+.au-choices button {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: 0 16px;
+  align-items: baseline;
+  width: calc(100% + 24px);
+  min-height: 48px;
+  margin: 0 -12px;
+  padding: 11px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  line-height: 1.45;
+  text-align: left;
+}
+.au-choices strong { font-weight: 650; }
+.au-choices span { color: var(--ui-ink-2); }
+.au-choices button:active { background: var(--ui-field-2); }
+.au-choices button:focus-visible,
+.au-head > button:focus-visible { outline-offset: -3px; }
+@media (hover: hover) { .au-choices button:hover { background: var(--ui-field-2); } }
+
+/* Beside the sequence: how it may send, and trying it out. */
+.au-aside { display: grid; align-content: start; gap: 32px 40px; min-width: 0; }
+.au-aside-part { min-width: 0; }
+.au-aside-part h3 { margin: 0 0 6px; font-size: var(--ui-h3); line-height: 1.3; }
+.au-aside-part > .ui-hint { margin-bottom: 14px; }
+.au-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; padding: 10px 0 12px; border-bottom: 1px solid var(--ui-line); }
+.au-rule strong { display: block; padding: 10px 0 2px; font-weight: 600; line-height: 1.4; }
+.au-rule + .ui-field { margin: 16px 0 0; }
+.au-test-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.au-outcomes { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.au-outcomes strong { font-weight: 600; }
+.au-outcomes span { display: block; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.au-delete { margin-left: -10px; text-align: left; }
+.product-button.au-delete { color: var(--ui-bad); }
+
+/* Saving and turning on stay in view while the sequence scrolls. Sticky needs
+   the page itself to be the nearest scroller, so the shell clips sideways
+   instead of hiding, which would make it one. */
+.crm-root:has(.au-bar),
+.crm-main-content.crm-section-automations:has(.au-bar) { overflow-x: clip; }
+.crm-root .crm-main-content.crm-section-automations:has(.au-bar) { padding-bottom: var(--ui-bottom); }
+#root:has(.au-page) { scroll-padding: calc(var(--ui-top) + 12px) 0 calc(var(--ui-bottom) + 16px); }
+#root:has(.au-bar) { scroll-padding: calc(var(--ui-top) + 12px) 0 calc(var(--ui-bottom) + 88px); }
+.au-bar {
+  position: sticky;
+  bottom: var(--ui-bottom);
+  margin: 40px calc(var(--ui-gutter) * -1) 0;
+  padding: 10px var(--ui-gutter);
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-page);
+}
+.au-bar .ui-notice { margin-bottom: 10px; }
+.au-bar-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.au-bar-actions > span { margin-right: auto; color: var(--ui-ink-2); }
+.au-bar-actions .product-button { min-width: 116px; }
+/* Nothing may float over Save: the setup reminder waits, messages sit higher. */
+body:has(.au-bar) .onboarding-guide-pill { display: none; }
+body:has(.au-bar) .ui-toast { bottom: calc(var(--ui-bottom) + 80px); }
+.crm-section-automations:has(.au-builder) .app-section-hero p { display: none; }
+
+@media (min-width: 1180px) {
+  .au-layout { grid-template-columns: minmax(0, 680px) 320px; justify-content: space-between; max-width: 1144px; }
+}
+@media (min-width: 621px) and (max-width: 1179px) {
+  .au-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; }
 }
 
 @media (max-width: 620px) {
-  .workflow-toolbar, .workflow-canvas, .workflow-editor { padding: 16px; }
-  .workflow-toolbar-actions { width: 100%; }
-  .workflow-toolbar-actions > button { flex: 1 1 auto; min-height: 44px; }
-  .automation-workspace-settings > summary span, .workflow-test > summary span { display: block; margin: 6px 0 0; line-height: 1.5; }
-  .workflow-node-edit { display: none; }
-  .workflow-canvas-heading { margin-bottom: 20px; }
-}
+  /* Four words on one line, at the size people read them. */
+  .au-tabs { column-gap: 0; }
+  .au-tabs .product-tab { padding-inline: 5px; }
 
-@media (max-width: 760px) {
-  .automation-header {
-    padding: 16px 14px 12px !important;
-  }
+  .au-row { grid-template: "name switch" auto "does does" auto "next edit" auto "error error" auto / minmax(0, 1fr) auto; padding: 8px 0 14px; }
+  .au-row .au-edit { align-self: end; }
+  .au-row .au-next:empty { display: flex; }
+  .au-row.is-template { grid-template: "name name" auto "does does" auto "next edit" 1fr / minmax(0, 1fr) auto; padding: 12px 0; }
+  .au-wide { display: none; }
 
-  .automation-content {
-    padding: 14px !important;
-  }
+  .au-run { grid-template-columns: minmax(0, 1fr); }
+  .au-run-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; margin: 0 0 -8px -10px; }
+  .au-run-actions:has(.product-button:not(.quiet)) { margin: 8px 0 0; }
+  .au-events li { grid-template-columns: minmax(0, 1fr); }
 
-  .automation-tabs {
-    display: grid !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-
-  .automation-tabs > button {
-    border-radius: 12px !important;
-    min-height: 42px;
-  }
-
-  .automation-stats-grid,
-  .automation-settings-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  }
-
-  .automation-template-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-}
-
-@media (max-width: 480px) {
-  .automation-stats-grid,
-  .automation-settings-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-
-  .automation-content button {
-    max-width: 100%;
-  }
+  .au-settings { grid-template-columns: minmax(0, 1fr); }
+  .au-pair { grid-template-columns: minmax(0, 1fr); }
+  .au-choices button { grid-template-columns: minmax(0, 1fr); }
+  .au-bar-actions > span { display: none; }
+  .au-bar-actions .product-button { flex: 1 1 0; }
 }
