@@ -648,6 +648,29 @@ describe("a letter and the screens around it", () => {
       expect(await send({ message: "Words one, changed." })).toBe(changed);
     });
 
+    test("a send refused before it went out is over, unless the same send went out before or is still out", async () => {
+      const signedOut = { ok: false, status: 401, json: async () => ({ ok: false, error: "authentication_required" }) };
+      const failed = { ok: false, status: 502, json: async () => ({ ok: false, error: "Failed to send AI message" }) };
+      global.fetch = vi.fn().mockResolvedValue(signedOut);
+      const first = await send({ message: "Hello." });
+      expect(sessionStorage).toHaveLength(0);
+      expect(await send({ message: "Hello." })).not.toBe(first);
+      // An error on the server does not say how far the email got.
+      global.fetch.mockResolvedValueOnce(failed);
+      const broken = await send({ message: "Hello." });
+      expect(await send({ message: "Hello." })).toBe(broken);
+      expect(await send({ message: "Hello." })).toBe(broken);
+      // Sent twice at once: the refusal of one says nothing about the other.
+      let refuse;
+      global.fetch.mockReturnValueOnce(new Promise((resolve) => { refuse = resolve; }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      const one = send({ message: "Twice." });
+      const other = await send({ message: "Twice." });
+      refuse(signedOut);
+      await one;
+      expect(await send({ message: "Twice." })).toBe(other);
+    });
+
     test("another client or another address is another send, and another subject is not", async () => {
       global.fetch = vi.fn().mockResolvedValue(refused);
       const first = await send({ message: "Hello." });
@@ -680,7 +703,8 @@ describe("a letter and the screens around it", () => {
     const press = () => fireEvent.click(screen.getByRole("button", { name: "Send email" }));
     const bodies = () => global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
     const expectTo = (address) => expect(within(screen.getByRole("region", { name: /Writing for/ })).getByText(address)).toBeInTheDocument();
-    const changed = { ok: false, status: 409, json: async () => ({ ok: false, sent: false, code: "client_email_changed", error: words }) };
+    const stored = "The email address saved for Jordan is jordan.new@example.com. Check it, then send.";
+    const changed = { ok: false, status: 409, json: async () => ({ ok: false, sent: false, code: "client_email_changed", error: stored }) };
     const accepted = { ok: true, status: 200, json: async () => ({ ok: true, sent: true }) };
 
     test("the refused email keeps its words, the clients are read again, and it can go to the address now on screen", async () => {
@@ -690,7 +714,7 @@ describe("a letter and the screens around it", () => {
       const { rerender } = render(studio());
       write(/Jordan/, "Hello.");
       press();
-      expect(await screen.findByRole("alert")).toHaveTextContent(words);
+      expect(await screen.findByRole("alert")).toHaveTextContent(stored);
       expect(reload).toHaveBeenCalledTimes(1);
       window.removeEventListener("leads:changed", reload);
       rerender(studio({ leads: [moved, dana] }));
@@ -716,6 +740,23 @@ describe("a letter and the screens around it", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Jordan’s email address is now jordan@example.com.");
       rerender(studio({ leads: [{ ...lead, email: "" }, dana] }));
       expect(screen.getByRole("alert")).toHaveTextContent("Jordan no longer has an email address. Add one, then send.");
+    });
+
+    test("a letter refused before it was sent goes to the corrected address at the first press", async () => {
+      const bounced = { ok: false, status: 409, json: async () => ({ ok: false, error: "Email isn’t reaching this client. Check the address." }) };
+      global.fetch = vi.fn().mockResolvedValueOnce(bounced).mockResolvedValue(accepted);
+      const { rerender } = render(studio());
+      write(/Jordan/, "Hello.");
+      press();
+      expect(await screen.findByText("Email isn’t reaching this client. Check the address.")).toBeInTheDocument();
+      rerender(elsewhere);
+      rerender(studio({ leads: [moved, dana] }));
+      expect(box()).toHaveValue("Hello.");
+      expectTo("jordan.new@example.com");
+      expect(screen.getByRole("alert")).toHaveTextContent(words);
+      press();
+      await screen.findByRole("button", { name: "Email sent" });
+      expect(bodies().map((body) => body.leadEmail)).toEqual(["jordan@example.com", "jordan.new@example.com"]);
     });
 
     test("a send that may have arrived is settled at the old address first", async () => {

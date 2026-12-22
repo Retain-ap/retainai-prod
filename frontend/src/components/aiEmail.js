@@ -17,8 +17,8 @@ export const sameAddress = (one, other) => address(one) === address(other);
  * between: the same send again carries the same key, so the server finishes it
  * or says how it ended instead of emailing the client twice. Another address or
  * other words are another send, with a key of its own. A key is dropped once
- * the server says the email was sent, or that it was not (`sent: false`); after
- * 12 hours; or when UNSETTLED_MAX newer ones are waiting.
+ * the server says the email was sent, or that it was not (`sent: false`, or a
+ * first try refused); after 12 hours; or when UNSETTLED_MAX newer ones are waiting.
  */
 const sendsOf = (user) => heldDraftScope("ai-studio-send", user);
 const unsettled = (user, { leadId, leadEmail, message }) => heldDraftsUnder(sendsOf(user)).find((send) =>
@@ -33,9 +33,11 @@ export const isUnsettled = (user, send) => Boolean(unsettled(user, send));
  * answer, or none that says.
  */
 export default async function sendAiEmail(user, message) {
-  const body = { ...message, idempotency_key: unsettled(user, message)?.idempotency_key || newKey() };
+  const earlier = unsettled(user, message);
+  const body = { ...message, idempotency_key: earlier?.idempotency_key || newKey() };
   const scope = heldDraftPart(sendsOf(user), body.idempotency_key);
   const held = holdDraft(scope, body);
+  const thisTry = peekHeldDraft(scope);
   heldDraftsUnder(sendsOf(user)).slice(UNSETTLED_MAX).forEach((send) => consumeHeldDraft(send.scope, send));
 
   let response = null;
@@ -52,8 +54,8 @@ export default async function sendAiEmail(user, message) {
   if (!response?.ok && (!data?.error || data.delivery_held)) {
     throw Object.assign(new Error(data?.error || (held ? `${UNCONFIRMED} The same words will not go out twice.` : UNCONFIRMED)), { unconfirmed: true });
   }
-  // A refusal before the send, such as being signed out, says nothing about an earlier try.
-  if (response.ok || data.sent === false) consumeHeldDraft(scope, peekHeldDraft(scope));
+  // A refusal before the send, such as being signed out, ends a first try but says nothing about an earlier one.
+  if (response.ok || data.sent === false || (!earlier && response.status < 500)) consumeHeldDraft(scope, thisTry);
   if (data?.code === "client_email_changed") window.dispatchEvent(new Event("leads:changed"));
   if (!response.ok || data?.ok === false || isBusinessProfileRequired(data)) {
     throw Object.assign(new Error(data.error || "Message could not be sent."), { code: data.code });
