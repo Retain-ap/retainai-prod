@@ -45,7 +45,6 @@ import {
   buildAppointmentTimestamp,
   dateKeyFromParts,
   getBrowserTimeZone,
-  localDateKey,
   parseAppointmentDateTime,
   timeKeyFromParts,
 } from "./appointmentDateTime";
@@ -1304,12 +1303,11 @@ function CrmDashboard({ authenticatedUser }) {
     setShowQuickAdd(true);
   }
 
-  async function handleQuickAddSave({ leadId, title, time }) {
-    if (!leadId || !title || !quickAddDate) return;
+  async function handleQuickAddSave({ leadId, title, time, date, duration }) {
+    if (!leadId || !title || !date) return;
     const lifetime = appointmentsLifetime.current;
     const stillCurrent = () => appointmentsMounted.current && lifetime === appointmentsLifetime.current;
     try {
-      const date = localDateKey(quickAddDate);
       const appointmentTime = buildAppointmentTimestamp(date, time);
       if (!appointmentTime) throw new Error("Choose a valid appointment date and time.");
       const response = await fetch(
@@ -1323,7 +1321,7 @@ function CrmDashboard({ authenticatedUser }) {
             title: title.trim(),
             appointment_time: appointmentTime,
             timezone: appointmentsTimezone || getBrowserTimeZone(),
-            duration: 30,
+            duration,
             status: "scheduled",
           }),
         }
@@ -1333,10 +1331,12 @@ function CrmDashboard({ authenticatedUser }) {
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
       const warning = bookingConfirmationWarning(payload);
-      if (warning) alert(warning);
       setShowQuickAdd(false);
+      const name = leads.find((lead) => String(lead.id) === String(leadId))?.name || "The client";
+      notify(warning || `${name} is booked.`, warning ? { tone: "bad" } : {});
     } catch (error) {
-      if (stillCurrent()) alert(error?.message || "Could not create the appointment. Please try again.");
+      // The form shows the reason and keeps what was written.
+      if (stillCurrent()) throw error;
     }
   }
 
@@ -1591,6 +1591,7 @@ function CrmDashboard({ authenticatedUser }) {
             )}
 
             <QuickAddForm
+              full
               open={showQuickAdd}
               day={quickAddDate}
               leads={leads}
@@ -1614,7 +1615,8 @@ function CrmDashboard({ authenticatedUser }) {
         )}
 
         {section === "messages" && (
-          <Messages leads={leads} highlightLeadIds={highlightLeadIds} user={user} onOpenBusinessSettings={openBusinessSettings}
+          <Messages leads={leads} clientFeed={clientFeed} user={user}
+            onOpenClient={setDrawerLead} onDraftFollowUp={handleDraftFollowUp} onOpenBusinessSettings={openBusinessSettings}
             onOpenIntegrations={openCalendarSettings}
             onAddClient={() => {
               openSection("dashboard");

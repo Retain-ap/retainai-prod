@@ -56,7 +56,7 @@ video {
   width: 100%;
   min-width: 0;
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip; /* not hidden: that would stop anything inside from staying in view */
   background: var(--ui-page);
 }
 
@@ -196,7 +196,7 @@ video {
     min-height: 100dvh;
     margin-left: 0;
     padding: calc(var(--ui-top) + 18px) var(--ui-gutter) calc(var(--ui-bottom) + 28px);
-    overflow-x: hidden;
+    overflow-x: clip;
   }
   .crm-main-content.crm-section-settings { padding: var(--ui-top) 0 var(--ui-bottom); }
 

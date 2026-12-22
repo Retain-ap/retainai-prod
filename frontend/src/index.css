@@ -50,7 +50,8 @@ input[type="radio"] {
   accent-color: var(--ui-action);
 }
 
-::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: var(--ui-placeholder);
   opacity: 1;
 }
@@ -91,7 +92,7 @@ select:not(:disabled) {
   text-decoration: none;
   transition: background-color var(--t-fast) var(--e-out), border-color var(--t-fast) var(--e-out);
 }
-p + .product-button { margin-top: 12px; }
+:where(:not(form)) > p + .product-button { margin-top: 12px; }
 .product-button:active:not(:disabled) { background: var(--ui-field-2); }
 .product-button.primary {
   border-color: var(--ui-action);
@@ -147,6 +148,7 @@ p + .product-button { margin-top: 12px; }
 
 /* Full-page states shown before the workspace has loaded. They belong in the
    first stylesheet: the workspace's own styles arrive with its code. */
+/* A single line and a way on, for a page that only passes people through. */
 .auth-gate {
   min-height: 100dvh;
   display: grid;
@@ -157,39 +159,21 @@ p + .product-button { margin-top: 12px; }
   background: var(--ui-page);
   color: var(--ui-ink-2);
 }
-.auth-gate-mark {
-  color: var(--ui-ink);
-  font-family: var(--ui-font-head);
-  font-size: 1.75rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-.auth-gate h1 { margin: 4px 0 0; color: var(--ui-ink); font-size: var(--ui-h1); line-height: 1.15; text-align: center; }
 .auth-gate p { max-width: 440px; margin: 0; line-height: 1.55; text-align: center; }
-.auth-gate-spinner {
-  width: 28px;
-  height: 28px;
-  border: 3px solid var(--ui-line);
-  border-top-color: var(--ui-action);
-  border-radius: 50%;
-  animation: retainai-spin 0.9s linear infinite;
+
+/* The name with its mark, wherever it stands. */
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-family: var(--ui-font-head);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1;
 }
-.auth-gate-retry {
-  min-height: var(--ui-target);
-  padding: 0 20px;
-  border: 1px solid var(--ui-action);
-  border-radius: var(--ui-radius);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
-  font: inherit;
-  font-weight: 600;
-}
-@media (hover: hover) {
-  .auth-gate-retry:hover { background: var(--ui-action-hover); }
-}
-@keyframes retainai-spin {
-  to { transform: rotate(360deg); }
-}
+.brand-mark { flex: none; color: var(--ui-action); }
 
 /* For text that only screen readers need. */
 .ui-sr {
@@ -212,12 +196,6 @@ p + .product-button { margin-top: 12px; }
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-    transition-delay: 0ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
-  }
-  .auth-gate-spinner {
-    animation-duration: 2.4s !important;
-    animation-iteration-count: infinite !important;
-  }
-}
+  }}

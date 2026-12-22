@@ -34,19 +34,6 @@
   text-underline-offset: 4px;
 }
 .auth-brand { display: inline-flex; align-items: center; min-height: var(--ui-target); color: var(--ui-ink); text-decoration: none; }
-/* The name as Sidebar.css draws it; that file arrives with the workspace. */
-:is(.auth-brand, .auth-frame) .wordmark {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-family: var(--ui-font-head);
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1;
-}
-:is(.auth-brand, .auth-frame) .brand-mark { flex: none; color: var(--ui-action); }
-
 /* The form first for the keyboard and screen readers, at the right for the eye. */
 .auth-layout {
   flex: 1;
@@ -68,7 +55,7 @@
 
 /* ---------- fields and buttons ---------- */
 .auth-form { display: grid; gap: 16px; min-width: 0; margin: 22px 0 0; padding: 0; border: 0; }
-.auth-panel .auth-form > :is(p, .product-button) { margin: 0; }
+.auth-panel .auth-form > p { margin: 0; }
 .auth-panel .auth-form > .auth-hint { margin-top: -8px; }
 /* A first sentence sits as close to the heading as it does outside a form. */
 .auth-panel .auth-form > .auth-lead:first-child { margin-top: -12px; }
@@ -76,7 +63,6 @@
 .auth-field > label { font-weight: 600; }
 .auth-field .auth-hint { margin: 0; }
 .auth-panel .product-input:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 1px; }
-.auth-panel .product-input::placeholder { color: var(--ui-placeholder); }
 .auth-panel .product-input[readonly] { border-color: var(--ui-line); background: var(--ui-field); }
 
 .auth-password { position: relative; }

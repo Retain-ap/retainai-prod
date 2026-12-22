@@ -124,7 +124,6 @@
 /* A row that takes the keyboard stays clear of the phone's header and bar. */
 .due :is(.va-name, h2) { scroll-margin-block: calc(var(--ui-top, 0px) + 16px) calc(var(--ui-bottom, 0px) + 16px); }
 .due-reach { display: block; }
-.due .vl[data-state="none"] .vl-label { position: absolute; max-width: calc(var(--room) + 10px); margin-left: 14px; transform: translateY(-50%); }
 .due-toggle { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--ui-radius); background: inherit; color: var(--ui-ink-2); }
 .due-toggle svg { width: 20px; height: 20px; transition: transform var(--t-fast) var(--e-out); }
 .due-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
@@ -152,17 +151,11 @@
   /* The last column stands under the row's buttons. */
   .due-more { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) var(--act); }
 }
-@container visits (max-width: 900px) {
-  /* Words of two lines stay whole when the text is enlarged. */
-  .due .va-row > .vl { height: max(38px, 2.375rem); }
+@container visits (max-width: 56.25rem) {
   .due-more { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px 28px; padding-top: 10px; }
 }
-@container visits (max-width: 620px) {
+@container visits (max-width: 38.75rem) {
   .due-more { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .due .va-row > .vl { height: max(36px, 2.25rem); }
-  .due .va-detail { width: fit-content; background: var(--ui-page); }
-  .due .va-row:is(.is-open, :hover) .va-detail { background: var(--ui-field); }
-  .due .va-actions .product-button.quiet { padding-inline: 6px; }
   /* The chevron stands beside the name, where a thumb expects it. */
   .due .va-who { padding-right: 40px; }
   .due .va-actions { position: static; flex-wrap: wrap; }

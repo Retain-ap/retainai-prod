@@ -7772,6 +7772,8 @@ def get_whatsapp_messages():
         message_id = str(row.get("message_id") or row.get("id") or "")
         if message_id and isinstance(statuses.get(message_id), dict):
             row["status"] = statuses[message_id].get("status") or row.get("status")
+            if row["status"] == "failed":
+                row["errors"] = statuses[message_id].get("errors") or []
         enriched.append(row)
     msgs = enriched
     payload = {

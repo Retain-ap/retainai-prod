@@ -118,7 +118,7 @@
 .vl.is-far :is(.vl-ring, .vl-booked) { display: none; }
 .vl.is-far .vl-next { width: calc(var(--n) * -1 * var(--d) + 22px); }
 .vl.is-far .vl-label { left: var(--tx); margin-left: 28px; max-width: calc(var(--room) - 34px); }
-.vl[data-state="none"] .vl-label { position: static; max-width: none; margin: 0; transform: none; color: var(--ui-ink-2); font-weight: 500; }
+.vl[data-state="none"] .vl-label { max-width: calc(var(--room) + 10px); margin-left: 14px; color: var(--ui-ink-2); font-weight: 500; }
 .vl-date {
   position: absolute;
   bottom: calc(100% + 3px);
@@ -258,7 +258,7 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   .va-row { grid-template-columns: minmax(0, 1fr) auto; padding-block: 10px 8px; row-gap: 2px; }
   .va-who { padding: 0; }
   .va-row > .vl:not(.has-dates) .vl-date { display: none; }
-  .va-row > .vl { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 2; height: 2.375rem; margin-inline: calc(var(--pad) * -1); clip-path: none; }
+  .va-row > .vl { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 2; height: max(38px, 2.375rem); margin-inline: calc(var(--pad) * -1); clip-path: none; }
   .va-actions { grid-column: 2; grid-row: 1; margin-right: calc(var(--room) - var(--pad) + 6px); }
   .va-ruler { height: 2rem; clip-path: none; }
   .va-now { bottom: 6px; }
@@ -271,7 +271,7 @@ button.va-name:focus-visible::after { outline: 3px solid var(--ui-focus); outlin
   .va-head { padding-block: 16px 8px; }
   .va-row { grid-template-columns: minmax(0, 1fr); padding-block: 11px; }
   .va-actions { flex-wrap: wrap; grid-column: 1; grid-row: 3; margin: 2px 0 0; }
-  .va-row > .vl { height: 2.25rem; }
+  .va-row > .vl { height: max(36px, 2.25rem); }
   .va-name, .va-detail { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
   /* Here the words can reach the Today rule, so they break it. */
   .va-who, .va-who > * { background: inherit; }

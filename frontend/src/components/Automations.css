@@ -305,8 +305,6 @@ fieldset:disabled .au-switch input { opacity: 0.55; }
 /* Saving and turning on stay in view while the sequence scrolls. Sticky needs
    the page itself to be the nearest scroller, so the shell clips sideways
    instead of hiding, which would make it one. */
-.crm-root:has(.au-bar),
-.crm-main-content.crm-section-automations:has(.au-bar) { overflow-x: clip; }
 .crm-root .crm-main-content.crm-section-automations:has(.au-bar) { padding-bottom: var(--ui-bottom); }
 #root:has(.au-page) { scroll-padding: calc(var(--ui-top) + 12px) 0 calc(var(--ui-bottom) + 16px); }
 #root:has(.au-bar) { scroll-padding: calc(var(--ui-top) + 12px) 0 calc(var(--ui-bottom) + 88px); }

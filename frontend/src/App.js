@@ -8,6 +8,7 @@ import Login from "./components/Login";
 import Signup from "./components/Signup";
 import SignOutGate from "./components/SignOutGate";
 import ProtectedRoute from "./components/ProtectedRoute";
+import WorkspaceFrame, { LateText } from "./components/WorkspaceFrame";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
 import RefundPolicy from "./pages/RefundPolicy";
@@ -57,20 +58,23 @@ export class WorkspaceBoundary extends React.Component {
 
   render() {
     if (!this.state.failed) return this.props.children;
-    return <main className="auth-gate" role="alert">
-      <h1>Your workspace couldn't open</h1>
-      <p>Check your connection and reload the page.</p>
-      <button type="button" className="auth-gate-retry" style={{ minHeight: 44 }}
-        onClick={() => window.location.reload()}>Reload</button>
-    </main>;
+    return (
+      <WorkspaceFrame>
+        <div role="alert">
+          <h1>Your workspace couldn't open</h1>
+          <p>Check your connection and reload the page.</p>
+        </div>
+        <button type="button" className="product-button primary" onClick={() => window.location.reload()}>Reload</button>
+      </WorkspaceFrame>
+    );
   }
 }
 
 function WorkspaceLoading() {
   return (
-    <div role="status" className="auth-gate">
-      Loading your workspace…
-    </div>
+    <WorkspaceFrame>
+      <LateText>Loading your workspace…</LateText>
+    </WorkspaceFrame>
   );
 }
 
