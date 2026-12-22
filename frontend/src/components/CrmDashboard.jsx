@@ -1807,6 +1807,7 @@ function CrmDashboard({ authenticatedUser }) {
             user={user}
             refreshUser={handleRefreshUser}
             initialTab={settingsTab}
+            timeZone={appointmentsTimezone}
           />
         )}
 

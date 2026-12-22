@@ -520,6 +520,24 @@ test("the trial is one line, and a workspace without a plan is offered one", asy
   expect(screen.queryByText(/cancel your plan/)).toBeNull();
 });
 
+test("billing dates are days in the workspace's time zone, like the trial bar above them", async () => {
+  // One instant: January 14 in Los Angeles, January 15 in Auckland.
+  global.fetch = vi.fn(async url => response(url.includes("billing/usage")
+    ? { plan: "Standard", trial_ends_at: "2030-01-15T04:00:00Z", next_payment_at: Date.parse("2030-01-15T04:00:00Z") / 1000 }
+    : { ...user, trialActive: true, trialDaysRemaining: 8 }));
+  const billing = zone => <MemoryRouter initialEntries={["/app?tab=billing"]}>
+    <Settings user={{ ...user, trialActive: true, trialDaysRemaining: 8 }} initialTab="billing" timeZone={zone} />
+  </MemoryRouter>;
+  const { rerender } = render(billing("America/Los_Angeles"));
+  expect(await screen.findByText(/It ends on /)).toHaveTextContent(/14/);
+  expect(screen.getByText(/^\D+14, 2030$/)).toBeInTheDocument(); // the next payment
+  rerender(billing("Pacific/Auckland"));
+  expect(screen.getByText(/It ends on /)).toHaveTextContent(/15/);
+  expect(screen.getByText(/^\D+15, 2030$/)).toBeInTheDocument(); // the next payment
+  rerender(billing("Not/AZone")); // a name this browser does not know is not a crash
+  expect(screen.getByText(/It ends on /)).toBeInTheDocument();
+});
+
 test("closing a paid workspace says to cancel the plan first", async () => {
   renderRouted("/app?tab=account", { ...user, hasBillingProfile: true });
   expect(await screen.findByText(/cancel your plan first/)).toBeInTheDocument();
