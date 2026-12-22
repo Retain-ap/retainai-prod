@@ -20,6 +20,7 @@ import { followUpContext } from "./followUpContext";
 import { longGone, rhythmWords, visitState } from "../visitState";
 import { VisitAxis, VisitRow, firstVisit } from "./VisitLine";
 import FlipScope from "./FlipScope";
+import { useNotify } from "./Notices";
 import ServiceSetupPanel from "./ServiceSetupPanel";
 import "./product-system.css";
 import "./MyDay.css";
@@ -132,7 +133,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
   const [contacted, setContacted] = useState({});
   const [fresh, setFresh] = useState("");
   const [outcomes, setOutcomes] = useState({});
-  const [actionError, setActionError] = useState("");
+  // Said at the bottom of the screen: the row it is about may be far down the list.
+  const notify = useNotify();
   const list = useRef(null);
   const nextFocus = useRef("");
   const shownLeads = useMemo(
@@ -278,12 +280,11 @@ export default function MyDay({ clientFeed, appointmentFeed,
     const id = item.lead.id;
     const after = late[late.indexOf(item) + 1] || late[late.indexOf(item) - 1];
     nextFocus.current = after ? `c-${after.lead.id}` : "heading";
-    setActionError("");
     setContacted((current) => ({ ...current, [id]: new Date().toISOString() }));
     try {
       await onMarkContacted(item.lead);
     } catch (error) {
-      setActionError(error?.message || "The contact could not be recorded.");
+      notify(error?.message || "The contact could not be recorded.", { tone: "bad" });
     } finally {
       settle(setContacted, id);
     }
@@ -291,13 +292,12 @@ export default function MyDay({ clientFeed, appointmentFeed,
 
   const recordOutcome = async (visit, status) => {
     nextFocus.current = `b-${visit.id}`;
-    setActionError("");
     if (status === "completed") setFresh(visit.id);
     setOutcomes((current) => ({ ...current, [visit.id]: status }));
     try {
       await onBookingOutcome(visit, status);
     } catch (error) {
-      setActionError(error?.message || "The booking could not be updated.");
+      notify(error?.message || "The booking could not be updated.", { tone: "bad" });
     } finally {
       settle(setOutcomes, visit.id);
     }
@@ -401,7 +401,6 @@ export default function MyDay({ clientFeed, appointmentFeed,
       </header>
 
       <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />
-      {actionError && <div className="ui-notice bad" role="alert"><span>{actionError}</span></div>}
 
       {onSettings && showVisits ? (
         <ServiceSetupPanel

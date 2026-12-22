@@ -13,7 +13,7 @@ const NoticeContext = createContext(() => {});
 export const useNotify = () => useContext(NoticeContext);
 
 const STAY = 6000;
-const STAY_WITH_UNDO = 9000;
+const STAY_LONGER = 9000; // something to press, or something that went wrong
 
 export function NoticeProvider({ children }) {
   const [notice, setNotice] = useState(null);
@@ -28,7 +28,7 @@ export function NoticeProvider({ children }) {
   }, []);
   const wait = useCallback((current) => {
     clearTimeout(timer.current);
-    if (current) timer.current = setTimeout(hide, current.undo ? STAY_WITH_UNDO : STAY);
+    if (current) timer.current = setTimeout(hide, current.undo || current.tone === "bad" ? STAY_LONGER : STAY);
   }, [hide]);
 
   const notify = useCallback((text, options = {}) => {
