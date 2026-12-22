@@ -154,9 +154,9 @@ try {
         await password.fill('Synthetic-fixture-only-42');
         await page.getByRole('button', { name: 'Login', exact: true }).click();
         await page.waitForURL('**/app');
-        await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
+        await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         await withinViewport(page);
-        row.checks.push('email login and compiled authenticated overview');
+        row.checks.push('email login and compiled Today screen');
         if (layout === 'mobile') {
           const openMenu = page.getByRole('button', { name: 'Open navigation' });
           const sidebar = page.locator('#workspace-sidebar');
@@ -206,7 +206,7 @@ try {
         // Reload under that registration before requiring an active controller.
         await navigate('controlled app reload', () => page.reload());
         await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
-        await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
+        await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         assert.equal(await page.getByRole('heading', { name: 'Obsolete shell fixture' }).count(), 0);
         row.checks.push('active service worker replaces a stale cached HTML shell from the network');
         await navigate('imports route', () => page.goto(origin + '/app?tab=imports'));
@@ -214,7 +214,7 @@ try {
         await withinViewport(page);
         row.checks.push('direct import navigation and lazy chunk/style loading');
         await navigate('history back', () => page.goBack());
-        await page.getByRole('heading', { name: 'Today’s priorities', exact: true }).waitFor();
+        await page.getByRole('heading', { name: "Today's bookings", exact: true }).waitFor();
         await navigate('history forward', () => page.goForward());
         await page.getByRole('heading', { name: 'Import contacts', exact: true }).waitFor();
         await navigate('imports reload', () => page.reload());
