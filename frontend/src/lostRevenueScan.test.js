@@ -207,7 +207,7 @@ test("00-prefixed North American phones match the same client", () => {
 
 test("scan facts agree in number for 0, 1 and 2", () => {
   const facts = (n) => scanFacts({ active: n, booked: n, oneTimers: n, longGone: n });
-  expect(facts(0)).toEqual(["0 clients are on rhythm and 0 already have a visit booked."]);
+  expect(facts(0)).toEqual(["0 clients are on rhythm."]);
   expect(facts(1)).toEqual([
     "1 client is on rhythm and 1 already has a visit booked.",
     "1 first-time client never booked a second visit (not counted above).",

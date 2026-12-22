@@ -18,7 +18,8 @@
 }
 .pg-main :is(h1, h2, h3, p, ul, ol, dl, dd, figure) { margin: 0; }
 .pg-main [tabindex="-1"]:focus { outline: none; }
-.pg-main [id] { scroll-margin-top: 92px; }
+/* Clear of the header, which grows to two lines when text is enlarged. */
+.pg .pg-main [id] { scroll-margin-top: calc(64px + 2rem); }
 
 .pg-section { padding: 80px var(--ui-gutter); }
 .pg-band { background: var(--ui-field); }

@@ -154,3 +154,27 @@ test("a file that cannot be read says why and returns to the button", async () =
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose a CSV file");
   expect(screen.getByRole("button", { name: "Choose a CSV file" })).toHaveFocus();
 });
+
+test("a file dropped anywhere on the page is scanned, and other drags are left alone", async () => {
+  render(<LostRevenueScan />);
+  const page = screen.getByRole("main");
+  expect(fireEvent.dragOver(page, { dataTransfer: { types: ["text/uri-list"] } })).toBe(true);
+  const dataTransfer = { types: ["Files"], files: [csvFile(["Client,Date", `Ana,${daysAgo(150)}`, `Ana,${daysAgo(120)}`], "dropped.csv")] };
+  expect(fireEvent.dragOver(page, { dataTransfer })).toBe(false);
+  expect(fireEvent.drop(page, { dataTransfer })).toBe(false);
+  expect(screen.getByRole("status")).toHaveTextContent("Reading dropped.csv");
+  expect(await screen.findByRole("heading", { name: "Your scan" })).toHaveFocus();
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  expect(winBackList()).toHaveTextContent("Ana");
+});
+
+test("when nobody has lapsed the page says so, without a $0 headline or a list to import", async () => {
+  render(<LostRevenueScan />);
+  fireEvent.change(fileInput(), { target: { files: [csvFile(["Client,Date", `Ana,${daysAgo(40)}`, `Ana,${daysAgo(10)}`], "steady.csv")] } });
+  expect(await screen.findByText("No regulars have slipped past their usual rhythm. Nice work.")).toBeVisible();
+  expect(screen.getByText("1 client is on rhythm.")).toBeVisible();
+  expect(screen.queryByRole("article")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Download/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Import your win-back list/)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Start your 14-day trial" })).toHaveAttribute("href", "/signup");
+});

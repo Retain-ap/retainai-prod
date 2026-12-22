@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { LuPlus } from "react-icons/lu";
 import { MarketingFooter, MarketingNav } from "../components/LandingPage";
 import "./PublicPage.css";
@@ -33,6 +33,12 @@ export default function LegalPage({ title, dates, children }) {
   }, [children]);
   // Beside the text the list stays open; above it, on a small screen, it waits to be asked.
   const [open] = useState(() => window.matchMedia?.("(min-width: 1000px)")?.matches ?? true);
+
+  // The section named in the address exists only once this page has been drawn.
+  useEffect(() => {
+    const name = window.location.hash.slice(1);
+    if (name) document.getElementById(name)?.scrollIntoView?.({ block: "start", behavior: "instant" });
+  }, []);
 
   return (
     <div className="lp-page pg">

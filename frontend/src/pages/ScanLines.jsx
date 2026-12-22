@@ -41,8 +41,9 @@ export default function ScanLines({ clients, today, labelledBy, drawing = false,
             const visits = plural(client.visits, "visit");
             return <VisitRow
               key={`${client.name}-${index}`}
+              className={client.overdueDays > days ? "is-beyond" : ""}
               name={client.name}
-              detail={<><span className="scan-visits">{visits}, </span>last {shortDay(client.lastVisit, today)}, {rhythm(client)}</>}
+              detail={<><span className="scan-visits">{visits}, </span>last {shortDay(client.lastVisit, today)}, <span className="scan-rhythm">{rhythm(client)}</span></>}
               item={visitLineItem(client)}
               today={today}
               style={{ "--row": Math.min(index, 6) }}

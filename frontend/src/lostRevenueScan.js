@@ -420,9 +420,10 @@ const verb = (n, one, many) => (n === 1 ? one : many);
 /** The plain-language facts under the scan totals, with singular and plural wording. */
 export function scanFacts(result) {
   const onRhythm = `${scanCount(result.active, "client")} ${verb(result.active, "is", "are")} on rhythm`;
+  const booked = result.booked > 0 ? ` and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked` : "";
   const facts = [result.mode === "customers"
-    ? `${onRhythm}. Check upcoming bookings before following up with anyone on this list.`
-    : `${onRhythm} and ${result.booked.toLocaleString("en-CA")} already ${verb(result.booked, "has", "have")} a visit booked.`];
+    ? `${onRhythm}.${result.lapsedRegulars?.length === 0 ? "" : " Check upcoming bookings before following up with anyone on this list."}`
+    : `${onRhythm}${booked}.`];
   if (result.oneTimers > 0) facts.push(result.mode === "customers"
     ? `${scanCount(result.oneTimers, "client")} past due ${verb(result.oneTimers, "has", "have")} only one recorded visit (excluded from the totals).`
     : `${scanCount(result.oneTimers, "first-time client")} never booked a second visit (not counted above).`);

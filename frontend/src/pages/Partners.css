@@ -27,15 +27,15 @@
 /* Three things side by side, held together by the rule above them. */
 .rp-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 40px; margin-top: 36px; }
 .pg-main .rp-three { margin-top: 36px; }
-.pg-main .rp-three > * { padding-top: 16px; border-top: 1px solid var(--ui-line-strong); }
+.pg-main .rp-three > * { padding-top: 16px; border-top: 1px solid var(--ui-line); }
 .pg-main :is(.rp-three, .rp-steps) h3 { font-size: 1.1875rem; font-weight: 650; letter-spacing: -0.012em; line-height: 1.25; }
 .pg-main :is(.rp-three, .rp-steps) p { max-width: 44ch; margin-top: 8px; }
 .rp-three b { font-weight: 650; }
 .pg-main .rp-fit { max-width: 17em; }
 
-.pg-main :is(.rp-benefits, .rp-steps) { border-bottom: 1px solid var(--ui-line-strong); }
-.pg-main :is(.rp-benefits, .rp-steps) > li { padding: 18px 0; border-top: 1px solid var(--ui-line-strong); }
-.rp-benefits > li { font-size: 1.125rem; line-height: 1.4; }
+.pg-main :is(.rp-benefits, .rp-steps) { border-bottom: 1px solid var(--ui-line); }
+.pg-main :is(.rp-benefits, .rp-steps) > li { padding: 18px 0; border-top: 1px solid var(--ui-line); }
+.rp-benefits > li { font-size: 1.125rem; line-height: 1.4; text-wrap: balance; }
 #how-it-works p { max-width: 58ch; margin-top: 14px; }
 .rp-steps { counter-reset: step; }
 .rp-steps > li { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); counter-increment: step; }

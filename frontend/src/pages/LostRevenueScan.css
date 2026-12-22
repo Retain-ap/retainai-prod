@@ -35,8 +35,10 @@
   transition: background-color var(--t-press) linear, border-color var(--t-press) linear;
 }
 .lrs-drop.is-dragging { border-color: var(--ui-action); background: var(--ui-action-soft); }
-.lrs-drop p { flex: 1 1 11rem; }
-.lrs-drop b { font-weight: 650; }
+.lrs-drop p { flex: 1 1 11rem; min-width: 0; overflow-wrap: anywhere; }
+.lrs-drop b { display: block; font-weight: 650; line-height: 1.35; }
+.lrs-drop-hint { display: block; margin-top: 3px; }
+@media (hover: none) { .lrs-drop-hint { display: none; } }
 .lrs-drop .product-button { margin: 0; }
 .lrs-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .lrs-page .lrs-error { max-width: 68ch; margin-top: 14px; padding: 12px 14px; background: var(--ui-bad-soft); color: var(--ui-bad); font-weight: 600; }
@@ -52,35 +54,38 @@
 .lrs-results { padding-top: 56px; }
 .lrs-page .lrs-note { max-width: 68ch; margin-top: 10px; color: var(--ui-ink-2); }
 .lrs-figures { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 4px 40px; margin-top: 28px; }
-.lrs-figures article { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
-.lrs-figures :is(h3, b) { align-self: end; }
+.lrs-figures article { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.lrs-figures article > div { align-self: end; }
 .lrs-page .lrs-figures h3 { font-family: var(--ui-font); font-size: var(--ui-text); font-weight: 500; letter-spacing: 0; line-height: 1.35; }
 .lrs-figures b {
+  display: block;
+  margin-top: 2px;
   font-family: var(--ui-font-head);
   font-size: 2.25rem;
   font-weight: 650;
   letter-spacing: -0.03em;
-  line-height: 1.1;
+  line-height: 1.24;              /* stands on the same line as the large one */
 }
 .lrs-figures article:first-child b { font-size: clamp(3.25rem, 2.4rem + 3.2vw, 5rem); font-weight: 700; letter-spacing: -0.045em; line-height: 0.98; }
 .lrs-figures p { color: var(--ui-ink-2); }
 .lrs-page .lrs-prices { margin-top: 18px; }
 .lrs-columns { margin-top: 26px; }
 .lrs-page .lrs-another { margin-top: 22px; }
-.lrs-page .lrs-error { scroll-margin-block: 92px; }
+.lrs-page .lrs-error { scroll-margin-block: calc(64px + 2rem); }
 .lrs-page .lrs-columns > summary { font-family: var(--ui-font); font-size: var(--ui-text); font-weight: 400; letter-spacing: 0; line-height: 1.5; }
 .lrs-columns-open { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--ui-action); font-weight: 600; }
-.lrs-columns .lrs-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); padding: 4px 0 26px; }
+.lrs-columns .lrs-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); padding: 10px 0 26px; }
 
-.lrs-who { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 32px; margin: 48px 0 12px; }
+.lrs-who { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 32px; margin: 48px 0 20px; }
 .lrs-page .lrs-who h3 { font-size: var(--ui-h2); line-height: 1.2; }
 .lrs-who > div { flex: 1 1 320px; min-width: 0; }
 .lrs-who p { max-width: 68ch; margin-top: 4px; }
 .lrs-results .va-scale ~ .pg-quiet { max-width: 72ch; margin-top: 14px; }
-.lrs-page .lrs-good { margin-top: 32px; color: var(--ui-action); font-size: var(--ui-h3); font-weight: 650; }
+.lrs-page .lrs-good { max-width: 34em; margin: 20px 0 6px; font-family: var(--ui-font-head); font-size: var(--ui-h2); font-weight: 600; letter-spacing: -0.012em; line-height: 1.25; }
 .lrs-facts { display: grid; gap: 6px; max-width: 72ch; }
 .lrs-page .lrs-facts { margin-top: 22px; }
 .lrs-method { margin-top: 32px; }
+.lrs-page .lrs-method { border-bottom: 0; }
 
 .lrs-cta { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px 64px; align-items: end; }
 .lrs-page .lrs-kicker { margin-bottom: 10px; font-weight: 600; }
@@ -96,7 +101,7 @@
   .lrs-cta { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 620px) {
-  .lrs-start { row-gap: 30px; padding-block: 24px 44px; }
+  .lrs-start { row-gap: 30px; padding-block: 24px 0; }
   .lrs-say .pg-lead { margin-top: 14px; }
   .lrs-say .pg-actions { margin-top: 18px; }
   .lrs-page .lrs-jump { display: inline-flex; }
@@ -111,10 +116,12 @@
   .lrs-example > p { padding-bottom: 14px; }
   .lrs-setup { margin-inline: calc(var(--ui-gutter) * -1); padding: 28px var(--ui-gutter) 32px; }
   .lrs-setup .lrs-fields { grid-template-columns: minmax(0, 1fr); }
-  .lrs-results { padding-top: 0; }
-  .lrs-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; margin-top: 20px; }
+  /* The form is the last thing before the offer: two tinted bands in a row. */
+  .lrs-start + .lrs-cta { background: var(--ui-page); }
+  .lrs-results { padding-top: 44px; }
+  .lrs-figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); column-gap: 20px; margin-top: 20px; }
   .lrs-figures article:first-child { grid-column: 1 / -1; margin-bottom: 18px; }
-  .lrs-figures b { font-size: 1.75rem; }
+  .lrs-figures b { font-size: 1.75rem; line-height: 1.15; }
   .lrs-columns > summary { flex-wrap: wrap; gap: 0 20px; }
   .lrs-who { margin-top: 36px; }
 }

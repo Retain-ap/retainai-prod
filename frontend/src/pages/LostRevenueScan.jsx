@@ -18,6 +18,7 @@ const BUSINESS_TYPES = [
   ["Other service business", "Other service business (massage, physio, training, grooming…)"],
 ];
 const SHOWN = 25;
+const EXAMPLES = 3;
 
 export default function LostRevenueScan() {
   const [file, setFile] = useState(null);
@@ -28,6 +29,7 @@ export default function LostRevenueScan() {
   const [dragging, setDragging] = useState(false);
   const [checking, setChecking] = useState(false);
   const [drawing, setDrawing] = useState(false);
+  const [reading, setReading] = useState("");
   const inputRef = useRef(null);
   const chooseRef = useRef(null);
   const errorRef = useRef(null);
@@ -37,6 +39,7 @@ export default function LostRevenueScan() {
   const example = useMemo(() => sampleScan(today), [today]);
 
   const load = (text, name, sample = false) => {
+    setReading("");
     setError("");
     try {
       const parsed = parseCsv(text);
@@ -57,6 +60,7 @@ export default function LostRevenueScan() {
     const request = ++fileRequest.current;
     setFile(null);
     setColumns(null);
+    setReading("");
     setError("");
     if (picked.size > MAX_FILE_BYTES) { setError("That file is over 5 MB. Export a shorter date range (the last 2 years is plenty)."); return; }
     if (!/\.(csv|tsv|txt)$/i.test(picked.name)) { setError("Choose a CSV file. In Excel or Numbers, save or export the sheet as CSV first."); return; }
@@ -65,14 +69,25 @@ export default function LostRevenueScan() {
       if (request === fileRequest.current) load(String(reader.result || ""), picked.name);
     };
     reader.onerror = () => {
-      if (request === fileRequest.current) setError("This file could not be read. Try exporting it again.");
+      if (request !== fileRequest.current) return;
+      setReading("");
+      setError("This file could not be read. Try exporting it again.");
     };
+    setReading(picked.name);
     reader.readAsText(picked);
   };
 
   const trySample = () => {
     fileRequest.current += 1;
     load(sampleBookingsCsv(today), "Sample salon bookings", true);
+  };
+  // The whole page takes a dropped file: one that misses the box would otherwise
+  // replace the page with its contents.
+  const hasFile = (event) => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files"));
+  const dropTarget = {
+    onDragOver: (event) => { if (!hasFile(event)) return; event.preventDefault(); setDragging(true); },
+    onDragLeave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); },
+    onDrop: (event) => { if (!hasFile(event)) return; event.preventDefault(); setDragging(false); readFile(event.dataTransfer.files?.[0]); },
   };
   // A file has been read: go to what it says, or to the column that needs a
   // hand. Only a new file moves the page; changing a column updates in place.
@@ -103,7 +118,9 @@ export default function LostRevenueScan() {
   }, [file, columns, today, businessType, ticket]);
   const { result, problem } = scan;
   useEffect(() => { if (problem) setChecking(true); }, [problem]);
-  const oneLapsedRegular = result?.lapsedRegulars.length === 1;
+  const lapsedCount = result ? result.lapsedRegulars.length : 0;
+  const oneLapsedRegular = lapsedCount === 1;
+  const noneLapsed = Boolean(result) && lapsedCount === 0; // nobody to win back, so the page can't offer a list
   const trialHref = file?.sample ? "/signup?from=sample" : signupHrefFromScan(result);
   const rememberScan = () => rememberScanForSignup(file?.sample ? null : result);
 
@@ -132,7 +149,7 @@ export default function LostRevenueScan() {
   const [onRhythm, ...facts] = result ? scanFacts(result) : [];
   if (result?.skippedRows > 0) facts.push(skippedRowsFact(result.skippedRows));
 
-  return <div className="lp-page pg lrs-page">
+  return <div className="lp-page pg lrs-page" {...dropTarget}>
     <a className="lp-skip" href="#main-content">Skip to content</a>
     <MarketingNav trialHref={trialHref} onTrialClick={rememberScan} secondaryTrial />
     <main id="main-content" className="pg-main">
@@ -155,21 +172,20 @@ export default function LostRevenueScan() {
               <select id="lrs-type" className="product-input" value={businessType} aria-describedby="lrs-type-hint" onChange={(event) => setBusinessType(event.target.value)}>
                 {BUSINESS_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <p className="pg-small" id="lrs-type-hint">Used for clients with too little history</p>
+              <p className="pg-small" id="lrs-type-hint">For clients with little history</p>
             </div>
             <div>
               <label htmlFor="lrs-price">Average visit price (C$)</label>
               <input id="lrs-price" className="product-input" type="number" min="1" max="5000" inputMode="decimal" value={ticket} aria-describedby="lrs-price-hint" onChange={(event) => setTicket(event.target.value)} />
-              <p className="pg-small" id="lrs-price-hint">Used if your file has no prices</p>
+              <p className="pg-small" id="lrs-price-hint">If your file has no prices</p>
             </div>
           </div>
-          <div
-            className={`lrs-drop${dragging ? " is-dragging" : ""}`}
-            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => { event.preventDefault(); setDragging(false); readFile(event.dataTransfer.files?.[0]); }}
-          >
-            <p><b>Add a bookings or customer export</b></p>
+          <div className={`lrs-drop${dragging ? " is-dragging" : ""}`}>
+            <p>
+              <b>{reading ? `Reading ${reading}…` : "Add a bookings or customer export"}</b>
+              <span className="pg-small lrs-drop-hint">Drop it anywhere on this page</span>
+            </p>
+            <span className="ui-sr" role="status">{reading ? `Reading ${reading}` : ""}</span>
             <button type="button" className="product-button primary" ref={chooseRef} onClick={() => inputRef.current?.click()}>Choose a CSV file</button>
             <input ref={inputRef} className="lrs-file" type="file" tabIndex={-1} accept=".csv,.tsv,.txt,text/csv" aria-label="Choose a bookings or customer CSV file"
               onChange={(event) => { readFile(event.target.files?.[0]); event.target.value = ""; }} />
@@ -180,8 +196,8 @@ export default function LostRevenueScan() {
         </section>
 
         {!file && <figure className="lrs-example" aria-labelledby="lrs-example">
-          <figcaption id="lrs-example"><b>Example result from a sample salon</b><span>{cad(example.yearlyAtRisk)} in revenue at risk each year</span></figcaption>
-          <ScanLines clients={example.lapsedRegulars.slice(0, 3)} today={today} labelledBy="lrs-example" dates />
+          <figcaption id="lrs-example"><b>Example result from a sample salon</b><span><b>{cad(example.yearlyAtRisk)}</b> in revenue at risk each year from {example.lapsedRegulars.length} regulars. Here are {EXAMPLES}.</span></figcaption>
+          <ScanLines clients={example.lapsedRegulars.slice(0, EXAMPLES)} today={today} labelledBy="lrs-example" dates />
           <p className="pg-quiet">Each dot is a completed visit. The ring is when the next one was expected, and the marigold bar is how long ago that was.</p>
         </figure>}
       </div>
@@ -194,24 +210,35 @@ export default function LostRevenueScan() {
           {scanCount(result.missingVisitCounts, "row")} {result.missingVisitCounts === 1 ? "was" : "were"} left out because the visit count was missing or invalid. These totals cover {clientTotal(result.totalClients)} with a usable count.
         </p>}
 
-        {result && <div className="lrs-figures" aria-live="polite" aria-atomic="true">
-          <article>
-            <h3>Revenue at risk each year</h3>
-            <b>{cad(result.yearlyAtRisk)}</b>
-            <p>{oneLapsedRegular ? "if this regular doesn’t come back" : "if these regulars don’t come back"}</p>
-          </article>
-          <article>
-            <h3>{oneLapsedRegular ? "Regular who stopped returning" : "Regulars who stopped returning"}</h3>
-            <b>{result.lapsedRegulars.length}</b>
-            <p>of {clientTotal(result.totalClients)} {result.missingVisitCounts > 0 ? "with a usable visit count" : "in this file"}</p>
-          </article>
-          <article>
-            <h3>Already missed since they lapsed</h3>
-            <b>{cad(result.missedSoFar)}</b>
-            <p>visits they would normally have booked</p>
-          </article>
+        {result && <div aria-live="polite" aria-atomic="true">
+          {lapsedCount > 0 ? <div className="lrs-figures">
+            <article>
+              <div>
+                <h3>Revenue at risk each year</h3>
+                <b>{cad(result.yearlyAtRisk)}</b>
+              </div>
+              <p>{oneLapsedRegular ? "if this regular doesn’t come back" : "if these regulars don’t come back"}</p>
+            </article>
+            <article>
+              <div>
+                <h3>{oneLapsedRegular ? "Regular who stopped returning" : "Regulars who stopped returning"}</h3>
+                <b>{lapsedCount}</b>
+              </div>
+              <p>of {clientTotal(result.totalClients)} {result.missingVisitCounts > 0 ? "with a usable visit count" : "in this file"}</p>
+            </article>
+            <article>
+              <div>
+                <h3>Already missed since they lapsed</h3>
+                <b>{cad(result.missedSoFar)}</b>
+              </div>
+              <p>visits they would normally have booked</p>
+            </article>
+          </div> : <p className="lrs-good">{result.missingVisitCounts > 0
+            ? "No lapsed regulars were found among clients with a usable visit count."
+            : "No regulars have slipped past their usual rhythm. Nice work."}</p>}
         </div>}
-        {result && <p className="pg-quiet lrs-prices">Prices: {result.ticketSource === "file" ? `from your file (typical visit ${cad(result.typicalTicket)})` : `your average of ${cad(result.typicalTicket)} per visit`}.</p>}
+        {noneLapsed && <p className="pg-quiet">{onRhythm}</p>}
+        {lapsedCount > 0 && <p className="pg-quiet lrs-prices">These are estimates. Prices: {result.ticketSource === "file" ? `from your file (typical visit ${cad(result.typicalTicket)})` : `your average of ${cad(result.typicalTicket)} per visit`}.</p>}
 
         <details className="pg-fold lrs-columns" open={checking || Boolean(problem)} onToggle={(event) => setChecking(event.currentTarget.open)}>
           <summary>
@@ -244,23 +271,18 @@ export default function LostRevenueScan() {
         </details>
         {!result && <button type="button" className="product-button lrs-another" onClick={() => inputRef.current?.click()}>Choose another file</button>}
 
-        {result && (result.lapsedRegulars.length > 0 ? <>
+        {lapsedCount > 0 && <>
           <div className="lrs-who">
             <div>
               <h3 id="lrs-who">Who to win back first</h3>
-              <p className="pg-quiet">{onRhythm}</p>
+              <p className="pg-quiet">Highest yearly value first. {onRhythm}</p>
             </div>
             <button type="button" className="product-button primary" onClick={download}><LuDownload aria-hidden="true" /> Download win-back list (CSV)</button>
           </div>
           <ScanLines key={file.id} clients={result.lapsedRegulars.slice(0, SHOWN)} today={today} labelledBy="lrs-who" drawing={drawing} />
-          {result.lapsedRegulars.length > SHOWN && <p className="pg-quiet">Showing the top {SHOWN} of {result.lapsedRegulars.length}. The download has everyone.</p>}
+          {lapsedCount > SHOWN && <p className="pg-quiet">Showing the top {SHOWN} of {lapsedCount}. The download has everyone.</p>}
           {result.lapsedRegulars.slice(0, SHOWN).some((client) => !client.rhythmFromOwnVisits) && <p className="pg-quiet">* Not enough of this client’s own visits to measure, so this uses the typical rhythm in your file or for your type of business.</p>}
-        </> : <>
-          <p className="lrs-good">{result.missingVisitCounts > 0
-            ? "No lapsed regulars were found among clients with a usable visit count."
-            : "No regulars have slipped past their usual rhythm. Nice work."}</p>
-          <p className="pg-quiet">{onRhythm}</p>
-        </>)}
+        </>}
         {facts.length > 0 && <ul className="lrs-facts">{facts.map((fact) => <li key={fact}>{fact}</li>)}</ul>}
 
         {result && <details className="pg-fold lrs-method">
@@ -275,8 +297,8 @@ export default function LostRevenueScan() {
       <section className="pg-section pg-band lrs-cta" aria-labelledby="lrs-next">
         <div>
           {result?.yearlyAtRisk > 0 && !file.sample && <p className="lrs-kicker">Estimated annual value of your lapsed regulars: {cad(result.yearlyAtRisk)}.</p>}
-          <h2 className="pg-heading" id="lrs-next">Bring them back before they’re gone for good</h2>
-          <p className="pg-lead">Import your win-back list into RetainAI as contacts. Follow up from one place with AI-drafted messages you review before anything sends, record visits, and RetainAI shows you the next regular who is due, before they slip.</p>
+          <h2 className="pg-heading" id="lrs-next">{noneLapsed ? "Keep it that way" : "Bring them back before they’re gone for good"}</h2>
+          <p className="pg-lead">Import your {noneLapsed ? "clients" : "win-back list"} into RetainAI as contacts. Follow up from one place with AI-drafted messages you review before anything sends, record visits, and RetainAI shows you the next regular who is due, before they slip.</p>
         </div>
         <div>
           <div className="pg-actions">

@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
+import { vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import PrivacyPolicy from "./PrivacyPolicy";
 
@@ -33,4 +34,18 @@ test("the contents list links to every section of the policy", () => {
   expect(links.map((link) => link.textContent)).toEqual(headings.map((heading) => heading.textContent));
   expect(links.map((link) => link.getAttribute("href"))).toEqual(headings.map((heading) => `#${heading.id}`));
   expect(new Set(headings.map((heading) => heading.id)).size).toBe(headings.length);
+});
+
+test("a link to a section opens the policy at that section", () => {
+  const scrolled = vi.fn();
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scrolled;
+  window.history.replaceState(null, "", "#security");
+  try {
+    render(<PrivacyPolicy />);
+    expect(scrolled.mock.contexts).toEqual([screen.getByRole("heading", { name: "8. Security" })]);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    window.history.replaceState(null, "", window.location.pathname);
+  }
 });

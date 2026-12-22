@@ -34,6 +34,11 @@
 
 .partner-ledger .owner-table { min-width: 760px; font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
 .partner-ledger .owner-table td { max-width: 280px; }
+@media (min-width: 1100px) {
+  /* Three columns, so the fields of every balance stand under each other. */
+  .ledger-rows form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 17rem; }
+  .ledger-rows form p { grid-column: 1 / -1; }
+}
 @media (max-width: 620px) {
   .partner-ledger .product-card-header { flex-direction: column; }
 }
