@@ -276,15 +276,6 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                     <h2 id="overview-setup">Worth setting up</h2>
                     {remindersOn && !permission.length ? <p className="ov-copy">Day-before reminders are on, and no one's email permission is waiting to be recorded.</p> : null}
                     <ul className="ov-list">
-                      {suggestReminder ? (
-                        <li>
-                          <div>
-                            <strong>Reminders the day before</strong>
-                            <p>{upcoming.length ? `${plural(upcoming.length, "booking")} in the next 7 days.` : "For every booking you add."} You review the email first. Nothing is sent until you activate it.</p>
-                          </div>
-                          <button type="button" className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Review reminder</button>
-                        </li>
-                      ) : null}
                       {permission.length && onOpenClient ? (
                         <li>
                           <div>
@@ -292,6 +283,16 @@ export default function RetentionCommandCenter({ clientFeed, appointmentFeed, on
                             <p>{plural(permission.length, "client")} with an email address {permission.length === 1 ? "has" : "have"} no permission recorded{permission.length === 1 ? ": " : ", starting with "}{leadName(permission[0])}. Record it in their details before you send marketing emails.</p>
                           </div>
                           <button type="button" className="product-button" aria-haspopup="dialog" aria-label={`Open client ${leadName(permission[0])}`} onClick={() => onOpenClient(permission[0])}>Open client</button>
+                        </li>
+                      ) : null}
+                      {/* Last, because it arrives once the automations are read and must not push a button away. */}
+                      {suggestReminder ? (
+                        <li>
+                          <div>
+                            <strong>Reminders the day before</strong>
+                            <p>{upcoming.length ? `${plural(upcoming.length, "booking")} in the next 7 days.` : "For every booking you add."} You review the email first. Nothing is sent until you activate it.</p>
+                          </div>
+                          <button type="button" className="product-button" onClick={() => onOpenAutomations?.("appointment-reminder")}>Review reminder</button>
                         </li>
                       ) : null}
                     </ul>

@@ -85,6 +85,18 @@ class WhoNeedsAttentionTests(unittest.TestCase):
         rows = [{"lead_id": "lead-1", "date": "soon", "status": "completed"}, {"lead_id": "lead-1", "appointment_time": None}, None]
         self.assertEqual(len(reminders.overdue_leads(LEADS, 14, NOW, rows)), 1)
 
+    def test_a_booking_without_a_client_id_counts_for_the_only_one_with_its_address(self):
+        booked = [{"lead_email": "One@example.invalid", "date": "2026-11-25", "time": "10:00", "status": "scheduled"}]
+        one = {**LEADS[0], "email": "one@example.invalid"}
+        self.assertEqual(reminders.overdue_leads([one], 14, NOW, booked), [])
+        self.assertEqual(len(reminders.overdue_leads([one, {**one, "id": "lead-2"}], 14, NOW, booked)), 2)
+
+    def test_the_calendar_outranks_an_old_copy_of_the_same_booking_on_the_client(self):
+        lead = {**LEADS[0], "appointments": [{"date": "2026-11-25", "time": "10:00"}]}
+        self.assertEqual(reminders.overdue_leads([lead], 14, NOW), [])
+        cancelled = [visit("lead-1", "2026-11-25 10:00 cancelled", "America/Toronto")]
+        self.assertEqual(len(reminders.overdue_leads([lead], 14, NOW, cancelled)), 1)
+
     def test_thousands_of_clients_are_read_in_one_pass(self):
         # Ten times the clients may not take a hundred times as long.
         def seconds(count):
@@ -306,6 +318,9 @@ class LeadReminderSchedulerTests(unittest.TestCase):
         self.assertIn("No contact or visit recorded. Added 48 days ago.", text)
         self.assertIn("booked, not due yet, or newly added and not past due is left out", text)
         self.assertNotIn("<b>two</b>", both["dynamic_data"]["lead_list"])
+
+    def test_no_type_of_business_is_told_about_someone_the_app_calls_in_touch(self):
+        self.assertGreaterEqual(min(self.core.BUSINESS_TYPE_INTERVALS.values()), 7)
 
     def test_scheduler_leaves_out_the_booked_and_reads_the_calendars_own_clock(self):
         core = self.core

@@ -1995,7 +1995,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
   const dirty = Boolean(editing) && JSON.stringify({ ...editing, enabled: null }) !== opened.current;
 
   // Edits outlive a trip to another section, or a reload, until they are saved
-  // or discarded. They stay in this tab.
+  // or discarded. They stay in this tab. Asked for by `id`, only that one opens.
   useEffect(() => {
     if (loading || loadError) return;
     try {
@@ -2003,10 +2003,10 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       else sessionStorage.removeItem(AUTOMATION_DRAFT);
     } catch {}
   }, [editing, dirty, loading, loadError, userEmail]);
-  const reopenDraft = () => {
+  const reopenDraft = (id) => {
     let left = null;
     try { left = JSON.parse(sessionStorage.getItem(AUTOMATION_DRAFT)); } catch {}
-    if (!left?.flow || left.userEmail !== userEmail) return;
+    if (!left?.flow || left.userEmail !== userEmail || (id && left.flow.id !== id)) return;
     const saved = flowsNow.current.find((flow) => flow.id === left.flow.id);
     opened.current = left.opened;
     setEditing(normalizeFlow({ ...left.flow, id: saved?.id, enabled: saved?.enabled }, userEmail));
@@ -2084,7 +2084,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
           localStorage.removeItem("retainai:selected-playbook");
         } catch {}
 
-        if (canManage && !requested) reopenDraft();
+        if (canManage) reopenDraft(requested);
         loadHistory();
       } catch (e) {
         if (current) setLoadError(reasonOf(e));

@@ -13,7 +13,6 @@ booking's own time zone, `status` one of scheduled, completed, cancelled, no-sho
 import datetime as dt
 import math
 from collections import defaultdict
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 UTC = dt.timezone.utc
@@ -43,13 +42,6 @@ def instant(value, zone=UTC):
         return parsed.astimezone(UTC)
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def _zone(name, fallback):
-    try:
-        return ZoneInfo(str(name)) if name else fallback
-    except (ZoneInfoNotFoundError, ValueError):
-        return fallback
 
 
 def _day(row):
@@ -150,8 +142,7 @@ def _last_seen(lead, rows, zone, now):
     for row in rows:
         if not _came_in(row):
             continue
-        at = instant(row.get("appointment_time") or f"{row.get('date')}T{row.get('time') or '00:00'}",
-                     _zone(row.get("timezone"), zone))
+        at = instant(row.get("appointment_time") or f"{row.get('date')}T{row.get('time') or '00:00'}", zone)
         if at and at <= now and (latest is None or at > latest):
             latest = at
     return latest

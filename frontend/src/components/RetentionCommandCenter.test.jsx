@@ -574,6 +574,14 @@ describe("a playbook that is already on", () => {
     expect(screen.queryByText("On", { exact: true })).not.toBeInTheDocument();
   });
 
+  test("the suggestion comes after what is already there, so nothing moves under a finger", async () => {
+    answer([]);
+    show({ leads: [ana, { ...ben, email_consent_status: "unknown" }] });
+    expect(screen.getByRole("button", { name: /^Open client/ })).toBeInTheDocument();
+    const late = await screen.findByRole("button", { name: "Review reminder" });
+    expect(screen.getByRole("button", { name: /^Open client/ }).compareDocumentPosition(late)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   test("nothing is suggested before the automations are known, and a busy answer is asked for again", async () => {
     vi.useFakeTimers();
     try {

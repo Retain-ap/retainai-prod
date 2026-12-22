@@ -817,6 +817,14 @@ describe("a second automation that would send the same client the same kind of m
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  test("a message that waits behind a condition counts too", async () => {
+    const later = [{ type: "if_no_reply", within_days: 2, then: [{ type: "send_email", subject: "Hi", body: "Still there?" }] }];
+    flows = [reminder("mine", "Riley's reminder", { enabled: true, steps: later }), reminder("second", "Reminder the day before")];
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Reminder the day before" }));
+    expect(await dialog()).toHaveTextContent("“Riley's reminder” is already on.");
+  });
+
   test("clients who have been quiet for a different number of days are not the same moment", async () => {
     flows = [savedFlow({ id: "week", name: "After a week", enabled: true, trigger: { type: "no_reply", days: 7 } }), savedFlow()];
     show();
@@ -833,4 +841,23 @@ test("a link to a saved automation opens that one, not a new copy", async () => 
   expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
   expect(localStorage.getItem("retainai:selected-playbook")).toBeNull();
   expect(api.createFlow).not.toHaveBeenCalled();
+});
+
+test("a link to an automation with unsaved changes opens it with them, and leaves out another one's", async () => {
+  flows = [savedFlow({ id: "other", name: "Another" }), savedFlow({ enabled: true })];
+  let view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Follow up" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Follow up, softer" } });
+  view.unmount();
+
+  const draft = sessionStorage.getItem("retainai:automation-draft");
+  localStorage.setItem("retainai:selected-playbook", "flow-1");
+  view = show();
+  expect(await screen.findByDisplayValue("Follow up, softer")).toBeInTheDocument();
+  view.unmount();
+
+  sessionStorage.setItem("retainai:automation-draft", draft);
+  localStorage.setItem("retainai:selected-playbook", "other");
+  show();
+  expect(await screen.findByDisplayValue("Another")).toBeInTheDocument();
 });

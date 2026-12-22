@@ -43,6 +43,7 @@
     "now": "2026-11-18T15:00:00Z", "timeZone": "America/Toronto", "user": { "setup_preset": "salon_barber" },
     "clients": [
       { "id": "new-no-visits", "createdAt": "2026-11-18T14:00:00Z" },
+      { "id": "new-last-spoken-to-in-june", "createdAt": "2026-11-18T14:00:00Z", "last_contacted": "2026-06-02" },
       { "id": "new-and-late", "createdAt": "2026-11-18T14:00:00Z", "visits": ["2026-07-28 10:00 completed", "2026-09-01 10:00 completed"] },
       { "id": "new-not-due", "createdAt": "2026-11-18T14:00:00Z", "visits": ["2026-10-20 10:00 completed"] },
       { "id": "new-late-booked", "createdAt": "2026-11-18T14:00:00Z", "visits": ["2026-09-01 10:00 completed", "2026-11-20 10:00 scheduled"] },
