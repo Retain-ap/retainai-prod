@@ -40,6 +40,14 @@ test("inviting someone again says which role the open invitation has and that no
   expect(screen.queryByText(/Invitation ready/)).toBeNull();
 });
 
+test("what is wrong is written under the address, not down where the pinned buttons can cover it", async () => {
+  render(<InviteTeamModal open onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Send invitation" }));
+  const problem = await screen.findByRole("alert");
+  expect(screen.getByLabelText("Email address")).toHaveAccessibleDescription(problem.textContent);
+  expect(problem.compareDocumentPosition(screen.getByRole("group", { name: "What they can use" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 test("Back closes the invitation form", async () => {
   const close = vi.fn();
   render(<InviteTeamModal open onClose={close} />);

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { fetchJson, serverError, teamProblem } from "./settingsRequest";
-import { Said, SettingsDialog, StateButton, useAnswer } from "./SettingsParts";
+import { intoView, Said, SettingsDialog, StateButton, useAnswer } from "./SettingsParts";
 import { apiUrl } from "../apiBase";
 import "./product-system.css";
 import "./settings.css";
@@ -98,7 +98,7 @@ function Invite({ user, onClose }) {
           </p>
         )}
         <p className="invite-link">{invite.accept_url}</p>
-        {error ? <p role="alert" className="ui-notice bad set-after">{error}</p> : null}
+        {error ? <p role="alert" ref={intoView} className="ui-notice bad set-after">{error}</p> : null}
         <div className="ui-actions">
           <StateButton ref={copyButton} aria-describedby="invite-created" className="primary" state={copied} words={["Copy link", "Copying", "Copied"]} onClick={copy} />
           <a className="product-button" href={`mailto:${encodeURIComponent(invite.email)}?subject=${subject}&body=${body}`}>Email it</a>
@@ -128,6 +128,7 @@ function Invite({ user, onClose }) {
           data-autofocus
         />
       </div>
+      <Said id="invite-problem" text={error} error />
       <fieldset className="set-choice">
         <legend>What they can use</legend>
         {ROLES.map(([value, name, line]) => (
@@ -138,7 +139,6 @@ function Invite({ user, onClose }) {
           </label>
         ))}
       </fieldset>
-      <Said id="invite-problem" text={error} error />
       <div className="ui-actions">
         <StateButton type="submit" className="primary" state={sending} words={["Send invitation", "Sending"]} />
         <button type="button" className="product-button" onClick={onClose}>Cancel</button>

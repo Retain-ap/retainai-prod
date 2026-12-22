@@ -427,6 +427,17 @@ test("going to Stripe from the question does not step back in history, which wou
   said.mockRestore();
 });
 
+test("a question that fails brings the reason into view, clear of the pinned buttons", async () => {
+  const shown = [];
+  Element.prototype.scrollIntoView = function scrollIntoView() { shown.push(this.textContent); };
+  renderRouted("/app?tab=billing", { ...user, hasBillingProfile: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel plan" }));
+  global.fetch.mockResolvedValue(response({ error: "Stripe is not answering." }, 502));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to Stripe" }));
+  expect(shown).toContain((await screen.findByRole("alert")).textContent);
+  delete Element.prototype.scrollIntoView;
+});
+
 test("a member reads the business details and cannot change them", async () => {
   renderRouted("/app?tab=profile", { ...user, role: "member", canInviteTeam: false, canEditBusiness: false, canManageBilling: false });
   expect(await screen.findByText(/Only the workspace owner can edit/)).toBeInTheDocument();

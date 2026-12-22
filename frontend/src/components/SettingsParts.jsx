@@ -101,6 +101,9 @@ export function Said({ text, error = false, id }) {
     : <p id={id} role="status" className="ui-notice">{text}</p>;
 }
 
+/** The `ref` of an error in a dialog, where the pinned buttons can cover it. */
+export const intoView = (error) => error?.scrollIntoView?.({ block: "nearest" });
+
 /** What happened, for people who hear it. Everyone else sees it: the row has changed. */
 export const Heard = ({ text }) => <span role="status" className="ui-sr">{text || ""}</span>;
 
@@ -265,7 +268,7 @@ function Question({ ask, pressed, busy, setBusy, onClose }) {
           />
         </div>
       ) : null}
-      {problem ? <p role="alert" className="ui-notice bad">{problem}</p> : null}
+      {problem ? <p role="alert" ref={intoView} className="ui-notice bad">{problem}</p> : null}
       <div className="ui-actions">
         <button type="submit" className="product-button danger" aria-disabled={busy || undefined}>
           {busy ? ask.acting : ask.act}
