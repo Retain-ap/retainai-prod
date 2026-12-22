@@ -246,9 +246,9 @@ export default function Sidebar({
             className={`sidebar-owner-console-btn${section === "owner" ? " active" : ""}`}
             aria-current={section === "owner" ? "page" : undefined}
             onClick={() => goTo("owner")}
-            {...railLabel("Owner Console")}
+            {...railLabel("Owner console")}
           >
-            <LuCrown aria-hidden="true" /> {!collapsed && "Owner Console"}
+            <LuCrown aria-hidden="true" /> {!collapsed && "Owner console"}
           </button>
         )}
         {NAV_GROUPS.map((group, index) => (

@@ -62,7 +62,7 @@ const SECTION_LABELS = {
   "ai-prompts": "AI Studio",
   invoices: "Invoices",
   settings: "Settings",
-  owner: "Owner Console",
+  owner: "Owner console",
 };
 
 // The title and one line at the top of a section. Today, Overview, Insights,
@@ -1639,7 +1639,7 @@ function CrmDashboard({ authenticatedUser }) {
           />
         )}
 
-        {section === "analytics" && <Insights onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
+        {section === "analytics" && <Insights onOpenClient={setDrawerLead} onOpenClients={openClients} onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
 
         {section === "invoices" && sessionCapabilities.canManageBilling && (
           <Invoices user={user} leads={leads} refreshUser={handleRefreshUser} />

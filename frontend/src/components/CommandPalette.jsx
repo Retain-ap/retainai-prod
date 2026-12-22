@@ -44,7 +44,7 @@ export default function CommandPalette({ setSection, isOwner, canManageBilling =
       ["automations", "Automations", "Playbooks that run for you", LuWorkflow],
       ["notifications", "Notifications", "Activity and reminders", LuBell],
       ["settings", "Settings", "Account, team and connections", LuSettings],
-      ...(isOwner ? [["owner", "Owner Console", "Platform", LuLayoutDashboard]] : []),
+      ...(isOwner ? [["owner", "Owner console", "Platform", LuLayoutDashboard]] : []),
     ],
     [canManageBilling, isOwner]
   );
