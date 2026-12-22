@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LuChevronDown } from "react-icons/lu";
 import { rebookingSuggestions } from "../rebooking";
 import { plural, rhythmWords, visitWords } from "../visitState";
@@ -13,13 +13,24 @@ import "./Insights.css";
 
 const DRIFTING_SHOWN = 6;
 const PEOPLE_SHOWN = 12;
+// Past their usual visit by less than a week is late, not drifting away.
+const DRIFT_DAYS = 7;
+
+// A month and its day stay on one line.
+const whole = (text) => text.replace(" ", "\u00a0");
+const day = (dateKey, today) => whole(longDay(dateKey, today));
 
 /** The people behind a count. Each opens their own record where that is possible. */
 function People({ list, onOpenClient }) {
   const [all, setAll] = useState(false);
+  const names = useRef(null);
   const shown = all ? list : list.slice(0, PEOPLE_SHOWN);
+  // The button that showed everyone is gone, so go on from the first new name.
+  useLayoutEffect(() => {
+    if (all) (names.current.children[PEOPLE_SHOWN].querySelector("button") || names.current).focus({ preventScroll: true });
+  }, [all]);
   return (
-    <ul className="insights-people">
+    <ul className="insights-people" ref={names} tabIndex={-1}>
       {shown.map((lead, index) => (
         <li key={lead.id || lead.email || index}>
           {onOpenClient
@@ -45,6 +56,8 @@ function MonthChart({ report, today, onOpenClient }) {
   const tabs = useRef(null);
   const max = Math.max(...months.map((item) => item.total), 1);
   const split = soFar && months.some((item) => item.early < item.total);
+  // Written inside the bar where it is tall enough: the month compared with, and the one picked.
+  const early = (item) => (item === before || item === chosen) && item.early < item.total && item.early / max >= 0.16;
 
   const move = (event) => {
     const at = months.indexOf(chosen);
@@ -85,7 +98,7 @@ function MonthChart({ report, today, onOpenClient }) {
               {item.total > item.early ? <i className="insights-bar is-open" style={{ "--n": item.total - item.early }} /> : null}
               {item.early > 0 ? (
                 <i className="insights-bar" style={{ "--n": item.early }}>
-                  {item === before && item.early < item.total ? item.early : null}
+                  {early(item) ? item.early : null}
                 </i>
               ) : null}
             </span>
@@ -100,11 +113,11 @@ function MonthChart({ report, today, onOpenClient }) {
         </p>
       ) : null}
       <div role="tabpanel" id="insights-month-people" aria-labelledby={`insights-tab-${chosen.month}`} className="insights-month-people">
-        <p>{said(chosen)}</p>
+        <p className="insights-people-title">{chosen.total ? "Who came back in" : "No client came back in"} {whole(monthName(chosen.month, today))}{chosen.current ? " so far" : ""}</p>
         <People key={chosen.month} list={chosen.people.map((item) => item.lead)} onOpenClient={onOpenClient} />
       </div>
       <details className="insights-table">
-        <summary><LuChevronDown aria-hidden="true" /> Show as a table</summary>
+        <summary>Show as a table <LuChevronDown aria-hidden="true" /></summary>
         <table>
           <thead>
             <tr><th scope="col">Month</th>{split ? <th scope="col">Back by day {now.cut}</th> : null}<th scope="col">Back in all</th><th scope="col">First visits</th></tr>
@@ -131,8 +144,10 @@ const VERDICT = {
   same: "About as many regulars are coming back",
 };
 
+const unmarkedWords = (count, month) => `${plural(count, "past booking")} in ${month} ${count === 1 ? "is" : "are"} not marked completed, no-show or cancelled in Calendar`;
+
 function Returning({ report, today, onOpenClient, onClients }) {
-  const { ready, soFar, now, before, since, returnedThisMonth } = report;
+  const { ready, soFar, now, before, since, unmarked, returnedThisMonth } = report;
   let title;
   let words;
   if (!since) {
@@ -140,19 +155,20 @@ function Returning({ report, today, onOpenClient, onClients }) {
     words = "Mark a booking complete in Calendar when the client has been in. Once there are about three months of completed visits, this page says whether more clients are coming back than the month before.";
   } else if (!ready) {
     title = "It is too early to compare months";
-    words = `Completed visits are recorded here since ${longDay(since, today)}. From ${longDay(report.readyOn, today)}, this page compares how many clients came back with the month before.`;
+    words = `Completed visits are recorded here since ${day(since, today)}. From ${day(report.readyOn, today)}, this page compares how many clients came back with the month before.`;
   } else {
-    title = VERDICT[report.direction];
-    const name = monthName(before.month, today);
+    title = VERDICT[report.direction] || `${monthName(now.month)} may be busier than it looks`;
+    const name = whole(monthName(before.month, today));
     words = soFar
-      ? `${cameBack(now.early)} between ${monthName(now.month)} 1 and ${now.cut}. ${before.whole ? `In all of ${name}` : `In the same days of ${name}`} it was ${before.early}.`
-      : `${cameBack(now.total)} in ${monthName(now.month, today)}. In ${name} it was ${before.total}. ${monthName(today.slice(0, 7))} is compared from ${longDay(`${today.slice(0, 7)}-08`)}.`;
+      ? `${cameBack(now.early)} between ${monthName(now.month)}\u00a01 and\u00a0${now.cut}. ${before.whole ? `In all of ${name}` : `In the same days of ${name}`} it was ${before.early}.`
+      : `${cameBack(now.total)} in ${monthName(now.month, today)}. In ${name} it was ${before.total}. ${monthName(today.slice(0, 7))} is compared from ${day(`${today.slice(0, 7)}-08`)}.`;
   }
   return (
     <section className="insights-finding is-first" aria-labelledby="insights-returning">
       <div className="insights-says">
         <h2 id="insights-returning">{title}</h2>
         <p>{words}</p>
+        {unmarked ? <p>{unmarkedWords(unmarked, monthName(now.month))}, so more clients may have come back.</p> : null}
         {ready ? (
           <p className="insights-basis">
             Someone comes back when a visit is marked complete after an earlier one. The first months of records are left out, because few clients could have returned by then.
@@ -162,8 +178,8 @@ function Returning({ report, today, onOpenClient, onClients }) {
       </div>
       {ready ? <MonthChart report={report} today={today} onOpenClient={onOpenClient} /> : null}
       {!ready && returnedThisMonth.length ? (
-        <div className="insights-evidence insights-month-people">
-          <p>{cameBack(returnedThisMonth.length)} in {monthName(today.slice(0, 7))} so far</p>
+        <div className="insights-evidence">
+          <p className="insights-people-title">{cameBack(returnedThisMonth.length)} in {monthName(today.slice(0, 7))} so far</p>
           <People list={returnedThisMonth.map((item) => item.lead)} onOpenClient={onOpenClient} />
         </div>
       ) : null}
@@ -217,14 +233,16 @@ function DriftChart({ items, today, onOpenClient }) {
 function Drifting({ report, attention, known, today, onOpenClient, onOpenClients, onAttention }) {
   const { regulars, once, pastDue, quiet } = report;
   const items = report.drifting.slice(0, DRIFTING_SHOWN);
-  const lead = items.slice(0, items.length > 3 ? 2 : items.length).map((item) => clientName(item.lead));
+  const away = items.filter((item) => -item.daysUntilDue >= DRIFT_DAYS);
+  const lead = (away.length > 3 ? away.slice(0, 2) : away).map((item) => clientName(item.lead));
   let title;
   let words;
   if (items.length) {
-    title = items.length === 1
-      ? `${lead[0]} is drifting away`
-      : lead.length === items.length ? `${inWords(lead)} are drifting away` : `${inWords(lead)} have drifted furthest`;
-    words = `${items.length === 1 ? "They are" : "Each is"} past their own usual gap between visits. The ring marks when they normally return, and the yellow is how far past it they are.`;
+    title = !away.length
+      ? `${items.length === 1 ? `${clientName(items[0].lead)} is` : `${report.drifting.length} regulars are`} just past their usual visit`
+      : away.length === 1 ? `${lead[0]} is drifting away`
+        : away.length > 3 ? `${inWords(lead)} have drifted furthest` : `${inWords(lead)} are drifting away`;
+    words = `${items.length === 1 ? "They are past their own usual gap between visits." : "Each is past their own usual gap between visits, furthest first."} The ring is when they normally return, and the yellow runs from there to today.`;
   } else if (regulars) {
     title = "No regular is past their usual visit";
     words = "Every client with two or more completed visits is within their usual gap, booked, or was contacted in the last week. Anyone who falls behind their own rhythm shows here.";
@@ -274,9 +292,10 @@ function Sources({ report, onOpenClient, onClients }) {
   } else {
     title = rows.length === 1
       ? `Every new client with a source came from one place: ${midSentence(rows[0].name)}`
-      : top.length < 3 ? `${inWords(top.map((name, index) => (index ? midSentence(name) : name)))} brought the most new clients`
-        : "No one source brings the most new clients";
-    words = `${plural(total, "new client")} in the last 12 months. ${returned === total ? "All of them have" : returned === 1 ? "1 of them has" : returned ? `${returned} of them have` : "None of them have"} come back for a second visit so far.`;
+      : top.length === rows.length ? `New clients came ${rows[0].total === rows[rows.length - 1].total ? "evenly" : "almost evenly"} from ${rows.length} sources`
+        : top.length < 3 ? `${inWords(top.map((name, index) => (index ? midSentence(name) : name)))} brought the most new clients`
+          : "No one source stands out for new clients";
+    words = `${plural(total, "new client")} in the last 12 months. ${returned === total ? "All of them have" : returned === 1 ? "1 of them has" : returned ? `${returned} of them have` : "None of them have"} come back for a second visit.`;
   }
   const list = [...rows, ...(unknown.length ? [{ name: "Not recorded", people: unknown, total: unknown.length, returned: unknown.filter((item) => item.returned).length, blank: true }] : [])];
   return (
@@ -342,7 +361,7 @@ export default function Insights({
     () => rebookingSuggestions({ leads: clients, appointments, user, today, timeZone: zone }),
     [clients, appointments, user, today, zone]
   );
-  const returning = useMemo(() => comingBack(rhythm, today), [rhythm, today]);
+  const returning = useMemo(() => comingBack(rhythm, today, appointments), [rhythm, today, appointments]);
   const drift = useMemo(() => drifting(rhythm), [rhythm]);
   const sources = useMemo(
     () => newClients(clients, rhythm, today, (value) => (value ? appointmentDateKey(value, zone) : "")),
@@ -361,7 +380,7 @@ export default function Insights({
       <header className="insights-head">
         <h1>Insights</h1>
         {!waiting && returning.since ? (
-          <p>Worked out from {plural(returning.visits, "completed visit")} since {longDay(returning.since, today)}.</p>
+          <p>Worked out from {plural(returning.visits, "completed visit")} since {day(returning.since, today)}.</p>
         ) : null}
       </header>
       <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />

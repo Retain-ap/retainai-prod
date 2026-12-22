@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { Fragment, useEffect, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { LuX } from "react-icons/lu";
 import { inWords } from "../insights";
@@ -21,6 +21,27 @@ export function when(value, time = true) {
   });
 }
 
+/** An address that breaks after its @ and dots, not in the middle of a name. */
+export const Address = ({ children }) => (String(children).match(/[^@.]+[@.]?|[@.]/g) || []).map((part, index) => <Fragment key={index}>{index ? <wbr /> : null}{part}</Fragment>);
+
+/**
+ * A button that says what it is doing while it works, in the width of the
+ * longer words. While something runs it ignores presses but keeps the keyboard's
+ * place, which `disabled` would drop. `disabled` is for what can't be done yet.
+ */
+export function WorkButton({ now = false, waiting = false, label, during, icon = null, kind = "", type = "button", onPress, ...rest }) {
+  const still = now || waiting;
+  return (
+    <button type={type} className={`product-button${kind ? ` ${kind}` : ""}`} aria-disabled={still || undefined} onClick={still ? (event) => event.preventDefault() : onPress} {...rest}>
+      {icon}
+      <span className="owner-doing">
+        <span aria-hidden={now || undefined}>{label}</span>
+        <span aria-hidden={!now || undefined}>{during}</span>
+      </span>
+    </button>
+  );
+}
+
 const words = (value) => String(value || "unknown").replaceAll("_", " ");
 const sentence = (value) => words(value).replace(/^./, (letter) => letter.toUpperCase());
 export const accountName = (account) => account.business || account.name || account.email;
@@ -30,11 +51,14 @@ const STATUS = {
   trial: "Trial",
   pending_payment: "Waiting for payment",
   past_due: "Payment past due",
+  canceled: "Cancelled",
   suspended: "Suspended",
   archived: "Archived",
   deletion_pending: "Deletion scheduled",
 };
 const BILLING = { complimentary: "Nothing to pay", complimentary_revoked: "Nothing to pay", canceled: "Cancelled" };
+// A trial date means nothing once the account is closed.
+const CLOSED = new Set(["canceled", "suspended", "archived", "deletion_pending"]);
 const TROUBLE = new Set(["past_due", "suspended", "deletion_pending", "inactive"]);
 
 export function AccountStatus({ account }) {
@@ -46,7 +70,8 @@ export function accountTerms(account) {
   if (account.deletion_scheduled_for) return `On ${when(account.deletion_scheduled_for, false)}`;
   if (account.complimentary) return account.complimentary_expires_at ? `Free until ${when(account.complimentary_expires_at, false)}` : "Free, no end date";
   if (account.billing_status === "complimentary_revoked") return "Free access ended";
-  if (account.trial_days_remaining > 0) return `${plural(account.trial_days_remaining, "day")} of trial left`;
+  if (account.trial_days_remaining > 0 && !CLOSED.has(account.status)) return `${plural(account.trial_days_remaining, "day")} of trial left`;
+  if (account.status === "trial") return "Trial ended";
   return account.plan;
 }
 
@@ -84,12 +109,20 @@ function Action({ name, what, children }) {
 function TypedAction({ label, phrase, confirm, disabled, onConfirm }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
+  const trigger = useRef(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) trigger.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
   const id = `owner-confirm-${label.replace(/\W+/g, "-").toLowerCase()}`;
-  if (!open) return <button type="button" className="product-button danger" disabled={disabled} onClick={() => setOpen(true)}>{label}</button>;
+  if (!open) return <button type="button" ref={trigger} className="product-button danger" disabled={disabled} onClick={() => setOpen(true)}>{label}</button>;
   const close = () => { setOpen(false); setTyped(""); };
+  // Escape takes back the question, not the whole panel.
+  const leave = (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } };
   return (
-    <form className="owner-confirm" onSubmit={(event) => { event.preventDefault(); if (typed.trim() === phrase) onConfirm(phrase); }}>
-      <label htmlFor={id}>Type <b>{phrase}</b> to confirm</label>
+    <form className="owner-confirm" onKeyDown={leave} onSubmit={(event) => { event.preventDefault(); if (typed.trim() === phrase) onConfirm(phrase); }}>
+      <label htmlFor={id}>Type <b><Address>{phrase}</Address></b> to confirm</label>
       <input id={id} className="product-input" autoFocus autoComplete="off" autoCapitalize="none" spellCheck="false" value={typed} onChange={(event) => setTyped(event.target.value)} />
       <div className="ui-actions">
         <button type="submit" className="product-button danger" disabled={disabled || typed.trim() !== phrase}>{confirm}</button>
@@ -102,12 +135,15 @@ function TypedAction({ label, phrase, confirm, disabled, onConfirm }) {
 function Account({ account, busy, error, done, onAction, onExport, onClose }) {
   const { email } = account;
   const [note, setNote] = useState(account.support_note || "");
+  const outcome = useRef(null);
+  // Archive, for one, takes its own button away. The keyboard goes to what happened.
+  useEffect(() => {
+    if (done && document.activeElement === document.body) outcome.current?.focus();
+  }, [done]);
   const working = Boolean(busy);
   const doing = (action) => busy === `${email}:${action}`;
   const button = (action, label, during, { extra, danger } = {}) => (
-    <button type="button" className={`product-button${danger ? " danger" : ""}`} disabled={working} onClick={() => onAction(email, action, extra)}>
-      {doing(action) ? during : label}
-    </button>
+    <WorkButton now={doing(action)} waiting={working} label={label} during={during} kind={danger ? "danger" : ""} onPress={() => onAction(email, action, extra)} />
   );
   const facts = [
     ["Status", <AccountStatus account={account} />],
@@ -126,8 +162,8 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
     <>
       <div className="owner-panel-head">
         <div>
-          <DialogTitle as="h2">{accountName(account)}</DialogTitle>
-          <p>{email}</p>
+          <DialogTitle as="h2"><Address>{accountName(account)}</Address></DialogTitle>
+          <p><Address>{email}</Address></p>
         </div>
         <button type="button" className="ui-close" onClick={onClose} aria-label="Close"><LuX aria-hidden="true" /></button>
       </div>
@@ -144,7 +180,7 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
             <label htmlFor="owner-note">Private note</label>
             <p id="owner-note-hint" className="ui-hint">Only you see this. The customer does not.</p>
             <textarea id="owner-note" className="product-input" rows="3" maxLength="1000" aria-describedby="owner-note-hint" value={note} onChange={(event) => setNote(event.target.value)} />
-            <button type="submit" className="product-button" disabled={working || note === (account.support_note || "")}>{doing("support_note") ? "Saving" : "Save note"}</button>
+            <WorkButton type="submit" now={doing("support_note")} waiting={working || note === (account.support_note || "")} label="Save note" during="Saving" />
           </form>
         )}
 
@@ -153,15 +189,15 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
           <ul className="owner-actions">
             {account.platform_owner ? null : <>
               {account.status === "suspended" || account.status === "archived"
-                ? account.billing_status === "complimentary_revoked" ? null : <Action name="Reactivate" what="Gives everyone on this account access again.">{button("reactivate", "Reactivate", "Reactivating")}</Action>
+                ? account.billing_status === "complimentary_revoked" ? null : <Action name="Reactivate" what="Gives this account access again. Everyone has to log in again.">{button("reactivate", "Reactivate", "Reactivating")}</Action>
                 : <Action name="Suspend" what="Signs everyone out and blocks access. You can reactivate it.">{button("suspend", "Suspend", "Suspending", { danger: true })}</Action>}
-              <Action name="Give 7 days of trial" what="The trial ends 7 days from now, whatever was left.">{button("extend_trial", "Give 7 days", "Saving", { extra: { days: 7 } })}</Action>
+              <Action name="Give 7 days of trial" what="Puts the account on a trial that ends 7 days from now, whatever its plan or status is today. Everyone has to log in again.">{button("extend_trial", "Give 7 days", "Saving", { extra: { days: 7 } })}</Action>
               {account.complimentary ? <Action name="End free access" what="Suspends the account. You can restore free access.">{button("revoke_complimentary", "End free access", "Ending", { danger: true })}</Action> : null}
               {account.billing_status === "complimentary_revoked" ? <Action name="Restore free access" what="Gives the account free access again.">{button("restore_complimentary", "Restore", "Restoring")}</Action> : null}
               <Action name="Sign out all devices" what="Everyone on this account has to log in again.">{button("force_logout", "Sign out", "Signing out")}</Action>
             </>}
             <Action name="Download the account's data" what="A JSON file without passwords or access tokens.">
-              <button type="button" className="product-button" disabled={working} onClick={() => onExport(email)}>{doing("export") ? "Preparing" : "Download"}</button>
+              <WorkButton now={doing("export")} waiting={working} label="Download" during="Preparing" onPress={() => onExport(email)} />
             </Action>
           </ul>
         </section>
@@ -186,7 +222,7 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
         )}
       </div>
       <div className="owner-panel-foot">
-        <p role="status">{error ? "" : done}</p>
+        <p role="status" ref={outcome} tabIndex={-1}>{error ? "" : done}</p>
         {error ? <p role="alert" className="bad">{error}</p> : null}
       </div>
     </>
@@ -205,6 +241,8 @@ export function AccountPanel({ open, account, ...rest }) {
   );
 }
 
+// The server refuses an end date that is not in the future.
+const tomorrow = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 const BLANK = { email: "", password: "", name: "", business: "", business_type: "", expires_on: "" };
 
 function NewAccount({ busy, error, onCreate, onClose }) {
@@ -234,13 +272,15 @@ function NewAccount({ busy, error, onCreate, onClose }) {
         title: "Use 12 or more characters with uppercase and lowercase letters, a number, and a symbol.",
         autoComplete: "new-password",
       }, "12 or more characters, with upper and lower case letters, a number and a symbol.")}
-      {field("name", "Name")}
-      {field("business", "Business")}
-      {field("business_type", "Business type", {}, "For example salon, home services or coaching.")}
-      {field("expires_on", "Access ends (optional)", { type: "date" })}
+      <div className="owner-new-pair">
+        {field("name", "Name (optional)")}
+        {field("business", "Business (optional)")}
+        {field("business_type", "Business type (optional)", {}, "For example salon or coaching.")}
+        {field("expires_on", "Access ends (optional)", { type: "date", min: tomorrow() }, "Leave empty for no end date.")}
+      </div>
       <div className="ui-actions owner-new-actions">
         {error ? <div role="alert" className="ui-notice bad"><span>{error}</span></div> : null}
-        <button type="submit" className="product-button primary" disabled={busy}>{busy ? "Creating" : "Create free account"}</button>
+        <WorkButton type="submit" kind="primary" now={busy} label="Create free account" during="Creating" />
         <button type="button" className="product-button quiet" onClick={onClose}>Cancel</button>
       </div>
     </form>

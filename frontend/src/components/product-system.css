@@ -189,7 +189,14 @@
 .owner-figures { margin-bottom: 30px; border-top: 0; }
 .owner-figures .metric-card { display: flex; flex-direction: column; align-items: flex-start; }
 .owner-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 34px 56px; align-items: start; }
+/* A button's two labels share one place, so it never changes width. */
+.owner-doing { display: inline-grid; justify-items: center; }
+.owner-doing > span { grid-area: 1 / 1; }
+.owner-doing > [aria-hidden="true"] { visibility: hidden; }
+/* These numbers are buttons, on an iPad as well, where nothing hovers. */
+.owner-figures button.metric-card strong { color: var(--ui-action); }
 .owner-quiet { max-width: 65ch; margin: 8px 0 0; color: var(--ui-ink-2); line-height: 1.5; }
+.owner-console .ui-notice { margin-block: 16px; }
 .owner-next { margin-top: 36px; padding-top: 26px; border-top: 1px solid var(--ui-line); }
 
 .owner-queue { margin: 12px 0 0; padding: 0; list-style: none; }
@@ -202,6 +209,7 @@
   border-top: 1px solid var(--ui-line);
 }
 .owner-queue .owner-account-link { flex: 1 1 10rem; padding: 8px 0; }
+.owner-queue .owner-account-name { flex: 1 1 10rem; padding: 8px 0; font-weight: 650; overflow-wrap: anywhere; }
 .owner-queue p { flex: 1 1 100%; margin: 0; color: var(--ui-ink-2); line-height: 1.45; }
 
 /* A fact on each row: its name, then the answer. */
@@ -219,6 +227,7 @@
 .owner-facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .owner-facts .ui-link { margin-block: -10px; text-align: left; }
 .owner-facts.is-across { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; }
+.owner-facts.is-across > div { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
 
 .owner-status { font-weight: 600; }
 .owner-status.bad { color: var(--ui-bad); }
@@ -273,14 +282,16 @@
 .owner-accounts .owner-account-link::after { content: ""; position: absolute; inset: 0; }
 .owner-account-link:focus-visible { outline-offset: -2px; }
 .owner-accounts .owner-account-link:focus-visible { outline: 0; }
-.owner-accounts tr:has(.owner-account-link:focus-visible) { outline: 3px solid var(--ui-focus); outline-offset: -3px; }
+.owner-accounts tr:has(.owner-account-link:focus-visible) { z-index: 1; outline: 3px solid var(--ui-focus); outline-offset: 2px; }
 @media (hover: hover) {
   .owner-accounts tbody tr:hover { background: var(--ui-field); }
   .owner-queue .owner-account-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .owner-table th button:not(.is-on, :hover) svg { opacity: 0; }
+  .owner-table th button:not(.is-on, :hover, :focus-visible) svg { opacity: 0; }
   .owner-table th button:hover { color: var(--ui-ink); }
 }
 .owner-audit time { white-space: nowrap; }
+.owner-audit th:nth-child(3) { width: 26%; }
+.owner-table td .is-narrow { display: none; }
 .owner-audit td:first-child { overflow-wrap: normal; }
 .owner-empty-state { padding: 28px 0; color: var(--ui-ink-2); line-height: 1.5; }
 .owner-empty-state strong { display: block; margin-bottom: 4px; color: var(--ui-ink); }
@@ -297,20 +308,26 @@
   border-top: 1px solid var(--ui-line);
 }
 .owner-backups strong { font-weight: 650; }
+.owner-console .product-card-header > div { min-width: 0; overflow-wrap: anywhere; }
 .owner-backups small { display: block; margin-top: 1px; color: var(--ui-ink-2); font-size: var(--ui-text-s); line-height: 1.45; overflow-wrap: anywhere; }
 
 .owner-locked { max-width: 62ch; line-height: 1.5; }
 section.owner-locked { padding-top: 22px; border-top: 1px solid var(--ui-line); }
 section.owner-locked p { margin: 8px 0 18px; }
 
-/* One account, from the right edge */
+/* One account, from the right edge. The panel scrolls; its name and the
+   outcome of an action stay at its two ends. */
 .owner-panel {
   position: fixed;
+  container: owner / inline-size;
   inset: 0 0 0 auto;
   display: flex;
   flex-direction: column;
   width: min(520px, 100vw);
   height: 100dvh;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 7rem 5rem;
   background: var(--ui-page);
   color: var(--ui-ink);
   box-shadow: var(--ui-shadow-over);
@@ -319,8 +336,12 @@ section.owner-locked p { margin: 8px 0 18px; }
 .owner-panel[data-closed] { transform: translateX(100%); box-shadow: none; }
 .owner-panel[data-leave] { transition-duration: var(--t-fast); transition-timing-function: var(--e-in); }
 .owner-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   flex: none;
+  background: var(--ui-page);
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -330,16 +351,11 @@ section.owner-locked p { margin: 8px 0 18px; }
 .owner-panel-head > div { min-width: 0; }
 .owner-panel-head h2 { margin: 0; padding-top: 5px; font-size: 1.625rem; line-height: 1.15; overflow-wrap: anywhere; }
 .owner-panel-head p { margin: 4px 0 0; color: var(--ui-ink-2); overflow-wrap: anywhere; }
-.owner-panel-body {
-  flex: 1;
-  min-height: 0;
-  padding: 18px 24px calc(28px + env(safe-area-inset-bottom, 0px));
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-}
-.owner-panel-foot { flex: none; background: var(--ui-action-soft); line-height: 1.45; }
+.owner-panel-body { flex: 1 0 auto; padding: 18px 24px calc(28px + env(safe-area-inset-bottom, 0px)); }
+.owner-panel-foot { position: sticky; bottom: 0; z-index: 1; flex: none; background: var(--ui-action-soft); line-height: 1.45; }
 .owner-panel-foot p { margin: 0; padding: 12px 24px calc(12px + env(safe-area-inset-bottom, 0px)); }
 .owner-panel-foot p:empty { padding: 0; }
+.owner-panel-foot p:focus-visible { outline-offset: -3px; }
 .owner-panel-foot .bad { background: var(--ui-bad-soft); }
 .owner-panel h3 { margin: 30px 0 0; font-size: var(--ui-h3); }
 .owner-panel .owner-facts:first-child { margin-top: -10px; }
@@ -368,6 +384,9 @@ section.owner-locked p { margin: 8px 0 18px; }
 .owner-confirm .ui-actions { margin-top: 8px; }
 
 .ui-hint.owner-new-about { margin-bottom: 18px; }
+@media (min-width: 560px) {
+  .owner-new-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+}
 .owner-new-actions { position: sticky; bottom: -22px; margin-bottom: -22px; padding: 12px 0 22px; border-top: 1px solid var(--ui-line); background: var(--ui-page); }
 .owner-new-actions .ui-notice { flex: 1 1 100%; margin: 0; }
 .owner-account-creator-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -376,21 +395,31 @@ section.owner-locked p { margin: 8px 0 18px; }
   .owner-table .is-widest { display: none; }
   .owner-accounts tr > :nth-last-child(2) { padding-right: 0; }
 }
+@media (min-width: 681px) {
+  .owner-accounts td:nth-child(2) { white-space: nowrap; }
+}
 @media (max-width: 980px) {
   .owner-overview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 680px) {
   .owner-table .is-wide { display: none; }
-  .owner-audit time { white-space: normal; }
+  .owner-table td .is-narrow { display: block; }
   .owner-table th, .owner-table td { padding-right: 16px; }
   .owner-facts.is-across { grid-template-columns: minmax(0, 1fr); }
   .owner-search { flex-basis: 100%; }
-  .owner-filter-bar select.product-input { flex: 1 1 8.5rem; min-width: 0; }
+  .owner-filter-bar select.product-input { flex: 1 1 9.5rem; min-width: 0; }
   .owner-filter-bar > .product-button { flex: 1 1 100%; }
   .owner-backups li { grid-template-columns: auto auto minmax(0, 1fr); }
   .owner-backups li > div { grid-column: 1 / -1; }
   .owner-panel-head { padding-inline: 20px; }
   .owner-panel-body, .owner-panel-foot p { padding-inline: 20px; }
+}
+/* A phone keeps the refresh beside the heading, so the accounts start higher. */
+@media (min-width: 23rem) and (max-width: 620px) {
+  .owner-console .product-hero { flex-flow: row wrap; align-items: center; gap: 4px 12px; }
+  .owner-console .product-hero > div { display: contents; }
+  .owner-console .product-hero h1 { flex: 1 1 auto; }
+  .owner-console .product-hero p { flex: 1 0 100%; order: 1; }
 }
 /* Large text on a phone: each row's cells stack. */
 @container owner (max-width: 17rem) {
@@ -399,6 +428,13 @@ section.owner-locked p { margin: 8px 0 18px; }
   :is(.owner-accounts, .owner-audit) tr { padding: 10px 0; border-top: 1px solid var(--ui-line); }
   :is(.owner-accounts, .owner-audit) td { padding: 0; border-top: 0; overflow-wrap: anywhere; }
   .owner-facts > div { grid-template-columns: minmax(0, 1fr); }
+  .system-check { grid-template-columns: minmax(0, 1fr); }
+  /* The name would fill half the screen, so only the close button stays. */
+  .owner-panel-head { display: contents; }
+  .owner-panel-head > div { padding: calc(14px + env(safe-area-inset-top, 0px)) 60px 14px 20px; border-bottom: 1px solid var(--ui-line); }
+  .owner-panel-head .ui-close { position: sticky; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 1; order: -1; align-self: flex-end; margin: 0 8px -44px 0; background: var(--ui-page); }
+  .owner-backups li { display: flex; flex-wrap: wrap; }
+  .owner-backups li > div { flex: 1 1 100%; min-width: 0; }
 }
 
 /* Search everything (Ctrl or Command K) */

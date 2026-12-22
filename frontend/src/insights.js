@@ -3,6 +3,7 @@
 // Everything about visits comes from rebookingSuggestions(), so a client counted
 // here is in the same state on Today and in Clients.
 
+import { appointmentStatus } from "./components/appointmentStatus";
 import { longGone, visitState } from "./visitState";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -12,6 +13,8 @@ export const SETTLE_DAYS = 56;
 const MONTHS_SHOWN = 9;
 // Before the 8th there is too little of a month to compare.
 const FIRST_FAIR_DAY = 8;
+// One client more or less, or under a tenth, is not a difference worth a headline.
+const slack = (most) => Math.max(1, most * 0.1);
 
 const pad = (value) => String(value).padStart(2, "0");
 const utc = (dateKey) => Date.parse(`${String(dateKey).slice(0, 10)}T00:00:00Z`);
@@ -44,9 +47,10 @@ export const clientName = (lead) =>
  * Clients who came back, by calendar month. Someone comes back in a month when
  * they have a completed visit in it and an earlier one on record; each client
  * counts once a month. This month is only ever compared with the same days of
- * the last one.
+ * the last one. Bookings that have passed without an outcome are counted too:
+ * enough of them can explain a quiet month on their own.
  */
-export function comingBack(rhythm, today) {
+export function comingBack(rhythm, today, appointments = []) {
   const thisMonth = monthOf(today);
   const returns = new Map();
   const firsts = new Map();
@@ -65,7 +69,7 @@ export function comingBack(rhythm, today) {
       }
     });
   });
-  if (!since) return { visits: 0, since: "", ready: false, months: [], returnedThisMonth: [] };
+  if (!since) return { visits: 0, since: "", ready: false, months: [], unmarked: 0, returnedThisMonth: [] };
 
   const settled = new Date(utc(since) + SETTLE_DAYS * DAY).toISOString().slice(0, 10);
   const firstMonth = dayOf(settled) === 1 ? monthOf(settled) : addMonths(monthOf(settled), 1);
@@ -95,8 +99,11 @@ export function comingBack(rhythm, today) {
   const now = shown[shown.length - 1];
   const before = shown[shown.length - 2];
   const change = ready ? now.early - before.early : 0;
-  // One client more or less, or under a tenth, is not a trend.
-  const steady = ready && Math.abs(change) <= Math.max(1, Math.max(now.early, before.early) * 0.1);
+  const steady = ready && Math.abs(change) <= slack(Math.max(now.early, before.early));
+  const unmarked = ready ? appointments.filter((visit) => {
+    const day = String(visit?.date || visit?.appointment_time || "").slice(0, 10);
+    return monthOf(day) === now.month && day < today && appointmentStatus(visit) === "scheduled";
+  }).length : 0;
   return {
     visits,
     since,
@@ -105,7 +112,8 @@ export function comingBack(rhythm, today) {
     months: ready ? shown : [],
     now,
     before,
-    direction: !ready ? "" : steady ? "same" : change > 0 ? "more" : "fewer",
+    unmarked,
+    direction: !ready ? "" : steady ? "same" : change > 0 ? "more" : unmarked >= -change ? "unmarked" : "fewer",
     // The day this page can first compare two months.
     readyOn: `${addMonths(firstMonth, 1)}-${pad(FIRST_FAIR_DAY)}`,
     returnedThisMonth: row(thisMonth).people,
@@ -165,7 +173,7 @@ export function channelOf(lead) {
   return TOOLS[key] || channelNamed(source) || source.charAt(0).toUpperCase() + source.slice(1);
 }
 
-/** Clients added in the last 12 months by what brought them, and how many came back. */
+/** Clients added in the last 12 months by what brought them, and how many came back. `top` holds every source about level with the best one. */
 export function newClients(leads, rhythm, today, dayKeyOf) {
   const from = `${addMonths(monthOf(today), -12)}-${pad(Math.min(dayOf(today), daysIn(addMonths(monthOf(today), -12))))}`;
   const visits = new Map(rhythm.map((item) => [item.lead, item]));
@@ -197,7 +205,7 @@ export function newClients(leads, rhythm, today, dayKeyOf) {
     unknown,
     listed,
     total,
-    top: rows.filter((item) => item.total === rows[0]?.total).map((item) => item.name),
+    top: rows.filter((item) => rows[0].total - item.total <= slack(rows[0].total)).map((item) => item.name),
   };
 }
 
