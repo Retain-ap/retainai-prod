@@ -191,7 +191,7 @@ export default function TeamSettings({ user }) {
                             <option value="manager">Manager</option>
                             <option value="member">Member</option>
                           </select>
-                          <button type="button" className="product-button danger" onClick={() => askRemove(member)}>Remove <span className="ui-sr">{nameOf(member)}</span></button>
+                          <button type="button" className="product-button quiet set-red" onClick={() => askRemove(member)}>Remove <span className="ui-sr">{nameOf(member)}</span></button>
                         </>
                       )}
                   </li>
@@ -210,7 +210,6 @@ export default function TeamSettings({ user }) {
           {canManage && invites.length > 0 ? (
             <section className="set-group">
               <h2>Pending invitations</h2>
-              <p>Each link works for 7 days.</p>
               <ul className="set-people">
                 {invites.map((invite) => <InviteRow key={invite.token} invite={invite} onResend={resend} onCancel={askCancel} />)}
               </ul>

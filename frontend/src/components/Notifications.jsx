@@ -6,6 +6,7 @@ import { namedNotifications } from "./notificationClients";
 import { useNotify } from "./Notices";
 import TabMarker from "./TabMarker";
 import "./product-system.css";
+import "./settings.css";
 
 const FILTERS = [["all", "All"], ["reminder", "Reminders"], ["ai", "AI"]];
 
@@ -43,8 +44,14 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
     return () => controller.abort();
   }, [userEmail, attempt]);
 
-  // Read at once on screen, and unread again if the server did not take it.
-  async function markAsRead(id) {
+  // Read at once on screen, and unread again if the server did not take it. The
+  // button goes, so the keyboard moves on to the next one.
+  async function markAsRead(id, event) {
+    const button = event.currentTarget;
+    const buttons = [...button.closest(".product-page").querySelectorAll(".note-actions > .quiet")];
+    const at = buttons.indexOf(button);
+    (buttons[at + 1] || buttons[at - 1] || button.closest(".product-page").querySelector(".product-tab.active"))
+      ?.focus({ preventScroll: event.detail > 0 });
     const set = (read) => setNotifs((prev) => prev.map((n) => (n.id === id ? { ...n, read } : n)));
     set(true);
     try {
@@ -106,8 +113,8 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
                   {client ? <small>Client {client}</small> : null}
                   <small>{formatTimeAgo(notif.timestamp)}{notif.read ? ", read" : ""}</small>
                 </div>
-                <div className="rebook-actions">
-                  {notif.read ? null : <button type="button" className="product-button quiet" onClick={() => markAsRead(notif.id)}>Mark as read</button>}
+                <div className="rebook-actions note-actions">
+                  {notif.read ? null : <button type="button" className="product-button quiet" onClick={(event) => markAsRead(notif.id, event)}>Mark as read</button>}
                   {notif.leadId ? <button type="button" className="product-button" onClick={() => openLead(notif.leadId)}>Open client</button> : null}
                 </div>
               </div>

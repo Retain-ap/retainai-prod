@@ -4,7 +4,7 @@ import { SiGooglecalendar } from "react-icons/si";
 import { apiUrl } from "../apiBase";
 import { readLocal, removeLocal, writeLocal } from "../browserStorage";
 import { getWorkspaceEmail } from "../workspaceIdentity";
-import { AppRow, ConfirmDialog, Said, StateButton } from "./SettingsParts";
+import { AppRow, ConfirmDialog, Heard, Said, StateButton, useAnswer } from "./SettingsParts";
 import { fetchJson } from "./settingsRequest";
 
 // The calendar each workspace chose, kept in this browser.
@@ -31,7 +31,9 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
   const [calendars, setCalendars] = useState([]);
   const [calendarId, setCalendarId] = useState("");
   const [message, setMessage] = useState(null); // { text, error }
+  const [heard, setHeard] = useState(""); // what the row already shows, said aloud
   const [ask, setAsk] = useState(null);
+  const [checking, answerCheck] = useAnswer();
 
   const pollingRef = useRef(null);
   const popupRef = useRef(null);
@@ -49,9 +51,11 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
     setCalendarId(isConnected ? chooseCalendar(activeWorkspaceRef.current, list) : "");
   }, []);
 
-  const refreshStatus = useCallback(async () => {
+  // Asked for again, it leaves the row as it is until there is an answer.
+  const refreshStatus = useCallback(async (again) => {
     const requestedWorkspace = workspaceEmail;
     setMessage(null);
+    setHeard("");
     if (!requestedWorkspace) {
       show(false);
       setPhase("ready");
@@ -60,7 +64,7 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
       return;
     }
 
-    setPhase("checking");
+    if (!again) setPhase("checking");
     try {
       const data = await readStatus(requestedWorkspace);
       if (activeWorkspaceRef.current !== requestedWorkspace) return;
@@ -115,6 +119,7 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
 
     setPhase("connecting");
     setMessage(null);
+    setHeard("");
     try {
       const data = await fetchJson(apiUrl(`google/auth-url?user_email=${encodeURIComponent(workspaceEmail)}`));
       if (!data?.url) throw new Error("No address to open");
@@ -150,7 +155,8 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
         stopPolling();
         tryClosePopup();
         show(true, data.calendars || []);
-        setMessage({ text: "Google Calendar is connected." });
+        setMessage(null);
+        setHeard("Google Calendar is connected.");
         setPhase("ready");
         onStatus?.("loaded");
       } catch {
@@ -168,13 +174,17 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
     stopPolling();
     tryClosePopup();
     show(false);
-    setMessage({ text: "Google Calendar is disconnected." });
+    setMessage(null);
+    setHeard("Google Calendar is disconnected.");
     removeLocal(calendarKey(workspaceEmail));
     onEvents?.([]);
     onStatus?.("not_connected");
   };
 
   const connecting = phase === "connecting";
+  const again = () => answerCheck(() => refreshStatus(true));
+  // Google names the main calendar after the account it belongs to.
+  const account = calendars.find((calendar) => calendar.primary && String(calendar.id).includes("@"))?.id;
   const state = phase === "checking" ? "Checking" : phase === "failed" ? "Could not check" : connected ? "Connected" : "Not connected";
 
   return (
@@ -184,17 +194,13 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
         name="Google Calendar"
         state={state}
         tone={connected ? "good" : phase === "failed" ? "bad" : ""}
-        action={phase === "checking" ? null : phase === "failed"
-          ? <button type="button" className="product-button" onClick={refreshStatus}>Try again <span className="ui-sr">with Google Calendar</span></button>
-          : connected
-            ? <button type="button" className="product-button danger" onClick={() => setAsk({
-              title: "Disconnect Google Calendar?",
-              text: "Google events stop showing in RetainAI. Your bookings here and your Google calendar stay as they are.",
-              act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
-            })}>Disconnect <span className="ui-sr">Google Calendar</span></button>
-            : <StateButton state={connecting ? "busy" : "idle"} words={["Connect", "Connecting"]} about="Google Calendar" onClick={connect} />}
+        account={account}
+        action={phase === "checking" || connected ? null : phase === "failed"
+          ? <StateButton key="again" state={checking} words={["Try again", "Checking"]} about="with Google Calendar" onClick={again} />
+          : <StateButton key="connect" state={connecting ? "busy" : "idle"} words={["Connect", "Connecting"]} about="Google Calendar" onClick={connect} />}
         more={message || connected ? (
           <>
+            <Said {...message} />
             {connected && calendars.length > 0 ? (
               <div className="ui-field">
                 <label htmlFor={id}>Calendar used by RetainAI</label>
@@ -206,17 +212,24 @@ export default function GoogleCalendarEvents({ user, onEvents, onStatus, onCalen
                   ))}
                 </select>
               </div>
-            ) : connected && phase === "ready" ? (
-              <div className="set-actions">
-                <span>No calendars have come through from Google yet.</span>
-                <button type="button" className="product-button" onClick={refreshStatus}>Check again</button>
+            ) : connected ? (
+              <p>No calendars have come through from Google yet.</p>
+            ) : null}
+            {connected ? (
+              <div className="set-actions set-foot">
+                <StateButton className="quiet" state={checking} words={["Check again", "Checking", "Checked"]} about="with Google Calendar" onClick={again} />
+                <button type="button" className="product-button quiet set-red" onClick={() => setAsk({
+                  title: "Disconnect Google Calendar?",
+                  text: "Google events stop showing in RetainAI. Your bookings here and your Google calendar stay as they are.",
+                  act: "Disconnect", acting: "Disconnecting", keep: "Stay connected", run: disconnect,
+                })}>Disconnect <span className="ui-sr">Google Calendar</span></button>
               </div>
             ) : null}
-            <Said {...message} />
           </>
         ) : null}
       >
         <p>See your Google events beside your bookings. RetainAI reads them and never changes them.</p>
+        <Heard text={heard} />
       </AppRow>
       <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
     </>
