@@ -90,6 +90,8 @@ test("Control Z undoes without a trip to the button, but never while someone is 
 test("someone without a pointer gets longer, and lands on the row that came back", async () => {
   render(<NoticeProvider><Page /><ul><li data-flip="c-lily"><button type="button">Lily Pham</button></li></ul><button type="button">Mark</button></NoticeProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Mark" }), { detail: 0 });
+  const row = screen.getByRole("listitem");
+  row.scrollIntoView = vi.fn();
   show("Lily marked as contacted.", { undo: async () => "Lily is no longer marked as contacted.", row: "c-lily" });
   await pass(25000);
   const button = screen.getByRole("button", { name: "Undo" });
@@ -97,6 +99,8 @@ test("someone without a pointer gets longer, and lands on the row that came back
   fireEvent.click(button);
   await pass(50);
   expect(screen.getByRole("button", { name: "Lily Pham" })).toHaveFocus();
+  await pass(400); // once the row has landed, all of it is brought into view
+  expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
 });
 
 test("a pointer that leaves an old notice does not cut the next one short", async () => {

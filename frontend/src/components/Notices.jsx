@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { focusInPlace } from "./FlipScope";
+import { focusRow } from "./FlipScope";
 import "./Notices.css";
 
 // One short line at the bottom of the workspace that says what just happened,
@@ -26,14 +26,6 @@ const LEAVE = 200;         // as long as the fade in Notices.css
 
 const onApple = () => /Mac|iPhone|iPad/.test(navigator.platform || "");
 const typing = (element) => Boolean(element?.closest?.("input, textarea, select, [contenteditable]"));
-
-// Where the keyboard goes once Undo, which it was on, has gone.
-function placeFocus(row) {
-  const home = row && [...document.querySelectorAll("[data-flip]")].find((item) => item.dataset.flip === row);
-  const heading = document.querySelector(".crm-main-content h1");
-  heading?.setAttribute("tabindex", "-1");
-  focusInPlace(home?.querySelector("button, a") || heading);
-}
 
 export function NoticeProvider({ children }) {
   const [notice, setNotice] = useState(null);
@@ -100,7 +92,7 @@ export function NoticeProvider({ children }) {
     const { row } = landing.current;
     landing.current = null;
     const at = document.activeElement;
-    if (!at || at === document.body || at.disabled) placeFocus(row);
+    if (!at || at === document.body || at.disabled) focusRow(row);
   }, [notice, shown]);
 
   useEffect(() => {

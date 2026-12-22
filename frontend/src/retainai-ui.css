@@ -103,6 +103,25 @@ video {
   max-width: 100%;
 }
 
+/* The first stop for the keyboard, past the navigation. */
+.crm-skip {
+  position: fixed;
+  z-index: 1100;
+  top: 8px;
+  left: 8px;
+  padding: 11px 16px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ink);
+  color: var(--ui-page);
+  font-weight: 600;
+}
+.crm-skip:not(:focus) { clip-path: inset(50%); }
+
+/* What the keyboard reaches is scrolled clear of the edges of the window. */
+@media (min-width: 901px) {
+  #root:where(:has(.crm-root)) { scroll-padding-block: 16px; }
+}
+
 @media (max-width: 900px) {
   :root {
     --ui-top: calc(var(--ui-header) + env(safe-area-inset-top, 0px));
