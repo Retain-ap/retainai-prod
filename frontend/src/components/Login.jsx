@@ -113,7 +113,40 @@ function normalizeUserForStorage(u = {}, fallbackEmail = "") {
     trialDaysRemaining: Number(u.trialDaysRemaining || 0),
     trialEndsAt: u.trialEndsAt || "",
     billingRequired: Boolean(u.billingRequired),
+    hasBillingProfile: Boolean(u.hasBillingProfile),
+    cancelAtPeriodEnd: Boolean(u.cancelAtPeriodEnd),
   };
+}
+
+const CHOOSE_PLAN = {
+  title: "Your data is safe.",
+  body: "Choose a plan to restore your workspace and continue where you left off.",
+  action: "Continue to secure checkout",
+};
+
+// What a locked-out customer needs to do next depends on why they are locked out.
+function recoveryCopy({ reason, trialDays } = {}) {
+  if (reason === "payment_problem") {
+    return {
+      title: "Your workspace and data are safe.",
+      body: "Update your payment method with Stripe and sign in again to pick up where you left off.",
+      action: "Update payment",
+    };
+  }
+  if (reason === "signup_incomplete") {
+    return trialDays > 0
+      ? {
+          title: "Your account is ready.",
+          body: `Add a payment method with Stripe to start your ${trialDays}-day free trial. You pay nothing today.`,
+          action: "Start free trial",
+        }
+      : {
+          title: "Your account is ready.",
+          body: "Finish checkout with Stripe to open your workspace.",
+          action: "Continue to secure checkout",
+        };
+  }
+  return CHOOSE_PLAN;
 }
 
 function persistUser(u, remember) {
@@ -232,6 +265,14 @@ export default function Login() {
       setError("Password updated. Sign in with your new password.");
       window.history.replaceState({}, "", "/login");
     }
+    const billingReturn = new URLSearchParams(window.location.search);
+    if (billingReturn.get("billing") === "canceled" || billingReturn.get("canceled") === "1") {
+      setError("Checkout wasn't finished and you haven't been charged. Sign in when you're ready to continue.");
+      window.history.replaceState({}, "", "/login");
+    } else if (billingReturn.get("billing") === "already_active") {
+      setError("You already have a RetainAI plan. Sign in to open your workspace.");
+      window.history.replaceState({}, "", "/login");
+    }
     const emailVerification = new URLSearchParams(window.location.search).get("email_verified");
     if (emailVerification === "success") {
       setError("Email verified. You can now sign in.");
@@ -295,6 +336,12 @@ export default function Login() {
     }
   };
 
+  function showBillingStep(data) {
+    // Stripe may confirm the plan while sign-in is running; then nothing is owed.
+    setBillingState(data.account?.reason === "plan_active" ? null : data.account || {});
+    setError(data.error || "Your trial has ended. Choose a plan to restore access.");
+  }
+
   // ---- Google OAuth handler ----
   const handleGoogleSuccess = async (credentialResponse) => {
     setSubmitting(true);
@@ -321,8 +368,7 @@ export default function Login() {
         if (res.status === 404) {
           setError("No account found for this Google email. Please sign up first.");
         } else if ((res.status === 402 || res.status === 403) && (data.code === "billing_required" || data.account)) {
-          setBillingState(data.account || {});
-          setError(data.error || "Your trial has ended. Choose a plan to restore access.");
+          showBillingStep(data);
         } else {
           setError(data.error || "Google login failed.");
         }
@@ -371,8 +417,7 @@ export default function Login() {
         return;
       }
       if (res.status === 402 && data.code === "billing_required") {
-        setBillingState(data.account || {});
-        setError(data.error || "Your trial has ended.");
+        showBillingStep(data);
         setSubmitting(false);
         return;
       }
@@ -418,20 +463,13 @@ export default function Login() {
     setSubmitting(true);
     setError("");
     try {
-      const response = await fetch(email && password ? `${API_BASE}/api/login` : apiUrl("billing/checkout"), {
-        method: "POST",
-        credentials: "include",
-        headers: email && password ? { "Content-Type": "application/json" } : undefined,
-        body: email && password
-          ? JSON.stringify({ email: normEmail(email), password, remember })
-          : undefined,
-      });
+      const response = await fetch(apiUrl("billing/checkout"), { method: "POST", credentials: "include" });
       const data = await response.json().catch(() => ({}));
-      const checkoutUrl = data.url || data.account?.checkoutUrl;
-      if ((!response.ok && response.status !== 402) || !checkoutUrl) {
+      if (response.status === 401) throw new Error("Your sign-in expired. Sign in again to continue.");
+      if (!response.ok || !data.url) {
         throw new Error(data.error || "Secure checkout is temporarily unavailable.");
       }
-      window.location.assign(checkoutUrl);
+      window.location.assign(data.url);
     } catch (checkoutError) {
       setError(checkoutError.message || "Secure checkout is temporarily unavailable.");
     } finally {
@@ -439,8 +477,30 @@ export default function Login() {
     }
   }
 
+  async function downloadLockedData() {
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch(apiUrl("account/export"), { credentials: "include" });
+      if (!response.ok) throw new Error("Your data could not be downloaded. Sign in again and retry.");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "retainai-workspace-export.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (downloadError) {
+      setError(downloadError.message || "Your data could not be downloaded.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function deleteLockedAccount() {
-    const normalizedEmail = normEmail(email);
+    // Google sign-in leaves the email field empty, so use the signed-in account.
+    const normalizedEmail = normEmail(billingState?.email || email);
     const required = `DELETE ${normalizedEmail}`;
     const confirmation = window.prompt(
       `This permanently deletes your RetainAI account and workspace.\n\nType exactly:\n${required}`
@@ -497,6 +557,13 @@ export default function Login() {
         body: JSON.stringify({ code: mfaCode.trim() }),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 402 && data.code === "billing_required") {
+        setMfaRequired(false);
+        setMfaCode("");
+        showBillingStep(data);
+        setSubmitting(false);
+        return;
+      }
       if (!response.ok) throw new Error(data.error || "Verification failed.");
       await enterWorkspace(data.user || {}, email);
     } catch (requestError) {
@@ -510,6 +577,8 @@ export default function Login() {
   };
 
   // ---------- UI ----------
+  const recovery = recoveryCopy(billingState || {});
+
   return (
     <div className="auth-page auth-login-page" style={{ minHeight: "100vh", background: BG.page, color: "#fff" }}>
       {/* gold glows */}
@@ -781,6 +850,7 @@ export default function Login() {
                     gap: 8,
                     color: BG.text80,
                     fontSize: 14,
+                    whiteSpace: "nowrap",
                   }}
                 >
                   <input
@@ -812,6 +882,7 @@ export default function Login() {
 
               {error && (
                 <div
+                  role="status"
                   style={{
                     background: "#1a1306",
                     border: "1px solid #6b4e00",
@@ -845,10 +916,9 @@ export default function Login() {
                     background: "rgba(245,216,126,.08)",
                   }}
                 >
-                  <strong style={{ color: BG.gold }}>Your data is safe.</strong>
+                  <strong style={{ color: BG.gold }}>{recovery.title}</strong>
                   <p style={{ color: BG.text80, margin: "8px 0 12px", lineHeight: 1.5 }}>
-                    Choose a plan to restore your workspace and continue where
-                    you left off.
+                    {recovery.body}
                   </p>
                   {billingState.checkoutUrl ? (
                     <a
@@ -864,7 +934,7 @@ export default function Login() {
                         textDecoration: "none",
                       }}
                     >
-                      Continue to secure checkout
+                      {recovery.action}
                     </a>
                   ) : (
                     <>
@@ -883,7 +953,7 @@ export default function Login() {
                           fontWeight: 900,
                         }}
                       >
-                        {submitting ? "Opening secure checkout…" : "Choose a plan and continue"}
+                        {submitting ? "Opening Stripe…" : recovery.action}
                       </button>
                       <small style={{ display: "block", color: BG.text60, marginTop: 10 }}>
                         {billingState.billingError || "You can review the plan and price before paying."}
@@ -898,8 +968,26 @@ export default function Login() {
                     }}
                   >
                     <small style={{ display: "block", color: BG.text60, marginBottom: 8 }}>
-                      Do not want to continue? You can permanently delete your account and stored workspace.
+                      Don't want to continue? Download your data first, or permanently delete your account and stored workspace.
                     </small>
+                    <button
+                      type="button"
+                      onClick={downloadLockedData}
+                      disabled={submitting}
+                      style={{
+                        width: "100%",
+                        background: "transparent",
+                        color: BG.text80,
+                        border: "1px solid rgba(255,255,255,.24)",
+                        borderRadius: 10,
+                        padding: "10px 14px",
+                        marginBottom: 8,
+                        fontWeight: 800,
+                        cursor: submitting ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      Download my data
+                    </button>
                     <button
                       type="button"
                       onClick={deleteLockedAccount}

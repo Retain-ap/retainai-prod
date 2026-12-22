@@ -204,6 +204,43 @@ def _check_session(session, email, params, livemode, expected_id=None, tax=None,
             raise CheckoutPolicyError("Your checkout link could not be confirmed. Please contact support.")
 
 
+def subscription_period(subscription):
+    """When a subscription next renews or ends, and whether it is set to end.
+
+    Stripe moved the period onto subscription items in 2025, and a portal
+    cancellation may set `cancel_at` instead of `cancel_at_period_end`.
+    """
+    items = (subscription.get("items") or {}).get("data") or []
+    ends = [subscription.get("current_period_end")] + [(item or {}).get("current_period_end") for item in items]
+    cancel_at = int(subscription.get("cancel_at") or 0)
+    return {
+        "cancel_at_period_end": bool(subscription.get("cancel_at_period_end") or cancel_at),
+        "current_period_end": cancel_at or max((int(value or 0) for value in ends), default=0),
+    }
+
+
+def belongs_to_another_account(email, customer_id, subscription, users):
+    """True when a customer found only by email is really another business's.
+
+    Anyone can type any billing email into Stripe, so an email match alone never
+    proves who owns a subscription. RetainAI's own metadata and the ids stored on
+    the other accounts do.
+    """
+    named = str((subscription.get("metadata") or {}).get("user_email") or "").strip().lower()
+    if named:
+        return named != email
+    subscription_id = str(subscription.get("id") or "")
+    return any(
+        stored_email != email
+        and isinstance(record, dict)
+        and (
+            (customer_id and str(record.get("stripe_customer_id") or "") == customer_id)
+            or (subscription_id and str(record.get("stripe_subscription_id") or "") == subscription_id)
+        )
+        for stored_email, record in users.items()
+    )
+
+
 def _save_billing_fields(email, original, changes, load_users, save_users, administratively_blocked):
     """Refresh after provider I/O; never write the earlier whole users snapshot."""
     latest = load_users() or {}

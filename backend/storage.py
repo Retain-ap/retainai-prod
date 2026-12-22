@@ -260,6 +260,43 @@ def _ensure_sqlite():
 # ----------------------------
 # Public API used by app.py
 # ----------------------------
+class LoadedUsers(dict):
+    """Users as loaded, plus how each record looked at that moment.
+
+    Requests load every account, change one and save the map. Remembering the
+    loaded record lets save_users() write only what the caller changed, so a
+    slow request cannot undo another request or bring back a deleted account.
+    """
+
+    def __init__(self, records=()):
+        super().__init__(records)
+        self.loaded = {email: _safe_json_dumps(record) for email, record in self.items()}
+
+    def __reduce__(self):
+        # A copy is an ordinary dict: it has no claim about what was loaded.
+        return (dict, (dict(self),))
+
+
+def _merge_user_changes(baseline: str, record: Dict[str, Any], stored: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Apply the fields changed since loading to the stored record.
+
+    Returns None when the caller changed nothing, or when the address now
+    belongs to a different signup than the one that was loaded.
+    """
+    before = _safe_json_loads(baseline, {})
+    after = _safe_json_loads(_safe_json_dumps(record), {})
+    changed = {key: value for key, value in after.items() if key not in before or before[key] != value}
+    removed = [key for key in before if key not in after]
+    if not changed and not removed:
+        return None
+    loaded_signup, stored_signup = before.get("terms_accepted_at"), stored.get("terms_accepted_at")
+    if loaded_signup and stored_signup and loaded_signup != stored_signup:
+        return None
+    merged = {key: value for key, value in stored.items() if key not in removed}
+    merged.update(changed)
+    return merged
+
+
 def load_users() -> Dict[str, Dict[str, Any]]:
     """
     Returns:
@@ -267,7 +304,7 @@ def load_users() -> Dict[str, Dict[str, Any]]:
     """
     if not USE_SQLITE:
         data = _read_json(USERS_JSON, {})
-        return data if isinstance(data, dict) else {}
+        return LoadedUsers(data if isinstance(data, dict) else {})
 
     _ensure_sqlite()
     out: Dict[str, Dict[str, Any]] = {}
@@ -278,40 +315,81 @@ def load_users() -> Dict[str, Dict[str, Any]]:
                 d = {}
             d["email"] = (d.get("email") or row.email or "").strip().lower()
             out[row.email] = d
-    return out
+    return LoadedUsers(out)
+
+
+def _save_users_json(users_map: Dict[str, Dict[str, Any]]) -> None:
+    loaded = getattr(users_map, "loaded", None)
+    if loaded is None:
+        _write_json(USERS_JSON, users_map)
+        return
+    with _JSON_WRITE_LOCK:
+        current = _read_json(USERS_JSON, {})
+        if not isinstance(current, dict):
+            current = {}
+        for email in loaded:
+            if email not in users_map:
+                current.pop(email, None)
+        for email, record in users_map.items():
+            if email not in loaded:
+                current[email] = record
+            elif isinstance(current.get(email), dict) and isinstance(record, dict):
+                merged = _merge_user_changes(loaded[email], record, current[email])
+                if merged is not None:
+                    current[email] = merged
+        _write_json(USERS_JSON, current)
 
 
 def save_users(users_map: Dict[str, Dict[str, Any]]) -> None:
     """
-    Upserts users from dict.
-    """
-    if not USE_SQLITE:
-        _write_json(USERS_JSON, users_map if isinstance(users_map, dict) else {})
-        return
+    Saves the accounts in a map.
 
-    _ensure_sqlite()
+    For a map from load_users(), only the fields changed since loading are
+    written, on top of whatever is stored now. An account deleted in between
+    stays deleted. Any other dict is written as given.
+    """
     if not isinstance(users_map, dict):
         users_map = {}
+    loaded = getattr(users_map, "loaded", None)
 
-    with SessionLocal() as s:
-        for email, data in users_map.items():
-            em = (email or (data or {}).get("email") or "").strip().lower()
-            if not em:
-                continue
+    if not USE_SQLITE:
+        _save_users_json(users_map)
+    else:
+        _ensure_sqlite()
+        with SessionLocal() as s:
+            # Take the write lock before reading, so no other worker can save
+            # between reading the stored record and writing the merged one.
+            s.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            for email, data in users_map.items():
+                em = (email or (data or {}).get("email") or "").strip().lower()
+                if not em:
+                    continue
+                if not isinstance(data, dict):
+                    data = {}
 
-            row = s.get(UserRow, em)
-            if not row:
-                row = UserRow(email=em)
+                row = s.get(UserRow, em)
+                if loaded is not None and email in loaded:
+                    if _safe_json_dumps(data) == loaded[email]:
+                        continue
+                    if row is None:
+                        continue
+                    stored = _safe_json_loads(row.data, {})
+                    record = _merge_user_changes(loaded[email], data, stored if isinstance(stored, dict) else {})
+                    if record is None:
+                        continue
+                else:
+                    record = dict(data)
+                record["email"] = em
 
-            if not isinstance(data, dict):
-                data = {}
-            data = dict(data)
-            data["email"] = em
+                if row is None:
+                    s.add(UserRow(email=em, data=_safe_json_dumps(record)))
+                else:
+                    row.data = _safe_json_dumps(record)
+            s.commit()
 
-            row.data = _safe_json_dumps(data)
-            s.merge(row)
-
-        s.commit()
+    if loaded is not None:
+        # A caller may keep changing and saving the same map.
+        users_map.loaded = {email: _safe_json_dumps(record) for email, record in users_map.items()}
 
 
 def delete_users(emails: List[str]) -> None:

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import Login from "./Login";
 
@@ -51,4 +51,69 @@ test.each([
   expect(screen.getByText("Enter the current code from your authenticator app or one of your RetainAI recovery codes to finish signing in.")).toBeInTheDocument();
   expect(code).toHaveAttribute("autocomplete", "one-time-code");
   expect(screen.getByRole("button", { name: "Verify code" })).toBeDisabled();
+});
+
+const lockedAccount = (error, account) => ({
+  ok: false, status: 402,
+  json: async () => ({ error, code: "billing_required", account: { email: "owner@salon.test", checkoutUrl: "https://checkout.stripe.com/c/pay/test", ...account } }),
+});
+
+test.each([
+  ["a failed payment", { reason: "payment_problem", checkoutUrl: "https://billing.stripe.com/session/test" }, "Update payment", /Update your payment method with Stripe/],
+  ["an unfinished signup", { reason: "signup_incomplete", trialDays: 14 }, "Start free trial", /start your 14-day free trial. You pay nothing today/],
+  ["an unfinished signup with no trial left", { reason: "signup_incomplete", trialDays: 0 }, "Continue to secure checkout", /Finish checkout with Stripe/],
+  ["an ended trial", { reason: "trial_ended" }, "Continue to secure checkout", /Choose a plan to restore your workspace/],
+])("a customer locked out by %s sees the step that fixes it", async (_name, account, action, explanation) => {
+  render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+  global.fetch.mockResolvedValueOnce(lockedAccount("Why it is locked.", account));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+
+  const link = await screen.findByRole("link", { name: action });
+  expect(link).toHaveAttribute("href", account.checkoutUrl || "https://checkout.stripe.com/c/pay/test");
+  expect(screen.getByText(explanation)).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Why it is locked.");
+});
+
+test("a locked customer with two-factor sees the payment step after their code", async () => {
+  render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+  global.fetch.mockResolvedValueOnce({ ok: true, status: 202, json: async () => ({ mfaRequired: true }) });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "Six-digit or recovery code" }), { target: { value: "123456" } });
+  global.fetch.mockResolvedValueOnce(lockedAccount("Your trial has ended.", { reason: "trial_ended" }));
+  fireEvent.click(screen.getByRole("button", { name: "Verify code" }));
+  expect(await screen.findByRole("link", { name: "Continue to secure checkout" })).toBeInTheDocument();
+});
+
+test("a plan confirmed during sign-in is not offered another checkout", async () => {
+  render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+  global.fetch.mockResolvedValueOnce(lockedAccount("Your plan is active. Sign in again to open your workspace.", { reason: "plan_active", checkoutUrl: null }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Your plan is active.");
+  expect(screen.queryByRole("button", { name: /checkout|trial|payment/i })).not.toBeInTheDocument();
+});
+
+test("a locked-out Google customer can download their data and delete the right account", async () => {
+  render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+  global.fetch.mockResolvedValueOnce(lockedAccount("Your trial has ended.", { reason: "trial_ended" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: "Download my data" }));
+  await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(expect.stringContaining("/api/account/export"), expect.objectContaining({ credentials: "include" })));
+
+  const prompt = vi.spyOn(window, "prompt").mockReturnValue(null);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Permanently delete my account" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Permanently delete my account" }));
+  expect(prompt).toHaveBeenCalledWith(expect.stringContaining("DELETE owner@salon.test"));
+  prompt.mockRestore();
+});
+
+test.each([
+  ["?billing=canceled", /haven't been charged/],
+  ["?canceled=1", /haven't been charged/],
+  ["?billing=already_active", /already have a RetainAI plan/],
+])("returning from Stripe with %s is explained", async (query, message) => {
+  window.history.replaceState({}, "", `/login${query}`);
+  render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+  expect(await screen.findByRole("status")).toHaveTextContent(message);
+  expect(window.location.search).toBe("");
 });
