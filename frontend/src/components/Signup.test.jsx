@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router";
 import Signup from "./Signup";
 
 vi.mock("@react-oauth/google", () => ({
+  GoogleOAuthProvider: ({ children }) => children,
   GoogleLogin: ({ onSuccess }) => <button type="button" onClick={() => onSuccess({ credential: "signed-google-token" })}>Sign up with Google</button>,
 }));
 vi.mock("jwt-decode", () => ({ jwtDecode: () => ({ email: "google@example.com", name: "Google Sample" }) }));

@@ -2,7 +2,10 @@ import { vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import App from "./App";
 
-vi.mock("@react-oauth/google", () => ({ GoogleLogin: () => null }));
+vi.mock("@react-oauth/google", () => ({
+  GoogleOAuthProvider: ({ children }) => <div data-testid="google-script">{children}</div>,
+  GoogleLogin: () => null,
+}));
 
 vi.mock("./components/CrmDashboard", () => ({
   __esModule: true,
@@ -48,7 +51,7 @@ test.each(["/login", "/app"])("opens the verified workspace from %s with storage
       fireEvent.change(await screen.findByLabelText("Email"), { target: { value: user.email } });
       fireEvent.change(screen.getByLabelText("Password"), { target: { value: "fixture-only" } });
       fireEvent.click(screen.getByRole("checkbox", { name: "Remember me" }));
-      fireEvent.click(screen.getByRole("button", { name: "Login" }));
+      fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     }
     // Signing in goes through three answers and a lazy page, so allow a slow machine its time.
     expect(await screen.findByText(user.email, {}, { timeout: 4000 })).toBeInTheDocument();
@@ -86,4 +89,18 @@ test.each([
     cache: "no-store",
     signal: expect.any(AbortSignal),
   });
+});
+
+test.each([
+  ["/login", 1],
+  ["/signup", 1],
+  ["/", 0],
+  ["/privacy-policy", 0],
+  ["/lost-revenue-scan", 0],
+])("Google's script is asked for only where its button is: %s", async (path, times) => {
+  global.fetch = vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) }));
+  window.history.replaceState({}, "", path);
+  render(<App />);
+  expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+  expect(screen.queryAllByTestId("google-script")).toHaveLength(times);
 });

@@ -5,7 +5,6 @@ import "./tokens.css"; // first: every other stylesheet refers to it
 import App from "./App";
 import "./index.css";
 import "./retainai-ui.css";
-import GoogleAuthWrapper from "./components/GoogleAuthProvider";
 import { apiUrl } from "./apiBase";
 import "./pwaInstall";
 
@@ -155,8 +154,4 @@ if (process.env.NODE_ENV === "production") {
 }
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
-root.render(
-  <GoogleAuthWrapper>
-    <App />
-  </GoogleAuthWrapper>
-);
+root.render(<App />);

@@ -1,10 +1,11 @@
 // src/components/Login.jsx
 import React, { useEffect, useRef, useState } from "react";
-import { useNavigate, Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import defaultAvatar from "../assets/default-avatar.svg";
 import { API_BASE, apiUrl } from "../apiBase";
 import { removeLocal, writeLocal } from "../browserStorage";
 import AuthPage, { AuthHelp, GoogleButton, PasswordInput, fieldNote, useKeepPlace } from "./AuthPage";
+import usePressOnce from "./usePressOnce";
 
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+$/;
 
@@ -124,7 +125,7 @@ export default function Login() {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [billingState, setBillingState] = useState(null);
-  const [deleting, setDeleting] = useState(""); // "", "asking" or "declined"
+  const [deleting, setDeleting] = useState(""); // "", "asking", "last" or "declined"
   const [confirmation, setConfirmation] = useState("");
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [resetToken] = useState(
@@ -133,6 +134,7 @@ export default function Login() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const navigate = useNavigate();
+  const wanted = useLocation().state?.from; // the workspace address that asked for a log in
   useKeepPlace(busy);
 
   /** Say what is wrong and put the person at the field that needs it. */
@@ -217,7 +219,7 @@ export default function Login() {
       normalizeUserForStorage(sessionData.user || user || {}, fallbackEmail),
       remember
     );
-    navigate("/app", { replace: true });
+    navigate(wanted ? `${wanted.pathname}${wanted.search}${wanted.hash}` : "/app", { replace: true });
   }
 
   // Prefill remembered email
@@ -472,6 +474,11 @@ export default function Login() {
     if (confirmation.trim() !== required) {
       return fail("login-delete", `Account not deleted. The confirmation must be exactly: ${required}`);
     }
+    if (deleting !== "last") {
+      setNotice(QUIET);
+      setDeleting("last");
+      return;
+    }
 
     setBusy("delete");
     setNotice(QUIET);
@@ -547,6 +554,13 @@ export default function Login() {
     document.getElementById(target)?.focus();
   }, [view]);
 
+  // The last question opens on the answer that deletes nothing.
+  const keepAccount = useRef(null);
+  const pressOnce = usePressOnce();
+  useEffect(() => {
+    if (deleting === "last") keepAccount.current?.focus();
+  }, [deleting]);
+
   const title = {
     reset: "Choose a new password",
     code: "Two-factor verification",
@@ -562,6 +576,7 @@ export default function Login() {
 
   if (view === "ended") {
     const required = `DELETE ${normEmail(billingState.email || email)}`;
+    const closing = deleting === "asking" || deleting === "last";
     return (
       <AuthPage>
         <h1 id="login-title" tabIndex={-1}>{title}</h1>
@@ -576,42 +591,50 @@ export default function Login() {
                 {busy === "checkout" ? "Opening Stripe…" : recovery.action}
               </button>
               {/* Pressing the button gives a newer answer than the one that came with the account. */}
-              {notice.text && !notice.leaving && deleting !== "asking" ? null : (
+              {notice.text && !notice.leaving && !closing ? null : (
                 <p className="auth-hint">
                   {billingState.billingError || "You can review the plan and price before paying."}
                 </p>
               )}
             </>
           )}
-          {notice.leaving || deleting === "asking" ? null : message}
+          {notice.leaving || closing ? null : message}
         </div>
 
-        {deleting === "asking" ? (
-          <form className="auth-leave auth-form" onSubmit={deleteLockedAccount} noValidate>
+        {closing ? (
+          <form className="auth-leave auth-form" onSubmit={deleteLockedAccount} onClickCapture={pressOnce} noValidate>
             <h2>Delete your account</h2>
-            <p>This permanently deletes your RetainAI account and workspace. It cannot be undone.</p>
-            <div className="auth-field">
-              <label htmlFor="login-delete">Type {required} to confirm</label>
-              <input
-                id="login-delete"
-                className="product-input"
-                value={confirmation}
-                onChange={(e) => setConfirmation(e.target.value)}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck="false"
-                autoFocus
-                {...noteFor("login-delete")}
-              />
-            </div>
+            {deleting === "last" ? (
+              <p id="login-last-question" className="auth-why">Permanently delete this account now? This cannot be undone.</p>
+            ) : (
+              <>
+                <p>This permanently deletes your RetainAI account and workspace. It cannot be undone.</p>
+                <div className="auth-field">
+                  <label htmlFor="login-delete">Type {required} to confirm</label>
+                  <input
+                    id="login-delete"
+                    className="product-input"
+                    value={confirmation}
+                    onChange={(e) => setConfirmation(e.target.value)}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck="false"
+                    autoFocus
+                    {...noteFor("login-delete")}
+                  />
+                </div>
+              </>
+            )}
             {message}
             <button type="submit" className="product-button danger" disabled={submitting}>
               {busy === "delete" ? "Deleting…" : "Permanently delete my account now"}
             </button>
             <button
               type="button"
+              ref={keepAccount}
               className="product-button"
               disabled={submitting}
+              aria-describedby={deleting === "last" ? "login-last-question" : undefined}
               onClick={() => {
                 setDeleting("declined");
                 setConfirmation("");
@@ -643,7 +666,7 @@ export default function Login() {
             </button>
           </div>
         )}
-        {deleting === "asking" ? null : (
+        {closing ? null : (
           <button
             type="button"
             className="ui-link"
@@ -780,7 +803,7 @@ export default function Login() {
             ? "Updating password…"
             : busy === "login"
               ? "Signing in…"
-              : { reset: "Update password", code: "Verify code", login: "Login" }[view]}
+              : { reset: "Update password", code: "Verify code", login: "Log in" }[view]}
         </button>
       </form>
 

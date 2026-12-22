@@ -121,6 +121,7 @@
 /* ---------- an account whose access has ended ---------- */
 .auth-leave { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--ui-line); gap: 12px; }
 .auth-leave > p { color: var(--ui-ink-2); }
+.auth-leave > .auth-why { color: var(--ui-ink); }
 .auth-panel > .ui-link,
 .auth-panel > .auth-back { margin-top: 12px; }
 
