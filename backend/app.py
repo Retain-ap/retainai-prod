@@ -9694,23 +9694,45 @@ def trigger_met(trigger: Dict[str, Any], lead: Dict[str, Any]) -> bool:
         return trig_completed_appointment(lead, int(trigger.get("within_days", 2)))
     return False
 
-def _waited_too_long(step: Dict[str, Any], run: Dict[str, Any], index: int) -> bool:
-    """A message blocked for days is out of date, and its backlog would go out at once."""
-    path = str(index)
+def _branch_skipped(step, run, path, lead) -> bool:
+    """The condition is checked until the branch does something.
+
+    A first message that had to wait may have been answered since.
+    """
+    children, cursor = step.get("then") or [], (run.get("branches") or {}).get(path)
+    if cursor is not None and not (cursor == 0 and children and children[0].get("type") in ("send_email", "send_whatsapp")):
+        return False
+    condition = cond_no_reply_since if step.get("type") == "if_no_reply" else cond_no_booking_since
+    return not condition(lead, int(step.get("within_days", 2)))
+
+
+def _current_step(steps, run, lead=None):
+    """(steps finished, step waiting), looking inside the branch this run is in."""
+    index = int(run.get("step") or 0)
+    done, path = list((steps or [])[:index]), str(index)
+    step = steps[index] if index < len(steps or []) else {}
     while step.get("type") in ("if_no_reply", "if_no_booking"):
         children, cursor = step.get("then") or [], (run.get("branches") or {}).get(path, 0)
-        if cursor >= len(children):
-            return False
+        if cursor >= len(children) or lead is not None and _branch_skipped(step, run, path, lead):
+            return done, {}
+        done += [step["type"], *children[:cursor]]
         step, path = children[cursor], f"{path}.{cursor}"
-    if step.get("type") not in ("send_email", "send_whatsapp"):
+    return done, step
+
+
+def _waited_too_long(steps, run: Dict[str, Any], lead: Dict[str, Any]) -> bool:
+    """A message blocked for days is out of date, and its backlog would go out at once."""
+    if _current_step(steps, run, lead)[1].get("type") not in ("send_email", "send_whatsapp"):
         return False
     reached = [dt_parse(run.get(key)) for key in ("created_at", "last_step_at", "branch_step_at")]
     reached = max(filter(None, reached), default=None)
     return bool(reached and now_utc() - reached > _td(days=3))
 
 
-def _step_kinds(steps, index):
-    return [step.get("type") for _, step in _walk_automation_steps((steps or [])[:index + 1])]
+def _steps_so_far(steps, run) -> str:
+    """Changes when a finished step is edited or moved, not when the failed one is corrected."""
+    done, step = _current_step(steps, run)
+    return hashlib.sha256(json.dumps([done, step.get("type")], sort_keys=True, default=str).encode()).hexdigest()
 
 
 def should_auto_stop(flow: Dict[str, Any], lead: Dict[str, Any], run: Dict[str, Any]) -> bool:
@@ -9907,15 +9929,12 @@ def execute_step(flow: Dict[str, Any], step: Dict[str, Any], lead: Dict[str, Any
         return True
 
     if kind in ("if_no_reply", "if_no_booking"):
-        condition = cond_no_reply_since if kind == "if_no_reply" else cond_no_booking_since
         cursors = run.setdefault("branches", {})
         path = ".".join(map(str, delivery_key[4:])) if delivery_key else str(id(step))
-        children = step.get("then") or []
-        # A first message that had to wait may have been answered since.
-        waiting = cursors.get(path) == 0 and children and children[0].get("type") in ("send_email", "send_whatsapp")
-        if (path not in cursors or waiting) and not condition(lead, int(step.get("within_days", 2))):
+        if _branch_skipped(step, run, path, lead):
             cursors.pop(path, None)
             return True
+        children = step.get("then") or []
         for index in range(cursors.setdefault(path, 0), len(children)):
             child_key = delivery_key + [index] if delivery_key else None
             if not execute_step(flow, children[index], lead, run, caps, profile, delivery_key=child_key):
@@ -10110,7 +10129,7 @@ def _engine_tick_locked(workspace=None):
         state = automation_state.scoped_state(load_state(), flows_db)
         leads_by_user = load_leads() or {}
         appointments_by_user = load_appointments() or {}
-        automation_state.take_over(state, flows_db, leads_by_user, appointments_by_user)
+        automation_state.take_over(state, flows_db, leads_by_user, appointments_by_user, now_utc(), dt_parse)
         # Persist migration before the first provider attempt. Later flow edits
         # cannot reassign legacy progress to another workspace.
         save_state(state)
@@ -10212,7 +10231,7 @@ def _engine_tick_locked(workspace=None):
                                     continue
 
                                 step = steps[step_index]
-                                if _waited_too_long(step, run, step_index):
+                                if _waited_too_long(steps, run, lead):
                                     run["done"] = True
                                     run["completed_at"] = now_utc().isoformat()
                                     automation_event(run, "stopped", "This message waited more than three days, so it was not sent.")
@@ -10238,7 +10257,7 @@ def _engine_tick_locked(workspace=None):
                                 run["delivery_held"] = held
                                 run["delivery_failed"] = isinstance(e, dispatch_safety.DeliveryRejected)
                                 if run["delivery_failed"]:
-                                    run["failed_steps"] = _step_kinds(steps, int(run.get("step", 0)))
+                                    run["failed_after"] = _steps_so_far(steps, run)
                                 # A step is tried again every ten minutes. Log the reason once.
                                 if run["error"] != previous_error:
                                     waiting = isinstance(e, dispatch_safety.DeliveryDeferred)
@@ -10546,7 +10565,7 @@ def retry_automation_run(flow_id, lead_id):
         return jsonify({"error": "Run not found."}), 404
     if run.get("error") and not _run_can_retry(run, flow):
         return jsonify({"ok": False, "error": run["error"]}), 409
-    if run.get("failed_steps") not in (None, _step_kinds(flow.get("steps"), int(run.get("step") or 0))):
+    if run.get("failed_after") and run["failed_after"] != _steps_so_far(flow.get("steps"), run):
         return jsonify({"ok": False, "error": "This automation's steps changed after the message failed, so trying again "
                         "could repeat an earlier message. Message this client yourself instead."}), 409
     scope = ["automation", user, str(flow_id), str(lead_id)]
@@ -10556,7 +10575,7 @@ def retry_automation_run(flow_id, lead_id):
     # WhatsApp said no, so nothing reached the client. The owner may have
     # corrected the number or template since.
     dispatch_safety.forget_rejected(FILE_EMAIL_DISPATCH, user, scope)
-    run.pop("failed_steps", None)
+    run.pop("failed_after", None)
     run.update(error="", done=False, delivery_failed=False, last_step_at=now_utc().isoformat())
     automation_event(run, "retry", "Run queued for retry")
     save_state(state)

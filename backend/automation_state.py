@@ -107,15 +107,21 @@ def visit_key(contact_id, visit):
     return str(visit.get("id") or f"{contact_id}@{visit.get('appointment_time') or visit.get('updated_at')}")
 
 
-def take_over(state, flows_db, contacts, appointments):
+def take_over(state, flows_db, contacts, appointments, now, parse):
     """Once, before the first tick: list the visits earlier runs already covered.
 
     Runs used to be keyed by contact and wrote once for everything a contact had
     finished. Keep the booking IDs, so a later edit, a pause or a client who is
-    deleted and added again cannot make one of those visits look new.
+    deleted and added again cannot make one of those visits look new. A past
+    visit counts whatever its status: it may have been reopened to correct it.
     """
     if state.get("visits_taken_over"):
         return
+
+    def past(visit):
+        when = parse(visit.get("appointment_time")) or parse(visit.get("updated_at"))
+        return bool(when and when <= now)
+
     for owner, flows in (flows_db.get("users") or {}).items():
         saved = state["workspaces"].get(str(owner).strip().lower()) or {}
         visits = [visit for visit in appointments.get(owner) or [] if isinstance(visit, dict)]
@@ -129,7 +135,7 @@ def take_over(state, flows_db, contacts, appointments):
             if not isinstance(runs, dict):
                 continue
             for contact_id, visit in owned:
-                if isinstance(runs.get(contact_id), dict) and visit_matches_status(visit, kind):
+                if isinstance(runs.get(contact_id), dict) and (past(visit) or visit_matches_status(visit, kind)):
                     covered = runs[contact_id].setdefault("covered_visits", [])
                     if visit_key(contact_id, visit) not in covered:
                         covered.append(visit_key(contact_id, visit))

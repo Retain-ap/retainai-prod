@@ -230,7 +230,7 @@ class AutomaticEmailIntegrationTests(unittest.TestCase):
         _definitions({"engine_tick", "_engine_tick_locked", "automations_run_once_route", "get_run", "advance",
                       "_automation_email_html", "dt_parse", "automation_event", "execute_step", "_dispatch_step",
                       "_daily_allowance", "_visit_needs_message", "_waited_too_long", "_walk_automation_steps", "mark_sent", "_record_automation_action",
-                      "_run_can_retry", "_step_kinds", "retry_automation_run", "delete_flow_route", "_automation_history_for_user"}, self.ns)
+                      "_run_can_retry", "_branch_skipped", "_current_step", "_steps_so_far", "retry_automation_run", "delete_flow_route", "_automation_history_for_user"}, self.ns)
 
     def test_manual_run_only_dispatches_callers_workspace(self):
         result, status = self.ns["automations_run_once_route"]()
