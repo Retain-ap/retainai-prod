@@ -3664,6 +3664,11 @@ def create_appointment(user_email):
     if lead_email and not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", lead_email):
         return jsonify({"error": "The selected lead has an invalid email address"}), 400
 
+    # The form says who gets the confirmation. While a changed address is still on
+    # its way here, the old one must not be used. Older callers do not say.
+    told_email = str(data.get("lead_email", lead_email) or "").strip().lower()
+    send_to = lead_email if told_email == lead_email else ""
+
     lead_full_name = str(lead.get("name") or "").strip()
     lead_first_name = str(lead.get("first_name") or lead.get("firstName") or "").strip()
     lead_last_name = str(lead.get("last_name") or lead.get("lastName") or "").strip()
@@ -3700,7 +3705,7 @@ def create_appointment(user_email):
         raw_appointment_time, appointment_timezone
     )
     business_name = _workspace_business_name(workspace)
-    if lead_email and not business_name:
+    if send_to and not business_name:
         return _business_profile_required()
     user_name = str(
         actor.get("name") or workspace.get("name") or "Your team"
@@ -3755,12 +3760,12 @@ def create_appointment(user_email):
     held = False
     held_message = "Booking saved. Add your business mailing address in Settings before sending confirmation emails."
     try:
-        may_email = bool(lead_email and not in_the_past)
+        may_email = bool(send_to and not in_the_past)
         footer = _appointment_email_footer(workspace, workspace_email, appt) if may_email else None
         held = bool(may_email and not footer)
         if footer:
             confirmation_sent = send_email_with_template(
-                to_email=appt["lead_email"],
+                to_email=send_to,
                 template_id=SG_TEMPLATE_APPT_CONFIRM,
                 unsubscribe_url=footer["unsubscribe_url"],
                 dynamic_data={
@@ -3778,7 +3783,7 @@ def create_appointment(user_email):
                 },
                 subject=f"Your appointment with {appt.get('business_name') or 'us'} is confirmed",
                 from_email=Email(SENDER_EMAIL, appt.get("business_name") or "Your Business"),
-                reply_to_email=make_inbound_reply_address(workspace_email, lead_email),
+                reply_to_email=make_inbound_reply_address(workspace_email, send_to),
             )
     except Exception:
         # The booking is saved. Returning a failure could prompt a duplicate.
@@ -3798,7 +3803,9 @@ def create_appointment(user_email):
                 ""
                 if confirmation_sent or in_the_past
                 else " No confirmation was sent because this client has no email address."
-                if not lead_email
+                if not told_email
+                else " No confirmation was sent because this client's email address was just changed."
+                if not send_to
                 else " " + held_message if held
                 else " The confirmation email could not be sent."
             )
@@ -3818,15 +3825,17 @@ def create_appointment(user_email):
             "Booking saved. The visit is in the past, so no email was sent."
             if in_the_past else
             "Booking saved. This client has no email address, so no confirmation was sent."
-            if not lead_email else
+            if not told_email else
+            "Booking saved. The email address for this client was just changed, so no confirmation was sent. Please contact the client directly."
+            if not send_to else
             held_message if held else "Booking saved. The email service could not send the confirmation. Please contact the client directly."
         ),
         "appointment": appt,
         "confirmation_sent": bool(confirmation_sent),
-        "confirmation_skipped": not bool(lead_email) or held or in_the_past,
+        "confirmation_skipped": not bool(send_to) or held or in_the_past,
         "confirmation_reason": (
             None if confirmation_sent else "visit_in_past" if in_the_past else "sender_address_required" if held else
-            "client_email_missing" if not lead_email else "delivery_failed"
+            "client_email_missing" if not told_email else "client_email_changed" if not send_to else "delivery_failed"
         ),
     }), 201
 
