@@ -306,3 +306,68 @@ test("Back closes an account, and the form for a free one, before it leaves the 
   }
   expect(screen.getByRole("tab", { name: "Accounts" })).toHaveAttribute("aria-selected", "true");
 });
+
+test("an account with free access is not offered a trial", async () => {
+  serve([shop({ status: "active", billing_status: "complimentary", complimentary: true, plan: "Complimentary" })]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Shop" }));
+  const panel = await screen.findByRole("dialog", { name: "Shop" });
+  expect(within(panel).getByRole("button", { name: "End free access" })).toBeInTheDocument();
+  expect(within(panel).queryByRole("button", { name: "Give 7 days" })).toBeNull();
+});
+
+test("what happened to one account is never said in another's panel", async () => {
+  const accounts = [shop(), shop({ email: "salon@example.com", business: "Salon" })];
+  serve(accounts);
+  const read = global.fetch;
+  let finish;
+  global.fetch = vi.fn((url, options = {}) => (options.method === "POST" ? new Promise((resolve) => { finish = resolve; }) : read(url, options)));
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  const open = async (name) => {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    return screen.findByRole("dialog", { name });
+  };
+  const close = async (panel) => {
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  const outcomes = [
+    [{ ok: true }, 200, "Suspended. Everyone on this account is signed out."],
+    [{ error: "account_not_found" }, 404, "Account not found."],
+  ];
+  for (const [body, status, words] of outcomes) {
+    const shopPanel = await open("Shop");
+    expect(within(shopPanel).queryByText(words)).toBeNull();
+    fireEvent.click(within(shopPanel).getByRole("button", { name: "Suspend" }));
+    await close(shopPanel);
+    const salon = await open("Salon");
+    finish(response(body, status));
+    await waitFor(() => expect(within(salon).getByRole("button", { name: "Suspend" })).not.toHaveAttribute("aria-disabled"));
+    expect(within(salon).queryByText(words)).toBeNull();
+    await close(salon);
+    // It waits for whoever opens the account it is about.
+    const again = await open("Shop");
+    expect(within(again).getByText(words)).toBeInTheDocument();
+    await close(again);
+  }
+});
+
+test("a failed payment shows as past due, though the account is still active", async () => {
+  serve([shop({ billing_status: "past_due" }), shop({ email: "salon@example.com", business: "Salon" })]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("button", { name: /Payment past due/ }));
+  const row = await screen.findByRole("row", { name: /Shop/ });
+  expect(within(row).getByText("Payment past due")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Salon" })).toBeNull();
+});
+
+test("accounts sort by name when an old one has a number for a name", async () => {
+  serve([shop(), shop({ email: "old@example.com", business: 1984 }), shop({ email: "bar@example.com", business: "Bar" })]);
+  render(<OwnerConsole />);
+  fireEvent.click(await screen.findByRole("tab", { name: "Accounts" }));
+  await screen.findByRole("button", { name: "Shop" });
+  fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Account" }));
+  expect(screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("button")[0].textContent)).toEqual(["1984", "Bar", "Shop"]);
+});

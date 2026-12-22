@@ -45,7 +45,8 @@ export function WorkButton({ now = false, waiting = false, label, during, icon =
 
 const words = (value) => String(value || "unknown").replaceAll("_", " ");
 const sentence = (value) => words(value).replace(/^./, (letter) => letter.toUpperCase());
-export const accountName = (account) => account.business || account.name || account.email;
+// A few old accounts have a number for a name.
+export const accountName = (account) => String(account.business || account.name || account.email);
 
 const STATUS = {
   active: "Active",
@@ -62,8 +63,12 @@ const BILLING = { complimentary: "Nothing to pay", complimentary_revoked: "Nothi
 const CLOSED = new Set(["canceled", "suspended", "archived", "deletion_pending"]);
 const TROUBLE = new Set(["past_due", "suspended", "deletion_pending", "inactive"]);
 
+// An account stays active while Stripe retries its card. Only its billing says so.
+const standing = (account) => (account.status === "active" && account.billing_status === "past_due" ? "past_due" : account.status);
+
 export function AccountStatus({ account }) {
-  return <strong className={`owner-status${TROUBLE.has(account.status) ? " bad" : ""}`}>{STATUS[account.status] || sentence(account.status)}</strong>;
+  const status = standing(account);
+  return <strong className={`owner-status${TROUBLE.has(status) ? " bad" : ""}`}>{STATUS[status] || sentence(status)}</strong>;
 }
 
 /** The line under the status: what the account pays, or when that changes. */
@@ -149,7 +154,7 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
   const facts = [
     ["Status", <AccountStatus account={account} />],
     ["Plan", accountTerms(account)],
-    ...(account.billing_status === account.status ? [] : [["Billing", BILLING[account.billing_status] || sentence(account.billing_status)]]),
+    ...(account.billing_status === standing(account) ? [] : [["Billing", BILLING[account.billing_status] || sentence(account.billing_status)]]),
     ["Recorded monthly revenue", account.subscription_mrr ? `${account.subscription_currency} $${account.subscription_mrr}` : "None recorded"],
     ["Last login", when(account.last_login)],
     ["Clients", account.lead_count],
@@ -192,12 +197,12 @@ function Account({ account, busy, error, done, onAction, onExport, onClose }) {
               {account.status === "suspended" || account.status === "archived"
                 ? account.billing_status === "complimentary_revoked" ? null : <Action name="Reactivate" what="Gives this account access again. Everyone has to log in again.">{button("reactivate", "Reactivate", "Reactivating")}</Action>
                 : <Action name="Suspend" what="Signs everyone out and blocks access. You can reactivate it.">{button("suspend", "Suspend", "Suspending", { danger: true })}</Action>}
-              <Action name="Give 7 days of trial" what="Puts the account on a trial that ends 7 days from now, whatever its plan or status is today. Everyone has to log in again.">{button("extend_trial", "Give 7 days", "Saving", { extra: { days: 7 } })}</Action>
+              {account.complimentary ? null : <Action name="Give 7 days of trial" what="Puts the account on a trial that ends 7 days from now, whatever its plan or status is today. Everyone has to log in again.">{button("extend_trial", "Give 7 days", "Saving", { extra: { days: 7 } })}</Action>}
               {account.complimentary ? <Action name="End free access" what="Suspends the account. You can restore free access.">{button("revoke_complimentary", "End free access", "Ending", { danger: true })}</Action> : null}
               {account.billing_status === "complimentary_revoked" ? <Action name="Restore free access" what="Gives the account free access again.">{button("restore_complimentary", "Restore", "Restoring")}</Action> : null}
               <Action name="Sign out all devices" what="Everyone on this account has to log in again.">{button("force_logout", "Sign out", "Signing out")}</Action>
             </>}
-            <Action name="Download the account's data" what="A JSON file without passwords or access tokens.">
+            <Action name="Download the account's data" what="A JSON file without passwords, access tokens or your private note.">
               <WorkButton now={doing("export")} waiting={working} label="Download" during="Preparing" onPress={() => onExport(email)} />
             </Action>
           </ul>
