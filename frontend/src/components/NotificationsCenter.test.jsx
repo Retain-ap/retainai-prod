@@ -109,7 +109,7 @@ test("notification addresses resolve to client names when available", async () =
 test("the legacy notification route uses the same client name", async () => {
   global.fetch = vi.fn().mockResolvedValue(jsonResponse({notifications:[{id:"n",lead_email:"a@example.com",subject:"Test alert"}]}));
   render(<Notifications user={{email:"owner@example.com"}} leads={[{name:"Ana",email:"a@example.com"}]} />);
-  expect(await screen.findByText(/Ana/)).toBeInTheDocument();
+  expect(await screen.findByText("Ana")).toBeInTheDocument();
 });
 
 test("newer news joins the list without replacing it with a loading line", async () => {
@@ -195,4 +195,27 @@ test("a first load that fails offers only another try", async () => {
   render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
   expect(await screen.findByText("Notifications could not be loaded. Please try again.")).toBeInTheDocument();
   expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Try again"]);
+});
+
+test("each button says which client it is about", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: ["Ana Roy", "Bo Lee"].map((name, index) => (
+    { id: `r${index}`, reply_id: `reply${index}`, type: "inbound", channel: "email", subject: "Email received", message: "Hello", lead_name: name, timestamp: new Date().toISOString() })) }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  expect(await screen.findByRole("button", { name: "Mark as read (Ana Roy)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark as read (Bo Lee)" })).toBeInTheDocument();
+});
+
+test("news is found without typing the accent, and by the words on the page", async () => {
+  global.fetch = vi.fn().mockResolvedValue(jsonResponse({ notifications: [
+    { id: "1", type: "inbound", channel: "email", subject: "Email received", message: "Hello", lead_name: "Chlo\u00e9 B\u00e9langer", timestamp: new Date().toISOString() },
+    { id: "2", subject: "Appointment updated", message: "Appointment updated for Bo Lee.", lead_name: "Bo Lee", timestamp: new Date().toISOString() },
+  ] }));
+  render(<NotificationsCenter user={{ email: "owner@example.com" }} />);
+  await screen.findByText("Chlo\u00e9 B\u00e9langer");
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "belanger" } });
+  await waitFor(() => expect(screen.queryByText("Booking updated for Bo Lee.")).toBeNull());
+  expect(screen.getByText("Chlo\u00e9 B\u00e9langer")).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "booking updated" } });
+  expect(await screen.findByText("Booking updated for Bo Lee.")).toBeInTheDocument();
 });

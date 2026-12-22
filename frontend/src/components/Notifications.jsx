@@ -3,7 +3,7 @@ import { apiUrl } from "../apiBase";
 import { workspaceRequest } from "../workspaceRequest";
 import { getBrowserTimeZone } from "./appointmentDateTime";
 import { namedNotifications } from "./notificationClients";
-import { groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
+import { clientOf, groupNews, isUpcoming, newsLine, newsTime, normalizeNotification, upcomingLine } from "./notificationNews";
 import TabMarker from "./TabMarker";
 import "./product-system.css";
 import "./NotificationsCenter.css";
@@ -11,6 +11,8 @@ import "./NotificationsCenter.css";
 const FILTERS = [["all", "All"], ["reminder", "Reminders"], ["ai", "AI"]];
 
 function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead }) {
+  const client = clientOf(notif);
+  const about = client ? <>{" "}<span className="ui-sr">({client})</span></> : null;
   return (
     <li className={`news-row${notif.read ? "" : " is-unread"}`}>
       {notif.read ? null : <span className="news-dot"><span className="ui-sr">Unread</span></span>}
@@ -24,10 +26,10 @@ function NotificationCard({ notif, line, when, failed, onMarkRead, onOpenLead })
       {when ? <time className="news-time" dateTime={notif.at.toISOString()}>{when}</time> : null}
       <div className="news-actions">
         {notif.leadId ? (
-          <button type="button" className="product-button quiet" onClick={() => onOpenLead(notif.leadId)}>Open client</button>
+          <button type="button" className="product-button quiet" onClick={() => onOpenLead(notif.leadId)}>Open client{about}</button>
         ) : null}
         {notif.read ? null : (
-          <button type="button" className="product-button quiet" onClick={(event) => onMarkRead(notif.id, event)}>Mark as read</button>
+          <button type="button" className="product-button quiet" onClick={(event) => onMarkRead(notif.id, event)}>Mark as read{about}</button>
         )}
       </div>
       {failed ? <p className="news-error" role="alert">This was not marked as read. Please try again.</p> : null}
@@ -130,7 +132,7 @@ export default function Notifications({ user, leads = [], setSection, afterSend 
       ) : (
         <div className="news-empty">
           <h2>No news yet</h2>
-          <p>Client replies and appointment reminders will appear here.</p>
+          <p>Client replies and booking reminders will appear here.</p>
           <button type="button" className="product-button primary" onClick={() => setSection("myday")}>Open Today</button>
         </div>
       )}

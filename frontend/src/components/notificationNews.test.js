@@ -45,3 +45,10 @@ test("each line says who and what once", () => {
   expect(newsLine(news({ subject: "WhatsApp is not connected", message: "Reconnect it in Settings." })))
     .toEqual({ who: "", what: "WhatsApp is not connected", said: "Reconnect it in Settings." });
 });
+
+test("booking alerts say booking, and an automation keeps the owner's words", () => {
+  expect(newsLine(news({ subject: "Appointment updated", message: "Appointment updated for Ana Roy.", lead_name: "Ana Roy" })).what).toBe("Booking updated for Ana Roy.");
+  expect(newsLine(news({ subject: "Appointment no-show", message: "Ana Roy missed an appointment.", lead_name: "Ana Roy" })).what).toBe("Ana Roy missed a booking.");
+  expect(newsLine(news({ channel: "automation", subject: "Appointment follow-up", message: "Call about the appointment.", lead_name: "Ana Roy" })))
+    .toEqual({ who: "Ana Roy", what: "Appointment follow-up", said: "Call about the appointment." });
+});
