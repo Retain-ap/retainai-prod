@@ -606,6 +606,23 @@ class AutomationRuns(unittest.TestCase):
         self.profile["business_name"] = "Maple"
         self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple")
 
+    def test_saving_another_setting_does_not_store_the_workspace_name(self):
+        self.users[self.owner]["business"] = "Maple Hair"
+        self.profile = {"timezone": "America/Toronto"}
+        client = api.app.test_client()
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        path = "/api/automations/user/profile"
+        with patch.object(api, "save_user_profile", lambda user, profile: setattr(self, "profile", profile)):
+            shown = client.get(path).json["profile"]
+            self.assertEqual((shown["business_name"], shown["workspace_business_name"]), ("", "Maple Hair"))
+            client.post(path, json={**shown, "booking_link": "https://example.com/book"})
+            self.users[self.owner]["business"] = "Maple Studio"
+            self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple Studio")
+            client.post(path, json={**shown, "business_name": "Maple"})
+            self.assertEqual(client.get(path).json["profile"]["business_name"], "Maple")
+        self.assertEqual(api._automation_profile(self.owner)["business_name"], "Maple")
+
     def test_automation_permissions_follow_stored_role_not_cookie(self):
         client = api.app.test_client()
         actor = "team@example.com"

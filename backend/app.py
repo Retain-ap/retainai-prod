@@ -10744,7 +10744,10 @@ def get_user_profile_route():
     return jsonify({
         "ok": True,
         "profile": {
-            "business_name": prof.get("business_name", ""),
+            # What was typed here, and the workspace's own name, which is used
+            # while that is empty. Shown as one, a save would store the second.
+            "business_name": str((load_user_profile(user) or {}).get("business_name") or "").strip(),
+            "workspace_business_name": _workspace_business_name((load_users() or {}).get(user)),
             "booking_link": prof.get("booking_link", ""),
             "quiet_hours_start": _normalize_quiet_time(prof.get("quiet_hours_start")),
             "quiet_hours_end": _normalize_quiet_time(prof.get("quiet_hours_end")),

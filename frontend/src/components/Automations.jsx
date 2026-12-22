@@ -26,14 +26,15 @@ function Field({ label, hint, children }) {
   );
 }
 
-/** A whole number that can be cleared and typed again without snapping back. */
-function NumberField({ label, hint, value, min = 1, max, onChange }) {
+/** A number that can be cleared and typed again without snapping back. Whole, unless `fractions` count too. */
+function NumberField({ label, hint, value, min = 1, max, fractions, onChange }) {
   const [typed, setTyped] = useState(null);
   return (
     <Field label={label} hint={hint}>
       <input
         type="number"
-        inputMode="numeric"
+        inputMode={fractions ? "decimal" : "numeric"}
+        step={fractions ? "any" : undefined}
         className="product-input au-number"
         min={min}
         max={max}
@@ -41,8 +42,8 @@ function NumberField({ label, hint, value, min = 1, max, onChange }) {
         onChange={(event) => {
           const text = event.target.value;
           setTyped(text);
-          // The scheduler counts in whole days and hours, so that is what is kept.
-          const amount = Math.trunc(Number(text));
+          // The scheduler counts whole days, hours and messages, but it can wait for part of one.
+          const amount = fractions ? Number(text) : Math.trunc(Number(text));
           if (text !== "" && amount >= min) onChange(max ? Math.min(amount, max) : amount);
         }}
         onBlur={() => setTyped(null)}
@@ -807,7 +808,7 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
   const unlinked = useContext(BookingLink).missing && needsLink(step, path, { steps, trigger });
   const unsigned = useContext(MailingAddress).missing && step.type === "send_email";
   const set = (patch) => {
-    const next = { ...step, ...patch };
+    const next = edited(step, patch);
     if (step.type === "send_email" && "body" in patch) delete next.html;
     onChange(next);
   };
@@ -837,9 +838,9 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
   if (step.type === "wait") {
     return (
       <div className="au-times">
-        <NumberField label="Days" min={0} value={step.days || 0} onChange={(days) => set({ days })} />
-        <NumberField label="Hours" min={0} value={step.hours || 0} onChange={(hours) => set({ hours })} />
-        <NumberField label="Minutes" min={0} value={step.minutes || 0} onChange={(minutes) => set({ minutes })} />
+        <NumberField fractions label="Days" min={0} value={step.days || 0} onChange={(days) => set({ days })} />
+        <NumberField fractions label="Hours" min={0} value={step.hours || 0} onChange={(hours) => set({ hours })} />
+        <NumberField fractions label="Minutes" min={0} value={step.minutes || 0} onChange={(minutes) => set({ minutes })} />
       </div>
     );
   }
@@ -932,6 +933,28 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
 /* -------------------- THE SEQUENCE -------------------- */
 let made = 0;
 const newKey = () => `s${(made += 1)}`;
+
+/** Which step is which. An edit makes a new object and a move gives it a new number, but the key stays. */
+const stepKeys = new WeakMap();
+const keyOf = (step) => {
+  if (!stepKeys.has(step)) stepKeys.set(step, newKey());
+  return stepKeys.get(step);
+};
+const edited = (step, patch) => {
+  const next = { ...step, ...patch };
+  stepKeys.set(next, keyOf(step));
+  return next;
+};
+
+/** The way down to a step as it is now, as [2, 0] for the first step inside the third, or undefined once it is gone. */
+function placeOf(steps, key) {
+  for (const [index, step] of steps.entries()) {
+    if (keyOf(step) === key) return [index];
+    const deeper = placeOf(step.then || [], key);
+    if (deeper) return [index, ...deeper];
+  }
+  return undefined;
+}
 
 /** One step on the line: a sentence that opens its fields in place. */
 function StepRow({ id, number, name, step, open, onToggle, children }) {
@@ -1228,6 +1251,8 @@ function TestIt({ userEmail, flow, onAsk }) {
 function Builder({ flow, setFlow, startAt, saved, dirty, busy, saving, error, whatsApp, profile, userEmail, onBack, onSave, onTurnOff, onDelete, onAsk, onAddLink }) {
   const notify = useNotify();
   const steps = flow.steps || [];
+  const stepsNow = useRef(steps);
+  stepsNow.current = steps;
   const trigger = flow.trigger || {};
   const [keys, setKeys] = useState(() => steps.map(newKey));
   // Nothing is open on a finished sequence, so it reads as sentences first.
@@ -1296,19 +1321,24 @@ function Builder({ flow, setFlow, startAt, saved, dirty, busy, saving, error, wh
   // "3.1" is the first step inside step 3.
   const onRemoved = (path, step, key) => {
     const place = path.split(".").map((part) => part - 1);
-    const putBack = (items, [index, ...deeper]) => (deeper.length
-      ? items.map((item, at) => (at === index && isCheck(item) ? { ...item, then: putBack(item.then || [], deeper) } : item))
-      : [...items.slice(0, index), step, ...items.slice(index)]);
-    const parent = keys[place[0]];
+    const at = place.pop();
+    const putBack = (items, [index, ...deeper]) => (index === undefined
+      ? [...items.slice(0, at), step, ...items.slice(at)]
+      : items.map((item, here) => (here === index ? edited(item, { then: putBack(item.then || [], deeper) }) : item)));
+    const row = keys[place[0]];
+    // The check it was in, which can move before Undo is pressed.
+    const check = place.length ? keyOf(place.reduce((inside, index) => inside.then[index], { then: steps })) : "";
     notify(`Step ${path} removed.`, {
       undo: async () => {
         if (!alive.current) throw new Error("That automation is no longer open.");
+        const inside = check ? placeOf(stepsNow.current, check) : [];
+        if (!inside) throw new Error(`Step ${path} could not be put back. The check it was in has been removed.`);
         // Undo goes away once pressed. The keyboard goes to what came back.
         if (key) {
           focusNext.current = key;
-          setKeys((current) => [...current.slice(0, place[0]), key, ...current.slice(place[0])]);
-        } else scope.current?.querySelector(`[data-focus="${parent}"]`)?.focus();
-        setFlow((current) => ({ ...current, steps: putBack(current.steps, place) }));
+          setKeys((current) => [...current.slice(0, at), key, ...current.slice(at)]);
+        } else scope.current?.querySelector(`[data-focus="${row}"]`)?.focus();
+        setFlow((current) => ({ ...current, steps: putBack(current.steps, inside) }));
       },
     });
   };
@@ -1800,7 +1830,12 @@ function SharedSettings({ userEmail, form, setForm, onSaved, atLink, backTo, onB
         </div>
       </div>
       <form className="au-settings" onSubmit={save} noValidate>
-        <Field label="Business name"><input {...field("business_name")} autoComplete="organization" /></Field>
+        <Field
+          label="Business name"
+          hint={form.workspace_business_name ? `Leave this empty to use “${form.workspace_business_name}”, your business name in Settings, under Profile.` : ""}
+        >
+          <input {...field("business_name")} autoComplete="organization" />
+        </Field>
         <Field label="Booking link"><input {...field("booking_link")} ref={link} type="url" inputMode="url" placeholder="https://" /></Field>
         <div className="au-quiet">
           <Field label="Quiet hours start"><input {...field("quiet_hours_start")} type="time" /></Field>
@@ -2053,6 +2088,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
         setTemplates(templateItems);
         setProfile({
           business_name: p?.profile?.business_name || "",
+          workspace_business_name: p?.profile?.workspace_business_name || "",
           booking_link: p?.profile?.booking_link || "",
           quiet_hours_start: p?.profile?.quiet_hours_start ?? "",
           quiet_hours_end: p?.profile?.quiet_hours_end ?? "",
@@ -2138,6 +2174,8 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       const result = isUpdate
         ? await api.updateFlow(userEmail, payload.id, payload)
         : await api.createFlow(userEmail, payload);
+      // Kept past here, leaving before the list reloads would bring it back as unsaved.
+      try { sessionStorage.removeItem(AUTOMATION_DRAFT); } catch {}
       const saved = normalizeFlow(result?.flow || payload, userEmail);
       recordSavedFlow(saved);
       // The write has succeeded. A failed list refresh must not leave a new
