@@ -11456,8 +11456,8 @@ def create_flow_route():
         errors = flow_activation_errors(flow, user)
         if errors:
             return _activation_refused(errors)
-    flows = load_user_flows(user)
-    flows.append(flow)
+    # Sent again with the same id, because the first answer was lost, it is the same automation.
+    flows = [f for f in load_user_flows(user) if f.get("id") != flow["id"]] + [flow]
     save_user_flows(user, flows)
     return jsonify({"ok": True, "flow": flow})
 

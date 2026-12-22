@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Automations from "./Automations";
 import api from "./AutomationsService";
 import { NoticeProvider, useNotify } from "./Notices";
@@ -558,6 +558,17 @@ test("a removed step whose check is gone is not put into another one", async () 
   expect(api.updateFlow.mock.calls[0][2].steps).toEqual(twoChecks().slice(1));
 });
 
+test("a step being edited inside a check stays open when the one before it is put back", async () => {
+  await openSaved(savedFlow({ steps: [{ type: "if_no_reply", within_days: 2, then: [{ type: "wait", hours: 5 }, { type: "wait", hours: 9 }] }] }));
+  await removeInsideFirstCheck();
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1\.1: Wait 9 hours/ }));
+  fireEvent.change(screen.getByLabelText("Hours"), { target: { value: "10" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(await screen.findByRole("button", { name: /^Edit step 1\.2: Wait 10 hours/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: /^Edit step 1\.1: Wait 5 hours/ })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByLabelText("Hours")).toHaveValue(10);
+});
+
 test("a wait can be part of a day, an hour or a minute, and a count stays whole", async () => {
   await openSaved(savedFlow({ steps: [{ type: "wait", hours: 24 }, { type: "if_no_reply", within_days: 2, then: [] }] }));
   fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
@@ -583,6 +594,117 @@ test.each([["created", null], ["updated", savedFlow()]])("an automation that was
   show();
   expect(await screen.findByRole("button", { name: "Edit Check in" })).toBeInTheDocument();
   expect(screen.queryByLabelText("Automation name")).not.toBeInTheDocument();
+});
+
+const waitsForItsSave = async () => {
+  await waitFor(() => expect(api.getProfile).toHaveBeenCalledTimes(2));
+  expect(screen.getByText("Loading automations…")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Automation name")).not.toBeInTheDocument();
+};
+
+test.each([["a new", null], ["a saved", savedFlow()]])("%s automation left while it is being saved comes back saved, once", async (_, before) => {
+  flows = before ? [copy(before)] : [];
+  const write = api[before ? "updateFlow" : "createFlow"];
+  const real = write.getMockImplementation();
+  let answer;
+  write.mockImplementationOnce((...sent) => new Promise((resolve) => { answer = () => resolve(real(...sent)); }));
+  let view = show();
+  fireEvent.click(await screen.findByRole("button", { name: before ? "Edit Follow up" : "New automation" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  view.unmount();
+  view = show();
+  await waitsForItsSave();
+  answer();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Check in" }));
+  expect(flows).toHaveLength(1);
+  expect(screen.getByText("Everything is saved.")).toBeInTheDocument();
+  // Once for each page: two at the same time are refused.
+  expect(api.listFlows).toHaveBeenCalledTimes(2);
+});
+
+test("an answer that comes very late does not clear what was written since, and the next save is the same automation", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let answer;
+    api.createFlow.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ flow: copy(api.createFlow.mock.calls[0][1]) }); }));
+    let view = show();
+    fireEvent.click(await screen.findByRole("button", { name: "New automation" }));
+    fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.createFlow).toHaveBeenCalledTimes(1));
+    view.unmount();
+    view = show();
+    await waitsForItsSave();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    fireEvent.change(await screen.findByLabelText("Automation name"), { target: { value: "Check in, softer" } });
+    await act(async () => { answer(); });
+    view.unmount();
+    show();
+    expect(await screen.findByLabelText("Automation name")).toHaveValue("Check in, softer");
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.createFlow).toHaveBeenCalledTimes(2));
+    expect(api.createFlow.mock.calls[1][1].id).toBe(api.createFlow.mock.calls[0][1].id);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a new automation left while it is being saved comes back as a draft when the save is refused", async () => {
+  let refuse;
+  api.createFlow.mockImplementationOnce(() => new Promise((_, reject) => { refuse = () => reject(new Error("Write unavailable")); }));
+  const view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "New automation" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.createFlow).toHaveBeenCalledTimes(1));
+  view.unmount();
+  show();
+  await waitsForItsSave();
+  refuse();
+  expect(await screen.findByLabelText("Automation name")).toHaveValue("Check in");
+  expect(screen.getByText("Not saved yet.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await said("Draft saved");
+  const [first, second] = api.createFlow.mock.calls.map(([, flow]) => flow.id);
+  expect(first).toBeTruthy();
+  expect(second).toBe(first);
+});
+
+test("a new automation whose saved answer was lost is updated, not made again, after a reload", async () => {
+  api.createFlow.mockImplementationOnce(async (_, flow) => {
+    flows.push(copy(flow));
+    throw new Error("Failed to fetch");
+  });
+  const view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "New automation" }));
+  fireEvent.change(screen.getByLabelText("Automation name"), { target: { value: "Check in" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  view.unmount();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalledWith(user.email, flows[0].id, expect.objectContaining({ name: "Check in" })));
+  expect(api.createFlow).toHaveBeenCalledTimes(1);
+});
+
+test("a step put back while the rest is being saved is not lost", async () => {
+  let answer;
+  await openSaved(savedFlow({ steps: [{ type: "wait", days: 1 }, { type: "add_tag", tag: "Quiet" }] }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 2:/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove", exact: true }));
+  const real = api.updateFlow.getMockImplementation();
+  api.updateFlow.mockImplementationOnce((...sent) => new Promise((resolve) => { answer = () => resolve(real(...sent)); }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await screen.findByRole("button", { name: /^Edit step 2:/ });
+  answer();
+  expect(await screen.findByText("You have unsaved changes.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(flows[0].steps).toHaveLength(2));
 });
 
 test("edits are still there after a trip to another section, until they are discarded", async () => {
@@ -739,6 +861,24 @@ test("the workspace's own name is shown as what is used, and saving another sett
   await screen.findByRole("button", { name: "Saved" });
   expect(api.saveProfile.mock.calls[0][1]).toMatchObject({ business_name: "", booking_link: "https://example.com/book" });
   expect(name).toHaveAccessibleDescription(/“Maple Hair”/);
+});
+
+test("a saved time zone is asked for again by every other page", async () => {
+  api.saveProfile.mockImplementation(async (_, form) => ({ profile: form }));
+  const changed = vi.fn();
+  window.addEventListener("appointments:changed", changed);
+  try {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "America/Vancouver" } });
+    expect(changed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Saved" });
+    expect(api.saveProfile.mock.calls[0][1].timezone).toBe("America/Vancouver");
+    expect(changed).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("appointments:changed", changed);
+  }
 });
 
 test("the list says which steps wait for the booking link and opens its field", async () => {

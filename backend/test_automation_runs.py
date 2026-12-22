@@ -560,6 +560,18 @@ class AutomationRuns(unittest.TestCase):
         self.assertIn("support", row["failure_reason"].lower())
         self.assertEqual(row["messages_held"], 1)
 
+    def test_a_create_sent_twice_is_one_automation(self):
+        client = api.app.test_client()
+        self.users[self.owner]["security_version"] = 0
+        with client.session_transaction() as session:
+            session.update(user_email=self.owner, org_email=self.owner, role="owner", security_version=0)
+        api.write_json(api.FILE_AUTOMATIONS, {"users": {self.owner: self.flows}})
+        for name in ("Check in", "Check in, softer"):
+            sent = client.post("/api/automations/", json={"flow": {"id": "made-here", "name": name, "steps": []}})
+            self.assertEqual(sent.get_json()["flow"]["id"], "made-here")
+        self.assertEqual([(flow["id"], flow.get("name")) for flow in api.load_user_flows(self.owner)],
+                         [("flow", self.flow.get("name")), ("made-here", "Check in, softer")])
+
     def test_a_flow_that_needs_the_booking_link_stays_off_until_there_is_one(self):
         client = api.app.test_client()
         self.users[self.owner]["security_version"] = 0

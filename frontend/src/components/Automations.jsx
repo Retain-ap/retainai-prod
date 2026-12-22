@@ -301,9 +301,14 @@ function templateName(template) {
 }
 
 /* -------------------- HELPERS -------------------- */
+// A new automation has its id before it is first saved, so saving it again never makes a second one.
+const newFlowId = () => (typeof crypto !== "undefined" && crypto.randomUUID
+  ? crypto.randomUUID()
+  : `flow_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+
 function normalizeFlow(flow, userEmail) {
   return {
-    id: flow?.id,
+    id: flow?.id || newFlowId(),
     owner: (flow?.owner || userEmail || "").toLowerCase(),
     name: flow?.name || "Untitled Automation",
     enabled: !!flow?.enabled,
@@ -978,30 +983,27 @@ function StepRow({ id, number, name, step, open, onToggle, children }) {
 
 /** The steps inside a check. They follow the same line, one level in. */
 function BranchSteps({ steps, onChange, path, trigger, whatsApp }) {
-  const [keys, setKeys] = useState(() => steps.map(newKey));
+  const keys = steps.map(keyOf);
   const [open, setOpen] = useState("");
   const scope = useRef(null);
   const focusNext = useRef("");
   const { steps: all, onRemoved } = useContext(Sequence);
-  // A step put back with Undo arrives from outside.
-  if (keys.length !== steps.length) setKeys(steps.map((_, index) => keys[index] || newKey()));
 
   useLayoutEffect(() => {
     if (!focusNext.current) return;
     scope.current?.querySelector(`[data-focus="${focusNext.current}"]`)?.focus();
     focusNext.current = "";
-  }, [keys]);
+  }, [steps]);
 
   const add = (type) => {
-    const key = newKey();
-    focusNext.current = key;
-    setKeys([...keys, key]);
-    setOpen(key);
-    onChange([...steps, buildDefaultStep(type, draftedBefore(all, path) || steps.some((step) => step.type === "ai_draft"))]);
+    const step = buildDefaultStep(type, draftedBefore(all, path) || steps.some((item) => item.type === "ai_draft"));
+    focusNext.current = keyOf(step);
+    setOpen(keyOf(step));
+    onChange([...steps, step]);
   };
   const remove = (index) => {
     focusNext.current = keys[index + 1] || keys[index - 1] || "branch-add";
-    setKeys(keys.filter((_, at) => at !== index));
+    setOpen("");
     onChange(steps.filter((_, at) => at !== index));
     onRemoved(`${path}.${index + 1}`, steps[index]);
   };
@@ -1892,6 +1894,13 @@ function Scheduler({ health }) {
 }
 
 /* -------------------- MAIN -------------------- */
+// A save goes on when the page is left. Opened again, the page first waits for
+// its answer, so what comes back is the saved automation or a draft that is not
+// saved. One that never answers does not keep the page shut.
+let lastSave = null;
+const SAVE_PATIENCE = 10000;
+const draftText = (userEmail, flow, opened) => JSON.stringify({ userEmail, flow, opened });
+
 export default function Automations({ user, onOpenBusinessSettings }) {
   const userEmail = (user?.org_id || user?.email || "").toLowerCase();
   const role = String(user?.role || (userEmail === user?.email?.toLowerCase() ? "owner" : "member")).toLowerCase();
@@ -1938,6 +1947,8 @@ export default function Automations({ user, onOpenBusinessSettings }) {
   const whatsApp = useMemo(() => ({ ...templatesNow, retry: loadWhatsApp }), [templatesNow, loadWhatsApp]);
 
   const [editing, setEditing] = useState(null);
+  const editingNow = useRef(null);
+  editingNow.current = editing;
   // Set while the owner adds the booking link in Settings. An automation that
   // was open waits, and opens again at the same step.
   const [errand, setErrand] = useState(null);
@@ -2030,7 +2041,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
   useEffect(() => {
     if (loading || loadError) return;
     try {
-      if (dirty) sessionStorage.setItem(AUTOMATION_DRAFT, JSON.stringify({ userEmail, flow: editing, opened: opened.current }));
+      if (dirty) sessionStorage.setItem(AUTOMATION_DRAFT, draftText(userEmail, editing, opened.current));
       else sessionStorage.removeItem(AUTOMATION_DRAFT);
     } catch {}
   }, [editing, dirty, loading, loadError, userEmail]);
@@ -2040,7 +2051,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
     if (!left?.flow || left.userEmail !== userEmail || (id && left.flow.id !== id)) return;
     const saved = flowsNow.current.find((flow) => flow.id === left.flow.id);
     opened.current = left.opened;
-    setEditing(normalizeFlow({ ...left.flow, id: saved?.id, enabled: saved?.enabled }, userEmail));
+    setEditing(normalizeFlow({ ...left.flow, enabled: saved?.enabled }, userEmail));
     notify(`Your unsaved changes to “${left.flow.name || "this automation"}” are still here.`);
   };
 
@@ -2095,6 +2106,8 @@ export default function Automations({ user, onOpenBusinessSettings }) {
           timezone: p?.profile?.timezone || "America/Toronto",
         });
 
+        await Promise.race([lastSave, new Promise((resolve) => setTimeout(resolve, SAVE_PATIENCE))]);
+        if (!current) return;
         await refreshFlows();
         if (!current) return;
 
@@ -2160,6 +2173,8 @@ export default function Automations({ user, onOpenBusinessSettings }) {
   const saveFlow = async (enabled, sure = false) => {
     if (!editing || flowMutation.current) return;
     flowMutation.current = true;
+    let answered;
+    lastSave = new Promise((resolve) => { answered = resolve; });
 
     try {
       setSaving(enabled ? "on" : "draft");
@@ -2170,25 +2185,36 @@ export default function Automations({ user, onOpenBusinessSettings }) {
       if (enabled) stopUnfinished(editing);
       if (enabled && !sure && askedAbout(editing, () => saveFlow(true, true))) return;
       const payload = normalizeFlow({ ...editing, enabled }, userEmail);
-      const isUpdate = !!payload.id && flowsNow.current.some((x) => x.id === payload.id);
+      const isUpdate = flowsNow.current.some((x) => x.id === payload.id);
       const result = isUpdate
         ? await api.updateFlow(userEmail, payload.id, payload)
         : await api.createFlow(userEmail, payload);
       // Kept past here, leaving before the list reloads would bring it back as unsaved.
-      try { sessionStorage.removeItem(AUTOMATION_DRAFT); } catch {}
+      // Anything written since is not in this save.
+      try {
+        const sent = draftText(userEmail, editing, opened.current);
+        if (sessionStorage.getItem(AUTOMATION_DRAFT) === sent) sessionStorage.removeItem(AUTOMATION_DRAFT);
+      } catch {}
+      answered();
       const saved = normalizeFlow(result?.flow || payload, userEmail);
       recordSavedFlow(saved);
       // The write has succeeded. A failed list refresh must not leave a new
       // workflow looking unsaved and cause another create on retry.
       let said = !enabled ? "Draft saved. It will not run until you turn it on."
         : editing.enabled ? `“${saved.name}” is saved and still on.` : `“${saved.name}” is on.`;
-      try { await refreshFlows(); }
+      // The server reads the list for one page at a time, and a page opened since reads its own.
+      try { if (mounted.current) await refreshFlows(); }
       catch { said = "Automation saved. The list could not refresh, so reload to check the latest status."; }
       notify(said);
-      closeBuilder(saved.id);
+      // Undo works while this saves, and what it puts back is not saved yet.
+      if (editingNow.current !== editing) {
+        opened.current = JSON.stringify({ ...editing, enabled: null });
+        setEditing((current) => current && { ...current, enabled: saved.enabled });
+      } else closeBuilder(saved.id);
     } catch (e) {
       setSaveError(reasonOf(e, notYet(editing)));
     } finally {
+      answered();
       flowMutation.current = false;
       setSaving("");
     }
@@ -2323,7 +2349,7 @@ export default function Automations({ user, onOpenBusinessSettings }) {
 
       {!loading && editing && !away ? (
         <Builder
-          key={editing.id || "new"}
+          key={editing.id}
           flow={editing}
           setFlow={edit}
           startAt={errand?.at ?? -1}
@@ -2431,6 +2457,8 @@ export default function Automations({ user, onOpenBusinessSettings }) {
           onBack={() => setErrand({ at: errand.at })}
           onSaved={(next) => {
             setProfile(next);
+            // The time zone every page shows comes with the bookings.
+            window.dispatchEvent(new Event("appointments:changed"));
             setSettingsDraft(null);
             setRowError(null);
             if (!away) return;
