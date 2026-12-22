@@ -33,3 +33,65 @@
     max-height: 340px;
   }
 }
+
+.messages-page :is(button, input, textarea, select, a) {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.messages-page a {
+  display: inline-flex;
+  align-items: center;
+  color: #f7cb53;
+}
+
+.messages-page :focus-visible {
+  outline: 2px solid #f7cb53 !important;
+  outline-offset: -2px;
+}
+
+.messages-thread, .messages-contact-list {
+  min-width: 0;
+}
+
+.messages-thread > * {
+  flex-shrink: 0;
+}
+
+.messages-thread > .messages-history {
+  flex: 1 0 160px;
+}
+
+.messages-setup {
+  color: #f3f4f5;
+  padding: 24px;
+  line-height: 1.5;
+}
+
+.messages-setup h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.messages-setup > button {
+  margin-top: 12px;
+}
+
+.messages-alternatives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+@media (max-width: 1100px) {
+  .messages-compose {
+    flex-wrap: wrap;
+  }
+
+  .messages-compose textarea {
+    flex-basis: 100% !important;
+  }
+}

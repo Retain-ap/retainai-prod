@@ -1,4 +1,7 @@
+import { workspaceRequest } from "../workspaceRequest";
 // File: src/components/CrmDashboard.jsx
+import { withoutPlaceholder } from "./contactEmail";
+import { bookingConfirmationWarning } from "./appointmentStatus";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import Sidebar from "./Sidebar";
@@ -20,18 +23,17 @@ import { useSettings } from "./SettingsContext";
 import Automations from "./Automations";
 import InviteTeamModal from "./InviteTeamModal";
 import { apiUrl } from "../apiBase";
-import { conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
+import { applyLeadChanges, conflictMessage, createLeadsApi, diffLeads, hasChanges, rebaseOnReload, sameValue, saveLeadChanges } from "../leadSync";
 import { FaBars } from "react-icons/fa";
 import RetentionCommandCenter from "./RetentionCommandCenter";
 import MyDay from "./MyDay.jsx";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
-import OnboardingGuide from "./OnboardingGuide";
 import "./AppSectionShell.css";
 import { getWorkspaceCapabilities, getWorkspaceEmail } from "../workspaceIdentity";
 import useAppointmentFeed from "./useAppointmentFeed";
-import { clearClientCache } from "../clientCache";
+import { startSignOut } from "./SignOutGate";
 import { readLocal, writeLocal } from "../browserStorage";
 import { BUSINESS_SETTINGS_PATH } from "../businessProfile";
 import {
@@ -47,7 +49,7 @@ import {
 const SECTION_LABELS = {
   overview: "Overview",
   myday: "My day",
-  dashboard: "Contacts",
+  dashboard: "Clients",
   analytics: "Insights",
   calendar: "Calendar",
   messages: "Messages",
@@ -61,14 +63,14 @@ const SECTION_LABELS = {
 };
 
 const SECTION_META = {
-  dashboard: ["Customer workspace", "Contacts", "Search, organize, and act on every customer relationship."],
-  calendar: ["Schedule", "Calendar", "Keep appointments, availability, and customer follow-ups aligned."],
+  dashboard: ["Client workspace", "Clients", "Search, organize, and act on every client relationship."],
+  calendar: ["Schedule", "Calendar", "Keep appointments, availability, and client follow-ups aligned."],
   messages: ["Conversations", "Messages", "Manage WhatsApp conversations and thoughtful AI-assisted replies."],
-  notifications: ["Activity centre", "Notifications", "Review customer activity, reminders, and workflow updates."],
-  "notification-send": ["Customer outreach", "Send notification", "Send a clear, targeted update to the right contacts."],
-  "ai-prompts": ["Message intelligence", "AI Studio", "Create thoughtful customer outreach using relationship context and your brand voice."],
+  notifications: ["Activity centre", "Notifications", "Review client activity, reminders, and workflow updates."],
+  "notification-send": ["Client outreach", "Send notification", "Send a clear, targeted update to the right clients."],
+  "ai-prompts": ["Message intelligence", "AI Studio", "Create thoughtful client outreach using relationship context and your brand voice."],
   invoices: ["Revenue", "Invoices", "Create invoices, track payment status, and follow up without losing context."],
-  automations: ["Playbooks", "Automations", "Build reliable customer journeys with visible triggers and outcomes."],
+  automations: ["Playbooks", "Automations", "Build reliable client journeys with visible triggers and outcomes."],
 };
 
 const DEFAULT_TAGS = [
@@ -117,7 +119,7 @@ function safeParseJSON(s, fallback) {
 function getAppointmentsFromLeads(leads) {
   const out = [];
   (leads || []).forEach((lead) => {
-    (lead.appointments || []).forEach((app) => {
+    (Array.isArray(lead.appointments) ? lead.appointments : []).forEach((app) => {
       out.push({ ...app, type: "appointment", lead, checked: !!app.done });
     });
   });
@@ -190,6 +192,7 @@ function makeId() {
 function CrmDashboard({ authenticatedUser }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const openAttention = () => navigate("/app?section=dashboard&filter=attention");
   const { settings, setUser } = useSettings();
   const sessionCapabilities = useMemo(
     () => getWorkspaceCapabilities(authenticatedUser),
@@ -363,7 +366,7 @@ function CrmDashboard({ authenticatedUser }) {
   const [studioFocus, setStudioFocus] = useState(null);
   // Stable, so AI Studio's focus effect does not re-run on every dashboard render.
   const clearStudioFocus = useCallback(() => setStudioFocus(null), []);
-  const [loadingLeads, setLoadingLeads] = useState(false);
+  const [loadState, setLoadState] = useState({ loading: true });
   const [leadPersistenceError, setLeadPersistenceError] = useState("");
   const [deletingLeadId, setDeletingLeadId] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -396,7 +399,7 @@ function CrmDashboard({ authenticatedUser }) {
   // Google Calendar bits
   const [googleEvents, setGoogleEvents] = useState([]);
   const [gcalStatus, setGcalStatus] = useState("");
-  const [, setGcalConnected] = useState(false);
+  const [gcalConnected, setGcalConnected] = useState(false);
 
   const [selectedDate, setSelectedDate] = useState(null);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -423,6 +426,11 @@ function CrmDashboard({ authenticatedUser }) {
   const unsavedChangesRef = useRef([]);
   const [hasUnsavedLeads, setHasUnsavedLeads] = useState(false);
   const [leadsReloadToken, setLeadsReloadToken] = useState(0);
+
+  const clientFeed = {
+    ...(loadState.workspace === effectiveEmail ? loadState : { loading: true }),
+    reload: () => setLeadsReloadToken(value => value + 1),
+  };
 
   useEffect(() => {
     const reload = (event) => {
@@ -454,9 +462,11 @@ function CrmDashboard({ authenticatedUser }) {
     const cachedLeads = safeParseJSON(readLocal(leadsKey(effectiveEmail)), []);
     const cachedTags = safeParseJSON(readLocal(tagsKey(effectiveEmail)), []);
 
-    const lsLeads = Array.isArray(cachedLeads) ? cachedLeads : [];
+    const lsLeads = Array.isArray(cachedLeads) ? cachedLeads.map(withoutPlaceholder) : [];
     const lsTags = Array.isArray(cachedTags) ? cachedTags : [];
 
+    setLoadState({ workspace: effectiveEmail, loading: true, cached: lsLeads.length > 0,
+      updated: lsLeads.length ? Number(readLocal(leadsKey(effectiveEmail) + "_updated")) : 0 });
     setLeads(lsLeads);
     setUserTags(lsTags);
     setTags(extractTags(lsLeads, lsTags));
@@ -471,7 +481,7 @@ function CrmDashboard({ authenticatedUser }) {
     (async () => {
       if (!effectiveEmail) return;
 
-      setLoadingLeads(true);
+      setLoadState(previous => ({ ...previous, loading: true }));
       try {
         const fresh = await fetchServerLeads(effectiveEmail);
         if (cancelled) return;
@@ -486,8 +496,12 @@ function CrmDashboard({ authenticatedUser }) {
           shown: leadsRef.current,
         });
         pendingBaseRef.current = rebased.pendingBase;
+        if (rebased.conflicts.length) alert(conflictMessage(rebased.conflicts));
         const shownLeads = rebased.shown;
         leadsRef.current = shownLeads;
+        const updated = Date.now();
+        setLoadState({ workspace: effectiveEmail, updated });
+        writeLocal(leadsKey(effectiveEmail) + "_updated", String(updated));
         setLeads(shownLeads);
         setTags(extractTags(shownLeads, userTags));
 
@@ -502,9 +516,7 @@ function CrmDashboard({ authenticatedUser }) {
           lastSavedJsonRef.current = "";
         }
       } catch {
-        // backend failed -> keep local cache; the next save loads a fresh list first
-      } finally {
-        if (!cancelled) setLoadingLeads(false);
+        if (!cancelled) setLoadState(previous => ({ ...previous, loading: false, error: true }));
       }
     })();
 
@@ -563,7 +575,7 @@ function CrmDashboard({ authenticatedUser }) {
   );
 
   const unsavedMessage = (error) =>
-    `${error?.message || "Could not save customer changes."} Your changes are kept on this device; retry to save them.`;
+    `${error?.message || "Could not save client changes."} Your changes are kept on this device; retry to save them.`;
 
   // Debounced backend save
   const saveLeadsToBackend = useCallback(
@@ -704,7 +716,7 @@ function CrmDashboard({ authenticatedUser }) {
 
   const handleUpdateLead = useCallback(
     async (updated, patch = updated) => {
-      if (!updated) throw new Error("Missing customer update");
+      if (!updated) throw new Error("Missing client update");
 
       const previous = leadsRef.current;
       const match = (a, b) => String(a?.id ?? a?.email) === String(b?.id ?? b?.email);
@@ -734,7 +746,7 @@ function CrmDashboard({ authenticatedUser }) {
             localStorage.setItem(leadsKey(effectiveEmail), JSON.stringify(previous));
           } catch {}
         }
-        setLeadPersistenceError(error?.message || "Could not save customer changes.");
+        setLeadPersistenceError(error?.message || "Could not save client changes.");
         throw error;
       }
     },
@@ -766,12 +778,15 @@ function CrmDashboard({ authenticatedUser }) {
     let newLeads;
 
     if (lead.id) {
-      newLeads = leads.map((l) => (String(l.id) === String(lead.id) ? lead : l));
+      // A reload while the editor was open may have changed the list.
+      // Measure this edit against the contact the user actually opened.
+      const result = applyLeadChanges(leads, diffLeads([editLead], [lead]));
+      if (result.conflicts.length) alert(conflictMessage(result.conflicts));
+      newLeads = result.leads;
     } else {
       const now = new Date().toISOString();
       lead.id = makeId(); // ✅ string id
       lead.createdAt = now;
-      lead.last_contacted = lead.last_contacted || now;
       newLeads = [lead, ...leads];
     }
 
@@ -795,14 +810,14 @@ function CrmDashboard({ authenticatedUser }) {
     if (leadIndex < 0 || deletingLeadId !== null) return false;
 
     const leadToDelete = leads[leadIndex];
-    const leadLabel = leadToDelete?.name || leadToDelete?.email || "this contact";
-    if (!window.confirm(`Delete ${leadLabel}? This permanently removes the contact from this workspace.`)) {
+    const leadLabel = leadToDelete?.name || leadToDelete?.email || "this client";
+    if (!window.confirm(`Delete ${leadLabel}? This permanently removes the client from this workspace.`)) {
       return false;
     }
 
     const email = effectiveEmail;
     if (!email) {
-      setLeadPersistenceError("This contact could not be deleted because the workspace is unavailable.");
+      setLeadPersistenceError("This client could not be deleted because the workspace is unavailable.");
       return false;
     }
 
@@ -836,7 +851,7 @@ function CrmDashboard({ authenticatedUser }) {
         });
         setTags((current) => extractTags([leadToDelete], current));
         setLeadPersistenceError(
-          error?.message || "This contact could not be deleted. No changes were saved."
+          error?.message || "This client could not be deleted. No changes were saved."
         );
       }
       return false;
@@ -896,24 +911,18 @@ function CrmDashboard({ authenticatedUser }) {
     } catch {}
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     profileRequests.current?.abort();
-    try {
-      await fetch(apiUrl("logout"), {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch {}
+    startSignOut();
     setUser(null);
     setUserState(null);
-    clearClientCache();
     setSection("overview");
     navigate("/login", { replace: true });
   };
 
   function handleSendNotification(lead, aiResponse) {
     setDraftNotification({
-      subject: `Follow-up with ${lead.name || "Lead"}`,
+      subject: `Follow-up with ${lead.name || "Client"}`,
       message: aiResponse,
       leadId: lead.id,
       leadEmail: lead.email,
@@ -964,7 +973,7 @@ function CrmDashboard({ authenticatedUser }) {
     return true;
   }
 
-  // Rebooking: open AI Studio on this customer with factual visit context. The
+  // Rebooking: open AI Studio on this client with factual visit context. The
   // owner reviews and edits the draft; nothing is sent until they press Send.
   const handleDraftFollowUp = useCallback(
     (lead, context) => {
@@ -974,7 +983,7 @@ function CrmDashboard({ authenticatedUser }) {
     [openSection]
   );
 
-  // Records that the owner reached this customer (on the server, one contact only).
+  // Records that the owner reached this client (on the server, one contact only).
   const handleMarkContacted = useCallback(async (lead) => {
     const response = await fetch(apiUrl("leads/contacted"), {
       method: "POST",
@@ -986,7 +995,7 @@ function CrmDashboard({ authenticatedUser }) {
     if (!response.ok || data?.ok !== true) {
       throw new Error(
         data?.error === "lead_not_found"
-          ? "This customer is no longer in your contacts. Reload and try again."
+          ? "This client is no longer in your client list. Reload and try again."
           : `The contact could not be recorded (HTTP ${response.status}).`
       );
     }
@@ -1001,14 +1010,14 @@ function CrmDashboard({ authenticatedUser }) {
     if (!email || !signal || signal.aborted) return;
 
     try {
-      const res = await fetch(apiUrl(`user/${encodeURIComponent(email)}`), {
+      const res = await workspaceRequest(apiUrl(`user/${encodeURIComponent(email)}`), {
         credentials: "include",
         headers: { Accept: "application/json" },
         signal,
       });
 
       if (res.ok) {
-        const data = await res.json();
+        const data = res.data;
         if (signal.aborted) return;
 
         const next = {
@@ -1060,7 +1069,7 @@ function CrmDashboard({ authenticatedUser }) {
     if (!email) return false;
 
     try {
-      const res = await fetch(apiUrl(`google/status/${encodeURIComponent(email)}`), {
+      const res = await workspaceRequest(apiUrl(`google/status/${encodeURIComponent(email)}`), {
         credentials: "include",
         headers: { Accept: "application/json" },
       });
@@ -1071,7 +1080,7 @@ function CrmDashboard({ authenticatedUser }) {
         return false;
       }
 
-      const data = await res.json();
+      const data = res.data;
       const connected = !!data.connected;
       setGcalConnected(connected);
       setGcalStatus(connected ? "ok" : "disconnected");
@@ -1125,7 +1134,7 @@ function CrmDashboard({ authenticatedUser }) {
         calendarId = localStorage.getItem(`retainai_selected_calendar_${email}`) || "";
       } catch {}
       const query = calendarId ? `?calendarId=${encodeURIComponent(calendarId)}` : "";
-      const res = await fetch(apiUrl(`google/events/${encodeURIComponent(email)}${query}`), {
+      const res = await workspaceRequest(apiUrl(`google/events/${encodeURIComponent(email)}${query}`), {
         credentials: "include",
         headers: { Accept: "application/json" },
       });
@@ -1141,7 +1150,7 @@ function CrmDashboard({ authenticatedUser }) {
         return;
       }
 
-      const data = await res.json();
+      const data = res.data;
       setGoogleEvents(Array.isArray(data.items) ? data.items : []);
       setGcalStatus("ok");
     } catch {
@@ -1210,7 +1219,8 @@ function CrmDashboard({ authenticatedUser }) {
       if (!response.ok) throw new Error(payload?.error || "Could not create the appointment.");
       if (!stillCurrent()) return;
       window.dispatchEvent(new Event("appointments:changed"));
-      if (payload.confirmation_reason) alert(payload.message);
+      const warning = bookingConfirmationWarning(payload);
+      if (warning) alert(warning);
       setShowQuickAdd(false);
       setQuickAddDate(null);
     } catch (error) {
@@ -1264,12 +1274,6 @@ function CrmDashboard({ authenticatedUser }) {
           <span>{SECTION_LABELS[section] || "CRM"}</span>
         </div>
       </header>
-      <OnboardingGuide
-        user={user}
-        leads={leads}
-        setSection={openSection}
-        openImports={openImports}
-      />
 
       {mobileNavOpen && (
         <button
@@ -1316,7 +1320,7 @@ function CrmDashboard({ authenticatedUser }) {
         }}
       >
         {/* In the page flow, not floating: a fixed bar covered every page title on laptops. */}
-        <TrialCommandBar user={user} />
+        <TrialCommandBar key={"trial-" + effectiveEmail} user={user} />
         {SECTION_META[section] && (
           <header className="app-section-hero">
             <div>
@@ -1324,12 +1328,14 @@ function CrmDashboard({ authenticatedUser }) {
               <h1>{SECTION_META[section][1]}</h1>
               <p>{SECTION_META[section][2]}</p>
             </div>
-            <span className="app-section-live"><i /> Workspace live</span>
           </header>
         )}
 
         {section === "overview" && (
           <RetentionCommandCenter
+            clientFeed={clientFeed} appointmentFeed={appointmentFeed}
+            onSettings={tab => navigate("/app?tab=" + tab)}
+            onAttention={openAttention}
             leads={leads}
             appointments={crmAppointments}
             user={user}
@@ -1350,6 +1356,7 @@ function CrmDashboard({ authenticatedUser }) {
 
         {section === "myday" && (
           <MyDay
+            clientFeed={clientFeed} appointmentFeed={appointmentFeed}
             key={effectiveEmail}
             user={user}
             leads={leads}
@@ -1397,8 +1404,12 @@ function CrmDashboard({ authenticatedUser }) {
               </div>
             )}
             <LeadsDashboard
+              appointments={crmAppointments}
+              onAttention={openAttention}
+              attentionOnly={new URLSearchParams(location.search).get("filter") === "attention"}
+              onShowAll={() => openSection("dashboard")}
               leads={leads}
-              loading={loadingLeads}
+              clientFeed={clientFeed} appointmentFeed={appointmentFeed}
               user={user}
               onAddLead={() => {
                 setEditLead(null);
@@ -1467,7 +1478,7 @@ function CrmDashboard({ authenticatedUser }) {
                 Appointments
               </button>
 
-              <button
+              {gcalConnected && gcalStatus !== "unauthorized" && <button
                 style={{
                   marginLeft: 10,
                   background: "#1f6ae0",
@@ -1490,7 +1501,7 @@ function CrmDashboard({ authenticatedUser }) {
                 }}
               >
                 Refresh Google events
-              </button>
+              </button>}
             </div>
 
             {gcalStatus && gcalStatus !== "ok" && (
@@ -1511,7 +1522,7 @@ function CrmDashboard({ authenticatedUser }) {
                 <span>
                   Google Calendar:{" "}
                   {gcalStatus === "disconnected" && "not connected"}
-                  {gcalStatus === "unauthorized" && "token expired/unauthorized"}
+                  {gcalStatus === "unauthorized" && "please reconnect"}
                   {gcalStatus.startsWith("error:") && gcalStatus}
                   {gcalStatus === "unavailable" && "service unavailable"}
                 </span>
@@ -1534,6 +1545,8 @@ function CrmDashboard({ authenticatedUser }) {
 
             {calendarView === "calendar" ? (
               <Calendar
+                onClients={() => openSection("dashboard")}
+                clientFeed={clientFeed}
                 user={user}
                 leads={leads}
                 appointmentFeed={appointmentFeed}
@@ -1582,10 +1595,16 @@ function CrmDashboard({ authenticatedUser }) {
         )}
 
         {section === "messages" && (
-          <Messages leads={leads} highlightLeadIds={highlightLeadIds} user={user} onOpenBusinessSettings={openBusinessSettings} />
+          <Messages leads={leads} highlightLeadIds={highlightLeadIds} user={user} onOpenBusinessSettings={openBusinessSettings}
+            onOpenIntegrations={openCalendarSettings}
+            onAddClient={() => {
+              openSection("dashboard");
+              setEditLead(null);
+              setShowLeadModal(true);
+            }} />
         )}
 
-        {section === "notifications" && <NotificationsCenter user={user} />}
+        {section === "notifications" && <NotificationsCenter leads={leads} onMyDay={() => openSection("myday")} user={user} />}
 
         {section === "notification-send" && (
           <Notifications
@@ -1599,7 +1618,7 @@ function CrmDashboard({ authenticatedUser }) {
         )}
 
         {section === "ai-prompts" && (
-          <AiPromptsDashboard
+          <AiPromptsDashboard clientFeed={clientFeed} onClients={() => openSection("dashboard")}
             leads={leads}
             user={user}
             onSendAIPromptEmail={handleSendAIPromptEmail}
@@ -1609,7 +1628,7 @@ function CrmDashboard({ authenticatedUser }) {
           />
         )}
 
-        {section === "analytics" && <Insights leads={leads} events={crmAppointments} user={user} />}
+        {section === "analytics" && <Insights onClients={() => openSection("dashboard")} clientFeed={clientFeed} appointmentFeed={appointmentFeed} onAttention={openAttention} leads={leads} events={crmAppointments} user={user} />}
 
         {section === "invoices" && sessionCapabilities.canManageBilling && (
           <Invoices user={user} leads={leads} refreshUser={handleRefreshUser} />
@@ -1658,7 +1677,7 @@ function QuickAddForm({ day, leads, onSave, onCancel, timeZone }) {
           >
             <div style={{ marginBottom: 14 }}>
               <label htmlFor="quick-appointment-lead" style={{ color: "#fff", fontWeight: 700, display: "block", marginBottom: 6 }}>
-                Lead
+                Client
               </label>
               <select id="quick-appointment-lead" data-autofocus
                 value={leadId}
@@ -1673,7 +1692,7 @@ function QuickAddForm({ day, leads, onSave, onCancel, timeZone }) {
                 }}
                 required
               >
-                <option value="">Select Lead</option>
+                <option value="">Select client</option>
                 {leads.map((lead) => (
                   <option value={lead.id} key={lead.id}>
                     {lead.name}

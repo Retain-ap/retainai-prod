@@ -1,4 +1,10 @@
-import { appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
+import { bookingConfirmationWarning, appointmentStatus, appointmentTimezoneLabel } from "./appointmentStatus";
+
+test("a failed confirmation always warns even when the reason is missing", () => {
+  expect(bookingConfirmationWarning({ confirmation_sent: false, confirmation_reason: null })).toMatch(/email service/);
+  expect(bookingConfirmationWarning({ confirmation_sent: false, message: "Add your mailing address." })).toBe("Add your mailing address.");
+  expect(bookingConfirmationWarning({ confirmation_sent: true })).toBe("");
+});
 
 test.each(["cancelled", "canceled", "CANCELLED"])("%s is not a completion even when imported terminal flags are true", (status) => {
   expect(appointmentStatus({ status, done: true, is_done: true, completed: true })).toBe("cancelled");

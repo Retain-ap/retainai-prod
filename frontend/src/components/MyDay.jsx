@@ -1,3 +1,6 @@
+import StripeSetupLink from "./StripeSetupLink";
+import { workspaceRequest } from "../workspaceRequest";
+import FeedNotice, { unavailable } from "./FeedNotice";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FaCalendarPlus, FaCopy, FaFileInvoiceDollar, FaGlobe, FaUserPlus } from "react-icons/fa";
 import { API_BASE } from "../config";
@@ -15,17 +18,12 @@ import {
 import "./MyDay.css";
 
 async function getJson(url, options = {}) {
-  const res = await fetch(url, {
+  const res = await workspaceRequest(url, {
     credentials: "include",
     ...options,
     headers: { Accept: "application/json", ...(options.headers || {}) },
   });
-  let data = {};
-  try {
-    data = await res.json();
-  } catch {
-    data = {};
-  }
+  const data = res.data;
   if (!res.ok) {
     const error = new Error(data?.error || `Request failed (${res.status})`);
     error.status = res.status;
@@ -44,7 +42,7 @@ function Stat({ label, value, hint, tone }) {
   );
 }
 
-export default function MyDay({
+export default function MyDay({ clientFeed, appointmentFeed,
   user,
   leads,
   appointments,
@@ -224,12 +222,13 @@ export default function MyDay({
         ) : null}
       </div>
 
+      <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />
       <section className="myday-card" aria-labelledby="myday-today">
         <div className="myday-card-head">
           <h2 id="myday-today">Today's bookings</h2>
-          <span className="myday-pill">{bookings.weekCount} this week</span>
+          {!unavailable(appointmentFeed) && <span className="myday-pill">{bookings.today.length} today</span>}
         </div>
-        {bookings.today.length === 0 ? (
+        {unavailable(appointmentFeed) ? null : bookings.today.length === 0 ? (
           <p className="myday-empty">
             Nothing booked today.
             {bookings.next
@@ -254,28 +253,33 @@ export default function MyDay({
       </section>
 
       {requestError && <p role="alert">{requestError}</p>}
-      {clients.requests.length > 0 ? (
+      {!unavailable(clientFeed) && clients.requests.length > 0 ? (
         <section className="myday-card myday-card--alert" aria-labelledby="myday-requests">
           <div className="myday-card-head">
             <h2 id="myday-requests">New requests from your website</h2>
             <span className="myday-pill">{clients.requests.length}</span>
           </div>
           <ul className="myday-list">
-            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead) => (
-              <li key={lead.id || lead.email}>
-                <span className="myday-who">
-                  <strong>{lead.name || lead.email || lead.phone}</strong>
-                  <span>{String(lead.website_requests?.[0]?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
-                  <span className="myday-contact">
-                    {lead.phone ? <a href={`tel:${lead.phone}`}>Call</a> : null}
-                    {lead.email ? <a href={`mailto:${lead.email}`}>Email</a> : null}
+            {(showAll ? clients.requests : clients.requests.slice(0, 5)).map((lead) => {
+              const request = lead.website_requests?.[0];
+              const phone = request?.phone || lead.phone;
+              const email = request?.email || lead.email;
+              return (
+                <li key={lead.id || lead.email}>
+                  <span className="myday-who">
+                    <strong>{request?.name || lead.name || email || phone}</strong>
+                    <span>{String(request?.note || String(lead.notes || "").split("\n")[0]).replace(/^Website request \S+ \| ?/, "")}</span>
+                    <span className="myday-contact">
+                      {phone ? <a href={`tel:${phone}`}>Call</a> : null}
+                      {email && !(email === lead.email && lead.email_delivery) ? <a href={`mailto:${email}`}>Email</a> : null}
+                    </span>
                   </span>
-                </span>
-                <button type="button" className="myday-small" onClick={() => markHandled(lead)}>
-                  Done
-                </button>
-              </li>
-            ))}
+                  <button type="button" className="myday-small" onClick={() => markHandled(lead)}>
+                    Done
+                  </button>
+                </li>
+              );
+            })}
           </ul>
           {!showAll && clients.requests.length > 5 && (
             <button type="button" className="myday-small" onClick={() => setShowAll(true)}>
@@ -286,7 +290,7 @@ export default function MyDay({
       ) : null}
 
       <div className="myday-stats ra-keep-grid">
-        <Stat label="Clients" value={clients.total} hint={`${clients.newThisMonth} new this month`} />
+        {!unavailable(clientFeed) && <Stat label="Clients" value={clients.total} hint={`${clients.newThisMonth} new this month`} />}
         {invoiceState === "ready" ? (
           <>
             <Stat label="Paid this month" value={formatMoney(money.paidThisMonth, money.currency)} tone="good" />
@@ -316,10 +320,8 @@ export default function MyDay({
       {invoiceState === "not_connected" ? (
         <section className="myday-card">
           <h2>Get paid by invoice</h2>
-          <p className="myday-empty">Connect Stripe once to send invoices and see what's been paid here.</p>
-          <button type="button" className="myday-primary" onClick={() => onOpenSection?.("invoices")}>
-            Connect Stripe
-          </button>
+          <p className="myday-empty">{user?.stripe_status === "unknown" ? "We could not check Stripe." : "Set up Stripe to send invoices and see what's been paid here."}</p>
+          <StripeSetupLink status={user?.stripe_status} />
         </section>
       ) : null}
       {invoiceState === "error" ? (
@@ -352,7 +354,7 @@ export default function MyDay({
             </>
           ) : (
             <>
-              <p className="myday-empty">Let customers send booking requests from your website straight into RetainAI.</p>
+              <p className="myday-empty">Let clients send booking requests from your website straight into RetainAI.</p>
               <button type="button" className="myday-primary" disabled={formBusy} onClick={turnOnForm}>
                 {formBusy ? "Turning on…" : "Turn on"}
               </button>

@@ -1,9 +1,10 @@
 # backend/app_imports.py
 from flask import Blueprint, request, jsonify, redirect, Response, session
-import os, time, json, requests, hashlib, csv, io, re
+import os, time, json, requests, csv, io, re
 from urllib.parse import urlencode, urlparse
 from uuid import uuid4
-from storage import DATA_ROOT, leads_lock, load_leads, save_user_leads
+from storage import DATA_ROOT, leads_lock, save_user_leads
+from contact_email import is_placeholder, load_leads
 import contact_import
 from oauth_state import issue_oauth_state, consume_oauth_state, safe_same_origin_redirect
 from secret_store import encrypt_secret, decrypt_secret
@@ -244,21 +245,6 @@ def _fetch_connections(access_token, *, page_token=None, request_sync_token=Fals
     return r.json()
 
 # ---------- Mapping & identity hardening ----------
-def _sha10(s: str) -> str:
-    return hashlib.sha1((s or "").encode("utf-8")).hexdigest()[:10]
-
-def _stable_pseudo_email(resource_name: str, name: str, emails: list, phones: list) -> str:
-    """
-    Create a stable, unique pseudo-email for contacts lacking an email,
-    so the UI still treats each contact as distinct AND stable across re-imports.
-    """
-    if resource_name:
-        h = _sha10(resource_name)
-        return f"people_{h}@google.local"
-    base = f"{(name or '').strip()}|{sorted(emails or [])}|{sorted(phones or [])}|google"
-    h = _sha10(base)
-    return f"people_{h}@google.local"
-
 def _map_person_to_lead(person):
     names = person.get("names") or []
     display_name = ""
@@ -267,13 +253,12 @@ def _map_person_to_lead(person):
             (names[0].get("givenName") or "") + " " + (names[0].get("familyName") or "")
         ).strip()
 
-    emails = [e.get("value") for e in (person.get("emailAddresses") or []) if e.get("value")]
+    emails = [e.get("value") for e in (person.get("emailAddresses") or []) if e.get("value") and not is_placeholder(e["value"])]
     phones = [p.get("value") for p in (person.get("phoneNumbers") or []) if p.get("value")]
 
     resource_name = person.get("resourceName")  # e.g., "people/abc123"
 
-    # If no real email, synthesize a unique, stable pseudo email
-    primary_email = emails[0] if emails else _stable_pseudo_email(resource_name, display_name, emails, phones)
+    primary_email = emails[0] if emails else ""
 
     birthday = None
     for b in (person.get("birthdays") or []):
@@ -293,7 +278,7 @@ def _map_person_to_lead(person):
     notes = bios[0].get("value") if bios else None
 
     return {
-        "name": display_name or primary_email,
+        "name": display_name or primary_email or (phones[0] if phones else ""),
         "emails": emails,
         "email": primary_email,
         "phones": phones,
@@ -372,7 +357,7 @@ def _upsert_leads_google(user_email, mapped):
 
             t["emails"] = merge_list(t.get("emails") or ([t.get("email")] if t.get("email") else []), emails)
             if not t.get("email"):
-                t["email"] = row.get("email") or (t["emails"][0] if t.get("emails") else _stable_pseudo_email(ext, row.get("name"), emails, phones))
+                t["email"] = row.get("email") or (t["emails"][0] if t.get("emails") else "")
 
             if ext and not t.get("external_id"):
                 t["external_id"] = ext
@@ -413,7 +398,7 @@ def _upsert_leads_google(user_email, mapped):
 
     existing, changed = _ensure_unique_ids(existing)
     if changed:
-        print(f"[GOOGLE IMPORT] normalized lead IDs for {user_email}")
+        print("[GOOGLE IMPORT] normalized contact IDs")
 
     _save_leads_bucket(user_email, existing)
     return {
@@ -831,8 +816,8 @@ def google_import_now():
                     tok[k] = v
             tok["obtained_at"] = int(time.time())
             _set_token(user_email, tok)
-        except Exception as e:
-            print("[GOOGLE IMPORT NOW] refresh failed:", e)
+        except Exception:
+            print(f"[GOOGLE IMPORT NOW] refresh failed event={uuid4().hex}")
 
     try:
         sync_token = _get_sync_token(user_email)
@@ -859,7 +844,7 @@ def google_import_now():
                         pass
                     return jsonify({"status": "error", "error": "insufficient_scope"}), 400
 
-                print("[GOOGLE IMPORT NOW] 403 requesting sync token; retrying without it. Body:", resp["forbidden"])
+                print("[GOOGLE IMPORT NOW] 403 requesting sync token; retrying without it.")
                 want_sync_token = False
                 page_token = None
                 all_people = []
@@ -886,17 +871,17 @@ def google_import_now():
         if new_sync:
             _set_sync_token(user_email, new_sync)
 
-        print(f"[GOOGLE IMPORT NOW] user={user_email} fetched={len(all_people)} summary={summary} new_sync={'yes' if new_sync else 'no'}")
+        print(f"[GOOGLE IMPORT NOW] fetched={len(all_people)} event={uuid4().hex}")
         return jsonify({"status": "ok", "fetched": len(all_people), "summary": summary})
     except requests.HTTPError as e:
         try:
             body = e.response.json()
         except Exception:
             body = {"text": getattr(e.response, "text", str(e))}
-        print("[GOOGLE IMPORT NOW] HTTP error:", e, "body:", body)
+        print(f"[GOOGLE IMPORT NOW] HTTP error event={uuid4().hex}")
         return jsonify({"status": "error", "error": "people_api_failed", "details": body}), 500
-    except Exception as e:
-        print("[GOOGLE IMPORT NOW] error:", e)
+    except Exception:
+        print(f"[GOOGLE IMPORT NOW] error event={uuid4().hex}")
         return jsonify({"status": "error", "error": "people_api_failed"}), 500
 
 @imports_bp.route("/api/google/debug-list")
@@ -923,7 +908,7 @@ def google_debug_list():
         for p in conns[:10]:
             names = p.get("names") or []
             name = names[0].get("displayName") if names else None
-            emails = [e.get("value") for e in (p.get("emailAddresses") or []) if e.get("value")]
+            emails = [e.get("value") for e in (p.get("emailAddresses") or []) if e.get("value") and not is_placeholder(e["value"])]
             phones = [ph.get("value") for ph in (p.get("phoneNumbers") or []) if ph.get("value")]
             sample.append({"name": name, "emails": emails, "phones": phones})
         return jsonify({"count": len(conns), "sample": sample})
@@ -932,10 +917,10 @@ def google_debug_list():
             body = e.response.json()
         except Exception:
             body = {"text": getattr(e.response, "text", str(e))}
-        print("[GOOGLE DEBUG LIST] HTTP error:", e, "body:", body)
+        print(f"[GOOGLE DEBUG LIST] HTTP error event={uuid4().hex}")
         return jsonify({"error": "people_api_failed", "details": body}), 500
-    except Exception as e:
-        print("[GOOGLE DEBUG LIST] error:", e)
+    except Exception:
+        print(f"[GOOGLE DEBUG LIST] error event={uuid4().hex}")
         return jsonify({"error": "people_api_failed"}), 500
 
 @imports_bp.route("/api/google/authorize")
@@ -986,8 +971,8 @@ def google_people_oauth_callback():
     # Exchange auth code → tokens
     try:
         token_payload = _exchange_code_for_tokens(code)
-    except Exception as e:
-        print("[GOOGLE PEOPLE OAUTH] token exchange failed:", e)
+    except Exception:
+        print(f"[GOOGLE PEOPLE OAUTH] token exchange failed event={uuid4().hex}")
         return Response(_popup_finish_html(redirect_to, message="Could not obtain Google tokens."), mimetype="text/html", status=400)
 
     access_token = token_payload.get("access_token")
@@ -1025,7 +1010,7 @@ def google_people_oauth_callback():
                         pass
                     return Response(_popup_finish_html(redirect_to, message="Insufficient Google scope. Please try again."), mimetype="text/html", status=400)
 
-                print("[GOOGLE PEOPLE OAUTH] 403 when requesting sync token; retrying without sync token. Body:", body)
+                print("[GOOGLE PEOPLE OAUTH] 403 when requesting sync token; retrying without sync token.")
                 want_sync_token = False
                 page_token = None
                 all_people = []
@@ -1050,17 +1035,17 @@ def google_people_oauth_callback():
         if sync_token:
             _set_sync_token(user_email, sync_token)
 
-        print(f"[GOOGLE PEOPLE OAUTH] user={user_email} fetched={len(all_people)} summary={summary} new_sync={'yes' if sync_token else 'no'}")
+        print(f"[GOOGLE PEOPLE OAUTH] fetched={len(all_people)} event={uuid4().hex}")
     except requests.HTTPError as e:
         try:
             body = e.response.json()
         except Exception:
             body = {"text": getattr(e.response, "text", str(e))}
-        print("[GOOGLE PEOPLE OAUTH] people API failed:", e, "body:", body)
+        print(f"[GOOGLE PEOPLE OAUTH] people API failed event={uuid4().hex}")
         # Even on failure, send the user back to the app so they can retry
         return Response(_popup_finish_html(redirect_to, message="Google import failed. You can retry from the app."), mimetype="text/html", status=200)
-    except Exception as e:
-        print("[GOOGLE PEOPLE OAUTH] people API failed:", e)
+    except Exception:
+        print(f"[GOOGLE PEOPLE OAUTH] people API failed event={uuid4().hex}")
         return Response(_popup_finish_html(redirect_to, message="Google import failed. You can retry from the app."), mimetype="text/html", status=200)
 
     # Success → return to caller (dashboard by default)

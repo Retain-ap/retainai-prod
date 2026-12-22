@@ -1,25 +1,14 @@
 // src/components/LeadDrawer.jsx
+import { withoutPlaceholder } from "./contactEmail";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { createLeadsApi, leadKey, leadPatchChanges, saveFreshLeadChanges } from "../leadSync";
 import { QRCodeSVG } from "qrcode.react";
 import { apiUrl } from "../apiBase";
+import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import { readLocal } from "../browserStorage";
 
 
-function migrateNotesToUpdates(lead) {
-  if (lead?.updates && Array.isArray(lead.updates)) return lead.updates;
-  if (lead?.notes) {
-    return [
-      {
-        type: "note",
-        text: lead.notes,
-        date: lead.createdAt || lead.created_at || new Date().toISOString(),
-        author: "user",
-      },
-    ];
-  }
-  return [];
-}
+import { contactUpdates } from "./contactUpdates";
 
 function formatDateTime(v) {
   if (!v) return "—";
@@ -53,9 +42,9 @@ function getStatusMeta(status) {
       helper: "Overdue for follow up",
     };
   }
-  if (status === "warning") {
+  if (status === "warning" || status === "new") {
     return {
-      label: "Follow Up",
+      label: status === "new" ? "No contact yet" : "Follow Up",
       bg: "rgba(247,203,83,0.18)",
       border: "rgba(247,203,83,0.45)",
       color: "#f7cb53",
@@ -102,17 +91,20 @@ function getUserEmailFromStorage() {
 }
 
 export default function LeadDrawer({
-  lead,
+  lead: contact,
+  status,
   onClose,
   onEdit,
   onDelete,
   onUpdateLead,
   onEmailPermissionChange,
+  user,
 }) {
+  const lead = useMemo(() => withoutPlaceholder(contact), [contact]);
   const [activeTab, setActiveTab] = useState("Details");
   const [showQR, setShowQR] = useState(false);
 
-  const [updates, setUpdates] = useState(migrateNotesToUpdates(lead));
+  const [updates, setUpdates] = useState(contactUpdates(lead));
   const [reminders, setReminders] = useState(
     Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []
   );
@@ -124,7 +116,7 @@ export default function LeadDrawer({
   const emailConsentStatus = permission?.email_opt_out ? "withdrawn" : (permission?.email_consent_status || "unknown");
 
   useEffect(() => {
-    setUpdates(migrateNotesToUpdates(lead));
+    setUpdates(contactUpdates(lead));
     setReminders(Array.isArray(lead?.reminders) ? lead.reminders.map(normalizeReminder) : []);
     setPermission(lead);
   }, [lead]);
@@ -145,7 +137,7 @@ export default function LeadDrawer({
     [reminders.length]
   );
 
-  const statusMeta = useMemo(() => getStatusMeta(lead?.status), [lead?.status]);
+  const statusMeta = getStatusMeta(status || lead?.status);
   const timeline = useMemo(() => {
     const rows = [];
     const add = (type, title, date, detail = "") => date && rows.push({ type, title, date, detail });
@@ -177,6 +169,9 @@ export default function LeadDrawer({
       // Without the dashboard: load the latest list, write only these fields
       // and save with its revision, so nothing changed elsewhere is lost.
       const result = await saveFreshLeadChanges(createLeadsApi(userEmail), [leadPatchChanges(lead, patch)]);
+      if (result.conflicts.some(item => item.reason === "field_changed")) {
+        throw new Error("Someone else changed this client. Review their changes and try again.");
+      }
       if (result.conflicts.some((item) => item.reason === "missing")) {
         throw new Error("This customer was deleted elsewhere. Reload to see the current list.");
       }
@@ -297,7 +292,7 @@ export default function LeadDrawer({
   if (!lead) return null;
 
   const phone = lead.phone || lead.whatsapp || "";
-  const canEmail = !!lead.email && emailConsentStatus === "confirmed";
+  const canEmail = !!lead.email && !lead.email_delivery && emailConsentStatus === "confirmed";
   const canCall = !!phone;
 
   return (
@@ -359,7 +354,7 @@ export default function LeadDrawer({
                 marginBottom: 4,
               }}
             >
-              {lead.name || "Unnamed Lead"}
+              {lead.name || "Unnamed client"}
             </div>
 
             <div
@@ -478,12 +473,26 @@ export default function LeadDrawer({
       >
         {activeTab === "Details" && (
           <div style={{ display: "grid", gap: 14 }}>
-            <SectionCard title="Lead Details">
+            <SectionCard title="Client details">
               <DetailRow label="Email" value={lead.email || "—"} />
               <DetailRow label="Phone" value={phone || "—"} />
               <DetailRow label="Birthday" value={lead.birthday ? formatDateOnly(lead.birthday) : "—"} />
               <DetailRow label="Owner" value={lead.owner || userEmail || "—"} />
             </SectionCard>
+
+            {lead.email && lead.email_delivery && (
+              <div role="status" style={{ padding: 14, marginTop: 12, color: "#ffdb95", background: "#382d20", borderRadius: 10 }}>
+                <strong>Email isn't reaching this client</strong>
+                <p>{lead.email_delivery.reason}</p>
+                {lead.email_delivery.date && <p>{formatDateTime(lead.email_delivery.date)}</p>}
+                {getWorkspaceCapabilities(user).isWorkspaceOwner && (
+                  <button type="button" onClick={onEdit}
+                    style={{ minHeight: 44, padding: "8px 14px", borderRadius: 8, cursor: "pointer" }}>
+                    Correct email address
+                  </button>
+                )}
+              </div>
+            )}
 
             {lead.email && (
               <SectionCard title="Email Permission">
@@ -572,7 +581,7 @@ export default function LeadDrawer({
             {updates.length === 0 ? (
               <EmptyState
                 title="No notes yet"
-                text="Notes, voice notes, and AI updates for this lead will appear here."
+                text="Notes and AI updates for this client will appear here."
               />
             ) : (
               <div style={{ display: "grid", gap: 12 }}>
@@ -601,7 +610,6 @@ export default function LeadDrawer({
                     >
                       <span>
                         {u.type === "note" && "Note"}
-                        {u.type === "voice" && "Voice Note"}
                         {u.type === "ai" && "AI Suggestion"}
                         {!u.type && "Update"}
                       </span>
@@ -616,22 +624,13 @@ export default function LeadDrawer({
                       </div>
                     )}
 
-                    {u.type === "voice" && (
-                      <div>
-                        <audio controls src={u.audioUrl} style={{ width: "100%", marginBottom: 10 }} />
-                        <div style={{ color: "#e7ebee", lineHeight: 1.5 }}>
-                          <strong>Transcript:</strong> {u.transcript || "—"}
-                        </div>
-                      </div>
-                    )}
-
                     {u.type === "ai" && (
                       <div style={{ color: "#7ce6b1", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
                         {u.text}
                       </div>
                     )}
 
-                    {!["note", "voice", "ai"].includes(u.type) && (
+                    {!["note", "ai"].includes(u.type) && (
                       <div style={{ color: "#f0f3f5", whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
                         {u.text || "—"}
                       </div>
@@ -659,7 +658,7 @@ export default function LeadDrawer({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") addReminder();
                 }}
-                placeholder="Add a reminder for this lead…"
+                placeholder="Add a reminder for this client…"
                 style={{
                   flex: 1,
                   background: "#17191b",

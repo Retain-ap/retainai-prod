@@ -15,6 +15,7 @@ os.environ.setdefault("RUN_SCHEDULER", "0")
 
 import app as retainai  # noqa: E402
 import app_team  # noqa: E402
+import storage  # noqa: E402
 
 
 def _active_owner(email="owner@example.com"):
@@ -120,6 +121,38 @@ class OwnerAuthorizationTests(unittest.TestCase):
         self.assertEqual(checkout.get_json()["error"], "forbidden")
         self.assertEqual(portal.status_code, 403)
         self.assertEqual(portal.get_json()["error"], "forbidden")
+
+    def test_sqlite_accept_role_and_remove_match_seats(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.multiple(storage, USE_SQLITE=True, engine=None, SessionLocal=None,
+                                         SQLITE_PATH=os.path.join(root, "team.db")))
+        self.enterContext(patch.object(app_team, "INVITES_FILE", os.path.join(root, "invites.json")))
+        self.enterContext(patch.object(app_team, "_send_invite_email", return_value=False))
+        owner, member = "studio@example.com", "staff@example.com"
+        storage.save_users({owner: _active_owner(owner)})
+        self.addCleanup(storage.engine.dispose)
+        client = retainai.app.test_client()
+        with client.session_transaction() as signed:
+            signed.update(user_email=owner, org_email=owner, security_version=0)
+
+        def post(path, **data):
+            result = client.post("/api/team/" + path, json={"email": member, **data},
+                                 headers={"Origin": "http://localhost:3000"})
+            self.assertLess(result.status_code, 300, result.get_json())
+            return result.get_json()
+
+        def check(roles):
+            rows = client.get("/api/team/members").get_json()["members"]
+            self.assertEqual([(row["email"], row["role"]) for row in rows], roles)
+            self.assertEqual(client.get("/api/billing/usage").get_json()["team_seats"], len(roles))
+
+        token = post("invite", role="member")["invite"]["token"]
+        post("accept", token=token, password="Example-Only-123!")
+        check([(owner, "owner"), (member, "member")])
+        post("role", role="manager")
+        check([(owner, "owner"), (member, "manager")])
+        post("remove")
+        check([(owner, "owner")])
 
     def test_team_removal_uses_storage_delete_for_both_records(self):
         users = _member_users()

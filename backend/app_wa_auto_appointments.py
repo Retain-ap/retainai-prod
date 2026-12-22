@@ -3,8 +3,10 @@ from flask import Blueprint, request, jsonify, session
 import os, re, json, uuid, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Dict, List, Optional
-from storage import DATA_ROOT, load_leads
+from storage import DATA_ROOT
+from contact_email import clean_booking, load_leads
 from dispatch_safety import exclusive
+import value_receipt
 
 # =========================================================
 # Blueprint
@@ -15,9 +17,6 @@ FILE_APPTS   = os.path.join(DATA_ROOT, "appointments.json")          # { "<works
 FILE_PENDING = os.path.join(DATA_ROOT, "appointments_pending.json")  # { "pending":      { "<user_email>": [ ... ] } }
 FILE_NOTIFS  = os.path.join(DATA_ROOT, "notifications.json")         # { "<workspace_email>": [ ... ] }
 
-WHATSAPP_TOKEN       = os.getenv("WHATSAPP_TOKEN", "")
-WHATSAPP_PHONE_ID    = os.getenv("WHATSAPP_PHONE_ID", "")
-WHATSAPP_API_VERSION = os.getenv("WHATSAPP_API_VERSION", "v20.0")
 DEFAULT_TIMEZONE = (
     os.getenv("APPOINTMENT_TIMEZONE")
     or os.getenv("AUTOMATION_TIMEZONE")
@@ -46,8 +45,6 @@ def _write_json(path: str, data: Any):
     os.replace(tmp, path)
 
 def _ensure_files():
-    if not os.path.exists(FILE_APPTS):
-        _write_json(FILE_APPTS, {})
     if not os.path.exists(FILE_PENDING):
         _write_json(FILE_PENDING, {"pending": {}})
     if not os.path.exists(FILE_NOTIFS):
@@ -88,26 +85,13 @@ def _notify_locked(user_email: str, title: str, body: str):
     _write_json(FILE_NOTIFS, db)
 
 # =========================================================
-# (Optional) WhatsApp sender (no-op in dev without creds)
+# Use the same connection and opt-out check as manual messages.
 # =========================================================
-def _wa_send_text(phone_e164: str, text: str) -> bool:
-    if not phone_e164 or not text:
-        return False
-    if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
-        print("[WA] (simulated) ->", phone_e164, ":", text[:200])
-        return True
+def _wa_send_text(workspace: str, phone_e164: str, text: str) -> bool:
+    from app import wa_send_text
     try:
-        import requests
-        url = f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{WHATSAPP_PHONE_ID}/messages"
-        headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-        payload = {"messaging_product": "whatsapp", "to": phone_e164, "type": "text", "text": {"body": text[:1024]}}
-        r = requests.post(url, headers=headers, json=payload, timeout=20)
-        if not (200 <= r.status_code < 300):
-            print("[WA] send failed:", r.status_code, r.text)
-            return False
-        return True
-    except Exception as e:
-        print("[WA] exception:", e)
+        return 200 <= wa_send_text(phone_e164, text[:1024], workspace).status_code < 300
+    except Exception:
         return False
 
 # =========================================================
@@ -255,15 +239,16 @@ def detect_intent(text: str, timezone_name: Optional[str] = None) -> Dict[str, A
 # Storage helpers
 # =========================================================
 def _get_appointments(user_email: str) -> List[Dict[str, Any]]:
-    db = _read_json(FILE_APPTS, {})
+    db = value_receipt._read(FILE_APPTS)
     nested = db.get("appointments") if isinstance(db, dict) else None
-    if isinstance(nested, dict) and user_email.lower() in nested:
-        return nested.get(user_email.lower(), []) or []
-    return db.get(user_email.lower(), []) if isinstance(db, dict) else []
+    rows = db.get(user_email.lower())
+    if rows is None and isinstance(nested, dict):
+        rows = nested.get(user_email.lower())
+    return [clean_booking(row) for row in rows or []]
 
 def _save_appointments(user_email: str, arr: List[Dict[str, Any]]):
     user_email = (user_email or "").lower()
-    db = _read_json(FILE_APPTS, {})
+    db = value_receipt._read(FILE_APPTS)
     if not isinstance(db, dict):
         db = {}
     if isinstance(db.get("appointments"), dict):
@@ -275,15 +260,17 @@ def _save_appointments(user_email: str, arr: List[Dict[str, Any]]):
     _write_json(FILE_APPTS, db)
 
 def _add_appointment(user_email: str, appt: Dict[str, Any]) -> Dict[str, Any]:
-    arr = _get_appointments(user_email)
-    arr.append(appt)
-    arr.sort(key=lambda a: a.get("appointment_time", ""))
-    _save_appointments(user_email, arr)
+    with value_receipt._locked(FILE_APPTS):
+        arr = _get_appointments(user_email)
+        appt = clean_booking(appt)
+        arr.append(appt)
+        arr.sort(key=lambda a: a.get("appointment_time", ""))
+        _save_appointments(user_email, arr)
     return appt
 
 def _get_pending(user_email: str) -> List[Dict[str, Any]]:
     db = _read_json(FILE_PENDING, {"pending": {}})
-    return db.get("pending", {}).get(user_email.lower(), [])
+    return [clean_booking(row) for row in db.get("pending", {}).get(user_email.lower(), [])]
 
 def _save_pending(user_email: str, arr: List[Dict[str, Any]]):
     user_email = (user_email or "").lower()
@@ -367,7 +354,7 @@ def process_incoming_message(
     if intent_name == "reject":
         _notify(ie, "Client not ready", f"{lead.get('name') or lead.get('email')} said no / not now.")
         if e164:
-            _wa_send_text(e164, "No problem — we can revisit scheduling anytime. Thanks!")
+            _wa_send_text(ie, e164, "No problem — we can revisit scheduling anytime. Thanks!")
         return {"ok": True, "action": "noted_reject"}
 
     if intent_name == "affirm":
@@ -386,7 +373,7 @@ def process_incoming_message(
         _add_pending(ie, sug)
         _notify(ie, "Appointment interest", f"{lead.get('name') or lead.get('email')} is ready to book. Pick a time.")
         if e164:
-            _wa_send_text(e164, "Great! I’ll send over a couple of times shortly.")
+            _wa_send_text(ie, e164, "Great! I’ll send over a couple of times shortly.")
         return {"ok": True, "action": "pending_created", "pending": sug}
 
     if intent_name == "propose_time":
@@ -408,7 +395,7 @@ def process_incoming_message(
         _notify(ie, "Client proposed a time",
                 f"{lead.get('name') or lead.get('email')} suggested {pretty}. Confirm to add to calendar.")
         if e164:
-            _wa_send_text(e164, "Thanks! I’ll confirm this time and send you a calendar invite.")
+            _wa_send_text(ie, e164, "Thanks! I’ll confirm this time and send you a calendar invite.")
         return {"ok": True, "action": "pending_created", "pending": sug}
 
     return {"ok": True, "action": "ignored", "intent": intent_name}
@@ -501,13 +488,13 @@ def wa_auto_confirm():
         "completed": False,
         "is_done": False,
     }
-    _add_appointment(user_email, appt)
+    appt = _add_appointment(user_email, appt)
     _remove_pending(user_email, sid)
 
     pretty = datetime.datetime.fromisoformat(when_iso).strftime("%a %b %d, %I:%M %p")
     _notify(user_email, "Appointment booked", f"{appt['lead_first_name']} confirmed for {pretty}.")
     if sug.get("lead_phone"):
-        _wa_send_text(sug["lead_phone"],
+        _wa_send_text(user_email, sug["lead_phone"],
                       f"Confirmed for {pretty}. I’ve added it to the calendar and will see you then!")
 
     return jsonify({"ok": True, "appointment": appt})
@@ -600,37 +587,39 @@ def add_wa_auto_appointment(user_email):
         "completed": False,
         "is_done": False,
     }
-    _add_appointment(user_email, appt)
+    appt = _add_appointment(user_email, appt)
     _notify(user_email, "Appointment added", f"{appt['lead_first_name']} • {appt['appointment_time']}")
     return jsonify({"ok": True, "appointment": appt})
 
 @WA_AUTO_BP.route("/api/wa-auto/appointments/<path:user_email>/<appt_id>/done", methods=["POST"])
 def mark_wa_auto_appointment_done(user_email, appt_id):
     user_email = (user_email or "").lower()
-    arr = _get_appointments(user_email)
-    updated = False
-    for a in arr:
-        if a.get("id") == appt_id:
-            a["done"] = True
-            a["completed"] = True
-            a["is_done"] = True
-            a["status"] = "completed"
-            a["updated_at"] = _now_iso()
-            updated = True
-    if not updated:
-        return jsonify({"ok": False, "error": "not_found"}), 404
-    _save_appointments(user_email, arr)
+    with value_receipt._locked(FILE_APPTS):
+        arr = _get_appointments(user_email)
+        updated = False
+        for a in arr:
+            if a.get("id") == appt_id:
+                a["done"] = True
+                a["completed"] = True
+                a["is_done"] = True
+                a["status"] = "completed"
+                a["updated_at"] = _now_iso()
+                updated = True
+        if not updated:
+            return jsonify({"ok": False, "error": "not_found"}), 404
+        _save_appointments(user_email, arr)
     return jsonify({"ok": True})
 
 @WA_AUTO_BP.route("/api/wa-auto/appointments/<path:user_email>/<appt_id>", methods=["DELETE"])
 def delete_wa_auto_appointment(user_email, appt_id):
     user_email = (user_email or "").lower()
-    arr = _get_appointments(user_email)
-    original_count = len(arr)
-    arr = [a for a in arr if a.get("id") != appt_id]
-    if len(arr) == original_count:
-        return jsonify({"ok": False, "error": "not_found"}), 404
-    _save_appointments(user_email, arr)
+    with value_receipt._locked(FILE_APPTS):
+        arr = _get_appointments(user_email)
+        original_count = len(arr)
+        arr = [a for a in arr if a.get("id") != appt_id]
+        if len(arr) == original_count:
+            return jsonify({"ok": False, "error": "not_found"}), 404
+        _save_appointments(user_email, arr)
     return jsonify({"ok": True})
 
 # =========================================================
@@ -715,7 +704,7 @@ def add_wa_auto_lead_appointment(user_email, lead_id):
         "completed": False,
         "is_done": False,
     }
-    _add_appointment(user_email, appt)
+    appt = _add_appointment(user_email, appt)
     _notify(user_email, "Appointment added", f"{appt['lead_first_name']} • {appt['appointment_time']}")
     return jsonify({"ok": True, "appointment": appt})
 

@@ -176,3 +176,8 @@
   .appointment-card { align-items: flex-start !important; flex-wrap: wrap; }
   .appointment-card-actions { width: 100%; }
 }
+
+/* The shared phone rule wraps flex rows, which put the icon above the field. */
+.appointments-search { flex-wrap: nowrap !important; }
+.appointments-search svg { flex: none; }
+.appointments-search input { min-width: 0; flex: 1; }

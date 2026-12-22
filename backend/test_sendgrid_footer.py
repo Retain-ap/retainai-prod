@@ -32,6 +32,19 @@ class SendGridPayloadTests(unittest.TestCase):
         self.addCleanup(provider.stop)
         self.client.send.return_value.status_code = 202
 
+    def test_success_and_provider_exception_do_not_log_message_data(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        output = StringIO()
+        with redirect_stdout(output):
+            for error in (None, RuntimeError(self.owner + " private content")):
+                self.client.send.side_effect = error
+                sent = retainai.send_email_with_template(self.recipient, "fixture",
+                    {"text": "private content"}, "sensitive subject", reply_to_email=self.owner)
+                self.assertEqual(sent, error is None)
+        for private in (self.recipient, self.owner, "sensitive subject", "private content"):
+            self.assertNotIn(private, output.getvalue())
+
     def payload(self):
         return self.client.send.call_args.args[0].get()
 

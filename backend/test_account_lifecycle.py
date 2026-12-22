@@ -15,6 +15,7 @@ os.environ.setdefault("RUN_SCHEDULER", "0")
 
 import app  # noqa: E402,F401  (registers blueprints)
 import app_account  # noqa: E402
+import app_owner
 import app_value  # noqa: E402
 import storage  # noqa: E402
 from unittest.mock import patch  # noqa: E402
@@ -28,6 +29,7 @@ class WorkspaceLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.a, self.b = f"a-{uuid.uuid4().hex[:6]}@example.com", f"b-{uuid.uuid4().hex[:6]}@example.com"
         self.files = {
+            "invoice_usage.json": {self.a: {"acct_a": {"ids": ["in_a"]}}, self.b: {"acct_b": {"ids": ["in_b"]}}},
             "billing_checkout_attempts.json": {self.a: {"policy": {"automatic_tax": True}, "generation": 0, "created_at": "2026-11-16", "session_id": "cs_a", "idempotency_key": "private-key", "params": {"customer_email": self.a}}, self.b: {"session_id": "cs_b"}},
             "revenue_evidence.json": {self.a: {"records": {"manual:k": {"id": "manual:k", "amount_minor": 100}}}, self.b: {"records": {"manual:j": {"id": "manual:j"}}}},
             "followup_log.json": {self.a: [{"id": "f1", "lead_id": "x"}], self.b: [{"id": "f2"}]},
@@ -51,13 +53,51 @@ class WorkspaceLifecycleTests(unittest.TestCase):
             self.assertNotIn(self.a, data, name)
             self.assertIn(self.b, data, name)
 
+    def test_purge_cleans_notices_saved_in_the_older_nested_shape(self):
+        path = os.path.join(storage.DATA_ROOT, "notifications.json")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        with open(path, "w") as handle:
+            json.dump({"notifications": {self.a: [{"id": "n1"}], self.b: [{"id": "n2"}]}, self.a: [{"id": "n3"}]}, handle)
+        app_account._purge_workspace_json(self.a)
+        self.assertEqual(self.read("notifications.json"), {"notifications": {self.b: [{"id": "n2"}]}})
+
+    def test_invitation_recipient_and_shared_booking_id_do_not_establish_ownership(self):
+        for name, data in {
+            "invites.json": {"mine": {"org_id": self.a, "email": self.b}, "theirs": {"org_id": self.b, "email": self.a}},
+            "appointments.json": {self.a: [{"id": "shared"}], "appointments": {self.b: [{"id": "shared", "email": self.a}]}},
+        }.items():
+            with open(os.path.join(storage.DATA_ROOT, name), "w") as handle:
+                json.dump(data, handle)
+        with patch.object(app_account.os, "remove") as remove:
+            app_account._purge_workspace_json(self.a)
+            remove.assert_not_called()
+        self.assertEqual(list(self.read("invites.json")), ["theirs"])
+        self.assertEqual(self.read("appointments.json")["appointments"][self.b][0]["email"], self.a)
+
+    def test_both_exports_remove_auth_fields_recursively(self):
+        private = {"backup_code_hashes": ["private"], "passwordHash": "private", "recoveryCodes": ["private"],
+                   "settings": [{"accessToken": "private", "Secret": "private", "session_id": "private"}]}
+        users = {email: {"org_id": self.a, "email": email, "role": "member" if email == self.b else "owner", **private} for email in (self.a, self.b)}
+        for module in (app_owner, app_account):
+            self.enterContext(patch.object(module, "load_users", return_value=users))
+            self.enterContext(patch.object(module, "load_leads", return_value={self.a: [private]}))
+        with app.app.test_request_context(), patch.object(app_owner, "_require_owner", return_value=(self.a, None)), \
+             patch.object(app_owner, "_audit"):
+            app_account.session["user_email"] = self.a
+            for response in (app_account.account_export(), app_owner.owner_account_export(self.a)):
+                data = response.get_json()
+                self.assertEqual(data["profile"]["email"], self.a)
+                self.assertEqual(len(data["team"]), 2)
+                self.assertNotIn("private", json.dumps(data))
+                self.assertNotIn("session_id", json.dumps(data))
+
     def test_export_includes_payments_follow_ups_and_bookings_without_tokens(self):
         records = app_account._workspace_records(self.a)
         self.assertEqual([row["id"] for row in records["payments"]], ["manual:k"])
         self.assertEqual(records["follow_ups"], [{"id": "f1", "lead_id": "x"}])
         self.assertEqual(records["square"], {"merchant_id": "M-A", "connected_at": "2026-11-01"})
         self.assertEqual(records["calendly"], {"user_uri": "https://api.calendly.com/users/A", "connected_at": "2026-11-05"})
-        self.assertEqual(records["billing_checkout"]["session_id"], "cs_a")
+        self.assertNotIn("session_id", records["billing_checkout"])
         self.assertNotIn("private-key", json.dumps(records))
         self.assertNotIn("customer_email", json.dumps(records))
         self.assertNotIn("gAAAA", json.dumps(records))

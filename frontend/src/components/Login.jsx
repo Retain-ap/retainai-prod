@@ -285,6 +285,9 @@ export default function Login() {
     } else if (billingReturn.get("billing") === "already_active") {
       setError("You already have a RetainAI plan. Sign in to open your workspace.");
       window.history.replaceState({}, "", "/login");
+    } else if (billingReturn.get("account") === "deleted") {
+      setError("Your workspace was deleted. Its RetainAI plan won't renew.");
+      window.history.replaceState({}, "", "/login");
     }
     const emailVerification = new URLSearchParams(window.location.search).get("email_verified");
     if (emailVerification === "success") {

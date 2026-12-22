@@ -1,5 +1,6 @@
 """Security-focused regression tests for RetainAI authentication helpers."""
 
+import datetime
 import os
 import tempfile
 import time
@@ -362,6 +363,8 @@ class BillingCheckoutSafetyTests(unittest.TestCase):
         )
 
         with patch.object(retainai, "load_users", return_value=users), patch.object(
+            retainai.stripe_readiness, "_retrieve", return_value=SimpleNamespace(charges_enabled=True, details_submitted=True)
+        ), patch.object(
             retainai.stripe.Customer, "list", return_value=SimpleNamespace(data=[])
         ), patch.object(
             retainai.stripe.Customer, "create", return_value=customer
@@ -484,6 +487,9 @@ class ComplimentaryAccountTests(unittest.TestCase):
         updated = save_users.call_args.args[0][customer]
         self.assertTrue(updated["trial_eligible"])
         self.assertEqual(updated["billing_status"], "trial")
+        granted_until = datetime.datetime.fromisoformat(updated["trial_granted_until"])
+        days_left = (granted_until - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400
+        self.assertAlmostEqual(days_left, 7, places=2)
         self.assertEqual(updated["security_version"], 3)
         self.assertTrue(retainai._account_has_access(updated))
 

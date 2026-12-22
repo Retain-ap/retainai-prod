@@ -15,8 +15,8 @@ const emailSettings = [
   {
     key: "lead_reminder_emails",
     title: "Follow-up reminder emails",
-    label: "Email me when leads need attention",
-    description: "Remind the workspace owner about leads needing attention. This email setting applies across devices.",
+    label: "Email me when clients need attention",
+    description: "Remind the workspace owner about clients needing attention. This email setting applies across devices.",
     detail: "Reminders arrive during daytime hours, at most once a day. Unchanged follow-ups are reminded at most once a week.",
   },
   {

@@ -8,7 +8,6 @@ import unittest
 import uuid
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
-from zoneinfo import ZoneInfo
 
 _TEST_DATA = tempfile.TemporaryDirectory()
 os.environ.setdefault("DATA_ROOT", _TEST_DATA.name)
@@ -83,6 +82,38 @@ def booking(booking_id, days, status="ACCEPTED", customer="C1", version=1):
 
 
 class SquareTests(unittest.TestCase):
+    def test_move_and_cancel_keep_original_contact_after_email_change(self):
+        self.square.bookings = [booking("B", 3)]
+        client, _, _ = self.connect()
+        self.assertEqual(self.sync(client).get_json()["imported"], 1)
+        original, = self.appointments()
+        storage.save_user_leads(self.owner, [{"id": "ana", "email": "corrected@example.com"}])
+        self.square.bookings = [booking("B", 4)]
+        self.assertEqual(self.sync(client).get_json()["updated"], 1)
+        moved, = self.appointments()
+        self.assertNotEqual(moved["appointment_time"], original["appointment_time"])
+        storage.save_user_leads(self.owner, [
+            {"id": "ana", "email": "corrected@example.com"}, {"id": "other", "email": "ana@example.com"}
+        ])
+        self.square.bookings = [booking("B", 4, "CANCELLED_BY_CUSTOMER")]
+        self.assertEqual(self.sync(client).get_json()["updated"], 1)
+        row, = self.appointments()
+        self.assertEqual((row["id"], row["lead_id"], row["status"]), (original["id"], "ana", "cancelled"))
+
+    def test_a_client_deleted_and_added_again_keeps_their_booking(self):
+        self.square.bookings = [booking("B", 3)]
+        client, _, _ = self.connect()
+        self.sync(client)
+        storage.save_user_leads(self.owner, [{"id": "ana-new", "email": "ana@example.com"}])
+        self.assertEqual(self.sync(client).get_json()["updated"], 1)
+        row, = self.appointments()
+        self.assertEqual((row["lead_id"], row["status"]), ("ana-new", "scheduled"))
+        storage.save_user_leads(self.owner, [])
+        self.square.bookings = [booking("B", 4)]
+        self.sync(client)
+        row, = self.appointments()
+        self.assertEqual(row["lead_id"], "ana-new")
+
     def setUp(self):
         for path in (app_square.CONNECTIONS_FILE, os.path.join(storage.DATA_ROOT, "appointments.json")):
             if os.path.exists(path):
@@ -143,9 +174,11 @@ class SquareTests(unittest.TestCase):
         self.assertNotIn("timezone", self.users[self.owner])
         self.users[self.owner]["timezone"] = "UTC"
         cases = {
-            "before-dst": ("2026-11-01T04:30:00Z", "2026-11-01T00:30:00"),
-            "after-dst": ("2026-11-01T08:30:00Z", "2026-11-01T03:30:00"),
-            "previous-day": ("2026-11-02T02:30:00Z", "2026-11-01T21:30:00"),
+            "before-dst": ("2026-11-01T04:30:00Z", "2026-11-01T00:30:00-04:00"),
+            "FIRST": ("2026-11-01T05:30:00Z", "2026-11-01T01:30:00-04:00"),
+            "SECOND": ("2026-11-01T06:30:00Z", "2026-11-01T01:30:00-05:00"),
+            "after-dst": ("2026-11-01T08:30:00Z", "2026-11-01T03:30:00-05:00"),
+            "previous-day": ("2026-11-02T02:30:00Z", "2026-11-01T21:30:00-05:00"),
         }
         self.square.bookings = [dict(booking(key, 1), start_at=start) for key, (start, _) in cases.items()]
         fixed_now = dt.datetime(2026, 10, 31, 12, tzinfo=dt.timezone.utc)
@@ -156,12 +189,12 @@ class SquareTests(unittest.TestCase):
                 response = self.sync(client)
             self.assertEqual(response.status_code, 200)
             resolved.assert_called_once_with(self.owner)
-        self.assertEqual(response.get_json()["imported"], 3)
+        self.assertEqual(response.get_json()["imported"], len(cases))
         rows = {row["square_booking_id"]: row for row in self.appointments()}
         for key, (start, local_time) in cases.items():
             with self.subTest(booking=key):
                 self.assertEqual((rows[key]["timezone"], rows[key]["appointment_time"]), ("America/Toronto", local_time))
-                local = dt.datetime.fromisoformat(local_time).replace(tzinfo=ZoneInfo("America/Toronto"))
+                local = dt.datetime.fromisoformat(rows[key]["appointment_time"])
                 self.assertEqual(local.astimezone(dt.timezone.utc), sq._utc(start))
 
     def test_legacy_utc_resync_keeps_owner_edits_and_provider_cancellation_wins(self):
@@ -188,8 +221,8 @@ class SquareTests(unittest.TestCase):
                     row = self.appointments()[0]
                     self.assertEqual((row["id"], row["lead_id"], row["square_booking_id"]), (original_id, "ana", "qa-time"))
                     self.assertEqual((row["created_at"], row["updated_at"]), (original["created_at"], original["updated_at"]))
-                    self.assertEqual((row["appointment_time"], row["timezone"]), ("2026-11-14T10:00:00", "America/Toronto"))
-                    local = dt.datetime.fromisoformat(row["appointment_time"]).replace(tzinfo=ZoneInfo(row["timezone"]))
+                    self.assertEqual((row["appointment_time"], row["timezone"]), ("2026-11-14T10:00:00-05:00", "America/Toronto"))
+                    local = dt.datetime.fromisoformat(row["appointment_time"])
                     self.assertEqual(local.astimezone(dt.timezone.utc), sq._utc(start))
                     self.assertEqual((row["status"], row["notes"], row["completed"]),
                                      (owner_status, "Keep the owner's note", owner_status == "completed"))

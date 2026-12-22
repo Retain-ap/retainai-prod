@@ -25,7 +25,8 @@ from flask import Blueprint, jsonify, request
 
 import rate_limit
 import value_receipt as vr
-from storage import DATA_ROOT, leads_lock, load_user_leads, save_user_leads
+from storage import DATA_ROOT, leads_lock, save_user_leads
+from contact_email import is_placeholder, load_user_leads
 
 intake_bp = Blueprint("intake", __name__)
 INTAKE_FILE = os.path.join(DATA_ROOT, "website_intake.json")
@@ -186,7 +187,7 @@ def validate(fields):
         return "Please add your name."
     if not fields["email"] and not fields["phone"]:
         return "Please add an email address or phone number so we can reply."
-    if fields["email"] and (len(fields["email"]) > LIMITS["email"] or not EMAIL_RE.fullmatch(fields["email"])):
+    if fields["email"] and (len(fields["email"]) > LIMITS["email"] or is_placeholder(fields["email"]) or not EMAIL_RE.fullmatch(fields["email"])):
         return "Please check the email address."
     if fields["phone"] and (not PHONE_RE.fullmatch(fields["phone"]) or len(_digits(fields["phone"])) < 7):
         return "Please check the phone number."
@@ -248,6 +249,8 @@ def merge_request(leads, fields, received_at):
     Returns (lead, created).
     """
     note = request_note(fields, received_at)
+    entry = {"at": received_at, "note": note, "name": fields["name"],
+             "phone": fields["phone"], "email": fields["email"]}
     match = None
     for lead in leads:
         if not isinstance(lead, dict):
@@ -271,7 +274,7 @@ def merge_request(leads, fields, received_at):
             if fields[key] and not str(match.get(key) or "").strip():
                 match[key] = fields[key]
         history = [entry for entry in (match.get("website_requests") or []) if isinstance(entry, dict)]
-        history.insert(0, {"at": received_at, "note": note})
+        history.insert(0, entry)
         match["website_requests"] = history[:MAX_NOTE_ENTRIES]
         # Keep long owner notes intact. My day reads the latest request directly.
         existing = str(match.get("notes") or "")
@@ -296,7 +299,7 @@ def merge_request(leads, fields, received_at):
         "status": "new",
         "createdAt": received_at,
         "created_at": received_at,
-        "website_requests": [{"at": received_at, "note": note}],
+        "website_requests": [entry],
     }
     leads.append(lead)
     return lead, True

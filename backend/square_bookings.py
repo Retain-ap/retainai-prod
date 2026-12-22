@@ -217,7 +217,7 @@ def to_appointment(booking, lead, *, workspace, timezone_name, status):
         "lead_full_name": name,
         "user_email": workspace,
         "title": "Square booking",
-        "appointment_time": local.strftime("%Y-%m-%dT%H:%M:%S"),
+        "appointment_time": local.isoformat(),
         "timezone": getattr(zone, "key", "UTC"),
         "duration": max(5, min(duration, 1440)),
         "status": status,

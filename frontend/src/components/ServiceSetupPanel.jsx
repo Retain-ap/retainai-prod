@@ -1,3 +1,6 @@
+import OnboardingGuide from "./OnboardingGuide";
+import { readLocal, writeLocal } from "../browserStorage";
+import { getWorkspaceCapabilities } from "../workspaceIdentity";
 import React, { useMemo, useState } from "react";
 import { FaCheckCircle, FaRegCircle } from "react-icons/fa";
 import { dayStart, visitsByLead } from "../rebooking";
@@ -8,10 +11,9 @@ const REVIEWED_KEYS = { general: "retainai:service-playbooks-reviewed", salon_ba
 // Ready-made salon/barber playbooks. Each opens an existing automation template
 // for the owner to review; nothing is switched on from here.
 export const SALON_PLAYBOOKS = [
-  { key: "rebook", name: "Rebook at each client's usual interval", copy: "Suggests a check-in when a client's normal time between cuts or colours has passed." },
-  { key: "no_show", name: "Day-before appointment reminder", copy: "A short reminder before each booking to cut no-shows." },
-  { key: "reviews", name: "Thank-you and review request", copy: "A thank-you after a completed visit, with an optional review link." },
-  { key: "winback", name: "Win back lapsed clients", copy: "A friendly note for clients who haven't been in for a long time." },
+  { key: "reminder", template: "appointment-reminder", name: "Day-before appointment reminder", copy: "Email clients the day before their appointment." },
+  { key: "reviews", template: "salon-review", name: "Thank-you and review request", copy: "Ask clients how their visit went." },
+  { key: "winback", template: "salon-lapsed", name: "Win back lapsed clients", copy: "Check in after 60 days without activity." },
   { key: "birthday", name: "Birthday note", copy: "Sent only to clients whose email consent is confirmed." },
 ];
 
@@ -55,8 +57,8 @@ const COPY = {
     region: "Service business setup",
     eyebrow: "Service business setup",
     preset: "General service business setup chosen",
-    customers: "customer",
-    playbooks: "Review the rebooking and reminder playbooks",
+    customers: "client",
+    playbooks: "Review the reminder and follow-up playbooks",
   },
   salon_barber: {
     region: "Salon and barber setup",
@@ -67,17 +69,21 @@ const COPY = {
   },
 };
 
-export default function ServiceSetupPanel({ preset = "general", leads, appointments, rebooking, today, onOpenPlaybooks, onOpenImports, onOpenAppointments }) {
+export default function ServiceSetupPanel({ user, onSettings, preset = "general", leads, appointments, rebooking, today, onOpenPlaybooks, onOpenImports, onOpenAppointments }) {
   const copy = COPY[preset] || COPY.general;
   const reviewedKey = REVIEWED_KEYS[preset] || REVIEWED_KEYS.general;
   const [reviewed, setReviewed] = useState(() => {
     try { return localStorage.getItem(reviewedKey) === "1"; } catch { return false; }
   });
   const metrics = useMemo(() => setupMetrics({ leads, appointments, rebooking, today }), [leads, appointments, rebooking, today]);
-  const anyCompleted = rebooking.length > 0;
+  const storageKey = "retainai:onboarding-dismissed:" + user?.email;
+  const [hidden, setHidden] = useState(() => readLocal(storageKey) === "1");
+  const details = Boolean((user?.business || user?.businessName)?.trim() && user?.businessType?.trim());
+  if (hidden || (user?.email && !getWorkspaceCapabilities(user).isWorkspaceOwner) ||
+      (details && leads.length && appointments.length)) return null;
 
   const steps = [
-    { label: copy.preset, done: true },
+    { label: "Business details", done: details, action: () => onSettings?.("profile"), actionLabel: "Save business details" },
     { label: `Import your ${copy.customers} list`, done: leads.length > 0, action: onOpenImports, actionLabel: "Import" },
     {
       // Calendly is optional and may not be available on this server yet, so
@@ -90,8 +96,9 @@ export default function ServiceSetupPanel({ preset = "general", leads, appointme
       actionLabel: "Add appointment",
       hint: "Add appointments in RetainAI, or sync them from Calendly if it is available on the Import page.",
     },
-    { label: "A visit is marked completed", done: anyCompleted, hint: "Rebooking dates come from completed visits." },
-    { label: `A ${copy.customers} has a personal rebooking rhythm`, done: metrics.withRhythm > 0, hint: `Needs 2 completed visits for the same ${copy.customers}.` },
+  ];
+  const tips = [
+    { label: metrics.withRhythm ? "A client has a personal rebooking rhythm" : "Track repeat visits", hint: `Needs 2 completed visits for the same ${copy.customers}.` },
     {
       label: metrics.awaitingConsent
         ? `Review marketing email permission for ${metrics.awaitingConsent} ${copy.customers}${metrics.awaitingConsent === 1 ? "" : "s"}`
@@ -118,7 +125,9 @@ export default function ServiceSetupPanel({ preset = "general", leads, appointme
         <div>
           <div className="product-eyebrow">{copy.eyebrow}</div>
           <h2 style={{ marginTop: 8 }}>{steps.filter((step) => step.done).length} of {steps.length} steps done</h2>
+          <small>{copy.preset}</small>
         </div>
+        <button className="product-button" onClick={() => { writeLocal(storageKey, "1"); setHidden(true); }}>Hide setup</button>
       </div>
       <ul className="salon-steps">
         {steps.map((step) => (
@@ -128,7 +137,14 @@ export default function ServiceSetupPanel({ preset = "general", leads, appointme
             {!step.done && step.action && <button type="button" className="product-button" onClick={step.action}>{step.actionLabel}</button>}
           </li>
         ))}
+        {user?.email && <OnboardingGuide user={user} onSettings={onSettings} />}
       </ul>
+      <details>
+        <summary>Rebooking and email tips</summary>
+        {tips.map(tip => <p key={tip.label}><strong>{tip.label}</strong> <small>{tip.hint}</small>
+          {tip.action && !tip.done && <button className="product-button" onClick={tip.action}>{tip.actionLabel}</button>}
+        </p>)}
+      </details>
       <div className="salon-metrics" data-testid="salon-metrics">
         {[
           ["completed30", metrics.completed30, "Completed visits, last 30 days"],

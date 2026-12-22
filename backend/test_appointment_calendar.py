@@ -50,6 +50,90 @@ class AppointmentTimeTests(unittest.TestCase):
             signed_session["security_version"] = 0
         return client
 
+    def test_mutations_share_provider_lock_and_confirm_after_unlock(self):
+        import value_receipt
+        from contextlib import contextmanager
+
+        owner = "owner@example.com"
+        events = []
+
+        @contextmanager
+        def record_lock(path):
+            if path == retainai.APPOINTMENTS_FILE:
+                events.append("lock")
+                yield
+                events.append("unlock")
+            else:
+                yield
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            retainai, "APPOINTMENTS_FILE", os.path.join(directory, "appointments.json")
+        ), patch.object(wa_appointments, "FILE_APPTS", retainai.APPOINTMENTS_FILE), patch.object(
+            value_receipt, "_locked", record_lock
+        ), patch.object(retainai, "load_users", return_value=_users()), patch.object(
+            retainai, "load_user_profile", return_value={}
+        ), patch.object(retainai, "load_leads", return_value={owner: [
+            {"id": "1", "email": "j@example.com"}
+        ]}), patch.object(retainai, "create_ics_file"), patch.object(
+            retainai, "_appointment_email_footer", return_value={"unsubscribe_url": "https://example.com"}
+        ), patch.object(retainai, "add_notification"), patch.object(
+            retainai, "send_email_with_template",
+            side_effect=lambda **kw: events.append(("confirm", len(retainai.load_appointments()[owner]))) or True,
+        ):
+            client = self._client()
+            url = "/api/appointments/" + owner
+            with patch.object(retainai, "load_appointments", side_effect=self._observe(
+                retainai.load_appointments, events, "read"
+            )), patch.object(retainai, "save_appointments", side_effect=self._observe(
+                retainai.save_appointments, events, "write"
+            )):
+                response = client.post(url, json={"lead_id": "1", "appointment_time": "2030-07-02T10:30"})
+                self.assertEqual(response.status_code, 201)
+                target = url + "/" + response.get_json()["appointment"]["id"]
+                self.assertEqual(client.put(target, json={"status": "completed"}).status_code, 200)
+                self.assertEqual(client.delete(target).status_code, 200)
+            cycle = ["lock", "read", "write", "unlock"]
+            self.assertEqual(events, cycle + ["read", ("confirm", 1)] + cycle * 2)
+            events.clear()
+            with retainai.app.app_context():
+                wa_appointments._add_appointment(owner, {"id": "wa"})
+                wa_appointments.mark_wa_auto_appointment_done(owner, "wa")
+                wa_appointments.delete_wa_auto_appointment(owner, "wa")
+            self.assertEqual(events, ["lock", "unlock"] * 3)
+
+    @staticmethod
+    def _observe(fn, events, name):
+        def observed(*args):
+            events.append(name)
+            return fn(*args)
+        return observed
+
+    def test_appointment_alerts_stay_read_and_hide_terminal_visits(self):
+        owner = "owner@example.com"
+        soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()
+        rows = [{"id": status, "status": status, "appointment_time": soon}
+                for status in ("scheduled", "completed", "canceled", "no_show", "no-show")]
+        rows.append({"id": "old", "done": True, "appointment_time": soon})
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            retainai, "NOTIFICATIONS_FILE", os.path.join(directory, "notifications.json")
+        ), patch.object(retainai, "load_users", return_value=_users()), patch.object(
+            retainai, "load_appointments", return_value={owner: rows}
+        ):
+            client = self._client()
+            url = "/api/notifications/" + owner
+            for _ in range(2):
+                retainai.add_notification(owner, "Appointment no-show", channel="appointment",
+                                          extra={"appointment_id": "no_show"})
+            def alerts():
+                return client.get(url).get_json()["notifications"]
+            self.assertCountEqual([n["appointment_id"] for n in alerts()], ["scheduled", "no_show", "no-show"])
+            for alert in alerts():
+                self.assertEqual(client.post(f"{url}/{alert['id']}/mark_read").status_code, 200)
+            self.assertTrue(all(n["read"] for n in alerts()))
+            rows[0]["status"] = "cancelled"
+            self.assertEqual(len(alerts()), 2)
+            self.assertEqual(client.post(url + "/appt_upcoming_unknown/mark_read").status_code, 404)
+
     def test_create_interprets_datetime_local_in_workspace_timezone(self):
         saved = {}
         users = _users()
@@ -80,6 +164,24 @@ class AppointmentTimeTests(unittest.TestCase):
         self.assertEqual(created["timezone"], "America/Toronto")
         self.assertEqual(created["status"], "scheduled")
         self.assertFalse(created["done"])
+
+    def test_rejected_confirmation_returns_a_warning_without_losing_the_booking(self):
+        with patch.object(retainai, "load_users", return_value=_users()), patch.object(
+            retainai, "load_leads", return_value={"owner@example.com": [{"id": "1", "email": "j@example.com"}]}
+        ), patch.object(retainai, "load_appointments", return_value={}), patch.object(
+            retainai, "save_appointments"
+        ) as save, patch.object(retainai, "create_ics_file"), patch.object(
+            retainai, "_appointment_email_footer", return_value={"unsubscribe_url": "https://example.com"}
+        ), patch.object(retainai, "send_email_with_template", side_effect=[False, OSError("offline")]), patch.object(
+            retainai, "add_notification"
+        ):
+            for attempt in (1, 2):
+                response = self._client().post("/api/appointments/owner@example.com",
+                                               json={"lead_id": "1", "appointment_time": "2030-07-02T10:30"})
+                self.assertEqual(save.call_count, attempt)
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.get_json()["confirmation_reason"], "delivery_failed")
+                self.assertIn("email service", response.get_json()["message"])
 
     def test_emailed_appointment_requires_business_before_any_side_effect(self):
         users = _users()
@@ -138,6 +240,21 @@ class AppointmentTimeTests(unittest.TestCase):
                 "2030-03-10T02:30:00",
                 "America/Toronto",
             )
+
+    def test_calendar_durations_use_elapsed_time_during_fall_back(self):
+        for offset, start, end in [("-04:00", "053000", "060000"), ("-05:00", "063000", "070000")]:
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as directory, patch.object(
+                retainai, "ICS_DIR", directory
+            ):
+                appointment = {"id": "a", "timezone": "America/Toronto", "duration": 30,
+                               "appointment_time": "2026-11-01T01:30:00" + offset}
+                filename = retainai.create_ics_file(appointment)
+                with open(os.path.join(directory, filename), encoding="utf-8") as handle:
+                    contents = handle.read()
+                self.assertIn(f"DTSTART:20261101T{start}Z", contents)
+                self.assertIn(f"DTEND:20261101T{end}Z", contents)
+                query = urllib.parse.urlparse(retainai.make_google_calendar_link(appointment)).query
+                self.assertEqual(urllib.parse.parse_qs(query)["dates"], [f"20261101T{start}Z/20261101T{end}Z"])
 
     def test_ics_and_google_link_represent_the_same_instant(self):
         appointment = {

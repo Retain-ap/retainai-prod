@@ -1,6 +1,7 @@
 """A cancelled or unpaid plan closes even when no Stripe webhook arrives."""
 
 import copy
+import datetime as dt
 import logging
 import os
 import tempfile
@@ -57,6 +58,46 @@ class SyncTests(unittest.TestCase):
         changed, user = self.sync(plan("canceled"))
         self.assertEqual((changed, user["status"], user["billing_status"]), (1, "inactive", "canceled"))
         self.assertEqual((user["stripe_subscription_id"], user["stripe_closed_subscription_ids"]), ("", ["sub_1"]))
+
+    def _grant(self, days_left, **fields):
+        until = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days_left)
+        self.users[EMAIL].update({
+            "status": "trial", "billing_status": "trial", "trial_eligible": True,
+            "trial_start": (until - dt.timedelta(days=retainai.TRIAL_DAYS)).isoformat(),
+            "trial_granted_until": until.isoformat(), **fields,
+        })
+
+    def test_a_closed_plan_never_ends_a_trial_the_owner_granted(self):
+        for status in ("unpaid", "incomplete_expired", "canceled"):
+            with self.subTest(status=status):
+                self.setUp()
+                self._grant(20)
+                _, user = self.sync(plan(status))
+                self.assertEqual((user["status"], user["billing_status"]), ("trial", status))
+                self.assertTrue(retainai._account_has_access(user))
+
+    def test_a_granted_trial_outlasts_the_retries_of_a_failed_payment(self):
+        self._grant(20)
+        _, user = self.sync(plan("past_due"))
+        self.assertEqual(user["status"], "active")
+        _, user = self.sync(plan("unpaid"))
+        self.assertEqual(user["status"], "trial")
+        self.assertTrue(retainai._account_has_access(user))
+
+    def test_a_grant_made_before_its_end_date_was_stored_still_counts(self):
+        self._grant(20)
+        self.users[EMAIL].pop("trial_granted_until")
+        self.assertEqual(self.sync(plan("unpaid"))[1]["status"], "trial")
+
+    def test_an_expired_grant_does_not_keep_a_closed_plan_open(self):
+        self._grant(-1)
+        _, user = self.sync(plan("unpaid"))
+        self.assertEqual(user["status"], "inactive")
+        self.assertFalse(retainai._account_has_access(user))
+
+    def test_a_grant_never_overrides_a_suspension(self):
+        self._grant(20, access_status="suspended")
+        self.assertFalse(retainai._account_has_access(self.sync(plan("unpaid"))[1]))
 
     def test_an_unpaid_plan_closes_and_reopens_once_paid(self):
         _, user = self.sync(plan("unpaid"))

@@ -14,7 +14,8 @@ import square_bookings as sq
 import value_receipt as vr
 from oauth_state import consume_oauth_state, issue_oauth_state
 from secret_store import decrypt_secret, encrypt_secret
-from storage import DATA_ROOT, load_user_leads
+from storage import DATA_ROOT
+from contact_email import load_user_leads
 
 square_bp = Blueprint("square", __name__)
 CONNECTIONS_FILE = os.path.join(DATA_ROOT, "square_connections.json")
@@ -243,7 +244,13 @@ def square_sync():
     except vr.EvidenceStoreError:
         return jsonify({"error": "Square connection details can't be read right now."}), 503
 
-    by_email, by_phone = sq.contact_index(load_user_leads(workspace))
+    contacts = load_user_leads(workspace)
+    by_email, by_phone = sq.contact_index(contacts)
+    by_id = {str(c.get("id")): c for c in contacts if isinstance(c, dict)}
+    # Avoid customer lookups for linked bookings. Recheck under the write lock.
+    # A client deleted and added again has a new ID, so match those once more.
+    known = {r.get("square_booking_id"): str(r.get("lead_id")) in by_id
+             for r in core.load_appointments().get(workspace, []) if isinstance(r, dict)}
     timezone_name = ctx["timezone"]
     customers, lookups = {}, 0
     results = {"read": len(bookings), "imported": 0, "updated": 0, "unchanged": 0, "unmatched": 0,
@@ -255,24 +262,23 @@ def square_sync():
         if not status:
             results["skipped"] += 1
             continue
+        if known.get(booking["id"]):
+            mapped.append((booking, status, None))
+            continue
         customer_id = str(booking.get("customer_id") or "")
         if customer_id and customer_id not in customers:
             if lookups >= sq.MAX_CUSTOMER_LOOKUPS:
-                results["lookup_limit"] += 1
+                if booking["id"] in known:
+                    mapped.append((booking, status, None))
+                else:
+                    results["lookup_limit"] += 1
                 continue
             lookups += 1
             try:
                 customers[customer_id] = client.get_customer(token, customer_id)
             except sq.SquareError:
                 customers[customer_id] = {}
-        lead = sq.match_contact(customers.get(customer_id) or {}, by_email, by_phone)
-        if not lead:
-            # Only existing contacts are updated; nobody is added from Square.
-            results["unmatched"] += 1
-            continue
-        appointment = sq.to_appointment(booking, lead, workspace=workspace, timezone_name=timezone_name, status=status)
-        appointment["square_synced_status"] = status
-        mapped.append(appointment)
+        mapped.append((booking, status, sq.match_contact(customers.get(customer_id) or {}, by_email, by_phone)))
 
     appointments_path = os.path.join(DATA_ROOT, "appointments.json")
     with vr._locked(appointments_path):
@@ -280,8 +286,18 @@ def square_sync():
         all_appointments = core.load_appointments() or {}
         rows = list(all_appointments.get(workspace) or [])
         index = {str(row.get("square_booking_id")): i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("square_booking_id")}
-        for appointment in mapped:
-            position = index.get(appointment["square_booking_id"])
+        for booking, status, lead in mapped:
+            position = index.get(booking["id"])
+            if position is not None:
+                row = rows[position]
+                lead = by_id.get(str(row.get("lead_id"))) or lead or {
+                    "id": row.get("lead_id"), "email": row.get("lead_email"), "name": row.get("lead_full_name")
+                }
+            if not lead:
+                results["unmatched"] += 1
+                continue
+            appointment = sq.to_appointment(booking, lead, workspace=workspace, timezone_name=timezone_name, status=status)
+            appointment["square_synced_status"] = status
             if position is None:
                 rows.append(appointment)
                 index[appointment["square_booking_id"]] = len(rows) - 1
@@ -289,7 +305,7 @@ def square_sync():
                 continue
             existing = rows[position]
             merged = _merge_owner_edits(existing, appointment)
-            fields = ("status", "appointment_time", "duration", "square_version", "square_status", "lead_id", "timezone")
+            fields = ("status", "appointment_time", "duration", "lead_email", "square_version", "square_status", "lead_id", "timezone")
             if all(existing.get(field) == merged.get(field) for field in fields):
                 results["unchanged"] += 1
                 if existing.get("square_synced_status") != merged.get("square_synced_status"):

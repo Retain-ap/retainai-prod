@@ -1102,11 +1102,11 @@
     },
     {
       "file": "src/components/LeadsDashboard.test.jsx",
-      "name": "Import Leads asks for a source before navigating or authorizing"
+      "name": "Import clients asks for a source before navigating or authorizing"
     },
     {
       "file": "src/components/LeadsDashboard.test.jsx",
-      "name": "Escape cancels without navigating and returns focus to Import Leads"
+      "name": "Escape cancels without navigating and returns focus to Import clients"
     },
     {
       "file": "src/components/LeadsDashboard.test.jsx",
@@ -1150,15 +1150,15 @@
     },
     {
       "file": "src/components/OnboardingGuide.test.jsx",
-      "name": "starts collapsed on phones and remembers when it is opened"
+      "name": "one setup card comes first, opens the right tabs and reflects actual connections"
     },
     {
       "file": "src/components/OnboardingGuide.test.jsx",
-      "name": "starts collapsed on larger screens too and can be minimized again"
+      "name": "skip and hide persist per owner and required steps alone finish setup"
     },
     {
       "file": "src/components/OnboardingGuide.test.jsx",
-      "name": "collapses on phones after a step opens its screen"
+      "name": "completed workspaces have no setup checklist"
     },
     {
       "file": "src/components/ProtectedRoute.test.jsx",

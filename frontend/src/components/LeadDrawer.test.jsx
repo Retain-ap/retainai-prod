@@ -2,6 +2,57 @@ import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LeadDrawer from "./LeadDrawer";
+import LeadModal from "./LeadModal";
+
+test("retired recordings keep real text in the editor and drawer without demo transcripts", () => {
+  const lead = { id: "1", name: "Jamie", phone: "4165551111", updates: [
+    { type: "voice", audioUrl: "blob:old", transcript: "Voice note transcribed (demo)." },
+    { type: "voice", transcript: "Please call after lunch" },
+  ] };
+  const onSave = vi.fn();
+  const { unmount } = render(<LeadModal lead={lead} tags={[]} onSave={onSave} />);
+  expect(screen.queryByRole("button", { name: /voice|record/i })).not.toBeInTheDocument();
+  expect(screen.queryByText(/demo/i)).not.toBeInTheDocument();
+  expect(screen.getByText("Please call after lunch")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Add Update/ }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Update" }), { target: { value: "A new note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(onSave.mock.calls[0][0].updates).toEqual([...lead.updates, expect.objectContaining({
+    id: expect.any(String), type: "note", text: "A new note",
+  })]);
+  unmount();
+  render(<LeadDrawer lead={lead} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+  expect(screen.queryByText(/demo/i)).not.toBeInTheDocument();
+  expect(screen.getByText("Please call after lunch")).toBeInTheDocument();
+});
+
+test.each(["", "people_123@google.local"])("phone-only client with email %s can be edited", email => {
+  const onSave = vi.fn();
+  render(<LeadModal lead={{ id: "p", phone: "4165551111", email }} tags={[]} onSave={onSave} />);
+  expect(screen.getByPlaceholderText("Email")).toHaveValue("");
+  fireEvent.change(screen.getByPlaceholderText("Phone Number"), { target: { value: "4165552222" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: "p", email: "", phone: "4165552222" }));
+});
+
+test.each([[[]], [[{ type: "note", text: "Existing", date: "2025-01-01" }]]])(
+  "a phone edit preserves legacy visit details alongside updates %#",
+  (updates) => {
+    const lead = { id: "1", name: "Jamie", email: "j@example.com", notes: "Visit details", updates };
+    const onSave = vi.fn();
+    const { unmount } = render(<LeadModal lead={lead} tags={[]} onSave={onSave} />);
+    fireEvent.change(screen.getByPlaceholderText("Phone Number"), { target: { value: "4165552222" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave.mock.calls[0][0]).toMatchObject({ phone: "4165552222", notes: lead.notes, updates });
+    unmount();
+    render(<LeadDrawer lead={onSave.mock.calls[0][0]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+    expect(screen.getByText("Visit details")).toBeInTheDocument();
+    expect(screen.queryAllByText("Existing")).toHaveLength(updates.length);
+  }
+);
 
 test("does not claim a reminder was saved when the parent persistence rejects", async () => {
   const onUpdateLead = vi.fn().mockRejectedValue(new Error("storage unavailable"));
@@ -132,4 +183,17 @@ describe("without a dashboard save handler", () => {
     posts.forEach((post) => expect(post.body.leads).toEqual([otherContact]));
     warn.mockRestore();
   });
+});
+
+test("a failed address offers the workspace owner the client editor", () => {
+  const edit = vi.fn();
+  render(<LeadDrawer user={{ role: "owner" }} lead={{
+    id: "c", email: "old@example.test", name: "Avery", email_consent_status: "confirmed",
+    email_delivery: { reason: "The email was returned." },
+  }} onEdit={edit} />);
+  expect(screen.getByText("Email isn't reaching this client")).toBeVisible();
+  expect(screen.getByText("The email was returned.")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Email" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Correct email address" }));
+  expect(edit).toHaveBeenCalled();
 });

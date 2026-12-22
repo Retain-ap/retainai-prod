@@ -1,8 +1,9 @@
 // src/components/Messages.jsx
+import { bookingConfirmationWarning } from "./appointmentStatus";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SiWhatsapp } from "react-icons/si";
 import { API_BASE } from "../config";
-import { getWorkspaceEmail } from "../workspaceIdentity";
+import { getWorkspaceEmail, getWorkspaceCapabilities } from "../workspaceIdentity";
 import { BUSINESS_PROFILE_MESSAGE, BUSINESS_PROFILE_REQUIRED, BUSINESS_SETTINGS_PATH, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
 import {
   addDaysToDateKey,
@@ -475,7 +476,7 @@ function friendlyLabelForKind(kind, i, templateName = "") {
 
   switch (kind) {
     case "lead_name":
-      return "Lead first name";
+      return "Client first name";
     case "user_name":
       return "Your name";
     case "business":
@@ -740,7 +741,7 @@ function buildSmartAutofillValues(expectedParams, paramKinds, context) {
 }
 
 /** ===== COMPONENT ===== */
-export default function Messages({ user, leads = [], defaultTemplate = "", language = "en", onOpenBusinessSettings }) {
+export default function Messages({ user, leads = [], defaultTemplate = "", language = "en", onOpenBusinessSettings, onOpenIntegrations, onAddClient }) {
   const API = (() => {
     const env = (v) => (v && v.trim()) || "";
     const fromEnv =
@@ -947,7 +948,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
     canFreeText: false,
     canTemplate: false,
     templateApproved: false,
-    templateStatus: "UNKNOWN",
+    templateStatus: "",
   });
 
   useLayoutEffect(() => {
@@ -956,7 +957,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       canFreeText: false,
       canTemplate: false,
       templateApproved: false,
-      templateStatus: "UNKNOWN",
+      templateStatus: "",
     });
   }, [activeThreadKey]);
 
@@ -981,7 +982,10 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         const j = await r.json();
         if (!r.ok) throw new Error(j?.error || `WhatsApp health check failed (${r.status})`);
         if (!stop) setHealth(j);
-      } catch {}
+      } catch {
+        // One failed check must not hide a working conversation or a draft.
+        if (!stop) setHealth((current) => current || { unavailable: true });
+      }
     };
     loadHealth();
     const timer = setInterval(loadHealth, 15000);
@@ -1087,7 +1091,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         canFreeText: !!d.canFreeText,
         canTemplate: !!d.canTemplate,
         templateApproved: !!d.templateApproved,
-        templateStatus: String(d.templateStatus || "UNKNOWN").toUpperCase(),
+        templateStatus: String(d.templateStatus || "").toUpperCase(),
       });
     } catch {}
   };
@@ -1243,7 +1247,8 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
 
   const conversationHistory = useMemo(() => buildConversationHistory(thread, 8), [thread]);
 
-  const canSendBase = Boolean(API && workspaceEmail && lead?.id && toE164);
+  const disconnected = health?.graph_ok === false || health?.unavailable;
+  const canSendBase = Boolean(!disconnected && API && workspaceEmail && lead?.id && toE164);
 
   const reconcileReplies = async () => {
     if (!API || !lead?.id || reconciling) return;
@@ -1263,10 +1268,10 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         setUnmatchedCount((count) => Math.max(0, count - data.matched_count));
         setThreadSync((current) => ({ ...current, lastAt: null }));
       } else {
-        setBanner("No quarantined reply matches this contact's phone number.");
+        setBanner("No other replies match this client’s phone number.");
       }
     } catch (error) {
-      setBanner(error?.message || "Could not match replies.");
+      setBanner("We couldn’t match replies. Please try again.");
     } finally {
       setReconciling(false);
     }
@@ -1372,7 +1377,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (activeThreadKeyRef.current === appointmentThreadKey) {
-          setBanner(j?.error || `Failed to add appointment (${res.status})`);
+          setBanner("We couldn’t add the appointment. Check the details and try again.");
         }
         return;
       }
@@ -1387,7 +1392,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         ping("appointments:changed");
         return;
       }
-      setBanner(j.confirmation_reason ? j.message : `Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
+      setBanner(bookingConfirmationWarning(j) || `Appointment added for ${suggestionSnapshot.date} at ${suggestionSnapshot.time}.`);
       markConsumed(suggestionSnapshot);
       setSuggestion(null);
       ping("appointments:changed");
@@ -1415,7 +1420,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       }, 250);
     } catch (e) {
       if (activeThreadKeyRef.current === appointmentThreadKey) {
-        setBanner(e.message || "Failed to add appointment.");
+        setBanner("Check your calendar before trying again.");
       }
     } finally {
       setSuggestionSaving(false);
@@ -1464,7 +1469,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         }
 
         if (!gate.templateApproved) {
-          setBanner(`This template is not approved for sending right now (${gate.templateStatus}).`);
+          setBanner("Choose an approved template to send this message.");
           setLoading(false);
           return;
         }
@@ -1514,7 +1519,8 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
 
       if (!res.ok || !data.ok) {
         if (isStillActiveThread()) {
-          setBanner(data?.error || `Send failed (${res.status})`);
+          setBanner(res.status === 403 ? "This client can’t receive WhatsApp messages."
+            : "WhatsApp couldn’t send your message. Check the number and try again.");
           setThread((prev) => prev.filter((m) => !m?._optimistic));
         }
         return;
@@ -1533,7 +1539,9 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       }
 
       if (!isStillActiveThread()) return;
-      setBanner(data.mode === "template" ? "Template sent successfully." : null);
+      setBanner(data.saved === false
+        ? "Message sent but not saved. Please don’t send it again."
+        : data.mode === "template" ? "Template sent successfully." : null);
       localStorage.setItem("retainai:onboarding-test-message", "1");
       setInput("");
 
@@ -1566,7 +1574,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
       }, 250);
     } catch (e) {
       if (isStillActiveThread()) {
-        setBanner(e.message || "Send failed.");
+        setBanner("We couldn’t confirm the send. Check WhatsApp before trying again.");
         setThread((prev) => prev.filter((m) => !m?._optimistic));
       }
     } finally {
@@ -1612,7 +1620,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
         // The typed reply stays in the box and is held while Settings is open.
         // A marker, not markup: the Settings link is rendered from current state,
         // so it holds the reply as it is when clicked, edits included.
-        setBanner({ kind: BUSINESS_PROFILE_REQUIRED, message: String(j.error || BUSINESS_PROFILE_MESSAGE) });
+        setBanner({ kind: BUSINESS_PROFILE_REQUIRED, message: BUSINESS_PROFILE_MESSAGE });
         return;
       }
       const rawDraft = j?.reply ? cleanAIText(j.reply) : fallback;
@@ -1670,8 +1678,10 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
   /** --- UI when no leads --- */
   if (!Array.isArray(leads) || !leads.length) {
     return (
-      <div style={{ width: "100%", minHeight: "100vh", background: C.bg }}>
-        <div style={{ color: C.sub, padding: 18 }}>Add a lead with a WhatsApp number to start chatting.</div>
+      <div className="messages-page messages-setup">
+        <h2>Message your clients</h2>
+        <p>Add your first client to start a conversation.</p>
+        <button style={btn("primary")} onClick={onAddClient}>Add a client</button>
       </div>
     );
   }
@@ -1714,6 +1724,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
 
           <div style={{ padding: 10, borderBottom: `1px solid ${C.border}` }}>
             <input
+              aria-label="Search clients"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search..."
@@ -1731,7 +1742,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
           </div>
 
           <div style={{ overflowY: "auto", flex: 1 }}>
-            {unmatchedCount > 0 && (
+            {!disconnected && lead && (
               <div
                 style={{
                   margin: 10,
@@ -1744,7 +1755,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                   lineHeight: 1.45,
                 }}
               >
-                {unmatchedCount} inbound WhatsApp {unmatchedCount === 1 ? "reply needs" : "replies need"} contact matching.
+                {unmatchedCount > 0 && "Some replies need matching."}
                 <button
                   type="button"
                   onClick={reconcileReplies}
@@ -1761,7 +1772,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                     cursor: "pointer",
                   }}
                 >
-                  {reconciling ? "Matching…" : "Match replies to open contact"}
+                  {reconciling ? "Matching…" : "Check for earlier replies"}
                 </button>
               </div>
             )}
@@ -1851,21 +1862,16 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
             border: `1px solid ${C.border}`,
             borderRadius: 12,
             height: PANEL_H,
-            display: "grid",
-            gridTemplateRows: suggestion
-              ? gate.inside24h
-                ? "56px auto 1fr auto"
-                : "56px auto auto 1fr auto"
-              : gate.inside24h
-              ? "56px 1fr auto"
-              : "56px auto 1fr auto",
-            overflow: "hidden",
+            display: "flex",
+            flexDirection: "column",
+            overflowY: "auto",
           }}
         >
           {/* Header */}
           <div
             style={{
-              height: 56,
+              minHeight: 56,
+              flexWrap: "wrap",
               display: "flex",
               alignItems: "center",
               gap: 10,
@@ -1892,23 +1898,12 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
               {initials(lead?.name, lead?.email)}
             </div>
 
-            <div style={{ minWidth: 0 }}>
+            <div style={{ minWidth: 0, flex: "1 1 160px", overflowWrap: "anywhere" }}>
               <div style={{ fontWeight: 800 }}>{lead?.name || lead?.email}</div>
               <div style={{ fontSize: 12, color: C.sub }}>{fmtNA(lead?.phone || lead?.whatsapp)}</div>
             </div>
 
             <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <Pill
-                color={threadSync.ok && health?.graph_ok ? C.wa : "#ff8a8a"}
-                text={
-                  !threadSync.ok
-                    ? "RetainAI sync issue"
-                    : health?.graph_ok
-                    ? "Meta connected"
-                    : "Meta action needed"
-                }
-              />
-
               <button
                 onClick={() => setShowAutoLog((s) => !s)}
                 style={{
@@ -1926,20 +1921,26 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                 Automation sends ({autoLog.length})
               </button>
 
-              <Pill
-                color={gate.inside24h ? C.wa : C.accent}
-                text={
-                  gate.inside24h
-                    ? "Inside 24h session"
-                    : gate.templateApproved
-                    ? "Outside 24h · template ready"
-                    : `Outside 24h (${gate.templateStatus})`
-                }
-              />
             </div>
           </div>
 
-          {!threadSync.ok && (
+          {disconnected && (
+            <div className="messages-setup">
+              <h2>{health.unavailable ? "We couldn’t check WhatsApp" : "WhatsApp isn’t connected"}</h2>
+              <p>Send appointment details and keep client replies together in one conversation.</p>
+              {getWorkspaceCapabilities(user).isWorkspaceOwner ? (
+                <button style={btn("primary")} onClick={onOpenIntegrations}>Open Settings → Integrations</button>
+              ) : (
+                <p>Ask your workspace owner to connect WhatsApp.</p>
+              )}
+              <div className="messages-alternatives">
+                {lead?.email && !lead.email_delivery && <a href={`mailto:${lead.email}`}>Email client</a>}
+                {lead?.phone && <a href={`sms:${String(lead.phone).replace(/[^+0-9]/g, "")}`}>Text client</a>}
+              </div>
+            </div>
+          )}
+
+          {!disconnected && !threadSync.ok && (
             <div
               style={{
                 padding: "9px 12px",
@@ -1950,60 +1951,11 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                 fontWeight: 700,
               }}
             >
-              WhatsApp replies are not syncing right now: {threadSync.error}
+              We couldn’t refresh replies. Please try again shortly.
             </div>
           )}
 
-          {threadSync.ok && health && !health.graph_ok && (
-            <div
-              style={{
-                padding: "9px 12px",
-                background: "rgba(255, 96, 96, 0.10)",
-                borderBottom: "1px solid rgba(255, 96, 96, 0.24)",
-                color: "#ffb1b1",
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              RetainAI is online, but Meta rejected the WhatsApp connection.{" "}
-              {health.graph_error || "Check WHATSAPP_TOKEN and WHATSAPP_PHONE_ID in Render, then redeploy."}
-            </div>
-          )}
-
-          {threadSync.ok && health?.graph_ok && !health?.webhook_last_seen_at && (
-            <div
-              style={{
-                padding: "9px 12px",
-                background: "rgba(247, 203, 83, 0.09)",
-                borderBottom: "1px solid rgba(247, 203, 83, 0.22)",
-                color: "#f7d978",
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              Sending is connected, but Meta has not delivered a webhook yet. Confirm the callback URL and the
-              WhatsApp messages subscription in Meta Developer settings.
-            </div>
-          )}
-
-          {threadSync.ok && health?.graph_ok && (!health?.has_app_secret || health?.last_signature_rejected_at) && (
-            <div
-              style={{
-                padding: "9px 12px",
-                background: "rgba(255, 96, 96, 0.10)",
-                borderBottom: "1px solid rgba(255, 96, 96, 0.24)",
-                color: "#ffb1b1",
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              Incoming replies are being blocked by webhook security. Ensure META_APP_SECRET is the Meta app secret
-              for this WhatsApp app, then redeploy the backend.
-            </div>
-          )}
-
-          {/* Template controls */}
-          {!gate.inside24h && (
+          {!disconnected && !gate.inside24h && (
             <div
               style={{
                 display: "flex",
@@ -2029,7 +1981,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                     Send approved template
                   </div>
                   <div style={{ color: C.sub, fontSize: 12, marginTop: 3 }}>
-                    Required outside the 24-hour WhatsApp session.
+                    After 24 hours without a client reply, WhatsApp requires an approved template.
                   </div>
                 </div>
 
@@ -2154,6 +2106,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                           {friendlyLabelForKind(paramKinds?.[i], i, templateName)}
                         </label>
                         <input
+                          aria-label={friendlyLabelForKind(paramKinds?.[i], i, templateName)}
                           value={paramValues?.[i] ?? ""}
                           onChange={(e) => {
                             const v = e.target.value;
@@ -2191,7 +2144,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                   }}
                 >
                   <div style={{ color: C.sub, fontSize: 11, marginBottom: 6, fontWeight: 700 }}>
-                    What the lead will receive
+                    What the client will receive
                   </div>
                   <div style={{ color: C.text, fontSize: 13, lineHeight: 1.45, whiteSpace: "pre-wrap" }}>
                     {templatePreview || "Complete the fields above to preview the final message."}
@@ -2213,7 +2166,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
               }}
             >
               {autoLog.length === 0 ? (
-                <div style={{ color: C.sub, fontSize: 12 }}>No automation messages yet for this lead.</div>
+                <div style={{ color: C.sub, fontSize: 12 }}>No automated messages yet for this client.</div>
               ) : (
                 autoLog
                   .slice()
@@ -2292,6 +2245,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
 
           {/* Thread */}
           <div
+            className="messages-history"
             ref={chatRef}
             style={{
               overflowY: "auto",
@@ -2303,7 +2257,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
               paddingBottom: 110,
             }}
           >
-            {thread.length === 0 && (
+            {!disconnected && thread.length === 0 && (
               <div style={{ textAlign: "center", color: C.sub, marginTop: 8 }}>
                 No messages yet. Say hello 👋
               </div>
@@ -2322,7 +2276,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
           </div>
 
           {/* Composer */}
-          <div style={{ background: C.panel, borderTop: `1px solid ${C.border}` }}>
+          {!disconnected && <div style={{ background: C.panel, borderTop: `1px solid ${C.border}` }}>
             {banner && (
               <div
                 style={{
@@ -2350,7 +2304,7 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                       Add business name in Settings
                     </a>
                   </span>
-                ) : banner}
+                ) : <span role="status">{banner}</span>}
               </div>
             )}
 
@@ -2368,15 +2322,15 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                 </div>
               )}
 
-              <div style={{ display: "flex", gap: 10 }}>
-                <textarea
+              <div className="messages-compose" style={{ display: "flex", gap: 10 }}>
+                <textarea aria-label="Message"
                   rows={3}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={onKeyDown}
                   placeholder={
                     !toE164
-                      ? "No WhatsApp number on this lead"
+                      ? "No WhatsApp number for this client"
                       : gate.inside24h
                       ? "Type a message... (Ctrl/⌘ + Enter to send)"
                       : hasTemplateParams
@@ -2418,30 +2372,10 @@ export default function Messages({ user, leads = [], defaultTemplate = "", langu
                 </button>
               </div>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </div>
-  );
-}
-
-function Pill({ color, text }) {
-  return (
-    <span
-      style={{
-        background: "transparent",
-        color,
-        border: `1px solid ${color}`,
-        padding: "6px 10px",
-        borderRadius: 999,
-        fontSize: 12,
-        fontWeight: 800,
-        whiteSpace: "nowrap",
-        lineHeight: 1.1,
-      }}
-    >
-      {text}
-    </span>
   );
 }
 
@@ -2542,7 +2476,8 @@ function Bubble({ from, direction, text, time, status, renderedTemplate }) {
                 minute: "2-digit",
               })
             : ""}
-          {you && status ? ` · ${String(status).replaceAll("_", " ")}` : ""}
+          {you && ({ sent: " · Sent", sent_request: " · Sent", automation_sent: " · Sent",
+            delivered: " · Delivered", read: " · Read", failed: " · Failed" }[status] || "")}
         </div>
       </div>
     </div>

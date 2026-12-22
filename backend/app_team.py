@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from flask import Blueprint, request, jsonify, session
 from werkzeug.security import generate_password_hash
-from sendgrid import SendGridAPIClient
+from mail_client import SendGridAPIClient
 from sendgrid.helpers.mail import Email, Mail
 
 from storage import load_users, save_users, delete_users, DATA_ROOT
@@ -154,7 +154,8 @@ def _all_members(users: dict, org_email: str) -> list:
     for key, rec in users.items():
         if not (isinstance(key, str) and key.startswith("user::") and isinstance(rec, dict)):
             continue
-        email = _norm(rec.get("email") or key.split("user::", 1)[-1])
+        # SQLite stores the mirror key itself in the email field.
+        email = _norm(key.removeprefix("user::"))
         if not email or email in seen:
             continue
         if _norm(rec.get("org_id")) != org_email:
@@ -169,7 +170,7 @@ def _all_members(users: dict, org_email: str) -> list:
     for key, rec in users.items():
         if not isinstance(key, str) or key.startswith("user::") or not isinstance(rec, dict):
             continue
-        email = _norm(rec.get("email") or key)
+        email = _norm(key)
         role = (rec.get("role") or "").lower()
         if email in seen or role not in VALID_ROLES:
             continue

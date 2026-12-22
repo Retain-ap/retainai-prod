@@ -6,6 +6,7 @@ import MarketingPage from "./pages/MarketingPage";
 import publicContent from "./publicContent.json";
 import Login from "./components/Login";
 import Signup from "./components/Signup";
+import SignOutGate from "./components/SignOutGate";
 import ProtectedRoute from "./components/ProtectedRoute";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
@@ -46,6 +47,24 @@ const CrmDashboard = lazy(() =>
       throw error;
     })
 );
+
+export class WorkspaceBoundary extends React.Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="auth-gate" role="alert">
+      <h1>Your workspace couldn't open</h1>
+      <p>Check your connection and reload the page.</p>
+      <button type="button" className="auth-gate-retry" style={{ minHeight: 44 }}
+        onClick={() => window.location.reload()}>Reload</button>
+    </main>;
+  }
+}
 
 function WorkspaceLoading() {
   return (
@@ -191,16 +210,18 @@ export function AppRoutes() {
       <Route path="/partners" element={<Partners />} />
       <Route path="/lost-revenue-scan" element={<LostRevenueScan />} />
       <Route path="/r/:code" element={<ReferralRedirect />} />
-      <Route path="/login" element={<Login />} />
+      <Route path="/login" element={<SignOutGate><Login /></SignOutGate>} />
       <Route path="/signup" element={<Signup />} />
       <Route
         path="/app/*"
         element={
-          <Suspense fallback={<WorkspaceLoading />}>
-            <ProtectedRoute>
-              <CrmDashboard />
-            </ProtectedRoute>
-          </Suspense>
+          <WorkspaceBoundary>
+            <Suspense fallback={<WorkspaceLoading />}>
+              <ProtectedRoute>
+                <CrmDashboard />
+              </ProtectedRoute>
+            </Suspense>
+          </WorkspaceBoundary>
         }
       />
       <Route path="/accept-invite" element={<AcceptInvite />} /> {/* ← added */}

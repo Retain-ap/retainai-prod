@@ -12,7 +12,10 @@ from uuid import uuid4
 from flask import Blueprint, Response, jsonify, request, send_file, session
 from werkzeug.security import generate_password_hash
 
-from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_leads, load_users, save_users
+from app_team import _all_members
+from contact_email import load_leads
+from export_privacy import clean_export
+from storage import DATA_ROOT, SQLITE_PATH, USE_SQLITE, load_users, save_users
 
 
 owner_bp = Blueprint("owner_bp", __name__)
@@ -221,14 +224,7 @@ def _account_row(email, record, leads_by_user, users):
     leads = leads_by_user.get(email, []) if isinstance(leads_by_user, dict) else []
     if not isinstance(leads, list):
         leads = []
-    team_count = sum(
-        1
-        for key, member in users.items()
-        if str(key).startswith("user::")
-        and isinstance(member, dict)
-        and _norm(member.get("org_id")) == email
-        and _norm(key.replace("user::", "")) != email
-    )
+    team_count = len(_all_members(users, email)) - 1
     trial_start = _parse_datetime(record.get("trial_start"))
     trial_end = (
         trial_start + datetime.timedelta(days=14) if trial_start else None
@@ -304,29 +300,15 @@ def _account_row(email, record, leads_by_user, users):
 
 
 def _safe_account_export(target, account, users, leads):
-    blocked = {
-        "password", "password_hash", "google_refresh_token", "meta_access_token",
-        "whatsapp_token", "access_token", "refresh_token", "totp_secret",
-        "two_factor_secret",
-    }
-    clean = lambda record: {
-        key: value
-        for key, value in record.items()
-        if key not in blocked and "token" not in key.lower() and "secret" not in key.lower()
-    }
-    team = [
-        clean(member)
-        for member in users.values()
-        if isinstance(member, dict) and _norm(member.get("org_id")) == target
-    ]
-    return {
+    team = _all_members(users, target)
+    return clean_export({
         "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "workspace": target,
-        "profile": clean(account),
+        "profile": account,
         "team": team,
         "contacts": leads.get(target, []) if isinstance(leads, dict) else [],
         "notice": "Credentials, session data, encryption secrets and access tokens are excluded.",
-    }
+    })
 
 
 @owner_bp.get("/api/owner/access")
@@ -586,9 +568,10 @@ def owner_account_action(email):
         details["access_restored"] = True
     elif action == "extend_trial":
         days = max(1, min(int(data.get("days") or 7), 90))
-        account["trial_start"] = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=14 - days)
-        ).isoformat()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        account["trial_start"] = (now - datetime.timedelta(days=14 - days)).isoformat()
+        # Stripe closing an old plan must not end these days early.
+        account["trial_granted_until"] = (now + datetime.timedelta(days=days)).isoformat()
         # This is an explicit platform-owner override. Accounts that already
         # consumed a trial remain ineligible unless we deliberately restore
         # eligibility here, which previously made this action appear to work
@@ -738,7 +721,11 @@ def owner_health():
             completed_runs += bool(run.get("done"))
             active_runs += not bool(run.get("done"))
             failed_runs += bool(run.get("error") or run.get("failure_reason"))
+    import email_suppressions
+    suppression_check = email_suppressions.diagnostic(DATA_ROOT)
+    checks["email_suppressions"] = suppression_check["ok"]
     diagnostics = [
+        suppression_check,
         {"key": "backend", "label": "Backend", "ok": True, "detail": f"Online for {int(time.time() - OWNER_MODULE_STARTED_AT)} seconds", "action": "No action required."},
         {"key": "database", "label": "Database", "ok": database_ok, "detail": "Connection verified" if database_ok else "Connection failed", "action": "Check DATABASE_URL and the persistent database service."},
         {"key": "disk", "label": "Persistent disk", "ok": disk_ok, "detail": DATA_ROOT, "action": "Attach a writable Render disk and set DATA_ROOT to its mount path."},

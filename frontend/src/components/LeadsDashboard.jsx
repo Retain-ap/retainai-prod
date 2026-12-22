@@ -1,11 +1,13 @@
+import FeedNotice, { unavailable } from "./FeedNotice";
+import { clientActivity } from "./clientActivity";
 // src/components/LeadsDashboard.jsx
 import React, { useMemo, useState } from "react";
 import LeadDrawer from "./LeadDrawer";
 import ImportSourceChooser from "./ImportSourceChooser";
 import { importSourcePath } from "./contactImportSources";
 
-export default function LeadsDashboard({
-  leads,
+export default function LeadsDashboard({ clientFeed, appointmentFeed,
+  leads, appointments, attentionOnly, onAttention, onShowAll,
   loading,
   onAddLead,
   onEditLead,
@@ -38,16 +40,22 @@ export default function LeadsDashboard({
   };
 
   // Filtered leads
+  const zone = appointmentFeed?.timezone || user?.timezone;
+  const activity = useMemo(() => clientActivity(leads, appointments, zone), [leads, appointments, zone]);
+  // Match the row's label; a saved status can be weeks old.
+  const drawerActivity = activity.get(leads.find(lead => lead.id === drawerLead?.id));
+  const attention = useMemo(() => leads.filter(lead => activity.get(lead).status !== "active"), [leads, activity]);
   const filteredLeads = useMemo(() => {
-    if (!search) return leads;
+    const rows = attentionOnly ? attention : leads;
+    if (!search) return rows;
     const q = search.toLowerCase();
-    return leads.filter((lead) =>
+    return rows.filter((lead) =>
       [lead.name, lead.email, ...(lead.tags || [])]
         .join(" ")
         .toLowerCase()
         .includes(q)
     );
-  }, [leads, search]);
+  }, [leads, search, attention, attentionOnly]);
 
   // --- Action Button Style ---
   const actionBtnStyle = {
@@ -55,7 +63,8 @@ export default function LeadsDashboard({
     color: UI.TEXT,
     border: "1px solid #2e2e2e",
     borderRadius: 10,
-    padding: "12px 28px",
+    padding: "10px 14px",
+    minHeight: 44,
     fontWeight: 800,
     fontSize: 16,
     cursor: "pointer",
@@ -75,6 +84,7 @@ export default function LeadsDashboard({
 
   return (
     <div style={{ width: "100%", minHeight: "100vh", position: "relative", background: "transparent" }}>
+      <FeedNotice clientFeed={clientFeed} appointmentFeed={appointmentFeed} />
       {/* Top bar */}
       <div
         style={{
@@ -98,12 +108,13 @@ export default function LeadsDashboard({
             outline: "none",
             boxSizing: "border-box",
           }}
+          aria-label="Search clients"
           placeholder="Search by name, email, tag..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
 
-        <div style={{ display: "flex", gap: 10 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
           <button
             style={actionBtnStyle}
             onMouseEnter={(e) => (e.currentTarget.style.borderColor = "#3a3a3a")}
@@ -112,11 +123,11 @@ export default function LeadsDashboard({
             onMouseUp={(e) => (e.currentTarget.style.transform = "translateY(0)")}
             onClick={() => setChoosingImportSource(true)}
             type="button"
-            title="Choose where to import your contacts from"
+            title="Choose where to import your clients from"
             aria-haspopup="dialog"
             aria-expanded={choosingImportSource}
           >
-            Import Leads
+            Import clients
           </button>
 
           <button
@@ -128,33 +139,44 @@ export default function LeadsDashboard({
             onClick={onAddLead}
             type="button"
           >
-            + Add Lead
+            {!leads.length && !loading && !unavailable(clientFeed) ? "Add your first client" : "Add client"}
           </button>
         </div>
       </div>
 
-      {/* Lead list */}
+      {!loading && !unavailable(clientFeed) && !unavailable(appointmentFeed) && (leads.length > 0 || attentionOnly) && (
+        <button style={actionBtnStyle} onClick={() => {
+          setSearch("");
+          if (attentionOnly) onShowAll?.();
+          else onAttention?.();
+        }}>
+          Needs attention ({attention.length}){attentionOnly ? " · Show all clients" : ""}
+        </button>
+      )}
       <div style={{ width: "100%", marginTop: 0 }}>
         {loading && (
           <div style={{ color: UI.SUB, padding: 28, textAlign: "center" }}>
-            Loading leads...
+            Loading clients...
           </div>
         )}
 
-        {!loading && filteredLeads.length === 0 && (
+        {!loading && !unavailable(clientFeed) && filteredLeads.length === 0 && (
           <div style={{ color: UI.SUB, padding: 28, textAlign: "center" }}>
-            No leads found.
+            {search ? <>No matching clients. <button style={actionBtnStyle} onClick={() => setSearch("")}>Clear search</button></>
+              : attentionOnly ? "No clients need attention."
+              : "Add a client to track bookings, messages and follow-ups."}
           </div>
         )}
 
-        {!loading &&
+        {!loading && !unavailable(clientFeed) &&
           filteredLeads.map((lead) => {
             const active = drawerLead?.id === lead.id;
 
+            const { status, last } = activity.get(lead);
             const badgeColor =
-              lead.status === "cold"
+              !last ? UI.BADGE_WARN : status === "cold"
                 ? UI.BADGE_COLD
-                : lead.status === "warning"
+                : status === "warning"
                 ? UI.BADGE_WARN
                 : UI.BADGE_OK;
 
@@ -228,7 +250,7 @@ export default function LeadsDashboard({
                       marginTop: 2,
                     }}
                   >
-                    {lead.email}
+                    {lead.email || lead.phone}
                   </div>
                 </div>
 
@@ -246,14 +268,14 @@ export default function LeadsDashboard({
                       textAlign: "center",
                     }}
                   >
-                    {lead.status === "cold"
+                    {!last ? "No contact yet" : status === "cold"
                       ? "Overdue"
-                      : lead.status === "warning"
+                      : status === "warning"
                       ? "Follow Up"
                       : "Active"}
                   </div>
 
-                  {(lead.status === "cold" || lead.status === "warning") && (
+                  {(status === "cold" || status === "warning") && (
                     <button
                       style={{
                         background: UI.ACCENT,
@@ -262,6 +284,7 @@ export default function LeadsDashboard({
                         border: "none",
                         borderRadius: 999,
                         padding: "6px 12px",
+                        minHeight: 44,
                         fontSize: 13,
                         cursor: "pointer",
                       }}
@@ -269,9 +292,9 @@ export default function LeadsDashboard({
                         e.stopPropagation();
                         if (onContactedLead) onContactedLead(lead);
                       }}
-                      title="Mark this lead as contacted"
+                      title="Mark this client as contacted"
                     >
-                      Lead Contacted
+                      Mark as contacted
                     </button>
                   )}
                 </div>
@@ -287,6 +310,7 @@ export default function LeadsDashboard({
         <LeadDrawer
           key={drawerLead.email || drawerLead.id}
           lead={drawerLead}
+          status={drawerActivity && (drawerActivity.last ? drawerActivity.status : "new")}
           onClose={() => setDrawerLead(null)}
           onEdit={() => {
             setDrawerLead(null);

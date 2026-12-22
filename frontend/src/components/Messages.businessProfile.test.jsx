@@ -88,3 +88,48 @@ test.each([
   expect(box).toHaveValue("");
   expect(sessionStorage.getItem(threadScope())).not.toBeNull();
 });
+
+test("a sent message that could not be saved is not offered for retry", async () => {
+  global.fetch = vi.fn(async url => {
+    const body = String(url).includes("/send") ? { ok: true, saved: false }
+      : { graph_ok: true, inside24h: true };
+    return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+  });
+  render(<Messages user={owner} leads={[lead]} />);
+  const box = await screen.findByPlaceholderText(/Type a message/);
+  fireEvent.change(box, { target: { value: "Hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText(/sent but not saved/i)).toBeVisible();
+  expect(box).toHaveValue("");
+});
+
+test.each(["owner", "member"])("disconnected WhatsApp for %s keeps email and text", async role => {
+  const open = vi.fn();
+  global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({
+    graph_ok: false, graph_error: "WHATSAPP_TOKEN on Render", templateStatus: "UNKNOWN",
+  }) }));
+  render(<Messages user={{ ...owner, role }} leads={[lead]} onOpenIntegrations={open} />);
+  expect(await screen.findByText(/WhatsApp isn’t connected/i)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Email client" })).toHaveAttribute("href", "mailto:jordan@example.com");
+  expect(screen.getByRole("link", { name: "Text client" })).toHaveAttribute("href", "sms:+14165550100");
+  expect(screen.queryByText(/UNKNOWN|webhook|WHATSAPP_TOKEN|Render/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  const settings = screen.queryByRole("button", { name: /integrations/i });
+  expect(Boolean(settings)).toBe(role === "owner");
+  expect(Boolean(screen.queryByText(/ask your workspace owner/i))).toBe(role === "member");
+  if (settings) fireEvent.click(settings);
+  expect(open).toHaveBeenCalledTimes(role === "owner" ? 1 : 0);
+});
+
+test("empty list opens add client", () => {
+  const add = vi.fn();
+  render(<Messages user={owner} leads={[]} onAddClient={add} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add a client" }));
+  expect(add).toHaveBeenCalled();
+});
+
+test("expired window explains approved templates without provider status", async () => {
+  render(<Messages user={owner} leads={[lead]} />);
+  expect(await screen.findByText(/24 hours.*approved template/i)).toBeVisible();
+  expect(screen.queryByText(/UNKNOWN|webhook/)).toBeNull();
+});

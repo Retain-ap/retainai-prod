@@ -294,9 +294,9 @@ export default function Sidebar({
           type="button"
           className={section === "dashboard" ? "active" : ""}
           onClick={() => goTo("dashboard")}
-        {...railLabel("Contacts")}
+        {...railLabel("Clients")}
         >
-          <FaAddressBook /> {!collapsed && "Contacts"}
+          <FaAddressBook /> {!collapsed && "Clients"}
         </button>
         <button
           type="button"

@@ -112,6 +112,17 @@ class WebsiteIntakeTests(unittest.TestCase):
         self.assertEqual(len(ana["website_requests"]), 1)
         self.assertIn("new request", ana["tags"])
 
+    def test_repeat_request_keeps_submitted_details_separate_from_saved_profile(self):
+        form_id = self.enable()["form_id"]
+        self.submit(form_id, {"name": "Ana", "email": "ana@example.com", "phone": "4165551111"})
+        submitted = {"name": "Annie", "email": "ana@example.com", "phone": "4165552222"}
+        self.submit(form_id, submitted)
+        contact, = storage.load_user_leads(self.owner)
+        self.assertEqual((contact["name"], contact["phone"]), ("Ana", "4165551111"))
+        newest, prior = contact["website_requests"]
+        self.assertEqual({key: newest[key] for key in submitted}, submitted)
+        self.assertEqual(prior["phone"], "4165551111")
+
     def test_accepts_camel_case_website_fields(self):
         form_id = self.enable()["form_id"]
         body = {"name": "Fay", "phone": "416 555 0177", "email": "fay@example.com", "service": "Regular clean",

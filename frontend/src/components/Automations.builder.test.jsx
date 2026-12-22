@@ -119,6 +119,17 @@ test("saves an incomplete draft without publishing or executing it", async () =>
   expect(api.executeNow).not.toHaveBeenCalled();
 });
 
+test("an email without a message cannot be published", async () => {
+  await openNew();
+  fireEvent.click(screen.getByRole("button", { name: "New customer", exact: true }));
+  addStep("Send email");
+  fireEvent.change(screen.getByLabelText("Email body"), { target: { value: " " } });
+  fireEvent.click(screen.getByRole("button", { name: "Publish", exact: true }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Before publishing: step 1: write the email message.");
+  expect(api.createFlow).not.toHaveBeenCalled();
+  expect(api.enableFlow).not.toHaveBeenCalled();
+});
+
 test("publishes a new workflow once and marks onboarding only after the write succeeds", async () => {
   await openNew();
   fireEvent.click(screen.getByRole("button", { name: "New customer", exact: true }));
@@ -148,6 +159,7 @@ test.each([
   ["No reply", "How many days with no reply?", "7", { type: "no_reply", days: 7 }],
   ["New customer", "Treat as a new customer for how many hours?", "48", { type: "new_lead", within_hours: 48 }],
   ["Appointment no-show", null, null, { type: "appointment_no_show" }],
+  ["Day before an appointment", null, null, { type: "appointment_reminder" }],
   ["Appointment completed", "Run for appointments completed within how many days?", "5", { type: "appointment_completed", within_days: 5 }],
 ])("preserves the %s trigger configuration when saving", async (label, field, value, trigger) => {
   await openNew();
@@ -179,7 +191,7 @@ test("offers every action and retains nested data while reordering and editing a
   fireEvent.change(screen.getByLabelText("Email subject"), { target: { value: "Updated nested subject" } });
   fireEvent.click(screen.getByRole("button", { name: /^Sending rules/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Stop if the customer replies" }));
-  fireEvent.change(screen.getByLabelText("Maximum sends per customer each day"), { target: { value: "3" } });
+  fireEvent.change(screen.getByLabelText("Maximum sends per client each day"), { target: { value: "3" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(api.updateFlow).toHaveBeenCalledTimes(1));
   const submitted = api.updateFlow.mock.calls[0][2];
@@ -302,4 +314,76 @@ test("preview remains non-sending and live testing still requires confirmation",
     lead_email: "customer@example.test", ignore_waits: true, ignore_quiet_hours: true, bypass_rate_limits: true,
   });
   expect(api.updateFlow).not.toHaveBeenCalled();
+});
+
+test("shows the original email with links and keeps only the edited copy on save and preview", async () => {
+  await openSaved(savedFlow({ steps: [{ type: "send_email", subject: "Hi", html: "<p>Book <a href='{{booking_link}}'>here</a></p>" }] }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit step 1:/ }));
+  expect(screen.getByLabelText("Email body").value).toContain("{{booking_link}}");
+  fireEvent.change(screen.getByLabelText("Email body"), { target: { value: "New wording" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(flows[0].steps[0]).toEqual({ type: "send_email", subject: "Hi", body: "New wording" });
+  api.dryRun.mockResolvedValue({ would: [{ type: "send_email", info: { html: "New wording" } }] });
+  fireEvent.click(screen.getByText("Test this workflow"));
+  fireEvent.change(screen.getByLabelText("Test customer email"), { target: { value: "client@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(await screen.findByText(/New wording/, { selector: "span" })).toBeInTheDocument();
+});
+
+test("run history separates message outcomes", async () => {
+  api.getHistory.mockResolvedValue({ history: [{ id: "run", status: "completed", messages_sent: 1,
+    messages_skipped: 2, messages_failed: 3, messages_held: 0 }] });
+  render(<Automations user={user} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Run History" }));
+  for (const label of ["1 sent", "2 skipped", "3 failed", "0 held"]) {
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  }
+});
+
+test("a held delivery explains the next step and never offers retry", async () => {
+  api.getHistory.mockResolvedValue({ history: [{ id: "r", status: "failed", delivery_held: true,
+    attempted_at: "2026-11-18T17:00:00Z", provider_id: "wamid.test", failure_reason: "Contact support." }] });
+  render(<Automations user={user} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Run History" }));
+  expect(await screen.findByText(/Attempted/)).toHaveTextContent("wamid.test");
+  expect(screen.getByText(/Contact support/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry run" })).not.toBeInTheDocument();
+});
+
+test("members can read automations and history without changing them", async () => {
+  flows = [savedFlow()];
+  api.getHistory.mockResolvedValue({ history: [{ id: "r", status: "failed" }] });
+  render(<Automations user={{ ...user, role: "member" }} />);
+  expect(await screen.findByText("Follow up")).toBeInTheDocument();
+  for (const name of ["New Automation", "Edit", "Builder", "Publish Follow up", "Delete"]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Run History" }));
+  await screen.findByText("failed");
+  expect(screen.queryByRole("button", { name: "Retry run" })).not.toBeInTheDocument();
+});
+
+test.each(["appointment-reminder", "cold-recovery-7d", "salon-lapsed", "home-review", "salon-review"])(
+  "opens the exact %s playbook as a draft", async (id) => {
+    localStorage.setItem("retainai:selected-playbook", id);
+    api.getTemplates.mockResolvedValue({ templates: [
+      savedFlow({ id: "wrong", name: "Appointment reminder review follow up inactive" }),
+      savedFlow({ id, name: "Selected playbook" }),
+    ] });
+    render(<Automations user={user} />);
+    expect(await screen.findByDisplayValue("Selected playbook")).toBeInTheDocument();
+    expect(api.createFlow).not.toHaveBeenCalled();
+  }
+);
+
+test("history and summary do not race for the same run lock", async () => {
+  let release;
+  api.getHistory.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+  render(<Automations user={user} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Run History" }));
+  await waitFor(() => expect(api.getHistory).toHaveBeenCalled());
+  expect(api.getDashboard).not.toHaveBeenCalled();
+  release({ history: [] });
+  await waitFor(() => expect(api.getDashboard).toHaveBeenCalled());
 });

@@ -36,6 +36,8 @@ function Btn({ children, onClick, kind = "solid", disabled, type = "button", sty
   const base = {
     borderRadius: 12,
     padding: "10px 14px",
+    minHeight: 44,
+    minWidth: 44,
     fontWeight: 800,
     cursor: disabled ? "not-allowed" : "pointer",
     transition: "0.15s ease",
@@ -228,6 +230,8 @@ function Chip({ children, active, onClick, disabled }) {
       disabled={disabled}
       style={{
         borderRadius: 999,
+        minHeight: 44,
+        minWidth: 44,
         padding: "7px 11px",
         fontSize: 12,
         fontWeight: 800,
@@ -310,6 +314,7 @@ function TokenRow({ onInsert }) {
 const PRETTY_TRIGGER = {
   no_reply: (t) => `When a customer has not replied for ${t.days || 3} day${Number(t.days || 3) === 1 ? "" : "s"}`,
   new_lead: (t) => `When a new customer is added (within ${t.within_hours || 24} hours)`,
+  appointment_reminder: () => "Day before an appointment",
   appointment_no_show: () => "When a customer misses an appointment",
   appointment_completed: (t) => `After a completed appointment (within ${t.within_days || 2} days)`,
 };
@@ -459,6 +464,10 @@ function collectWhatsAppTemplateIssues(flow, rawTemplates) {
   const inspectSteps = (steps, prefix = "") => {
     (Array.isArray(steps) ? steps : []).forEach((step, index) => {
       const label = `${prefix}step ${index + 1}`;
+
+      if (step?.type === "send_email" && !step.body?.trim() && (step.body !== undefined || !step.html?.trim())) {
+        issues.push(`${label}: write the email message.`);
+      }
 
       if (step?.type === "send_whatsapp") {
         const config = step.template || {};
@@ -647,6 +656,8 @@ function FlowDiagram({ flow }) {
       ? `No reply (${trig.days || 3}d)`
       : trig.type === "new_lead"
       ? `New customer (≤ ${trig.within_hours || 24}h)`
+      : trig.type === "appointment_reminder"
+      ? "Day before an appointment"
       : trig.type === "appointment_no_show"
       ? "Appointment no-show"
       : trig.type === "appointment_completed"
@@ -696,8 +707,23 @@ function Field({ label, children }) {
 }
 
 /* -------------------- STEP EDITOR -------------------- */
+function emailText(html) {
+  if (!html) return "";
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const content = template.content;
+  content.querySelectorAll("style,script").forEach((node) => node.remove());
+  content.querySelectorAll("a[href]").forEach((link) => link.append(" " + link.getAttribute("href")));
+  content.querySelectorAll("br,p,div,li").forEach((node) => node.after(node.tagName === "P" ? "\n\n" : "\n"));
+  return content.textContent.trim();
+}
+
 function StepCard({ step, onChange, onRemove, waTemplates }) {
-  const set = (patch) => onChange({ ...step, ...patch });
+  const set = (patch) => {
+    const next = { ...step, ...patch };
+    if (step.type === "send_email" && "body" in patch) delete next.html;
+    onChange(next);
+  };
   const emailBodyRef = useRef(null);
   const waBodyRef = useRef(null);
 
@@ -817,7 +843,7 @@ function StepCard({ step, onChange, onRemove, waTemplates }) {
             <TextArea
               ref={emailBodyRef}
               rows={5}
-              value={step.body || ""}
+              value={step.body ?? emailText(step.html)}
               onChange={(e) => set({ body: e.target.value })}
               placeholder={"Hi {{lead.first_name}},\n\nJust checking in. Book here: {{booking_link}}\n\nThanks,\n{{business_name}}"}
             />
@@ -1295,13 +1321,13 @@ function TemplateCard({ template, onUse }) {
       </div>
 
       <div style={{ marginTop: 16 }}>
-        <Btn onClick={onUse}>Use Template</Btn>
+        {onUse && <Btn onClick={onUse}>Use Template</Btn>}
       </div>
     </div>
   );
 }
 
-function FlowCard({ flow, onEdit, onDelete, onToggle, busy }) {
+function FlowCard({ flow, onEdit, onDelete, onToggle, busy, canManage }) {
   return (
     <div style={{ ...shellCard, padding: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
@@ -1328,23 +1354,23 @@ function FlowCard({ flow, onEdit, onDelete, onToggle, busy }) {
           </div>
         </div>
 
-        <Btn kind="outline" onClick={onToggle} disabled={busy} aria-label={`${flow.enabled ? "Pause" : "Publish"} ${flow.name}`}>
+        {canManage && <Btn kind="outline" onClick={onToggle} disabled={busy} aria-label={`${flow.enabled ? "Pause" : "Publish"} ${flow.name}`}>
           {flow.enabled ? "Pause" : "Publish"}
-        </Btn>
+        </Btn>}
       </div>
 
       <div style={{ marginTop: 14 }}>
         <FlowDiagram flow={flow} />
       </div>
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+      {canManage && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
         <Btn kind="ghost" onClick={onEdit} disabled={busy}>
           Edit
         </Btn>
         <Btn kind="danger" onClick={onDelete} disabled={busy}>
           Delete
         </Btn>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -1379,6 +1405,9 @@ function TriggerChooser({ editing, setEditing }) {
         </Chip>
         <Chip active={trig.type === "new_lead"} onClick={() => setTriggerType("new_lead")}>
           New customer
+        </Chip>
+        <Chip active={trig.type === "appointment_reminder"} onClick={() => setTriggerType("appointment_reminder")}>
+          Day before an appointment
         </Chip>
         <Chip active={trig.type === "appointment_no_show"} onClick={() => setTriggerType("appointment_no_show")}>
           Appointment no-show
@@ -1483,9 +1512,10 @@ function GuardrailsCard({ editing, setEditing }) {
           />
         </div>
 
-        <Field label="Maximum sends per customer each day">
+        <Field label="Maximum sends per client each day">
           <Input
             type="number"
+            min={1}
             value={editing.caps?.per_lead_per_day ?? 1}
             onChange={(e) =>
               setEditing({
@@ -1496,6 +1526,7 @@ function GuardrailsCard({ editing, setEditing }) {
             style={{ maxWidth: 180 }}
           />
         </Field>
+        <small>Counts email and WhatsApp across all automations, except appointment reminders. Resets at midnight in your workspace time zone.</small>
       </div>
     </div>
   );
@@ -1673,10 +1704,11 @@ function Preview({ userEmail, flow }) {
     const bits = [];
     if (a.info?.subject) bits.push(a.info.subject);
     if (a.info?.text) bits.push(a.info.text);
+    if (a.info?.html) bits.push(emailText(a.info.html));
     if (a.info?.template?.name) bits.push(`[tpl:${a.info.template.name}${a.info.template.language ? "/" + a.info.template.language : ""}]`);
     if (a.info?.used_lang) bits.push(`lang=${a.info.used_lang}`);
     if (a.info?.mode) bits.push(`mode=${a.info.mode}`);
-    return bits.length ? <span style={{ opacity: 0.75 }}> — {bits.join(" · ")}</span> : null;
+    return bits.length ? <span style={{ opacity: 0.75, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}> — {bits.join(" · ")}</span> : null;
   };
 
   return (
@@ -1761,7 +1793,7 @@ function Preview({ userEmail, flow }) {
   );
 }
 
-function RunHistory({ userEmail }) {
+function RunHistory({ userEmail, canManage }) {
   const [history, setHistory] = useState([]);
   const [summary, setSummary] = useState({});
   const [selected, setSelected] = useState(null);
@@ -1769,26 +1801,37 @@ function RunHistory({ userEmail }) {
   const [historyError, setHistoryError] = useState("");
   const load = async () => {
     try {
-      const [historyData, dashboardData] = await Promise.all([api.getHistory(userEmail), api.getDashboard(userEmail)]);
-      setHistory(historyData.history || []); setSummary(dashboardData.summary || {}); setHistoryError("");
+      // Both endpoints take the same nonblocking run-state lock.
+      const historyData = await api.getHistory(userEmail);
+      setHistory(historyData.history || []);
+      const dashboardData = await api.getDashboard(userEmail);
+      setSummary(dashboardData.summary || {}); setHistoryError("");
     } catch (err) { setHistoryError(err.message || "Could not load automation history."); }
   };
   useEffect(() => { load(); }, [userEmail]); // eslint-disable-line react-hooks/exhaustive-deps
   const retry = async (row) => {
     setBusy(row.id);
-    try { await api.retryRun(userEmail, row.flow_id, row.lead_id); await load(); } catch (err) { setHistoryError(err.message); } finally { setBusy(""); }
+    try { await api.retryRun(userEmail, row.flow_id, row.run_key || row.lead_id); await load(); } catch (err) { setHistoryError(err.message); } finally { setBusy(""); }
   };
   return <div style={{ display: "grid", gap: 16 }}>
     <SectionTitle title="Run history" subtitle="See exactly what ran, what is waiting, and what needs attention." right={<Btn kind="ghost" onClick={load}>Refresh</Btn>} />
     {historyError && <div style={{ ...softCard, padding: 14, color: C.redTxt }}>{historyError}</div>}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12 }}>
       <StatCard label="Customers entered" value={summary.leads_entered || 0} /><StatCard label="Running" value={summary.running || 0} accent /><StatCard label="Completed" value={summary.completed || 0} /><StatCard label="Failed" value={summary.failed || 0} /><StatCard label="Messages sent" value={summary.messages_sent || 0} /><StatCard label="Replies" value={summary.replies || 0} />
+      <StatCard label="Messages skipped" value={summary.messages_skipped || 0} />
+      <StatCard label="Messages held" value={summary.messages_held || 0} />
+      <StatCard label="Messages failed" value={summary.messages_failed || 0} />
     </div>
     <div style={{ ...shellCard, overflow: "hidden" }}>
       {history.map((row) => <div key={row.id} style={{ padding: 16, borderBottom: `1px solid ${C.border}`, display: "grid", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}><div><strong>{row.flow_name}</strong><div style={{ color: C.muted, fontSize: 13 }}>{row.lead_name} · Last activity {row.last_run ? new Date(row.last_run).toLocaleString() : "not yet"}</div></div><Chip active={row.status === "running"} onClick={() => setSelected(selected?.id === row.id ? null : row)}>{row.status}</Chip></div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", color: C.muted, fontSize: 13 }}><span>Step {row.current_step}</span><span>· {row.messages_sent} messages</span><span>· {row.replies_received} replies</span>{row.failure_reason && <span style={{ color: C.redTxt }}>· {row.failure_reason}</span>}</div>
-        {row.status === "failed" && !row.delivery_held && <div><Btn kind="outline" disabled={busy === row.id} onClick={() => retry(row)}>{busy === row.id ? "Queueing…" : "Retry run"}</Btn></div>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", color: C.muted, fontSize: 13 }}><span>Step {row.current_step}</span><span>{row.messages_sent} sent</span><span>{row.messages_skipped || 0} skipped</span><span>{row.messages_held || 0} held</span><span>{row.messages_failed || 0} failed</span><span>· {row.replies_received} replies</span>{row.failure_reason && <span style={{ color: C.redTxt }}>· {row.failure_reason}</span>}</div>
+        {row.delivery_held && row.attempted_at && (
+          <div style={{ overflowWrap: "anywhere" }}>
+            Attempted {new Date(row.attempted_at).toLocaleString()}{row.provider_id && ` · Reference ${row.provider_id}`}
+          </div>
+        )}
+        {canManage && row.status === "failed" && !row.delivery_held && !row.delivery_failed && <div><Btn kind="outline" disabled={busy === row.id} onClick={() => retry(row)}>{busy === row.id ? "Queueing…" : "Retry run"}</Btn></div>}
         {selected?.id === row.id && <div style={{ ...softCard, padding: 14 }}>{(row.events || []).length ? row.events.map((event, index) => <div key={`${event.at}-${index}`} style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 12, padding: "8px 0", borderBottom: `1px solid ${C.border}` }}><small style={{ color: C.muted }}>{event.at ? new Date(event.at).toLocaleString() : ""}</small><span>{event.label || event.type}</span></div>) : <span style={{ color: C.muted }}>No recorded events yet.</span>}</div>}
       </div>)}
       {!history.length && <div style={{ padding: 24, color: C.muted }}>No runs yet. Activate an automation or preview it with one customer.</div>}
@@ -1799,6 +1842,8 @@ function RunHistory({ userEmail }) {
 /* -------------------- MAIN -------------------- */
 export default function Automations({ user }) {
   const userEmail = (user?.org_id || user?.email || "").toLowerCase();
+  const role = String(user?.role || (userEmail === user?.email?.toLowerCase() ? "owner" : "member")).toLowerCase();
+  const canManage = role === "owner" || role === "manager";
 
   const [tab, setTab] = useState("flows");
   const [templates, setTemplates] = useState([]);
@@ -1881,23 +1926,13 @@ export default function Automations({ user }) {
 
         try {
           const requested = localStorage.getItem("retainai:selected-playbook") || "";
-          const keywords = {
-            winback: ["inactive", "win"],
-            rebook: ["rebook", "follow"],
-            no_show: ["appointment", "reminder"],
-            reviews: ["review"],
-            birthday: ["birthday"],
-            invoice: ["invoice", "payment"],
-          }[requested] || [];
-          const match = templateItems.find((template) =>
-            keywords.some((keyword) =>
-              `${template?.name || ""} ${template?.description || ""}`.toLowerCase().includes(keyword)
-            )
-          );
-          if (match) {
+          const match = templateItems.find((template) => template.id === requested);
+          if (requested && match && canManage) {
             setEditing(cloneTemplateToFlow(match, userEmail));
             setTab("builder");
           } else if (requested) {
+            if (match) setTemplates([match]);
+            else setError("This playbook is unavailable. Choose another template.");
             setTab("templates");
           }
           localStorage.removeItem("retainai:selected-playbook");
@@ -2050,7 +2085,7 @@ export default function Automations({ user }) {
             <Chip disabled={workflowBusy} active={tab === "history"} onClick={() => setTab("history")}>
               Run History
             </Chip>
-            <Chip
+            {canManage && <Chip
               disabled={workflowBusy}
               active={tab === "builder"}
               onClick={() => {
@@ -2059,7 +2094,7 @@ export default function Automations({ user }) {
               }}
             >
               Builder
-            </Chip>
+            </Chip>}
           </div>
         </div>
       </div>
@@ -2103,7 +2138,7 @@ export default function Automations({ user }) {
           </div>
         ) : null}
 
-        <details className="automation-workspace-settings">
+        {canManage && <details className="automation-workspace-settings">
           <summary>Workspace settings <span>Business details, quiet hours and time zone</span></summary>
         <div
           className="automation-summary-grid"
@@ -2192,7 +2227,7 @@ export default function Automations({ user }) {
           </div>
         </div>
 
-        </details>
+        </details>}
 
         {loading ? (
           <div style={{ ...shellCard, padding: 22, color: C.muted }}>Loading automations...</div>
@@ -2208,7 +2243,7 @@ export default function Automations({ user }) {
             {templates.length ? (
               <div className="automation-template-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
                 {templates.map((t, i) => (
-                  <TemplateCard key={t.id || i} template={t} onUse={() => applyTemplate(t)} />
+                  <TemplateCard key={t.id || i} template={t} onUse={canManage ? () => applyTemplate(t) : null} />
                 ))}
               </div>
             ) : (
@@ -2220,11 +2255,11 @@ export default function Automations({ user }) {
         )}
 
         {!loading && tab === "flows" && (
-          <div style={{ display: "grid", gap: 18 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
             <SectionTitle
               title="My Automations"
-              subtitle="Manage active and draft automations in one place."
-              right={
+              subtitle={canManage ? "Manage active and draft automations in one place." : "Only owners and managers can change automations."}
+              right={canManage &&
                 <Btn
                   disabled={workflowBusy}
                   onClick={() => {
@@ -2239,11 +2274,12 @@ export default function Automations({ user }) {
             />
 
             {flows.length ? (
-              <div style={{ display: "grid", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
                 {flows.map((f) => (
                   <FlowCard
                     key={f.id}
                     flow={f}
+                    canManage={canManage}
                     onEdit={() => {
                       setError(""); setNotice("");
                       setEditing(normalizeFlow(f, userEmail));
@@ -2268,15 +2304,15 @@ export default function Automations({ user }) {
               </div>
             ) : (
               <div style={{ ...shellCard, padding: 18, color: C.muted }}>
-                No automations yet. Start from a template or create a new one.
+                {canManage ? "No automations yet. Start from a template or create a new one." : "No automations yet."}
               </div>
             )}
           </div>
         )}
 
-        {!loading && tab === "history" && <RunHistory userEmail={userEmail} />}
+        {!loading && tab === "history" && <RunHistory userEmail={userEmail} canManage={canManage} />}
 
-        {!loading && tab === "builder" && editing && (
+        {!loading && canManage && tab === "builder" && editing && (
           <div className="workflow-builder">
             <div className="workflow-toolbar">
               <div className="workflow-title">

@@ -151,6 +151,31 @@ class ImportApiTests(unittest.TestCase):
     def _leads(self, email=None):
         return retainai.load_leads().get(email or self.owner, [])
 
+    def test_google_phone_only_and_legacy_address_replaced_on_next_import(self):
+        person = {"resourceName": "people/abc", "phoneNumbers": [{"value": "4165552222"}]}
+        mapped = app_imports._map_person_to_lead(person)
+        self.assertFalse(mapped["email"])
+        app_imports._upsert_leads_google(self.owner, [mapped])
+        contact, = self._leads()
+        fake = "people_123@GOOGLE.local"
+        contact.update(email=fake, emails=[fake], name=fake)
+        retainai.save_user_leads(self.owner, [contact])
+        self.assertNotIn("google.local", self.client.get("/api/leads").get_data(as_text=True).lower())
+        self.users[self.owner].update(business="Studio", mailingAddress="10 Fiction St")
+        with patch.object(retainai, "create_ics_file"), patch.object(retainai, "add_notification"), patch.object(
+            retainai, "send_email_with_template", return_value=True
+        ) as send:
+            booking = {"lead_id": contact["id"], "appointment_time": "2030-07-01T12:00"}
+            url = "/api/appointments/" + self.owner
+            self.assertTrue(self.client.post(url, json=booking).get_json()["confirmation_skipped"])
+            send.assert_not_called()
+            person["emailAddresses"] = [{"value": "real@example.com"}]
+            app_imports._upsert_leads_google(self.owner, [app_imports._map_person_to_lead(person)])
+            updated, = self._leads()
+            self.assertEqual((updated["id"], updated["email"]), (contact["id"], "real@example.com"))
+            self.assertTrue(self.client.post(url, json=booking).get_json()["confirmation_sent"])
+            self.assertEqual(send.call_args.kwargs["to_email"], "real@example.com")
+
     def test_preview_reports_outcomes_and_commit_saves_without_consent_or_automation(self):
         content = _csv(["Name", "Email", "Phone"],
                        ["Sam Lee", "sam@example.com", "4165550111"],
@@ -244,6 +269,29 @@ class ImportApiTests(unittest.TestCase):
                                                      data={"file": (io.BytesIO(b"Email\na@b.co\n"), "a.csv")},
                                                      content_type="multipart/form-data")
         self.assertEqual(anonymous.status_code, 401)
+
+    def test_google_import_logs_omit_account_and_provider_body(self):
+        from contextlib import redirect_stdout
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(app_imports, "_get_token", return_value={"access_token": "fixture"}), \
+             patch.object(app_imports, "_fetch_connections", side_effect=[{}, RuntimeError("private content")]):
+            for status in (200, 500):
+                response = self.client.post("/api/google/import-now", headers={"Origin": "http://localhost:3000"})
+                self.assertEqual(response.status_code, status)
+        for private in (self.owner, "private content"):
+            self.assertNotIn(private, output.getvalue())
+
+    def test_deleting_another_owner_preserves_history_and_undo(self):
+        import app_account
+
+        other = "another-owner@example.com"
+        preview = self._preview("clients.csv", _csv(["Name", "Email"], ["Pat", other])).get_json()
+        import_id = self._commit(preview).get_json()["import"]["id"]
+        before = app_imports._load_json_file(app_imports.IMPORT_HISTORY_FILE, {})[self.owner]
+        app_account._purge_workspace_json(other)
+        self.assertEqual(app_imports._load_json_file(app_imports.IMPORT_HISTORY_FILE, {})[self.owner], before)
+        self.assertIn(other, self._by_email())
+        self.assertEqual(self._undo(import_id).get_json()["removed_contacts"], 1)
 
     def test_undo_removes_only_that_import_and_restores_changed_contacts(self):
         self._commit(self._preview("a.csv", _csv(["Name", "Email"], ["Sam", "sam@example.com"])).get_json())

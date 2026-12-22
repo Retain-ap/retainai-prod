@@ -1,3 +1,4 @@
+import { workspaceRequest } from "./workspaceRequest";
 // Safe whole-list contact saves.
 //
 // The backend stores a workspace's contacts as one list and returns a
@@ -38,6 +39,24 @@ export function diffLeads(previous = [], next = []) {
 }
 
 export const hasChanges = (changes) => Boolean(changes && (changes.upserts.length || changes.deletes.length));
+
+// The editor appends notes. Replay just the new tail, including on a retry
+// after a lost response. Never restore a note removed on another device.
+function appendUpdates(base, next, current) {
+  if (![base, next, current].every(Array.isArray) || !sameValue(next.slice(0, base.length), base)) return null;
+  const merged = [...current];
+  for (const update of next.slice(base.length)) {
+    const existing = merged.find(item => update?.id ? item?.id === update.id : sameValue(item, update));
+    if (!existing) merged.push(update);
+    else if (!sameValue(existing, update)) return null;
+  }
+  return merged;
+}
+
+function mergeTags(base, next, current) {
+  const kept = current.filter(tag => !base.includes(tag) || next.includes(tag));
+  return [...new Set([...kept, ...next.filter(tag => !base.includes(tag))])];
+}
 
 /**
  * Apply a user's changes onto the server's current list.
@@ -83,7 +102,33 @@ export function applyLeadChanges(server = [], changes = { upserts: [], deletes: 
         merged.tags = (Array.isArray(current.tags) ? current.tags : []).filter(
           (tag) => String(tag).toLowerCase() !== "new request"
         );
-      } else if (next[field] === undefined) delete merged[field];
+        return;
+      }
+      if (sameValue(current[field], next[field])) return;
+      if (!sameValue(current[field], base[field])) {
+        if (field === "updated_at") {
+          // A clock, not something anyone typed. Keep the later one.
+          if (next[field] && !(new Date(current[field]) >= new Date(next[field]))) merged[field] = next[field];
+          return;
+        }
+        const values = [base[field] ?? [], next[field] ?? [], current[field] ?? []];
+        if (field === "tags" && values.every(Array.isArray)) {
+          merged.tags = mergeTags(...values);
+          return;
+        }
+        if (field === "updates") {
+          const updates = appendUpdates(...values);
+          if (updates) {
+            merged.updates = updates;
+            return;
+          }
+        }
+        const labels = { phone: "phone number", name: "name", email: "email", birthday: "birthday",
+          notes: "notes", updates: "notes", reminders: "reminders", appointments: "appointments", tags: "tags" };
+        conflicts.push({ key, name: label(current), field: labels[field] || "details", reason: "field_changed" });
+        return;
+      }
+      if (next[field] === undefined) delete merged[field];
       else merged[field] = next[field];
     });
     leads[index] = merged;
@@ -158,8 +203,8 @@ export function createLeadsApi(email, fetchImpl = (...args) => fetch(...args)) {
   const headers = { Accept: "application/json", ...(email ? { "X-User-Email": email } : {}) };
   return {
     async load() {
-      const res = await fetchImpl(apiUrl("leads"), { method: "GET", credentials: "include", headers });
-      const data = await res.json().catch(() => ({}));
+      const res = await workspaceRequest(apiUrl("leads"), { method: "GET", credentials: "include", headers }, fetchImpl);
+      const data = res.data;
       if (!res.ok || !Array.isArray(data?.leads)) throw new Error(data?.error || `Could not load contacts (${res.status})`);
       return { revision: data?.revision || "", leads: data.leads };
     },
@@ -197,14 +242,20 @@ export function leadPatchChanges(lead, patch) {
  * the pending edits: nothing imported or changed elsewhere is reverted.
  */
 export function rebaseOnReload({ serverLeads, unsaved = [], pendingBase = null, shown = [] }) {
-  const withUnsaved = applyAllChanges(serverLeads, unsaved).leads;
-  if (!pendingBase) return { shown: withUnsaved, pendingBase: null };
-  const pending = diffLeads(pendingBase, shown);
-  return { shown: applyLeadChanges(withUnsaved, pending).leads, pendingBase: withUnsaved };
+  const { leads, conflicts } = applyAllChanges(serverLeads, unsaved);
+  if (!pendingBase) return { shown: leads, pendingBase: null, conflicts };
+  const pending = applyLeadChanges(leads, diffLeads(pendingBase, shown));
+  return { shown: pending.leads, pendingBase: leads, conflicts: [...conflicts, ...pending.conflicts] };
 }
 
 export function conflictMessage(conflicts = []) {
   if (!conflicts.length) return "";
+  const fields = conflicts.filter(item => item.reason === "field_changed");
+  if (fields.length) {
+    return fields.map(item =>
+      `Someone else changed ${item.name}’s ${item.field}. We kept their change. Review the client and edit again if needed.`
+    ).join(" ");
+  }
   const kept = conflicts.filter((item) => item.reason === "changed_elsewhere").map((item) => item.name);
   const restored = conflicts.filter((item) => item.reason === "restored").map((item) => item.name);
   const parts = [];

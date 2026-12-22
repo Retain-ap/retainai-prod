@@ -12,6 +12,11 @@ export function appointmentStatus(appointment) {
     : "scheduled";
 }
 
+export function bookingConfirmationWarning(result) {
+  if (result?.confirmation_sent !== false && !result?.confirmation_reason) return "";
+  return result.message || "Appointment saved. The email service could not send the confirmation. Please contact the client directly.";
+}
+
 export function appointmentStatusLabel(status) {
   return { cancelled: "Cancelled", no_show: "No-show", completed: "Completed" }[status] || "Scheduled";
 }

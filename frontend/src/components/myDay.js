@@ -2,6 +2,8 @@
 // component so the numbers can be tested without rendering.
 import {
   addDaysToDateKey,
+  appointmentDateKey,
+  appointmentTimeKey,
   calendarDayDistance,
   compareAppointmentToNow,
   dayKeyNow,
@@ -25,6 +27,21 @@ export function appointmentName(appointment) {
   );
 }
 
+// Seven workspace calendar dates, including the remainder of today.
+export function upcomingWeek(appointments, zone, now = new Date()) {
+  const today = dayKeyNow(zone, now);
+  const end = addDaysToDateKey(today, 6);
+  return appointments.flatMap(row => {
+    if (!row || isCancelled(row) || row.done || row.completed || row.is_done ||
+        ["completed", "complete", "done"].includes(String(row.status).toLowerCase())) return [];
+    const raw = row.appointment_time || row.start;
+    const date = raw ? appointmentDateKey(raw, zone) : row.date;
+    const time = raw ? appointmentTimeKey(raw, zone) : row.time || "00:00";
+    if (!date || date > end || !(compareAppointmentToNow(date, time, zone, now) >= 0)) return [];
+    return [{...row, date, time}];
+  }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+}
+
 // Today's bookings (earliest first) and the count for the next 7 days.
 export function bookingSummary(appointments, timeZone, now = new Date()) {
   const today = dayKeyNow(timeZone, now);
@@ -37,8 +54,9 @@ export function bookingSummary(appointments, timeZone, now = new Date()) {
     const distance = calendarDayDistance(today, a.date);
     return Number.isFinite(distance) && distance >= 0 && a.date <= weekEnd;
   });
+  // A visit marked done early is over, even if its booked time is still ahead.
   const next = live
-    .filter((a) => compareAppointmentToNow(a.date, a.time, timeZone, now) > 0 && a.date !== today)
+    .filter((a) => !a.done && String(a.status || "").toLowerCase() !== "completed" && compareAppointmentToNow(a.date, a.time, timeZone, now) > 0 && a.date !== today)
     .sort((a, b) => `${a.date}T${a.time || ""}`.localeCompare(`${b.date}T${b.time || ""}`))[0] || null;
   return {
     today: todays,

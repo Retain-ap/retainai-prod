@@ -31,7 +31,6 @@ import {
   FaExternalLinkAlt,
   FaFileImport,
 } from "react-icons/fa";
-import { SiInstagram } from "react-icons/si";
 import "./settings.css";
 
 import { apiUrl } from "../apiBase";
@@ -102,6 +101,7 @@ function normalizeUser(u) {
     people,
     teamSize,
     stripe_connected: Boolean(u.stripe_connected),
+    stripe_status: u.stripe_status,
     stripe_account_id: u.stripe_account_id || "",
     gcal_connected: Boolean(u.gcal_connected),
     gcal_calendars: Array.isArray(u.gcal_calendars) ? u.gcal_calendars : [],
@@ -208,13 +208,16 @@ export default function Settings({
   const refreshUserRef = useRef(refreshUser);
   const appliedInitialTabRef = useRef(null);
   const [saving, setSaving] = useState(false);
-  const [info, setInfo] = useState("");
+  const [messages, setMessages] = useState({});
+  const setInfo = useCallback((text, error = false) => {
+    setMessages(current => ({ ...current, [tab]: { text, error } }));
+  }, [tab]);
+  const feedback = messages[tab];
+  const [deletionDate, setDeletionDate] = useState(null);
+  const scheduled = deletionDate ?? profile?.deletion_scheduled_for;
   const [profileBackendOk, setProfileBackendOk] = useState(null);
   const [supportCopied, setSupportCopied] = useState(false);
   const [billingUsage, setBillingUsage] = useState(null);
-  const [pushPermission, setPushPermission] = useState(() =>
-    typeof Notification === "undefined" ? "unsupported" : Notification.permission
-  );
 
   useEffect(() => {
     editModeRef.current = editMode;
@@ -223,46 +226,6 @@ export default function Settings({
   useEffect(() => {
     refreshUserRef.current = refreshUser;
   }, [refreshUser]);
-  const [notificationPrefs, setNotificationPrefs] = useState(() => {
-    const saved = safeParse(readLocal("retainai:notification-preferences") || "");
-    return {
-      actionDigest: saved?.actionDigest !== false,
-      automationFailures: saved?.automationFailures !== false,
-      appointmentAlerts: saved?.appointmentAlerts !== false,
-      weeklyReport: saved?.weeklyReport !== false,
-    };
-  });
-
-  const updateNotificationPref = useCallback((key) => {
-    setNotificationPrefs((current) => {
-      const next = { ...current, [key]: !current[key] };
-      try {
-        localStorage.setItem("retainai:notification-preferences", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  }, []);
-
-  const enableBrowserAlerts = useCallback(async () => {
-    try {
-      const enable = window.RetainAI?.enablePushNotifications;
-      if (typeof enable !== "function") {
-        setInfo("Browser alerts are unavailable on this device.");
-        return;
-      }
-      const subscription = await enable();
-      const nextPermission =
-        typeof Notification === "undefined" ? "unsupported" : Notification.permission;
-      setPushPermission(nextPermission);
-      setInfo(
-        nextPermission === "granted" && subscription
-          ? "Browser alerts are enabled for this workspace."
-          : "Browser alerts were not enabled. You can change permission in your browser settings."
-      );
-    } catch {
-      setInfo("Browser alerts could not be enabled. Check this site's notification permission and retry.");
-    }
-  }, []);
 
   useEffect(() => {
     if (
@@ -278,10 +241,14 @@ export default function Settings({
     if (!visibleTabKeys.includes(tab)) {
       setEditMode(false);
       formDirtyRef.current = false;
-      setInfo("");
       setTab("profile");
     }
   }, [initialTab, tab, visibleTabKeys]);
+
+  // On phones the tabs scroll sideways, so bring the chosen one into view.
+  useEffect(() => {
+    document.querySelector(".settings-nav .active")?.scrollIntoView?.({ inline: "center", block: "nearest" });
+  }, [tab]);
 
   // In-page tab changes go through the URL (the dashboard turns ?tab= back into
   // initialTab) so reload and browser history match the visible tab. A tab this
@@ -292,7 +259,6 @@ export default function Settings({
       setTab(target);
       setEditMode(false);
       formDirtyRef.current = false;
-      setInfo("");
       if (new URLSearchParams(search).get("tab") !== target) {
         navigate(`/app?tab=${encodeURIComponent(target)}`);
       }
@@ -309,7 +275,7 @@ export default function Settings({
 
   useEffect(() => {
     if (tab !== "billing" || !capabilities.canManageBilling) return;
-    fetchJson(apiUrl("billing/usage")).then(setBillingUsage).catch(() => setBillingUsage(null));
+    fetchJson(apiUrl("billing/usage")).then(setBillingUsage).catch(() => setBillingUsage(false));
   }, [capabilities.canManageBilling, tab]);
 
   useEffect(() => {
@@ -330,6 +296,7 @@ export default function Settings({
         prev.mailingAddress !== next.mailingAddress ||
         prev.businessContact !== next.businessContact ||
         String(prev.people ?? "") !== String(next.people ?? "") ||
+        prev.stripe_status !== next.stripe_status ||
         Boolean(prev.stripe_connected) !== Boolean(next.stripe_connected) ||
         String(prev.stripe_account_id || "") !==
           String(next.stripe_account_id || "") ||
@@ -354,16 +321,21 @@ export default function Settings({
       });
     }
 
-    setInfo("");
   }, [user]);
 
-  const tryFetchProfileFromBackend = useCallback(async (email) => {
+  const stripeCheck = useRef({ version: 0, pending: false });
+  const tryFetchProfileFromBackend = useCallback(async (email, checkStripe = false) => {
     if (!email) return null;
 
-    const url = apiUrl(`profile?email=${encodeURIComponent(email)}`);
+    // Background reads started before a Stripe return may still say setup is pending.
+    if (!checkStripe && stripeCheck.current.pending) return null;
+    if (checkStripe) stripeCheck.current = { version: stripeCheck.current.version + 1, pending: true };
+    const version = stripeCheck.current.version;
+    const url = apiUrl(`profile?email=${encodeURIComponent(email)}${checkStripe ? "&refresh_stripe=1" : ""}`);
 
     try {
       const data = await fetchJson(url);
+      if (version !== stripeCheck.current.version) return null;
       const maybeProfile =
         data?.profile && typeof data.profile === "object" ? data.profile : data;
 
@@ -377,14 +349,16 @@ export default function Settings({
       setProfileBackendOk(true);
       return null;
     } catch {
-      setProfileBackendOk(false);
+      if (version === stripeCheck.current.version) setProfileBackendOk(false);
       return null;
+    } finally {
+      if (checkStripe && version === stripeCheck.current.version) stripeCheck.current.pending = false;
     }
   }, []);
 
   const syncProfileFromBackend = useCallback(
-    async (email) => {
-      const fromBackend = await tryFetchProfileFromBackend(email);
+    async (email, checkStripe) => {
+      const fromBackend = await tryFetchProfileFromBackend(email, checkStripe);
       if (!fromBackend?.email) return null;
 
       setProfile(fromBackend);
@@ -454,12 +428,7 @@ export default function Settings({
 
       if (cancelled) return;
       try {
-        const fresh = await syncProfileFromBackend(profile.email);
-        if (cancelled) return;
-
-        if (fresh?.email) {
-          setInfo("");
-        }
+        await syncProfileFromBackend(profile.email);
       } catch {
         if (!cancelled) {
           setProfileBackendOk(false);
@@ -476,64 +445,35 @@ export default function Settings({
     };
   }, [profile?.email, syncProfileFromBackend]);
 
+  const refreshStripe = useCallback(async () => {
+    const next = await syncProfileFromBackend(profile?.email, true);
+    if (!next) {
+      setInfo("Could not check Stripe. Please try again.", true);
+      return;
+    }
+    setInfo(next.stripe_connected ? "Stripe is ready for payments."
+      : next.stripe_status === "unknown" ? "Could not check Stripe. Please try again."
+      : next.stripe_account_id ? "Finish setup in Stripe to accept payments." : "Stripe disconnected.", next.stripe_status === "unknown");
+    await refreshUserRef.current?.();
+  }, [profile?.email, setInfo, syncProfileFromBackend]);
+
   useEffect(() => {
     const params = new URLSearchParams(search);
-    const stripeConnected = params.get("stripe_connected") === "1";
-    const stripeRefresh = params.get("stripe_refresh") === "1";
-    const stripeError = params.get("stripe_error") === "1";
-    const stripeErrorDesc = params.get("stripe_error_desc");
+    const error = params.get("stripe_error");
+    if (params.has("stripe_refresh") || error === "expired") {
+      setInfo("Your Stripe link expired. Start again for a fresh link.", true);
+    } else if (error) {
+      setInfo(error === "refused" ? "You declined the Stripe connection. You can try again."
+        : "Stripe could not connect. Please try again.", true);
+    } else if (params.has("stripe_connected")) {
+      refreshStripe().catch(() => setInfo("Could not check Stripe. Please try again.", true));
+    } else return;
+    navigate("/app?tab=integrations", { replace: true });
+  }, [search, refreshStripe, navigate, setInfo]);
 
-    if (!(stripeConnected || stripeRefresh || stripeError)) return;
-
-    const email = profile?.email || user?.email;
-
-    (async () => {
-      if (stripeError) {
-        setInfo(
-          stripeErrorDesc
-            ? decodeURIComponent(stripeErrorDesc)
-            : "Stripe connection failed."
-        );
-      } else if (email) {
-        try {
-          if (typeof refreshUser === "function") {
-            await refreshUser();
-          }
-        } catch {}
-
-        try {
-          await syncProfileFromBackend(email);
-        } catch {}
-
-        if (stripeConnected) {
-          setInfo("Stripe connected ✅");
-        } else if (stripeRefresh) {
-          setInfo("Stripe onboarding refreshed.");
-        }
-      }
-
-      params.delete("stripe_connected");
-      params.delete("stripe_refresh");
-      params.delete("stripe_error");
-      params.delete("stripe_error_desc");
-
-      navigate(
-        {
-          pathname: location.pathname,
-          search: params.toString(),
-        },
-        { replace: true }
-      );
-    })();
-  }, [
-    search,
-    profile?.email,
-    user?.email,
-    refreshUser,
-    syncProfileFromBackend,
-    navigate,
-    location.pathname,
-  ]);
+  const stripeLabel = profile?.stripe_connected ? "Connected"
+    : profile?.stripe_status === "unknown" ? "Status unknown"
+    : profile?.stripe_account_id ? "Finish setup" : "Optional";
 
   const handleSave = useCallback(async () => {
     if (!capabilities.canEditBusiness) {
@@ -589,13 +529,13 @@ export default function Settings({
           : e?.status
           ? "RetainAI could not save these changes. Review the fields and try again."
           : "RetainAI could not reach the server. Your draft is still here—check your connection and try again.";
-      setInfo(message);
+      setInfo(message, true);
       formDirtyRef.current = true;
       setEditMode(true);
     } finally {
       setSaving(false);
     }
-  }, [capabilities.canEditBusiness, form, profile, refreshUser, syncProfileFromBackend]);
+  }, [capabilities.canEditBusiness, form, profile, refreshUser, setInfo, syncProfileFromBackend]);
 
   const supportEmail = "owner@retainai.ca";
   const supportMailto = useMemo(() => {
@@ -676,8 +616,8 @@ export default function Settings({
         throw new Error(data.error || "Billing is unavailable.");
       }
       window.location.assign(data.url);
-    } catch (error) {
-      setInfo(error.message || "Billing is unavailable.");
+    } catch {
+      setInfo("Billing is unavailable.", true);
     }
   };
 
@@ -703,8 +643,8 @@ export default function Settings({
       anchor.remove();
       URL.revokeObjectURL(href);
       setInfo("Workspace export downloaded. Credentials and access tokens were excluded.");
-    } catch (error) {
-      setInfo(error.message || "Workspace export is unavailable.");
+    } catch {
+      setInfo("Workspace export is unavailable.", true);
     }
   };
 
@@ -716,18 +656,21 @@ export default function Settings({
     const confirmation = window.prompt(
       `Schedule this workspace for deletion in 14 days? Type ${profile.email} to confirm.`
     );
-    if (confirmation !== profile.email) return;
+    if (confirmation === null) return;
+    if (confirmation !== profile.email) {
+      setInfo("Enter your account email to confirm deletion.", true);
+      return;
+    }
     try {
       const data = await postJson("account/deletion", {
         action: "schedule",
         confirmation,
       });
-      setInfo(
-        `Deletion scheduled for ${new Date(data.deletion_scheduled_for).toLocaleString()}. Contact support or use the owner console to cancel.`
-      );
-      if (typeof refreshUser === "function") refreshUser();
-    } catch (error) {
-      setInfo(error.message || "Could not schedule account deletion.");
+      setDeletionDate(data.deletion_scheduled_for);
+      setProfile(current => ({ ...current, deletion_scheduled_for: data.deletion_scheduled_for }));
+      setInfo(`Deletion scheduled for ${new Date(data.deletion_scheduled_for).toLocaleString()}.`);
+    } catch {
+      setInfo("Could not schedule account deletion.", true);
     }
   };
 
@@ -738,11 +681,11 @@ export default function Settings({
     }
     try {
       await postJson("account/deletion", { action: "cancel" });
+      setDeletionDate("");
+      setProfile(current => ({ ...current, deletion_scheduled_for: "" }));
       setInfo("Scheduled deletion cancelled. Your workspace will remain active.");
-      if (typeof refreshUser === "function") await refreshUser();
-      await syncProfileFromBackend(profile.email);
-    } catch (error) {
-      setInfo(error.message || "Could not cancel scheduled deletion.");
+    } catch {
+      setInfo("Could not cancel scheduled deletion.", true);
     }
   };
 
@@ -755,7 +698,11 @@ export default function Settings({
     const confirmation = window.prompt(
       `This permanently deletes the workspace, team access, contacts, messages, appointments, automations, and account data. This cannot be undone.\n\nType ${phrase} to continue.`
     );
-    if (confirmation !== phrase) return;
+    if (confirmation === null) return;
+    if (confirmation !== phrase) {
+      setInfo("The confirmation did not match. Your workspace is unchanged.", true);
+      return;
+    }
     if (!window.confirm("Final confirmation: permanently delete this RetainAI workspace now?")) {
       return;
     }
@@ -769,18 +716,15 @@ export default function Settings({
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(
-          data.message ||
-          (data.error === "billing_cancellation_failed"
-            ? "Billing could not be cancelled safely. Open the billing portal or contact support before deleting."
-            : data.error) ||
-          "The workspace could not be deleted."
-        );
+        setInfo(data.error === "billing_cancellation_failed"
+          ? "Billing could not be cancelled safely. Open billing or contact support before deleting."
+          : "The workspace could not be deleted.", true);
+        return;
       }
       localStorage.clear();
       window.location.assign("/login?account=deleted");
-    } catch (error) {
-      setInfo(error.message || "The workspace could not be deleted.");
+    } catch {
+      setInfo("The workspace could not be deleted.", true);
     }
   };
 
@@ -824,29 +768,19 @@ export default function Settings({
       </nav>
 
       <main className="settings-content fade-in">
+        {feedback?.text ? (
+          <p role={feedback.error ? "alert" : "status"} className={`team-message ${feedback.error ? "error" : "success"}`}>
+            {feedback.text}
+          </p>
+        ) : profileBackendOk === false && (
+          <p role="alert">We could not refresh your profile. Some details may be out of date.</p>
+        )}
         {tab === "profile" && (
           <div
             className="profile-tab"
             style={{ maxWidth: MAX_W, margin: "0 auto" }}
           >
             <h2>Profile</h2>
-
-            {(info || profileBackendOk === false) && (
-              <div
-                style={{
-                  marginBottom: 12,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  border: "1px solid #2f2f33",
-                  background: "#1f1f23",
-                  color: "#ddd",
-                  fontWeight: 700,
-                }}
-              >
-                {info ||
-                  "Backend profile endpoint unavailable — using local profile cache."}
-              </div>
-            )}
 
             <div className="profile-card">
               <div className="avatar">
@@ -1021,7 +955,7 @@ export default function Settings({
               <div>
                 <span>Stripe Payments</span>
                 <strong className={profile?.stripe_connected ? "ready" : "muted"}>
-                  {profile?.stripe_connected ? "Connected" : "Optional"}
+                  {stripeLabel}
                 </strong>
               </div>
               <div>
@@ -1040,40 +974,9 @@ export default function Settings({
                 }
               />
 
-              <StripeConnectCard
-                user={profile}
-                refreshUser={async () => {
-                  try {
-                    if (typeof refreshUser === "function") await refreshUser();
-                  } catch {}
-                  try {
-                    await syncProfileFromBackend(profile.email);
-                  } catch {}
-                }}
-              />
+              <StripeConnectCard user={profile} refreshUser={refreshStripe} />
 
               <WhatsAppHealthCard user={profile} />
-
-              <article className="account-card account-card-coming-soon">
-                <div className="account-card-top">
-                  <div className="account-brand-icon instagram" aria-hidden="true">
-                    <SiInstagram />
-                  </div>
-                  <span className="account-status-badge coming-soon">Coming soon</span>
-                </div>
-                <div className="account-card-copy">
-                  <h3>Instagram</h3>
-                  <p>Bring customer messages and lead activity into one RetainAI inbox.</p>
-                </div>
-                <div className="account-card-content">
-                  <div className="account-detail-box">
-                    Instagram messaging will appear here once the integration is ready for production.
-                  </div>
-                </div>
-                <div className="account-card-actions">
-                  <button className="account-secondary-btn" disabled>Not available yet</button>
-                </div>
-              </article>
             </div>
 
             <div className="integration-privacy-note">
@@ -1101,11 +1004,12 @@ export default function Settings({
               <div className="settings-page-security"><FaShieldAlt /> Secure billing</div>
             </div>
             <div className="integration-overview">
-              <div><span>Account status</span><strong className="ready">{profile?.status || "Active"}</strong></div>
+              <div><span>Account status</span><strong className={profile?.paymentProblem ? "muted" : "ready"}>{profile?.paymentProblem ? "Payment didn't go through" : profile?.status || "Active"}</strong></div>
               <div><span>Current plan</span><strong>{billingUsage?.plan || "Standard"}</strong></div>
-              <div><span>Stripe invoicing</span><strong className={profile?.stripe_connected ? "ready" : "muted"}>{profile?.stripe_connected ? "Connected" : "Optional"}</strong></div>
+              <div><span>Stripe invoicing</span><strong className={profile?.stripe_connected ? "ready" : "muted"}>{stripeLabel}</strong></div>
             </div>
-            <div className="owner-detail-grid" style={{ marginBottom: 18 }}>
+            {billingUsage === false && <p role="alert">We could not load billing usage. Please try again.</p>}
+            {billingUsage && <div className="owner-detail-grid" style={{ marginBottom: 18 }}>
               <div><span>Trial ends</span><strong>{billingUsage?.trial_ends_at ? new Date(billingUsage.trial_ends_at).toLocaleDateString() : "—"}</strong></div>
               <div><span>Next payment</span><strong>{billingUsage?.next_payment_at ? new Date(Number(billingUsage.next_payment_at) * 1000).toLocaleDateString() : "Shown in Stripe"}</strong></div>
               <div><span>WhatsApp messages</span><strong>{billingUsage?.whatsapp_messages || 0}</strong></div>
@@ -1113,16 +1017,10 @@ export default function Settings({
               <div><span>Active automations</span><strong>{billingUsage?.active_automations || 0}</strong></div>
               <div><span>Team seats</span><strong>{billingUsage?.team_seats || 1}</strong></div>
               <div><span>Contacts</span><strong>{billingUsage?.contacts || 0}</strong></div>
-              <div><span>Invoices created</span><strong>{billingUsage?.invoices_created || 0}</strong></div>
-            </div>
+              <div><span>Invoices created</span><strong>{billingUsage?.invoices_created ?? "Unavailable"}</strong></div>
+            </div>}
             <div className="connected-accounts-grid">
-              <StripeConnectCard
-                user={profile}
-                refreshUser={async () => {
-                  if (typeof refreshUser === "function") await refreshUser();
-                  await syncProfileFromBackend(profile.email);
-                }}
-              />
+              <StripeConnectCard user={profile} refreshUser={refreshStripe} />
               <article className="account-card">
                 <div className="account-card-copy">
                   <h3>RetainAI subscription</h3>
@@ -1139,7 +1037,7 @@ export default function Settings({
                   <button className="account-primary-btn" onClick={openSubscriptionBilling}>
                     {profile?.hasBillingProfile ? "Manage subscription" : "Choose a plan"}
                   </button>
-                  <a className="account-primary-btn" href={supportTopicMailto("billing and subscription")}>Contact billing support</a>
+                  <a className="account-secondary-btn" href={supportTopicMailto("billing and subscription")}>Contact billing support</a>
                 </div>
               </article>
             </div>
@@ -1152,49 +1050,11 @@ export default function Settings({
               <div>
                 <span className="settings-page-eyebrow">Stay informed</span>
                 <h2>Notifications</h2>
-                <p>Manage workspace email settings and preferences for this device.</p>
+                <p>{capabilities.isWorkspaceOwner ? "Manage workspace email settings." : "Only the workspace owner can change email settings."}</p>
               </div>
             </div>
             <div className="connected-accounts-grid">
               {capabilities.isWorkspaceOwner && <WorkspaceEmailSettings key={profile.email} ownerEmail={profile.email} />}
-              <div className="account-card-copy" style={{ gridColumn: "1 / -1" }}>
-                <h3>Preferences for this device</h3>
-                <p>These choices do not change email delivery.</p>
-              </div>
-              <article className="account-card">
-                <div className="account-card-copy">
-                  <h3>Browser alerts</h3>
-                  <p>Enable optional appointment and workflow alerts on this device. Your browser will ask for permission.</p>
-                </div>
-                <div className="account-card-actions">
-                  <button
-                    className={pushPermission === "granted" ? "account-secondary-btn" : "account-primary-btn"}
-                    onClick={enableBrowserAlerts}
-                    disabled={pushPermission === "granted" || pushPermission === "unsupported"}
-                  >
-                    {pushPermission === "granted"
-                      ? "Enabled"
-                      : pushPermission === "unsupported"
-                      ? "Not supported"
-                      : "Enable browser alerts"}
-                  </button>
-                </div>
-              </article>
-              {[
-                ["actionDigest", "Daily action briefing", "A morning summary of at-risk customers, opportunities, and appointments."],
-                ["automationFailures", "Automation failures", "Immediate notice when a customer workflow needs attention."],
-                ["appointmentAlerts", "Appointment alerts", "Upcoming appointments, confirmations, and no-show risks."],
-                ["weeklyReport", "Weekly business report", "A concise retention and relationship-health summary."],
-              ].map(([key, title, copy]) => (
-                <article className="account-card" key={key}>
-                  <div className="account-card-copy"><h3>{title}</h3><p>{copy}</p></div>
-                  <div className="account-card-actions">
-                    <button className={notificationPrefs[key] ? "account-primary-btn" : "account-secondary-btn"} onClick={() => updateNotificationPref(key)}>
-                      {notificationPrefs[key] ? "Enabled" : "Disabled"}
-                    </button>
-                  </div>
-                </article>
-              ))}
             </div>
           </div>
         )}
@@ -1218,7 +1078,7 @@ export default function Settings({
               <TwoFactorSettings />
               <article className="account-card">
                 <div className="account-card-copy"><h3>Password assistance</h3><p>Request a secure password reset through RetainAI support.</p></div>
-                <div className="account-card-actions"><a className="account-primary-btn" href={supportTopicMailto("password reset")}>Request reset</a></div>
+                <div className="account-card-actions"><a className="account-secondary-btn" href={supportTopicMailto("password reset")}>Request reset</a></div>
               </article>
               <article className="account-card">
                 <div className="account-card-copy"><h3>Security recommendation</h3><p>Use a unique password and remove team members as soon as they no longer need workspace access.</p></div>
@@ -1243,8 +1103,8 @@ export default function Settings({
               <div><span>Account owner</span><strong>{profile.orgOwnerEmail || profile.email}</strong></div>
               <div>
                 <span>Deletion status</span>
-                <strong className={profile.deletion_scheduled_for ? "muted" : "ready"}>
-                  {profile.deletion_scheduled_for ? "Scheduled" : "Not scheduled"}
+                <strong className={scheduled ? "muted" : "ready"}>
+                  {scheduled ? "Scheduled" : "Not scheduled"}
                 </strong>
               </div>
             </div>
@@ -1271,10 +1131,10 @@ export default function Settings({
               </article>
               <article className="account-card">
                 <div className="account-card-copy">
-                  <h3>{profile.deletion_scheduled_for ? "Workspace deletion scheduled" : "Close workspace"}</h3>
+                  <h3>{scheduled ? "Workspace deletion scheduled" : "Close workspace"}</h3>
                   <p>
-                    {profile.deletion_scheduled_for
-                      ? `Your recovery window ends ${new Date(profile.deletion_scheduled_for).toLocaleString()}.`
+                    {scheduled
+                      ? `Your recovery window ends ${new Date(scheduled).toLocaleString()}.`
                       : "Schedule deletion with a 14-day recovery window. Your workspace stays accessible during that period."}
                   </p>
                 </div>
@@ -1284,7 +1144,7 @@ export default function Settings({
                   </div>
                 </div>
                 <div className="account-card-actions">
-                  {profile.deletion_scheduled_for ? (
+                  {scheduled ? (
                     <button className="account-primary-btn" onClick={cancelAccountDeletion}>Cancel deletion</button>
                   ) : (
                     <button className="account-secondary-btn" onClick={scheduleAccountDeletion}>Schedule deletion</button>
@@ -1499,7 +1359,7 @@ export default function Settings({
                   </div>
                   <div>
                     <FaCheckCircle aria-hidden="true" />
-                    <span>The affected lead or teammate email, when relevant.</span>
+                    <span>The affected client or teammate email, when relevant.</span>
                   </div>
                 </div>
               </section>
@@ -1666,6 +1526,7 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
     setInviteRole("member");
     setInviteResult(null);
     setError("");
+    setNotice("");
     setInviteOpen(true);
   };
 
@@ -1820,8 +1681,8 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
         </div>
       </div>
 
-      {(notice || error) && (
-        <div className={`team-message ${error ? "error" : "success"}`}>
+      {!inviteOpen && (notice || error) && (
+        <div role={error ? "alert" : "status"} className={`team-message ${error ? "error" : "success"}`}>
           {error || notice}
         </div>
       )}
@@ -1830,6 +1691,7 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
         <label className="team-search">
           <FaSearch />
           <input
+            aria-label="Search team members"
             placeholder="Search by name, email, role, or status"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -1902,6 +1764,7 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
                   ) : canManage ? (
                     <select
                       className="team-role-select"
+                      aria-label={`Role for ${member.name || member.email}`}
                       value={member.role || "member"}
                       disabled={rowBusy}
                       onChange={(event) =>
@@ -2015,7 +1878,8 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
             if (event.target === event.currentTarget) setInviteOpen(false);
           }}
         >
-          <div className="team-modal" role="dialog" aria-modal="true">
+          <div className="team-modal" role="dialog" aria-modal="true" aria-labelledby="invite-title"
+            onKeyDown={event => { if (event.key === "Escape") setInviteOpen(false); }}>
             <button
               className="team-modal-close"
               onClick={() => setInviteOpen(false)}
@@ -2027,7 +1891,12 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
             <div className="team-modal-icon">
               <FaUserPlus />
             </div>
-            <h3>Invite a team member</h3>
+            <h3 id="invite-title">Invite a team member</h3>
+            {(error || notice) && (
+              <div role={error ? "alert" : "status"} className={`team-message ${error ? "error" : "success"}`}>
+                {error || notice}
+              </div>
+            )}
             <p>
               They will receive access to this workspace based on the role you
               choose.
@@ -2064,8 +1933,8 @@ function TeamTab({ ownerEmail, userEmail, maxWidth, canManageTeam, currentRole }
                   </strong>
                   <span>
                     {inviteRole === "manager"
-                      ? "Can work with leads, messages, calendar, analytics, and automations."
-                      : "Can work with leads, messages, calendar, and notifications."}
+                      ? "Can work with clients, messages, calendar, analytics, and automations."
+                      : "Can work with clients, messages, calendar, and notifications."}
                   </span>
                 </div>
 

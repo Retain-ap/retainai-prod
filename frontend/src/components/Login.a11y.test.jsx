@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -111,7 +112,8 @@ test.each([
   ["?billing=canceled", /haven't been charged/],
   ["?canceled=1", /haven't been charged/],
   ["?billing=already_active", /already have a RetainAI plan/],
-])("returning from Stripe with %s is explained", async (query, message) => {
+  ["?account=deleted", /workspace was deleted/],
+])("returning with %s is explained", async (query, message) => {
   window.history.replaceState({}, "", `/login${query}`);
   render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
   expect(await screen.findByRole("status")).toHaveTextContent(message);
@@ -145,4 +147,18 @@ describe("returning from a finished checkout", () => {
     const notice = await finish({ ok: false, status: 502, json: async () => ({ ok: false, error: "verification_unavailable" }) });
     expect(notice).toHaveTextContent("We couldn't confirm your checkout just now. Sign in to see your account.");
   });
+});
+
+test("Remember me stays together with a touch-sized label", () => {
+  const style = document.createElement("style");
+  style.textContent = fs.readFileSync("src/retainai-ui.css", "utf8");
+  document.head.appendChild(style);
+  try {
+    render(<MemoryRouter initialEntries={["/login"]}><Login /></MemoryRouter>);
+    const checkbox = screen.getByRole("checkbox",{name:"Remember me"});
+    const label = getComputedStyle(screen.getByText("Remember me"));
+    expect(getComputedStyle(checkbox).width).not.toBe("100%");
+    expect(label.whiteSpace).toBe("nowrap");
+    expect(label.minHeight).toBe("44px");
+  } finally { style.remove(); }
 });

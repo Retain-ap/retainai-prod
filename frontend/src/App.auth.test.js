@@ -55,6 +55,7 @@ test.each(["/login", "/app"])("opens the verified workspace from %s with storage
     expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/session$/), {
       credentials: "include",
       cache: "no-store",
+      signal: expect.any(AbortSignal),
     });
   } finally {
     denied.mockRestore();
@@ -82,5 +83,6 @@ test.each([
   expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/owner\/access$/), {
     credentials: "include",
     cache: "no-store",
+    signal: expect.any(AbortSignal),
   });
 });

@@ -42,6 +42,14 @@ describe("myDay summaries", () => {
     expect(s.next.id).toBe("a4");
   });
 
+  it.each([{ done: true }, { status: "completed" }])("does not show a finished visit as next (%o)", (finished) => {
+    const first = bookingSummary(appointments, ZONE, NOW).next;
+    const later = { ...first, id: "later", date: "2027-01-20" };
+    const list = [...appointments.map((a) => (a.id === first.id ? { ...a, ...finished } : a)), later];
+    expect(bookingSummary(list, ZONE, NOW).next.id).not.toBe(first.id);
+    expect(bookingSummary(list, ZONE, NOW).next).toBeTruthy();
+  });
+
   it("counts clients, new this month and open website requests", () => {
     const s = clientSummary(leads, NOW);
     expect(s.total).toBe(3);
@@ -140,7 +148,7 @@ describe("MyDay screen", () => {
     const today = screen.getByRole("region", { name: "Today's bookings" });
     expect(within(today).getByText("Bea")).toBeInTheDocument();
     expect(within(today).queryByText("Gone")).not.toBeInTheDocument();
-    expect(within(today).getByText("3 this week")).toBeInTheDocument();
+    expect(within(today).getByText("2 today")).toBeInTheDocument();
 
     const requests = screen.getByRole("region", { name: "New requests from your website" });
     expect(within(requests).getByText("Web Wendy")).toBeInTheDocument();
@@ -154,6 +162,16 @@ describe("MyDay screen", () => {
 
     expect(await screen.findByText("Paid this month")).toBeInTheDocument();
     expect(screen.getByText("1 overdue")).toBeInTheDocument();
+  });
+
+  it("uses the latest submitted name and phone for a returning client", () => {
+    const repeat = { ...leads[1], website_requests: [
+      { at: NOW.toISOString(), name: "Wen", phone: "4165552222", note: "Service: Windows" },
+    ] };
+    render(<MyDay user={owner} leads={[repeat]} appointments={[]} timeZone={ZONE} />);
+    const requests = within(screen.getByRole("region", { name: "New requests from your website" }));
+    expect(requests.getByText("Wen")).toBeInTheDocument();
+    expect(requests.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:4165552222");
   });
 
   it("shows the latest request without needing to replace long contact notes", async () => {
@@ -212,7 +230,7 @@ describe("MyDay screen", () => {
   it("asks to connect Stripe when it isn't connected", async () => {
     render(<MyDay user={{ ...owner, stripe_connected: false }} leads={[]} appointments={[]} timeZone={ZONE} />);
     expect(await screen.findByRole("button", { name: "Turn on" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect Stripe" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Connect Stripe" })).toHaveAttribute("href", "/app?tab=integrations");
     expect(calls.some((c) => c.url.includes("/api/stripe/invoices"))).toBe(false);
     expect(screen.getByText(/Nothing booked today/)).toBeInTheDocument();
   });
@@ -231,4 +249,25 @@ describe("greeting", () => {
     expect(greeting(NOW, ZONE)).toBe("Good morning");
     expect(greeting(NOW, "Asia/Kolkata")).toBe("Good evening");
   });
+});
+
+test("a slow or failed booking feed never claims today is empty, retry keeps stale results", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  try {
+    const reload = vi.fn();
+    const view = feed => <MyDay user={{role:"member"}} leads={[]} appointments={feed.updated ? appointments : []} appointmentFeed={{reload,...feed}} timeZone={ZONE} />;
+    const {rerender} = render(view({loading:true}));
+    expect(screen.getByText(/Loading appointments/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing booked/)).toBeNull();
+    rerender(view({error:"failure"}));
+    expect(screen.queryByText(/Nothing booked/)).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Try again"}));
+    expect(reload).toHaveBeenCalled();
+    rerender(view({updated:NOW}));
+    expect(screen.getByText("Early Ann")).toBeInTheDocument();
+    rerender(view({error:"failure",updated:NOW}));
+    expect(screen.getByText(/Last updated/)).toBeInTheDocument();
+    expect(screen.getByText("Early Ann")).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
 });

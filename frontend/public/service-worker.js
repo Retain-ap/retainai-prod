@@ -8,12 +8,19 @@
  * - Cleans old caches on activate
  */
 
-const VERSION = "retainai-v3"; // bump when you change SW behavior
+const VERSION = "retainai-v4"; // bump when you change SW behavior
 const STATIC_CACHE = `${VERSION}-static`;
-const HTML_CACHE = `${VERSION}-html`;
-
-// Precache only the app shell entry (not "/")
-const PRECACHE_HTML = ["/index.html"];
+// Embedded so offline recovery needs neither a warm cache nor a working app bundle.
+function offlinePage() {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>RetainAI offline</title>
+    <style>body{background:#0f1115;color:white;font:1rem system-ui;padding:12vh 6vw;text-align:center}
+    a{display:inline-block;color:#111;background:#f7cb53;padding:0 20px;line-height:48px;border-radius:10px}</style>
+    </head><body><main><h1>You're offline</h1><p>Reconnect to open RetainAI.</p>
+    <a href="">Try again</a></main></body></html>`,
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
 
 // If you optionally inject these in index.html, we won't break:
 self.API_BASE = self.API_BASE || "https://api.retainai.ca";
@@ -53,15 +60,7 @@ function looksLikeStaticAsset(url) {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    (async () => {
-      try {
-        const htmlCache = await caches.open(HTML_CACHE);
-        await htmlCache.addAll(PRECACHE_HTML);
-      } catch (_) {}
-      await self.skipWaiting();
-    })()
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
@@ -72,7 +71,7 @@ self.addEventListener("activate", (event) => {
         const keys = await caches.keys();
         await Promise.all(
           keys.map((k) => {
-            if (k.startsWith("retainai-") && ![STATIC_CACHE, HTML_CACHE].includes(k)) {
+            if (k.startsWith("retainai-") && k !== STATIC_CACHE) {
               return caches.delete(k);
             }
             return Promise.resolve();
@@ -96,31 +95,21 @@ self.addEventListener("fetch", (event) => {
   // Never cache API calls
   if (isApiRequest(url)) return;
 
-  // 1) NAVIGATION (SPA routes): network-first, fallback to cached index.html
   if (isNavigationRequest(req) && !looksLikeStaticAsset(url)) {
-    event.respondWith(
-      (async () => {
-        const cache = await caches.open(HTML_CACHE);
-        try {
-          // Always try fresh HTML first (prevents stale deploy mismatch)
-          const fresh = await fetch(req);
-          // Only cache a valid HTML response
-          if (fresh && fresh.ok) {
-            const ct = (fresh.headers.get("content-type") || "").toLowerCase();
-            if (ct.includes("text/html")) {
-              try {
-                await cache.put("/index.html", fresh.clone());
-              } catch (_) {}
-            }
-          }
-          return fresh;
-        } catch (_) {
-          // Offline: serve app shell
-          const cached = await cache.match("/index.html");
-          return cached || Response.error();
-        }
-      })()
-    );
+    event.respondWith((async () => {
+      // Race a timer instead of passing options: browsers may refuse to rebuild
+      // a navigation request, which would show this page while online.
+      let timer;
+      try {
+        return await Promise.race([fetch(req), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), 12000);
+        })]);
+      } catch {
+        return offlinePage();
+      } finally {
+        clearTimeout(timer);
+      }
+    })());
     return;
   }
 
@@ -188,9 +177,9 @@ self.addEventListener("push", (event) => {
   })();
 
   const title = payload.title || "Reminder";
-  const url = payload.url || "/app/dashboard";
+  const url = payload.url || "/app";
   const options = {
-    body: payload.body || "⏰ Follow up with your lead!",
+    body: payload.body || "⏰ Follow up with your client!",
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",
     tag: payload.tag || "retainai-reminder",
@@ -211,7 +200,7 @@ self.addEventListener("notificationclick", (event) => {
         self.location.origin
       ).href;
 
-      const windowClients = await clients.matchAll({
+      const windowClients = await self.clients.matchAll({
         type: "window",
         includeUncontrolled: true,
       });
@@ -232,7 +221,7 @@ self.addEventListener("notificationclick", (event) => {
         }
       }
 
-      return clients.openWindow(urlToOpen);
+      return self.clients.openWindow(urlToOpen);
     })()
   );
 });

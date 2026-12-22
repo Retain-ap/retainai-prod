@@ -3,6 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import CrmDashboard from "./CrmDashboard";
+import ProtectedRoute from "./ProtectedRoute";
 import Login from "./Login";
 
 vi.mock("@react-oauth/google", () => ({ GoogleLogin: () => null }));
@@ -39,7 +40,7 @@ vi.mock("./Insights", () => ({ default: () => null }));
 vi.mock("./Invoices", () => ({ default: () => null }));
 vi.mock("./Automations", () => ({ default: () => <div>Automation playbooks</div> }));
 vi.mock("./InviteTeamModal", () => ({ default: () => null }));
-vi.mock("./RetentionCommandCenter", () => ({ default: ({ onOpenMessages, onOpenAppointments, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
+vi.mock("./RetentionCommandCenter", () => ({ default: ({ onSettings, onOpenMessages, onOpenAppointments, onOpenImports, onDraftFollowUp, onMarkContacted }) => <div>Retention overview<button onClick={() => onSettings("integrations")}>Setup integrations</button><button onClick={onOpenMessages}>Overview messages shortcut</button><button onClick={onOpenAppointments}>Setup add appointment</button><button onClick={onOpenImports}>Setup import contacts</button><button onClick={() => onDraftFollowUp({ id: "lead-1", email: "ava@example.com" }, "Due to rebook: last completed visit Oct 1; usually every 30 days.")}>Rebook draft</button><button onClick={() => onMarkContacted({ id: "lead-1" }).then(() => { global.__marked = "ok"; }, (error) => { global.__marked = error.message; })}>Rebook mark contacted</button></div> }));
 vi.mock("./OwnerConsole", () => ({ default: () => <div>Platform owner console</div> }));
 vi.mock("./TrialCommandBar", () => ({ default: () => null }));
 
@@ -95,7 +96,7 @@ test("logout reaches login when the browser denies access to localStorage", asyn
     await act(async () => { await Promise.resolve(); });
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/\/logout$/), {
-      method: "POST", credentials: "include",
+      method: "POST", credentials: "include", signal: expect.any(AbortSignal),
     });
     expect(storage).toHaveBeenCalled();
   } finally {
@@ -164,7 +165,7 @@ test("a regular Calendar visit resets a previous appointments deep link", async 
 test("command palette changes the URL and history restores Settings", async () => {
   await mount("/app?tab=profile");
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-  fireEvent.click(screen.getByRole("button", { name: /Open customer contacts/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Open clients/ }));
   expect(screen.getByText("Contact records")).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/app?section=dashboard");
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
@@ -202,10 +203,13 @@ test("calendar view buttons participate in browser history", async () => {
 test("onboarding shortcuts preserve their destination when leaving an import deep link", async () => {
   await mount("/app/import");
   expect(screen.getByText("Settings imports")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Setup ·/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Activate your first playbook" }));
-  expect(screen.getByText("Automation playbooks")).toBeInTheDocument();
-  expect(screen.getByTestId("location")).toHaveTextContent("section=automations");
+  expect(screen.queryByText(/Setup ·/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "overview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Setup integrations" }));
+  expect(screen.getByText("Settings integrations")).toBeInTheDocument();
+  expect(screen.getByTestId("location")).toHaveTextContent("tab=integrations");
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  expect(screen.getByText("Retention overview")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
   expect(screen.getByText("Settings imports")).toBeInTheDocument();
 });
@@ -223,7 +227,7 @@ test("navigation events cannot open a privileged page for a standard team member
 
 test("Google Calendar prompts open Settings > Integrations, not the Contacts importer, and authorize nothing", async () => {
   await mount("/app?section=calendar");
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Google events" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Calendar" }));
   await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/app?tab=integrations"));
   expect(screen.getByText("Settings integrations")).toBeInTheDocument();
   expect(screen.getByTestId("location")).not.toHaveTextContent("/app/import");
@@ -310,7 +314,7 @@ test("a refused mark-contacted reports a clear error", async () => {
     ? { ok: false, status: 404, json: async () => ({ ok: false, error: "lead_not_found" }) }
     : { ok: true, json: async () => ({ leads: [], appointments: [], connected: false }) });
   fireEvent.click(screen.getByRole("button", { name: "Rebook mark contacted" }));
-  await waitFor(() => expect(global.__marked).toBe("This customer is no longer in your contacts. Reload and try again."));
+  await waitFor(() => expect(global.__marked).toBe("This client is no longer in your client list. Reload and try again."));
   delete global.__marked;
 });
 
@@ -318,4 +322,70 @@ test("the installed My day shortcut opens the owner screen", async () => {
   await mount("/app?section=myday&source=pwa");
   expect(screen.getByRole("heading", { name: "Today's bookings" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Website booking form" })).toBeInTheDocument();
+});
+
+test.each(["offline", "server error"])("failed logout (%s) blocks a fresh workspace visit until retry", async reason => {
+  let recovered = false;
+  const usual = global.fetch;
+  global.fetch = vi.fn(async (url, options) => {
+    if (url.endsWith("/logout")) {
+      if (!recovered && reason === "offline") throw new TypeError("offline");
+      return { ok: recovered, status: recovered ? 200 : 503, json: async () => ({ ok: recovered }) };
+    }
+    if (url.endsWith("/session")) return { ok: true, json: async () => ({ authenticated: true, user: member }) };
+    return usual(url, options);
+  });
+  const mountWorkspace = () => render(
+    <MemoryRouter initialEntries={["/app"]}>
+      <Routes>
+        <Route path="/app" element={<ProtectedRoute><CrmDashboard /></ProtectedRoute>} />
+        <Route path="/login" element={<div>Sign in again</div>} />
+      </Routes>
+    </MemoryRouter>
+  );
+  const view = mountWorkspace();
+  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await screen.findByText("Sign in again");
+  view.unmount();
+  global.fetch.mockClear();
+  mountWorkspace();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/signed out on this device/i);
+  expect(global.fetch.mock.calls.some(([url]) => url.endsWith("/session"))).toBe(false);
+  recovered = true;
+  window.dispatchEvent(new Event("online"));
+  expect(await screen.findByText("Sign in again")).toBeInTheDocument();
+  expect(screen.queryByText("Retention overview")).toBeNull();
+});
+
+test("disconnected calendars hide Google refresh and decorative live labels", async () => {
+  await mount("/app?section=calendar");
+  expect(screen.queryByText("Refresh Google events")).toBeNull();
+  expect(screen.queryByText("Workspace live")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"dashboard"}));
+  expect(screen.getByRole("heading",{name:"Clients"})).toBeInTheDocument();
+});
+
+test("palette keeps keyboard focus, selects with arrows and Enter, and restores the opener", async () => {
+  await mount();
+  const opener = screen.getByRole("button",{name:"overview"});
+  opener.focus();
+  fireEvent.keyDown(window,{key:"k",ctrlKey:true});
+  const dialog = screen.getByRole("dialog",{name:"Command palette"});
+  const input = screen.getByRole("searchbox",{name:"Search pages"});
+  await waitFor(() => expect(input).toHaveFocus());
+  fireEvent.keyDown(input,{key:"ArrowDown"});
+  expect(screen.getByRole("button",{name:/Open clients/})).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("button",{name:/Open clients/}),{key:"Enter"});
+  expect(screen.getByText("Contact records")).toBeInTheDocument();
+  expect(dialog).not.toBeInTheDocument();
+  await waitFor(() => expect(opener).toHaveFocus());
+  fireEvent.keyDown(window,{key:"k",metaKey:true});
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search,{target:{value:"xyz"}});
+  fireEvent.click(screen.getByRole("button",{name:"Clear search"}));
+  expect(search).toHaveFocus();
+  fireEvent.keyDown(search,{key:"Tab",shiftKey:true});
+  expect(opener).not.toHaveFocus();
+  fireEvent.keyDown(window,{key:"Escape"});
+  await waitFor(() => expect(opener).toHaveFocus());
 });
