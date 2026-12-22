@@ -29,6 +29,19 @@ describe("appointment date/time contract", () => {
     expect(buildAppointmentTimestamp("2026-09-03", "25:00")).toBe("");
   });
 
+  describe("where the browser's own clock skips an hour", () => {
+    const zone = process.env.TZ;
+    afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+
+    test("a workspace that has that hour can still book it", () => {
+      process.env.TZ = "America/Toronto";
+      expect(new Date(2027, 2, 14, 2, 30).getHours()).toBe(3);
+      expect(buildAppointmentTimestamp("2027-03-14", "02:30")).toBe("2027-03-14T02:30:00");
+      expect(appointmentTimeKey("2027-03-14T02:30:00", "America/Phoenix")).toBe("02:30");
+      expect(buildAppointmentTimestamp("2027-02-29", "02:30")).toBe("");
+    });
+  });
+
   test("classifies same-day appointments by the workspace wall clock", () => {
     const now = new Date("2026-09-04T01:30:00Z"); // Sep 3, 21:30 in Toronto
     expect(dayKeyNow("America/Toronto", now)).toBe("2026-09-03");
