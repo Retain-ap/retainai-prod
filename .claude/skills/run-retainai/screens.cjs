@@ -17,7 +17,8 @@
  * state, is blank, lacks the seeded content it should show, or when the local
  * backend answers one of its requests with a server error. Screenshots and
  * manifest.json are written either way. When the data was seeded on an earlier
- * day, a note says so first, because "today" screens then show less of it.
+ * day, or records no seed date, a note says so first, because "today" screens
+ * then show less of it.
  *
  * Needs: Node 18 or newer and the `playwright` package with its Chromium
  * (preinstalled in Claude cloud containers). Requests to any host other than
@@ -239,7 +240,7 @@ async function main() {
   const stateDir = process.env.RETAINAI_LOCAL_DIR
     || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'retainai-local');
   const run = loadRun(stateDir);
-  const stale = staleDataHint(run.seeded);
+  const stale = staleDataHint(run.seeded) || (run.seeded.seeded_on ? '' : UNDATED_HINT);
   if (stale) console.log(`note: ${stale}\n`);
   const outDir = path.resolve(opts.out || path.join(stateDir, 'screenshots'));
   const screens = SCREENS.filter((screen) => !opts.screens || opts.screens.includes(screen.id) || screen.id === 'login');

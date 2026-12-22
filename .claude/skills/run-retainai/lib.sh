@@ -51,14 +51,35 @@ no_equals_sign() {
   esac
 }
 
+# The state folder holds a venv, data and logs, so it must not be in the repository.
+outside_repository() {
+  case "$1/" in
+    "$ROOT"/*) die "the state folder $1 is inside the repository. Set RETAINAI_LOCAL_DIR to a folder outside it." ;;
+  esac
+}
+
+# Where a folder is, also before it exists: its nearest existing parent with
+# links followed, then the rest of the path as written.
+real_path() {
+  local folder="$1" rest="" base
+  while [ ! -d "$folder" ] && [ "$folder" != "/" ] && [ "$folder" != "." ]; do
+    rest="/$(basename -- "$folder")$rest"
+    folder="$(dirname -- "$folder")"
+  done
+  base="$(cd -- "$folder" 2>/dev/null && pwd -P)" || base=""
+  [ "$base" != "/" ] || base=""
+  printf '%s%s' "$base" "$rest"
+}
+
 STATE="${RETAINAI_LOCAL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/retainai-local}"
-no_equals_sign "$STATE"  # before the folder is created, so a refused path leaves nothing behind
+# Both tests run before the folder is created, so a refused path leaves nothing behind...
+no_equals_sign "$STATE"
+outside_repository "$(real_path "$STATE")"
 mkdir -p "$STATE" || die "cannot create the state folder $STATE (set RETAINAI_LOCAL_DIR to a writable folder)."
 STATE="$(cd "$STATE" && pwd -P)"
-case "$STATE/" in
-  "$ROOT"/*) die "the state folder $STATE is inside the repository. Set RETAINAI_LOCAL_DIR to a folder outside it." ;;
-esac
-no_equals_sign "$STATE"  # again on the real path: a link can point at such a folder
+# ...and again on the real path: a link can point at such a folder.
+outside_repository "$STATE"
+no_equals_sign "$STATE"
 VENV="$STATE/venv"
 DATA="$STATE/data"
 LOGS="$STATE/logs"
