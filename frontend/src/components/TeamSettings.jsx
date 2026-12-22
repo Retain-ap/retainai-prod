@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl } from "../apiBase";
 import FlipScope from "./FlipScope";
-import InviteTeamModal, { TEAM_CHANGED } from "./InviteTeamModal";
+import { fold } from "./clientText";
+import InviteTeamModal, { lastDay, roleName, TEAM_CHANGED } from "./InviteTeamModal";
 import { useNotify } from "./Notices";
 import { ConfirmDialog, SectionHead, StateButton, useAnswer } from "./SettingsParts";
 import { fetchJson, serverError, teamProblem } from "./settingsRequest";
@@ -88,10 +89,10 @@ export default function TeamSettings({ user }) {
   }, [loadTeam]);
 
   const shown = useMemo(() => {
-    const words = search.trim().toLowerCase();
+    const words = fold(search.trim());
     if (!words) return members;
     return members.filter((member) => [member.name, member.email, member.role, member.status]
-      .some((value) => String(value || "").toLowerCase().includes(words)));
+      .some((value) => fold(value).includes(words)));
   }, [members, search]);
 
   const setRole = async (member, role) => {
@@ -137,10 +138,11 @@ export default function TeamSettings({ user }) {
     },
   });
 
+  // The old link stops working, so the new one takes its place right away.
   const resend = async (invite) => {
-    const data = await teamAction("team/invite/resend", { token: invite.token });
-    await loadTeam();
-    return Boolean(data?.invite?.email_sent);
+    const { invite: renewed } = await teamAction("team/invite/resend", { token: invite.token });
+    setInvites((current) => current.map((item) => (item.token === invite.token ? renewed : item)));
+    return renewed.email_sent;
   };
 
   return (
@@ -184,7 +186,7 @@ export default function TeamSettings({ user }) {
                       {seen ? <small>{seen}</small> : null}
                     </div>
                     {isOwner ? <span className="set-only">Owner</span>
-                      : !canManage ? <span className="set-only">{member.role === "manager" ? "Manager" : "Member"}</span>
+                      : !canManage ? <span className="set-only">{roleName(member.role)}</span>
                       : (
                         <>
                           <select className="product-input" aria-label={`Role for ${nameOf(member)}`} value={member.role || "member"} onChange={(event) => changeRole(member, event.target.value)}>
@@ -211,7 +213,7 @@ export default function TeamSettings({ user }) {
             <section className="set-group">
               <h2>Pending invitations</h2>
               <ul className="set-people">
-                {invites.map((invite) => <InviteRow key={invite.token} invite={invite} onResend={resend} onCancel={askCancel} />)}
+                {invites.map((invite) => <InviteRow key={invite.email} invite={invite} onResend={resend} onCancel={askCancel} />)}
               </ul>
             </section>
           ) : null}
@@ -234,9 +236,11 @@ function InviteRow({ invite, onResend, onCancel }) {
     .catch(() => setShowLink("Select this link and copy it by hand:"));
 
   const resend = async () => {
+    setShowLink("");
     try {
       const emailed = await answerSend(() => onResend(invite));
-      if (!emailed) setShowLink("The invitation was renewed. Send them this link yourself:");
+      if (emailed) notify(`Invitation sent again to ${invite.email}. Any link they had before has stopped working.`);
+      else setShowLink("No email was sent, and the link they had before has stopped working. Send them this new one yourself:");
     } catch (failure) {
       notify(failure.message, { tone: "bad" });
     }
@@ -246,7 +250,7 @@ function InviteRow({ invite, onResend, onCancel }) {
     <li>
       <div>
         <strong>{invite.email}</strong>
-        <small>{invite.role === "manager" ? "Manager" : "Member"}, link works until {new Date(invite.expires_at * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}</small>
+        <small>{roleName(invite.role)}, link works until {lastDay(invite)}</small>
       </div>
       <div className="set-actions">
         <StateButton className="quiet" state={copied} words={["Copy link", "Copying", "Copied"]} about={`for ${invite.email}`} onClick={copy} />

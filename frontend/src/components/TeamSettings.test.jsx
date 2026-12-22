@@ -95,3 +95,42 @@ test("a list that will not load says why and can be tried again", async () => {
   expect(await screen.findByText("sam@example.test")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+describe("sending an invitation again", () => {
+  const renewed = { ...invite, token: "t2", accept_url: "https://app.example.test/accept?token=t2", expires_at: 1900600000 };
+  const answer = (emailed) => {
+    const working = global.fetch;
+    global.fetch = vi.fn((url, options) => (url.includes("team/invite/resend")
+      ? Promise.resolve({ ok: true, status: 200, statusText: "", headers: { get: () => "application/json" }, text: async () => JSON.stringify({ ok: true, invite: { ...renewed, email_sent: emailed } }) })
+      : working(url, options)));
+  };
+
+  test("without an email it says so, and gives the link that works now", async () => {
+    show();
+    const resend = await screen.findByRole("button", { name: "Resend to new@example.test" });
+    answer(false);
+    fireEvent.click(resend);
+    expect(await screen.findByText(/No email was sent, and the link they had before has stopped working/)).toHaveTextContent(renewed.accept_url);
+    expect(screen.queryByText(/token=t1/)).toBeNull();
+    // A second press renews the new invitation, not the one that is gone.
+    fireEvent.click(screen.getByRole("button", { name: /to new@example\.test$/ }));
+    await waitFor(() => expect(sent("team/invite/resend").map((body) => body.token)).toEqual(["t1", "t2"]));
+  });
+
+  test("with an email it says who got it and that the old link has stopped", async () => {
+    show();
+    const resend = await screen.findByRole("button", { name: "Resend to new@example.test" });
+    answer(true);
+    fireEvent.click(resend);
+    expect(await screen.findByText("Invitation sent again to new@example.test. Any link they had before has stopped working.")).toBeInTheDocument();
+    expect(screen.queryByText(/No email was sent/)).toBeNull();
+  });
+});
+
+test("a teammate is found without typing the accent", async () => {
+  team = [...members, ...["\u00c9lodie", "Bea", "Cal", "Dev", "Eve", "Flo", "Gus", "Hal"].map((name, index) => ({ email: `m${index}@example.test`, name, role: "member", status: "active", last_login: "" }))];
+  show();
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "elodie" } });
+  expect(screen.getByRole("combobox", { name: "Role for \u00c9lodie" })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Role for Bea" })).toBeNull();
+});

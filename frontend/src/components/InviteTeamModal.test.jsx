@@ -28,3 +28,13 @@ test("Control K opens the page search, but not over a dialog that is already ope
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   expect(screen.getByRole("searchbox", { name: "Search pages" })).toBeInTheDocument();
 });
+
+test("inviting someone again says which role the open invitation has and that no email went out", async () => {
+  global.fetch = vi.fn(async () => Response.json({ ok: true, existing: true, invite: { email: "new@example.test", role: "member", expires_at: 1900000000, email_sent: true, accept_url: "https://example.test/join" } }));
+  render(<InviteTeamModal open user={{ email: "o@example.test" }} onClose={() => {}} />);
+  fireEvent.change(await screen.findByLabelText("Email address"), { target: { value: "new@example.test" } });
+  fireEvent.click(screen.getByRole("radio", { name: /Manager/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+  expect(await screen.findByRole("button", { name: "Copy link" })).toHaveAccessibleDescription(/^new@example\.test already has an invitation\. They would join as a Member, and this link works until Mar 1[78]\. No new email was sent\. To make them a Manager, cancel this invitation under Team in Settings, then invite them again\./);
+  expect(screen.queryByText(/Invitation ready/)).toBeNull();
+});
