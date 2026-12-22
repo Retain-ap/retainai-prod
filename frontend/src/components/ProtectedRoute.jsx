@@ -2,6 +2,7 @@ import { workspaceRequest } from "../workspaceRequest";
 import React, { Suspense, cloneElement, useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { apiUrl } from "../apiBase";
+import { allowHeldDrafts } from "../businessProfile";
 import { clearClientCache } from "../clientCache";
 import { writeLocal } from "../browserStorage";
 import { useSettings } from "./SettingsContext";
@@ -88,6 +89,7 @@ function SessionCheck({ children }) {
           writeLocal("user", JSON.stringify(verifiedUser));
           setAuthenticatedUser(verifiedUser);
         }
+        allowHeldDrafts();
         setStatus("authenticated");
       })
       .catch((error) => {

@@ -541,6 +541,9 @@ const STEP_DESCRIPTIONS = {
 /** The server does not send a message that needs the booking link while there is none. */
 const BookingLink = createContext({ missing: false, add: null });
 const WANTS_LINK = /booking link in Automations, under Settings/i;
+/** Nor an email while the business has no mailing address. `add` opens the place to write it. */
+const MailingAddress = createContext({ missing: false, add: null });
+const WANTS_ADDRESS = /business mailing address in Settings/i;
 // An AI draft includes the booking link, except after these triggers.
 const DRAFTS_WITHOUT_LINK = ["new_lead", "appointment_completed"];
 
@@ -553,10 +556,12 @@ function needsLink(step, path, { steps = [], trigger }) {
   return sendsDraft && Boolean(trigger?.type) && !DRAFTS_WITHOUT_LINK.includes(trigger.type) && draftedBefore(steps, path);
 }
 
-const stepsNeedingLink = (flow, steps = flow.steps || [], inside = "") => steps.flatMap((step, index) => {
+const stepsWhere = (flow, wanted, steps = flow.steps || [], inside = "") => steps.flatMap((step, index) => {
   const path = `${inside}${index + 1}`;
-  return [...(needsLink(step, path, flow) ? [path] : []), ...stepsNeedingLink(flow, step?.then || [], `${path}.`)];
+  return [...(wanted(step, path, flow) ? [path] : []), ...stepsWhere(flow, wanted, step?.then || [], `${path}.`)];
 });
+const stepsNeedingLink = (flow) => stepsWhere(flow, needsLink);
+const emailSteps = (flow) => stepsWhere(flow, (step) => step?.type === "send_email");
 const stepsNamed = (places) => `Step${places.length > 1 ? "s" : ""} ${listed(places)}`;
 
 function AddLink({ className = "ui-link" }) {
@@ -564,11 +569,18 @@ function AddLink({ className = "ui-link" }) {
   return add ? <button type="button" className={className} onClick={() => add()}>Add booking link</button> : null;
 }
 
-function publicationIssues(flow, whatsApp, bookingLink) {
+function AddAddress({ className = "ui-link" }) {
+  const { add } = useContext(MailingAddress);
+  return add ? <button type="button" className={className} onClick={() => add()}>Add mailing address</button> : null;
+}
+
+function publicationIssues(flow, whatsApp, bookingLink, noAddress) {
   const issues = [];
   if (!flow.name?.trim()) issues.push("Give this automation a name.");
   if (!flow.trigger?.type) issues.push("Choose a trigger.");
   if (!flow.steps?.length) issues.push("Add at least one step.");
+  const unsigned = noAddress ? emailSteps(flow) : [];
+  if (unsigned.length) issues.push(`add your business mailing address in Settings, under Profile. ${stepsNamed(unsigned)} cannot be sent without it.`);
   const unlinked = bookingLink ? [] : stepsNeedingLink(flow);
   if (unlinked.length) issues.push(`add your booking link in Automations, under Settings. ${stepsNamed(unlinked)} cannot be sent without it.`);
   return [...issues, ...collectWhatsAppTemplateIssues(flow, whatsApp)];
@@ -783,6 +795,7 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
   const message = useRef(null);
   const { steps } = useContext(Sequence);
   const unlinked = useContext(BookingLink).missing && needsLink(step, path, { steps, trigger });
+  const unsigned = useContext(MailingAddress).missing && step.type === "send_email";
   const set = (patch) => {
     const next = { ...step, ...patch };
     if (step.type === "send_email" && "body" in patch) delete next.html;
@@ -803,9 +816,12 @@ function StepFields({ step, onChange, path, trigger, whatsApp }) {
   const noDraft = (text) => (String(text || "").includes("{{last_ai_text}}") && !draftedBefore(steps, path) ? (
     <p className="au-problem">[AI draft] is empty here: no “Draft with AI” step comes before this one.</p>
   ) : null);
-  const noLink = unlinked ? (
-    <p className="au-problem">This message needs your booking link, and you have not added one yet. <AddLink /></p>
-  ) : null;
+  const noLink = (
+    <>
+      {unsigned ? <p className="au-problem">Emails to clients must show your business mailing address, and none is saved yet. <AddAddress /></p> : null}
+      {unlinked ? <p className="au-problem">This message needs your booking link, and you have not added one yet. <AddLink /></p> : null}
+    </>
+  );
   const inserts = (key) => <Inserts onInsert={(token) => insert(token, key)} booking={trigger?.type === "appointment_reminder"} />;
 
   if (step.type === "wait") {
@@ -1303,6 +1319,7 @@ function Builder({ flow, setFlow, startAt, saved, dirty, busy, saving, error, wh
   };
 
   const bookingLink = { missing: !profile.booking_link, add: () => onAddLink(keys.indexOf(open)) };
+  const noAddress = useContext(MailingAddress).missing;
 
   const view = (
     <div className="au-builder" ref={scope}>
@@ -1417,6 +1434,7 @@ function Builder({ flow, setFlow, startAt, saved, dirty, busy, saving, error, wh
         {error ? (
           <div className="ui-notice bad" role="alert">
             <span>{error}</span>
+            {noAddress && WANTS_ADDRESS.test(error) ? <AddAddress className="product-button" /> : null}
             {bookingLink.missing && WANTS_LINK.test(error) ? <AddLink className="product-button" /> : null}
           </div>
         ) : null}
@@ -1446,6 +1464,8 @@ function FlowRow({ flow, on, busy, canManage, issues, runs, runsKnown, paused, e
   const trouble = runs.filter((run) => run.status === "failed" || run.status === "held").length;
   const { missing } = useContext(BookingLink);
   const unlinked = missing ? stepsNeedingLink(flow) : [];
+  const noAddress = useContext(MailingAddress).missing;
+  const unsigned = noAddress ? emailSteps(flow) : [];
   return (
     <li className="au-row" data-flip={flow.id}>
       <h3 className="au-name">{flow.name}</h3>
@@ -1457,12 +1477,13 @@ function FlowRow({ flow, on, busy, canManage, issues, runs, runsKnown, paused, e
             <b>{trouble === 1 ? "1 run needs a look." : `${trouble} runs need a look.`}</b>{" "}
             <button type="button" className="ui-link" aria-label={`See what happened with ${flow.name}`} onClick={onRuns}>See what happened</button>
           </span>
-        ) : on ? (!latest && runsKnown && !paused && !unlinked.length ? <span>Waiting for the first client it applies to.</span> : null)
-          : error ? null : issues.length ? <span>Not ready to turn on. {issues.map(asSentence).join(" ")} {unlinked.length ? <AddLink /> : null}</span>
+        ) : on ? (!latest && runsKnown && !paused && !unlinked.length && !unsigned.length ? <span>Waiting for the first client it applies to.</span> : null)
+          : error ? null : issues.length ? <span>Not ready to turn on. {issues.map(asSentence).join(" ")} {unsigned.length ? <AddAddress /> : null} {unlinked.length ? <AddLink /> : null}</span>
             : <span>Ready to turn on.</span>}
+        {on && unsigned.length ? <span><b>{stepsNamed(unsigned)} {unsigned.length > 1 ? "are" : "is"} not sent until you add your business mailing address.</b> <AddAddress /></span> : null}
         {on && unlinked.length ? <span><b>{stepsNamed(unlinked)} {unlinked.length > 1 ? "are" : "is"} not sent until you add your booking link.</b> <AddLink /></span> : null}
       </p>
-      {error ? <Problem>{error} {missing && WANTS_LINK.test(error) ? <AddLink /> : null}</Problem> : null}
+      {error ? <Problem>{error} {noAddress && WANTS_ADDRESS.test(error) ? <AddAddress /> : null} {missing && WANTS_LINK.test(error) ? <AddLink /> : null}</Problem> : null}
       {canManage ? (
         <>
           <Switch label={flow.name} checked={on} busy={busy} onChange={onToggle} />
@@ -1826,10 +1847,14 @@ function Scheduler({ health }) {
 }
 
 /* -------------------- MAIN -------------------- */
-export default function Automations({ user }) {
+export default function Automations({ user, onOpenBusinessSettings }) {
   const userEmail = (user?.org_id || user?.email || "").toLowerCase();
   const role = String(user?.role || (userEmail === user?.email?.toLowerCase() ? "owner" : "member")).toLowerCase();
   const canManage = role === "owner" || role === "manager";
+  // "" is an address that is not filled in; undefined is one that is not known.
+  const noAddress = user?.mailingAddress === "";
+  const mayAddAddress = Boolean(user?.canEditBusiness !== false && onOpenBusinessSettings);
+  const address = useMemo(() => ({ missing: noAddress, add: mayAddAddress ? onOpenBusinessSettings : null }), [noAddress, mayAddAddress, onOpenBusinessSettings]);
   const notify = useNotify();
 
   const [tab, setTab] = useState("flows");
@@ -2069,7 +2094,7 @@ export default function Automations({ user }) {
   const sendsWhatsApp = (steps) => (steps || []).some((step) => step.type === "send_whatsapp" || sendsWhatsApp(step.then));
   const notYet = (flow) => (flow.enabled ? "Before you save" : "Before turning this on");
   const stopUnfinished = (flow) => {
-    const issues = publicationIssues(flow, whatsAppNow.current, profile.booking_link);
+    const issues = publicationIssues(flow, whatsAppNow.current, profile.booking_link, noAddress);
     if (issues.length) throw new Error(unfinishedWords(notYet(flow), issues));
   };
 
@@ -2289,7 +2314,7 @@ export default function Automations({ user }) {
                     on={turning?.id === flow.id ? turning.enabled : flow.enabled}
                     busy={busy}
                     canManage={canManage}
-                    issues={flow.enabled ? [] : publicationIssues(flow, whatsApp, profile.booking_link)}
+                    issues={flow.enabled ? [] : publicationIssues(flow, whatsApp, profile.booking_link, noAddress)}
                     runs={(history || []).filter((run) => run.flow_id === flow.id)}
                     runsKnown={runsKnown}
                     paused={paused}
@@ -2356,6 +2381,8 @@ export default function Automations({ user }) {
     </div>
   );
   return (
-    <BookingLink.Provider value={{ missing: !profile.booking_link, add: canManage ? addLink : null }}>{view}</BookingLink.Provider>
+    <MailingAddress.Provider value={address}>
+      <BookingLink.Provider value={{ missing: !profile.booking_link, add: canManage ? addLink : null }}>{view}</BookingLink.Provider>
+    </MailingAddress.Provider>
   );
 }

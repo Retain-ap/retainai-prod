@@ -13,7 +13,7 @@ import "./product-system.css";
  * onSave gets { leadId, title, time }, and with `full` also { date, duration }
  * from the Day and Length fields. Only pass `full` when onSave stores both.
  */
-export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZone, mailingAddress, full = false }) {
+export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZone, user, full = false }) {
   const [saving, setSaving] = useState(false);
   const opening = useOpening(open);
   const cancel = () => { if (!saving) onCancel(); };
@@ -43,7 +43,7 @@ export default function QuickAddForm({ open, day, leads, onSave, onCancel, timeZ
             closeWord="Cancel"
             fields={{ timeZone, focus: "client", day: full, length: full, notes: false }}
             sendsConfirmation
-            mailingAddress={mailingAddress}
+            user={user}
           />
         </DialogPanel>
       </div>

@@ -33,7 +33,7 @@ import ClientDrawer from "./ClientDrawer";
 import { unavailable } from "./FeedNotice";
 import { NoticeProvider, useNotify } from "./Notices";
 import { focusRow } from "./FlipScope";
-import { clockTime } from "./BookingParts";
+import { clockTime, noAddressWords, savedBookingWords } from "./BookingParts";
 import OwnerConsole from "./OwnerConsole";
 import CommandPalette from "./CommandPalette";
 import TrialCommandBar from "./TrialCommandBar";
@@ -704,13 +704,15 @@ function CrmDashboard({ authenticatedUser }) {
           load: () => fetchServerLeads(email),
           send: createLeadsApi(email).send,
         });
-        unsavedChangesRef.current = [];
-        setHasUnsavedLeads(false);
+        unsavedChangesRef.current = unsavedChangesRef.current.filter((set) => !earlier.includes(set));
+        setHasUnsavedLeads(unsavedChangesRef.current.length > 0);
         if (!result.conflicts.length) sayStored(words);
         return result;
       } catch (error) {
         sayWhenSaved.current = [...words, ...sayWhenSaved.current];
-        unsavedChangesRef.current = [...earlier, ...keepOnFailure].filter(hasChanges);
+        // Decided here, before the next save in line starts, so that one sends them too.
+        const keep = typeof keepOnFailure === "function" ? keepOnFailure() : keepOnFailure;
+        unsavedChangesRef.current = [...earlier, ...keep].filter(hasChanges);
         setHasUnsavedLeads(unsavedChangesRef.current.length > 0);
         throw error;
       }
@@ -825,7 +827,7 @@ function CrmDashboard({ authenticatedUser }) {
   };
 
   const persistLeadsImmediately = useCallback(
-    async (newLeads, previousLeads = leadsRef.current) => {
+    async (newLeads, previousLeads = leadsRef.current, keepAction = () => false) => {
       const email = effectiveEmail;
       if (!email) throw new Error("Missing workspace email");
 
@@ -837,9 +839,10 @@ function CrmDashboard({ authenticatedUser }) {
       } catch {}
       setTags(extractTags(newLeads, userTags));
 
-      // On failure the caller rolls back `action`; carried edits stay queued.
+      // On failure the caller rolls back `action`, unless it asks to keep it;
+      // carried edits stay queued.
       const operation = leadSaveQueueRef.current.then(async () => {
-        const result = await postLeadChanges(email, [...carried, action], carried);
+        const result = await postLeadChanges(email, [...carried, action], () => (keepAction() ? [...carried, action] : carried));
         showSavedLeads(email, newLeads, result);
         return result;
       });
@@ -897,6 +900,9 @@ function CrmDashboard({ authenticatedUser }) {
       }
       const next = previous.map((lead) => (match(lead, updated) ? { ...lead, ...patch } : lead));
       const place = placesLeft.current;
+      // Whoever asked may be gone, and with it what was written. Then it is kept
+      // here to try again, and `kept` tells the asker not to offer it as well.
+      let kept = false;
 
       leadsRef.current = next;
       setLeads(next);
@@ -908,16 +914,13 @@ function CrmDashboard({ authenticatedUser }) {
       });
 
       try {
-        const result = await persistLeadsImmediately(next, previous);
+        const result = await persistLeadsImmediately(next, previous, () => (kept = place !== placesLeft.current));
         tellNotSaved(conflictMessage(result?.conflicts));
         return updated;
       } catch (error) {
-        if (place !== placesLeft.current) {
-          // Whoever asked has gone, and with it what was written. Keep it here to try again.
-          unsavedChangesRef.current = [...unsavedChangesRef.current, diffLeads(previous, next)];
-          setHasUnsavedLeads(true);
+        if (kept) {
           tellNotSaved(unsavedMessage(error));
-          throw error;
+          throw Object.assign(new Error(error?.message), { kept: true });
         }
         if (leadsRef.current === next) {
           leadsRef.current = previous;
@@ -1425,9 +1428,13 @@ function CrmDashboard({ authenticatedUser }) {
       const reason = payload?.confirmation_reason;
       const unsent = reason === "visit_in_past" ? "" : bookingConfirmationWarning(payload).replace(/^(Appointment|Booking) saved\.\s*/, "");
       const when = `${formatDateKey(date, { weekday: "long", month: "long", day: "numeric" })} at ${clockTime(time)}`;
-      notify(`${name} is booked for ${when}.${unsent ? " No confirmation email was sent." : payload?.confirmation_sent === true ? " A confirmation email was sent." : ""}`);
+      notify(savedBookingWords(name, when, payload, unsent));
       // The form has already said when a client has no address; the other reasons are news.
-      setBookedUnsent(unsent && reason !== "client_email_missing" ? { name, words: unsent, needsAddress: reason === "sender_address_required" } : null);
+      setBookedUnsent(unsent && reason !== "client_email_missing" ? {
+        name,
+        words: reason === "sender_address_required" && user?.canEditBusiness === false ? noAddressWords(user) : unsent,
+        needsAddress: reason === "sender_address_required" && user?.canEditBusiness !== false,
+      } : null);
     } catch (error) {
       // The form shows the reason and keeps what was written.
       if (stillCurrent()) throw error;
@@ -1695,6 +1702,7 @@ function CrmDashboard({ authenticatedUser }) {
                 setLeads={setLeads}
                 saveLeads={saveLeadList}
                 appointmentFeed={appointmentFeed}
+                onOpenBusinessSettings={openBusinessSettings}
               />
             )}
 
@@ -1704,7 +1712,7 @@ function CrmDashboard({ authenticatedUser }) {
               day={quickAddDate}
               leads={leads}
               timeZone={appointmentsTimezone || getBrowserTimeZone()}
-              mailingAddress={user?.mailingAddress}
+              user={user}
               onSave={handleQuickAddSave}
               onCancel={() => setShowQuickAdd(false)}
             />
@@ -1762,7 +1770,7 @@ function CrmDashboard({ authenticatedUser }) {
           <Invoices user={user} leads={leads} refreshUser={handleRefreshUser} />
         )}
 
-        {section === "automations" && <Automations user={user} />}
+        {section === "automations" && <Automations user={user} onOpenBusinessSettings={openBusinessSettings} />}
 
         {section === "owner" && user?.platformOwner && <OwnerConsole />}
       </main>

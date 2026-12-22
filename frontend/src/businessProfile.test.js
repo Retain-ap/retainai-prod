@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { HELD_DRAFT_MAX_CHARS, consumeHeldDraft, heldDraftScope, holdDraft, peekHeldDraft } from "./businessProfile";
+import { HELD_DRAFT_MAX_CHARS, allowHeldDrafts, consumeHeldDraft, dropHeldDrafts, heldDraftScope, holdDraft, peekHeldDraft } from "./businessProfile";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -40,6 +40,17 @@ test("peeking keeps a held draft, and consuming leaves a newer draft alone", () 
   expect(peekHeldDraft(scope).draft).toBe("newer");
   consumeHeldDraft(scope, peekHeldDraft(scope));
   expect(sessionStorage.getItem(scope)).toBeNull();
+});
+
+test("signing out forgets every held draft, and a screen closing after it holds none", () => {
+  const scope = heldDraftScope("ai-studio", { email: "owner@example.com" });
+  holdDraft(scope, { context: "Going through a hard time" });
+  sessionStorage.setItem("something-else", "kept");
+  dropHeldDrafts();
+  expect(holdDraft(scope, { context: "Going through a hard time" })).toBe(false);
+  expect(Object.keys(sessionStorage)).toEqual(["something-else"]);
+  allowHeldDrafts();
+  expect(holdDraft(scope, { draft: "Next person" })).toBe(true);
 });
 
 test("an expired held draft is not restored", () => {

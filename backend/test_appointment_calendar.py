@@ -205,7 +205,7 @@ class AppointmentTimeTests(unittest.TestCase):
             self.assertTrue(payload["confirmation_skipped"])
             self.assertFalse(payload["confirmation_sent"])
             self.assertEqual(notify.call_args.kwargs["subject"], "Appointment created")
-            self.assertNotIn("email", notify.call_args.kwargs["message"])
+            self.assertRegex(notify.call_args.kwargs["message"], r"^Visit on \w+, July 2 at 10:30 AM added for Jenna Park\.$")
 
     def test_a_saved_change_is_told_as_what_happened(self):
         before = {"lead_full_name": "Jenna Park", "appointment_time": "2030-07-02T10:30:00-04:00",

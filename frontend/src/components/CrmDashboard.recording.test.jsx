@@ -154,6 +154,30 @@ test("a note whose save fails after the client was closed is kept, said, and sav
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry saving" })).toBeNull());
 });
 
+test("a change that failed after its client was closed is sent by the save that waited behind it", async () => {
+  await mount();
+  await waitFor(() => expect(drawer.props.leads).toHaveLength(2));
+  let fail;
+  server.on = (path, method) => (path === "leads" && method === "POST" ? new Promise((resolve) => { fail = () => resolve(json({ error: "Storage is busy." }, 503)); }) : null);
+  const reminders = [{ id: "r1", text: "Call back", done: true }];
+  const notes = [{ id: "n1", text: "Prefers mornings" }];
+  let first;
+  let second;
+  act(() => { drawer.props.setLead(lily); });
+  act(() => { first = drawer.props.onUpdateLead({ ...lily, reminders }, { reminders }).catch((error) => error); });
+  await waitFor(() => expect(fail).toBeTruthy());
+  act(() => { drawer.props.setLead(theo); });
+  act(() => { second = drawer.props.onUpdateLead({ ...theo, updates: notes }, { updates: notes }); });
+  server.on = null;
+  await act(async () => { fail(); await Promise.all([first, second]); });
+  // The client's details must not offer it as well: it would be stored twice.
+  expect(await first).toMatchObject({ kept: true });
+  const stored = (id) => server.leads.find((lead) => lead.id === id);
+  await waitFor(() => expect(stored("theo").updates).toEqual(notes));
+  expect(stored("lily").reminders).toEqual(reminders);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry saving" })).toBeNull());
+});
+
 test("a client list read while a save was on its way does not take the saved note away", async () => {
   await mount();
   await waitFor(() => expect(drawer.props.leads).toHaveLength(2));

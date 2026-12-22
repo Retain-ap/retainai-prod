@@ -316,17 +316,25 @@ export function BookingFields({ form, onChange, leads, errors = {}, timeZone, cl
 }
 
 export const NO_ADDRESS = "No confirmation email goes out until you add your mailing address in Settings.";
+const NO_ADDRESS_MEMBER = "No confirmation email goes out until the workspace owner adds the mailing address in Settings.";
+/** Only the owner can write the address, so nobody else is asked to. */
+export const noAddressWords = (user) => (user?.canEditBusiness === false ? NO_ADDRESS_MEMBER : NO_ADDRESS);
+
+/** Said once a new booking is stored. A visit entered afterwards is not one to come. */
+export const savedBookingWords = (name, when, result, unsent) => (result?.confirmation_reason === "visit_in_past" ? `Visit on ${when} added for ${name}.`
+  : `${name} is booked for ${when}.${result?.confirmation_sent === true ? " A confirmation email was sent." : unsent ? " No confirmation email was sent." : ""}`);
 
 /**
  * What saving a new booking sends to the client, said before it happens. A
- * `mailingAddress` of "" is one that is not filled in; undefined is not known.
+ * user's `mailingAddress` of "" is one that is not filled in; undefined is not
+ * known.
  */
-export function ConfirmationHint({ lead, past = false, mailingAddress }) {
+export function ConfirmationHint({ lead, past = false, user }) {
   return (
     <p className="ui-hint bk-email">
       {past ? "This visit is in the past, so no email is sent."
         : lead && !lead.email ? `${firstNameOf(lead.name) || "This client"} has no email address, so no confirmation is sent.`
-          : mailingAddress === "" ? NO_ADDRESS
+          : user?.mailingAddress === "" ? noAddressWords(user)
             : lead ? `This also sends a confirmation email to ${lead.email}.`
               : "This also sends a confirmation email, if the client has an address."}
     </p>

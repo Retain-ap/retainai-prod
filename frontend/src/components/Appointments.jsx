@@ -10,7 +10,7 @@ import useNow from "./useNow";
 import usePressOnce from "./usePressOnce";
 import { fold } from "./clientText";
 import { useNotify } from "./Notices";
-import { BookingRow, BookingState, DEFAULT_LENGTH, NO_ADDRESS, NowRule, clockTime, isAhead, lengthWords, noEmailTo } from "./BookingParts";
+import { BookingRow, BookingState, DEFAULT_LENGTH, NO_ADDRESS, NowRule, clockTime, isAhead, lengthWords, noAddressWords, noEmailTo, savedBookingWords } from "./BookingParts";
 import { BookingDialog, ConfirmDialog, VisitNoteDialog } from "./BookingDialogs";
 import { appointmentStatus, appointmentStatusLabel, appointmentTimezoneLabel, bookingConfirmationWarning } from "./appointmentStatus";
 import {
@@ -207,7 +207,7 @@ const CLOSED = { kind: "", booking: null };
  * it is only the dialogs of that booking, over the page it is on, and reads
  * from that feed alone.
  */
-export default function Appointments({ user, leads = NO_LEADS, clientFeed = null, setLeads, saveLeads, opened = null, appointmentFeed = null, onGone }) {
+export default function Appointments({ user, leads = NO_LEADS, clientFeed = null, setLeads, saveLeads, opened = null, appointmentFeed = null, onGone, onOpenBusinessSettings }) {
   const notify = useNotify();
   const onlyDialogs = Boolean(opened);
   const now = useNow();
@@ -667,10 +667,10 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
       const reason = result?.confirmation_reason;
       // What the owner still has to do stays on the page. A client without an address was said in the form.
       setMessage(!unsent || reason === "client_email_missing" ? ""
-        : reason === "sender_address_required" ? NO_ADDRESS
+        : reason === "sender_address_required" ? noAddressWords(user)
           : `The confirmation email to ${name} could not be sent. Please let them know yourself.`);
       closeDialog();
-      notify(`${name} is booked for ${when}.${result?.confirmation_sent === true ? " A confirmation email was sent." : unsent ? " No confirmation email was sent." : ""}`);
+      notify(savedBookingWords(name, when, result, unsent));
       return;
     }
 
@@ -909,7 +909,7 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
         start={start}
         focus={dialog.focus}
         leads={leads}
-        mailingAddress={user?.mailingAddress}
+        user={user}
         timeZone={editing?.timeZone || zone}
         services={services}
         takenOn={takenOn}
@@ -987,8 +987,8 @@ export default function Appointments({ user, leads = NO_LEADS, clientFeed = null
         {message ? (
           <div className="ui-notice">
             <span>{message}</span>
-            {message === NO_ADDRESS ? (
-              <button type="button" className="product-button" onClick={() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: "settings" }))}>Open Settings</button>
+            {message === NO_ADDRESS && onOpenBusinessSettings ? (
+              <button type="button" className="product-button" onClick={onOpenBusinessSettings}>Open Settings</button>
             ) : null}
           </div>
         ) : null}

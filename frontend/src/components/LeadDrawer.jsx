@@ -307,6 +307,7 @@ function Client({
       sayNote("Note saved");
     } catch (error) {
       console.warn("Failed to save the note:", error);
+      if (error?.kept) { sayNote(""); return; }
       setSavedUpdates((now) => now.filter((item) => item.id !== note.id));
       if (here.current) {
         setNoteText((typed) => joined(text, typed));
@@ -333,6 +334,8 @@ function Client({
       return true;
     } catch (error) {
       console.warn("Failed to persist reminders:", error);
+      // The dashboard kept the change and offers to save it again: one owner, one notice.
+      if (error?.kept) { sayReminder(""); return true; }
       setReminders((now) => (now === next ? before : now));
       failed(sayReminder, "Could not save reminders", later);
       return false;

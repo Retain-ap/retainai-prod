@@ -3775,7 +3775,12 @@ def create_appointment(user_email):
         user_email=workspace_email,
         subject=("Appointment created" if confirmation_sent or in_the_past else "Appointment created - email needs attention"),
         message=(
-            f"{_appointment_client_name(appt)} is booked for {_appointment_day_and_time(parsed_appointment_time)}."
+            (
+                # A visit entered afterwards is not one to come.
+                f"Visit on {_appointment_day_and_time(parsed_appointment_time)} added for {_appointment_client_name(appt)}."
+                if in_the_past else
+                f"{_appointment_client_name(appt)} is booked for {_appointment_day_and_time(parsed_appointment_time)}."
+            )
             + (
                 ""
                 if confirmation_sent or in_the_past
@@ -10448,7 +10453,7 @@ def flow_activation_errors(flow: Dict[str, Any], user: str) -> List[str]:
     steps = list(_walk_automation_steps(flow.get("steps") or []))
     emails = [label for label, step in steps if step.get("type") == "send_email"]
     if emails and not _workspace_sender_details((load_users() or {}).get(user), user)["address"]:
-        errors.append(f"{emails[0]}: add your business mailing address in Settings. Every email to clients must show it.")
+        errors.append(f"{emails[0]}: add your business mailing address in Settings, under Profile. Every email to clients must show it.")
     if not str(_automation_profile(user).get("booking_link") or "").strip():
         draft = ""
         for label, step in steps:

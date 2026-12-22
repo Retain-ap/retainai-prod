@@ -63,7 +63,7 @@ const longDay = (dateKey) => formatDateKey(dateKey, { weekday: "long", month: "l
  * Add a booking, or change one. `booking` is null for a new one. A booking that
  * was missed or cancelled is only shown.
  */
-export function BookingDialog({ open, booking, start, focus, leads, mailingAddress, timeZone, services, takenOn, fixedClient, started, canCancel, onSave, onClose, onComplete, onMissed, onReopen, onCancelBooking, onDelete }) {
+export function BookingDialog({ open, booking, start, focus, leads, user, timeZone, services, takenOn, fixedClient, started, canCancel, onSave, onClose, onComplete, onMissed, onReopen, onCancelBooking, onDelete }) {
   const [saving, setSaving] = useState(false);
   const opening = useOpening(open);
   const close = () => { if (!saving) onClose(); };
@@ -97,7 +97,7 @@ export function BookingDialog({ open, booking, start, focus, leads, mailingAddre
           key={opening}
           start={start}
           leads={leads}
-          mailingAddress={mailingAddress}
+          user={user}
           saving={saving}
           setSaving={setSaving}
           onSave={onSave}
@@ -124,7 +124,7 @@ export function BookingDialog({ open, booking, start, focus, leads, mailingAddre
 }
 
 /** The fields and their buttons. `onSave(form)` may throw: its message is shown here. */
-export function BookingForm({ start, leads, mailingAddress, saving, setSaving, onSave, saveWords, onClose, closeWord, fields = {}, takenOn, sendsConfirmation = false, children }) {
+export function BookingForm({ start, leads, user, saving, setSaving, onSave, saveWords, onClose, closeWord, fields = {}, takenOn, sendsConfirmation = false, children }) {
   const [form, setForm] = useState(start);
   const [first] = useState(form);
   const [errors, setErrors] = useState({});
@@ -160,7 +160,7 @@ export function BookingForm({ start, leads, mailingAddress, saving, setSaving, o
           <ConfirmationHint
             lead={lead}
             past={Boolean(form.date && form.time) && !ahead}
-            mailingAddress={mailingAddress}
+            user={user}
           />
         ) : null}
         {children}

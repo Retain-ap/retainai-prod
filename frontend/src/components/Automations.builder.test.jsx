@@ -63,7 +63,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 // What a change says afterwards is a message in the workspace, not on the page.
-const show = (as = user) => render(<NoticeProvider><Automations user={as} /></NoticeProvider>);
+const show = (as = user, more = {}) => render(<NoticeProvider><Automations user={as} {...more} /></NoticeProvider>);
 const said = (text) => waitFor(() => expect(screen.getAllByRole("status").some((item) => item.textContent.includes(text))).toBe(true));
 const dialog = () => screen.findByRole("dialog");
 
@@ -659,6 +659,31 @@ test("the list says which steps wait for the booking link and opens its field", 
   expect(await settingsField()).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Automations" }));
   expect(row("On one")).toBeInTheDocument();
+});
+
+test("without a mailing address no email automation looks ready, and one that is on says it sends nothing", async () => {
+  flows = [
+    savedFlow({ id: "off", name: "Off one", steps: [{ type: "send_email", body: "Hello" }] }),
+    savedFlow({ id: "on", name: "On one", enabled: true, steps: [{ type: "send_email", body: "Hello" }] }),
+    savedFlow({ id: "owner", name: "Owner one", steps: [{ type: "push_owner", title: "Look", message: "Now" }] }),
+  ];
+  const openAddress = vi.fn();
+  const { unmount } = show({ ...user, mailingAddress: "" }, { onOpenBusinessSettings: openAddress });
+  await screen.findByRole("heading", { name: "Off one" });
+  const row = (name) => screen.getAllByRole("listitem").find((item) => within(item).queryByRole("heading", { name }));
+  expect(row("Off one")).toHaveTextContent("Not ready to turn on. Add your business mailing address in Settings, under Profile. Step 1 cannot be sent without it.");
+  expect(row("On one")).toHaveTextContent("Step 1 is not sent until you add your business mailing address.");
+  expect(row("Owner one")).toHaveTextContent("Ready to turn on.");
+  fireEvent.click(screen.getByRole("switch", { name: "Off one" }));
+  fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Add mailing address" }));
+  expect(api.enableFlow).not.toHaveBeenCalled();
+  expect(openAddress).toHaveBeenCalledTimes(1);
+  unmount();
+
+  // Not known is not the same as missing.
+  show(user);
+  await screen.findByRole("heading", { name: "Off one" });
+  expect(row("Off one")).toHaveTextContent("Ready to turn on.");
 });
 
 test("an AI draft needs the booking link only after the triggers that put it in", async () => {

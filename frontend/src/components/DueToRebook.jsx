@@ -221,9 +221,13 @@ export default function DueToRebook({ today, due, quiet, waiting, onContacted, o
 
   const saveInterval = onUpdateLead ? async (lead, days) => {
     const previous = lead.rebook_interval_days ?? null;
-    const put = (value) => onUpdateLead({ ...lead, rebook_interval_days: value }, { rebook_interval_days: value });
+    // False when it could not be stored but the dashboard kept it, and said so.
+    const put = async (value) => {
+      try { await onUpdateLead({ ...lead, rebook_interval_days: value }, { rebook_interval_days: value }); return true; }
+      catch (error) { if (error?.kept) return false; throw error; }
+    };
     passFocusOn(lead);
-    await put(days);
+    if (!(await put(days))) return;
     notify(days === null ? `${leadName(lead)}: back to the gap from their visits.` : `${leadName(lead)} is now expected every ${plural(days, "day")}.`, {
       row: keyOf(lead),
       undo: async () => { await put(previous); },

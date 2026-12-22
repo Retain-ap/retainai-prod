@@ -634,15 +634,14 @@ describe("what the client is told", () => {
     const dialog = await fillBooking({ day: "2026-08-04" });
     expect(dialog.getByText("This visit is in the past, so no email is sent.")).toBeInTheDocument();
     add(dialog);
-    expect(await screen.findByText(/^Jamie is booked for Tuesday, August 4(, 2026)? at 2:15 PM\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Visit on Tuesday, August 4(, 2026)? at 2:15 PM added for Jamie\.$/)).toBeInTheDocument();
     expect(screen.queryByText(/confirmation/)).not.toBeInTheDocument();
   });
 
   test("without a mailing address the form says no email goes out, and the page where to add it", async () => {
     stampedServer([], unsent("sender_address_required"));
-    const goTo = vi.fn();
-    window.addEventListener("retainai:navigate", goTo);
-    const dialog = await fillBooking({ user: { ...user, mailingAddress: "" } });
+    const openAddress = vi.fn();
+    const dialog = await fillBooking({ user: { ...user, mailingAddress: "" }, onOpenBusinessSettings: openAddress });
     const words = "No confirmation email goes out until you add your mailing address in Settings.";
     expect(dialog.getByText(words)).toBeInTheDocument();
     add(dialog);
@@ -650,8 +649,18 @@ describe("what the client is told", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText(words)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-    expect(goTo.mock.calls[0][0].detail).toBe("settings");
-    window.removeEventListener("retainai:navigate", goTo);
+    expect(openAddress).toHaveBeenCalledTimes(1);
+  });
+
+  test("someone who cannot write the address is told who can, and is not sent to Settings", async () => {
+    stampedServer([], unsent("sender_address_required"));
+    const dialog = await fillBooking({ user: { ...user, mailingAddress: "", canEditBusiness: false }, onOpenBusinessSettings: vi.fn() });
+    const words = "No confirmation email goes out until the workspace owner adds the mailing address in Settings.";
+    expect(dialog.getByText(words)).toBeInTheDocument();
+    add(dialog);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
   });
 
   test("an email that failed is said on the page, after the booking itself", async () => {

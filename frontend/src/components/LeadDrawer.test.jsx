@@ -347,6 +347,25 @@ describe("what can be done for one client", () => {
     warn.mockRestore();
   });
 
+  test("a note or reminder the dashboard kept is not offered here as well", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let fail;
+    const save = vi.fn(() => new Promise((_done, reject) => { fail = () => reject(Object.assign(new Error("offline"), { kept: true })); }));
+    const drawer = (open) => <NoticeProvider><LeadDrawer open={open} lead={{ ...lily, id: "kept-note" }} visits={late} today={today} onUpdateLead={save} /></NoticeProvider>;
+    const { rerender } = render(drawer(true));
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Allergic to lanolin" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    rerender(drawer(false));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => fail());
+    expect(screen.queryByText(/was not saved/)).toBeNull();
+    rerender(drawer(true));
+    expect(await screen.findByRole("button", { name: "Write a note" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
+    warn.mockRestore();
+  });
+
   test("a failed note or reminder joins what was typed since, and never replaces it", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const fails = [];

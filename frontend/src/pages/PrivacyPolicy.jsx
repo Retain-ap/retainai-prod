@@ -3,7 +3,7 @@ import LegalPage from "./LegalPage";
 
 export default function PrivacyPolicy() {
   return (
-    <LegalPage title="Privacy Policy" dates="Effective August 21, 2026 · Updated December 11, 2026 (customer email delivery)">
+    <LegalPage title="Privacy Policy" dates="Effective August 21, 2026 · Updated December 22, 2026 (what the data export contains)">
       <p>
         This Privacy Policy explains how RetainAI (“we”, “us”, “our”) collects, uses, and safeguards
         your information when you use our website and services (the “Service”). By using RetainAI,

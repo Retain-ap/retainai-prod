@@ -260,8 +260,8 @@ export default function MyDay({ clientFeed, appointmentFeed,
       try {
         await onUpdateLead({ ...lead, ...patch }, patch);
         notify(`${lead.name || lead.email || formatPhone(lead.phone) || "The request"} is done. They stay in Clients.`);
-      } catch {
-        setRequestError("Couldn't mark the request as done. Please try again.");
+      } catch (error) {
+        if (!error?.kept) setRequestError("Couldn't mark the request as done. Please try again.");
       }
     },
     [notify, onUpdateLead]

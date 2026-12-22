@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Navigate } from "react-router";
 import { apiUrl } from "../apiBase";
 import { readLocal, removeLocal, writeLocal } from "../browserStorage";
+import { dropHeldDrafts } from "../businessProfile";
 import { clearClientCache } from "../clientCache";
 import AuthPage, { useKeepPlace } from "./AuthPage";
 import { LateText } from "./WorkspaceFrame";
@@ -42,6 +43,7 @@ function retry() {
 
 export function startSignOut() {
   clearClientCache();
+  dropHeldDrafts();
   if (!writeLocal(key, "1")) {
     memoryLock = true;
     try { sessionStorage.setItem(key, "1"); } catch { /* Keep the in-memory lock. */ }
@@ -62,6 +64,7 @@ export default function SignOutGate({ children, workspace = false }) {
     function changed(event) {
       if (event.key !== key) return;
       clearClientCache();
+      if (event.newValue) dropHeldDrafts();
       if (event.newValue) { setFinished(false); setFailed(false); setPending(true); }
       else setFinished(true);
     }

@@ -39,6 +39,7 @@ export function heldDraftScope(kind, user, ...parts) {
 // back exactly as it was or not at all.
 export function holdDraft(scope, fields) {
   if (!scope || !fields || typeof fields !== "object") return false;
+  if (signedOut) return false;
   const value = { savedAt: Date.now(), nonce: Math.random().toString(36).slice(2) };
   for (const [key, field] of Object.entries(fields)) {
     if (typeof field === "string" && field.length > HELD_DRAFT_MAX_CHARS) return false;
@@ -64,6 +65,19 @@ export function peekHeldDraft(scope) {
   } catch {
     return null;
   }
+}
+
+// A screen that closes after signing out must not hold its draft again.
+let signedOut = false;
+export const allowHeldDrafts = () => { signedOut = false; };
+
+/** Signing out: forget every draft held in this tab, and hold no more until someone signs in. */
+export function dropHeldDrafts() {
+  signedOut = true;
+  try {
+    const mine = `${encodeURIComponent(PREFIX)}:`;
+    Object.keys(sessionStorage).filter((key) => key.startsWith(mine)).forEach((key) => sessionStorage.removeItem(key));
+  } catch {}
 }
 
 /** Remove a held draft once it has been put back, unless a newer one replaced it. */
