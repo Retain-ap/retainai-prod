@@ -8,6 +8,7 @@ import FlipScope from "./FlipScope";
 import InvoiceDialog from "./InvoiceDialog";
 import { groupInvoices, invoiceAmount, invoiceDay, invoiceStatus, invoiceWords, isOverdue, owedTotals } from "./invoiceWords";
 import { useNotify } from "./Notices";
+import plainFailure from "./plainFailure";
 import StripeSetupLink from "./StripeSetupLink";
 import "./product-system.css";
 import "./Invoices.css";
@@ -53,6 +54,7 @@ export default function Invoices({ user, leads }) {
   const timeZone = user?.timezone || getBrowserTimeZone();
   const accountRequestRef = useRef(0);
   const submissionRef = useRef({ signature: "", key: "" });
+  const pageRef = useRef(null);
   const invoicesRequestRef = useRef(0);
 
   const fetchJson = useCallback(async (url, options = {}) => {
@@ -305,11 +307,11 @@ export default function Invoices({ user, leads }) {
           currency: accountCurrency,
         });
       } else {
-        setFormError(data.error || "Could not create invoice.");
+        setFormError(plainFailure(data, "The invoice could not be created. Please try again."));
       }
     } catch (e2) {
       console.error(e2);
-      setFormError(e2.message || "Server error");
+      setFormError(plainFailure(e2, "Trying again with the same details will not send a second invoice."));
     } finally {
       setSending(false);
     }
@@ -320,7 +322,7 @@ export default function Invoices({ user, leads }) {
   };
 
   const handleResend = async (inv) => {
-    if (reminding) return;
+    if (reminding || reminded === inv.id) return;
     setReminding(inv.id);
     setReminded("");
     setRowError(null);
@@ -338,14 +340,26 @@ export default function Invoices({ user, leads }) {
         setReminded(inv.id);
         notify(`Reminder sent${inv.customer_name ? ` to ${inv.customer_name}` : ""}.`);
       } else {
-        setRowError({ id: inv.id, text: data.error || "Could not send the reminder." });
+        setRowError({ id: inv.id, text: plainFailure(data, "Could not send the reminder. Please try again.") });
       }
     } catch (e3) {
-      setRowError({ id: inv.id, text: e3.message || "Could not send the reminder." });
+      setRowError({ id: inv.id, text: plainFailure(e3, "Could not send the reminder. Please try again.") });
       await loadInvoices();
     } finally {
       setReminding("");
     }
+  };
+
+  const showOlder = async () => {
+    if (loadingPage) return;
+    const known = new Set(invoices.map((inv) => String(inv.id)));
+    await loadInvoices(cursor);
+    // The button goes with the last page: carry on from the first invoice it added.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const added = [...(pageRef.current?.querySelectorAll(".inv-row") || [])].find((item) => !known.has(item.dataset.flip));
+      added?.querySelector("button")?.focus();
+    });
   };
 
   const openDashboard = () => {
@@ -368,6 +382,8 @@ export default function Invoices({ user, leads }) {
     const due = invoiceDay(inv.due_date, timeZone, now);
     const label = inv.number || inv.id;
     const remind = status === "open" && inv.amount_remaining > 0;
+    // Under "Unpaid" the date speaks for itself; elsewhere it says what it is.
+    const dueWord = status === "open" ? <span className="ui-sr">Due </span> : status === "paid" || status === "draft" ? "Due " : "Was due ";
     return (
       <li key={inv.id} className="inv-row" data-flip={inv.id} data-status={status}>
         <div className="inv-who">
@@ -375,7 +391,7 @@ export default function Invoices({ user, leads }) {
           {inv.number ? <span>{inv.number}</span> : null}
         </div>
         <span className={`inv-state${late ? " is-late" : ""}`}>{invoiceWords(inv, timeZone, now)}</span>
-        <span className="inv-due">{due ? <>{status === "open" && !late ? "" : "Due "}<span className="ui-num">{due}</span></> : null}</span>
+        <span className="inv-due">{due ? <>{dueWord}<span className="ui-num">{due}</span></> : null}</span>
         <span className="inv-amount">
           <strong className="ui-num">{fmt(invoiceAmount(inv), inv.currency)}</strong>
           {partly ? <small className="ui-num">left of {fmt(inv.amount_due, inv.currency)}</small> : null}
@@ -384,9 +400,9 @@ export default function Invoices({ user, leads }) {
           {remind ? (
             <button
               type="button"
-              className="product-button inv-remind"
+              className={`product-button inv-remind${[reminding, reminded].includes(inv.id) ? " is-told" : ""}`}
               aria-label={`Send reminder for invoice ${label}`}
-              disabled={Boolean(reminding) || reminded === inv.id}
+              aria-disabled={Boolean(reminding) || reminded === inv.id}
               onClick={() => handleResend(inv)}
             >
               {reminding === inv.id ? "Sending" : reminded === inv.id ? "Reminder sent" : "Send reminder"}
@@ -404,16 +420,25 @@ export default function Invoices({ user, leads }) {
   };
 
   return (
-    <div className="inv">
+    <div className="inv" ref={pageRef}>
       <div className="inv-top">
-        <p className="inv-owed">
-          {unpaid.length && owed ? (
+        <div className="inv-lead">
+          {!loaded && !loadError ? <p className="ui-loading" role="status">Loading invoices</p> : null}
+          {loaded && !invoices.length ? (
             <>
+              <h2>No invoices yet</h2>
+              <p>Send one and it is listed here, with what has been paid and what is still owed.</p>
+            </>
+          ) : null}
+          {unpaid.length && owed ? (
+            <p className="inv-owed">
               <strong>{owed}</strong>{" "}
               <span>to collect from {plural(unpaid.length, "invoice")}{overdue ? <>, <b>{overdue} overdue</b></> : null}</span>
-            </>
-          ) : invoices.length ? <span>Nothing is waiting to be paid.</span> : null}
-        </p>
+            </p>
+          ) : invoices.length ? (
+            <p className="inv-owed">{cursor ? "None of the invoices listed here is waiting to be paid." : "Nothing is waiting to be paid."}</p>
+          ) : null}
+        </div>
         <div className="inv-tools">
           <button type="button" className="product-button primary" onClick={() => { setFormError(""); setFormOpen(true); }}>
             <LuPlus aria-hidden="true" />New invoice
@@ -421,7 +446,7 @@ export default function Invoices({ user, leads }) {
           <button type="button" className="product-button inv-stripe" onClick={openDashboard} disabled={!dashboardUrl}>
             Open in Stripe<LuExternalLink aria-hidden="true" />
           </button>
-          <button type="button" className="product-button inv-refresh" aria-label="Refresh" title="Refresh" onClick={() => loadInvoices()} disabled={loadingPage}>
+          <button type="button" className="product-button inv-refresh" aria-label="Refresh" title="Refresh" onClick={() => { if (!loadingPage) loadInvoices(); }} aria-disabled={loadingPage}>
             <LuRefreshCw aria-hidden="true" />
           </button>
         </div>
@@ -435,7 +460,7 @@ export default function Invoices({ user, leads }) {
       ) : null}
       {!formOpen && formError ? (
         <div className="ui-notice bad">
-          <span role="alert">The invoice was not sent. {formError}</span>
+          <span role="alert">Sending the invoice did not finish. {formError}</span>
           <button type="button" className="product-button" onClick={() => setFormOpen(true)}>Open the invoice</button>
         </div>
       ) : null}
@@ -443,14 +468,6 @@ export default function Invoices({ user, leads }) {
         <div className="ui-notice bad">
           <span role="alert">{loadError}</span>
           <button type="button" className="product-button" onClick={() => loadInvoices()}>Try again</button>
-        </div>
-      ) : null}
-
-      {!loaded && !loadError ? <p className="ui-loading" role="status">Loading invoices</p> : null}
-      {loaded && !invoices.length ? (
-        <div className="inv-empty">
-          <h2>No invoices yet</h2>
-          <p>Send one and it is listed here, with what has been paid and what is still owed.</p>
         </div>
       ) : null}
 
@@ -465,10 +482,10 @@ export default function Invoices({ user, leads }) {
 
       {cursor ? (
         <div className="inv-more">
-          <button type="button" className="product-button" disabled={loadingPage} onClick={() => loadInvoices(cursor)}>
+          <button type="button" className="product-button" aria-disabled={loadingPage} onClick={showOlder}>
             {loadingPage ? "Loading" : "Show older"}
           </button>
-          <p className="ui-hint">The total above covers the invoices listed here.</p>
+          {unpaid.length && owed ? <p className="ui-hint">The total above covers the invoices listed here.</p> : null}
         </div>
       ) : null}
       {account?.id ? (
@@ -485,7 +502,7 @@ export default function Invoices({ user, leads }) {
         sending={sending}
         error={formError}
         currencies={currencies}
-        accountCurrency={accountCurrency.toUpperCase()}
+        accountCurrency={account?.default_currency ? accountCurrency.toUpperCase() : ""}
         money={fmt}
       />
     </div>

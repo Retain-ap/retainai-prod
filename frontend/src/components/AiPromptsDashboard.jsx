@@ -8,6 +8,7 @@ import { contactUpdates } from "./contactUpdates";
 import FeedNotice, { unavailable } from "./FeedNotice";
 import { followUpContext } from "./followUpContext";
 import { useNotify } from "./Notices";
+import plainFailure from "./plainFailure";
 import VisitLine from "./VisitLine";
 import { BUSINESS_SETTINGS_PATH, HELD_DRAFT_MAX_CHARS, consumeHeldDraft, heldDraftScope, holdDraft, isBusinessProfileRequired, peekHeldDraft } from "../businessProfile";
 import "./product-system.css";
@@ -119,6 +120,10 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const zone = timeZone || user?.timezone || getBrowserTimeZone();
   const today = dayKeyNow(zone);
   const visitsKnown = Array.isArray(appointments) && !unavailable(appointmentFeed);
+  // The order of the list depends on the bookings, so it waits for them once.
+  const [bookingsFailed, setBookingsFailed] = useState(false);
+  if (appointmentFeed?.error && !bookingsFailed) setBookingsFailed(true);
+  const waiting = Array.isArray(appointments) && !visitsKnown && !bookingsFailed;
   const visits = useMemo(() => {
     const known = visitsKnown ? appointments : NO_VISITS;
     return new Map(rebookingSuggestions({ leads, appointments: known, user, today, timeZone: zone }).map((item) => [item.lead, item]));
@@ -196,7 +201,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   const showError = (err, fallback) => {
     setStatus("");
     setNeedsBusinessName(isBusinessProfileRequired(err));
-    setError(err?.message || err?.error || fallback);
+    setError(plainFailure(err, fallback));
   };
 
   const openBusinessSettings = (event) => {
@@ -218,6 +223,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
         setContext(before.context);
         setDraft(before.draft);
         setChoosing(false);
+        // The Undo button leaves with its notice.
+        requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
       },
     });
   };
@@ -255,6 +262,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
   };
 
   const chooseAnother = () => {
+    setSearch("");
     setChoosing(true);
     requestAnimationFrame(() => searchRef.current?.focus());
   };
@@ -290,6 +298,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
       const data = await response.json().catch(() => ({}));
       if (isBusinessProfileRequired(data)) return showError(data, "RetainAI could not create a draft.");
       if (!response.ok || !data.prompt) throw new Error(data.error || "RetainAI could not create a draft.");
+      offerUndo("New version written over the last one.");
       setDraft(String(data.prompt).replace(/^(subject:.*)$/gim, "").trim());
       setSentDraft("");
       setStatus("Draft ready. Review it before sending.");
@@ -400,7 +409,8 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
           </label>
           {letter ? <button type="button" className="product-button" onClick={showLetter}>Back to the draft</button> : null}
         </div>
-        {filteredLeads.length ? (
+        {Array.isArray(appointments) ? <FeedNotice appointmentFeed={appointmentFeed} /> : null}
+        {waiting ? null : filteredLeads.length ? (
           <ul className="studio-clients">
             {filteredLeads.slice(0, clientsShown).map((lead) => {
               const item = visits.get(lead);
@@ -422,7 +432,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
             <button type="button" className="product-button" onClick={() => setSearch("")}>Clear search</button>
           </div>
         )}
-        {filteredLeads.length > clientsShown ? (
+        {!waiting && filteredLeads.length > clientsShown ? (
           <button type="button" className="product-button studio-more" onClick={() => setClientsShown((count) => count + CLIENTS_SHOWN)}>Show more</button>
         ) : null}
       </section>
@@ -456,7 +466,7 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
               <div className="letter-tune">
                 <label>Tone<select className="product-input" value={tone} onChange={(event) => setTone(event.target.value)}>{TONES.map((item) => <option key={item}>{item}</option>)}</select></label>
                 <label>Length<select className="product-input" value={length} onChange={(event) => setLength(event.target.value)}>{LENGTHS.map((item) => <option key={item}>{item}</option>)}</select></label>
-                <button type="button" className={`product-button letter-create${draft ? "" : " primary"}`} onClick={generateDraft} aria-disabled={loading}>
+                <button type="button" className={`product-button letter-create${draft ? "" : " primary"}`} onClick={generateDraft} aria-disabled={loading} data-busy={pendingAction === "generate" || undefined}>
                   {pendingAction === "generate" ? "Creating your draft…" : draft ? "Generate another version" : "Create message"}
                 </button>
               </div>
@@ -483,8 +493,6 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
                   {error}{needsBusinessName ? <> <a className="ui-link" href={BUSINESS_SETTINGS_PATH} onClick={openBusinessSettings}>Add business name in Settings</a></> : null}
                 </p>
               ) : null}
-              <p role="status" aria-atomic="true" className={copied || pendingAction === "send" ? "ui-sr" : "letter-status"}>{error ? "" : status}</p>
-
               <div className={`letter-permission${permissionMessage ? " is-held" : ""}`} id="letter-permission">
                 <p>{permissionMessage || "Confirm the message is accurate and appropriate before sending. Avoid sensitive personal or medical details."}</p>
                 {permissionMessage && onOpenClient && currentRecipient ? (
@@ -505,6 +513,10 @@ export default function AiPromptsDashboard({ appointments = null, appointmentFee
                   {copied ? <LuCheck aria-hidden="true" /> : <LuCopy aria-hidden="true" />}
                   {copied ? "Copied" : pendingAction === "copy" ? "Copying…" : "Copy"}
                 </button>
+                {/* The buttons already show what is under way or copied. */}
+                <p role="status" aria-atomic="true" className={copied || loading ? "ui-sr" : "letter-status"}>
+                  {error ? "" : pendingAction === "generate" ? "Creating your draft…" : status}
+                </p>
               </div>
             </div>
           </div>

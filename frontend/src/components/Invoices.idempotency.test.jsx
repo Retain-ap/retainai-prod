@@ -89,7 +89,7 @@ test("only collectible rows offer a reminder and a pending click cannot repeat",
   const button = await screen.findByRole("button", { name: /Send reminder/ });
   expect(screen.getAllByRole("button", { name: /View invoice/ })).toHaveLength(4);
   fireEvent.click(button);
-  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(button);
   expect(posts).toHaveLength(1);
   expect(posts[0].idempotency_key).toBeTruthy();
@@ -156,4 +156,20 @@ test("a failed load is not shown as having no invoices", async () => {
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("No invoices yet")).toBeInTheDocument();
+});
+
+test("with older invoices still to load, only the listed ones are called settled", async () => {
+  global.fetch = vi.fn(async (url) => json({ invoices: [{ id: "in_1", customer_name: "Ana", status: "paid", amount_due: 80 }],
+    next_cursor: url.includes("starting_after") ? null : "in_1" }));
+  render(<Invoices user={user} leads={[]} />);
+  expect(await screen.findByText("None of the invoices listed here is waiting to be paid.")).toBeInTheDocument();
+  expect(screen.queryByText(/The total above/)).toBeNull();
+});
+
+test("the account's currency is not guessed while the account is unknown", async () => {
+  global.fetch = vi.fn(async (url) => url.includes("/account") ? json({}, 502) : json({ invoices: [] }));
+  render(<Invoices user={user} leads={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New invoice" }));
+  fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "cad" } });
+  expect(screen.queryByText(/Your Stripe account uses/)).toBeNull();
 });
