@@ -152,7 +152,7 @@ test("a stalled appointment body reaches retry", async () => {
       String(url).includes("/appointments/") ? new Promise(() => {}) : {leads:[]}}));
     render(<MemoryRouter initialEntries={["/app?section=myday"]}><CrmDashboard authenticatedUser={member} /></MemoryRouter>);
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
-    expect(screen.getByText(/Could not refresh appointments/)).toBeInTheDocument();
+    expect(screen.getByText(/Could not refresh bookings/)).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
 });
 

@@ -368,7 +368,7 @@ describe("with the clients' visits", () => {
     expect(screen.getByText("Loading bookings…")).toBeInTheDocument();
     expect(screen.queryByText("Early Bird")).toBeNull();
     rerender(<AiPromptsDashboard {...props} appointments={[]} appointmentFeed={{ error: "x" }} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh appointments.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh bookings.");
     expect(screen.getByText("Early Bird")).toBeInTheDocument();
     rerender(<AiPromptsDashboard {...props} appointments={visits} appointmentFeed={{ updated: Date.now() }} />);
     expect(screen.getAllByRole("button", { pressed: false })[0]).toHaveTextContent("Late Comer");
@@ -541,7 +541,7 @@ describe("a letter and the screens around it", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("RetainAI could not create a draft.");
     expect(alert.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(seen.mock.contexts).toContain(alert);
+    await waitFor(() => expect(seen.mock.contexts).toContain(alert));
     delete Element.prototype.scrollIntoView;
   });
 
