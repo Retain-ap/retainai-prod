@@ -215,6 +215,32 @@ class WhatsAppTests(unittest.TestCase):
             {"type": "text", "text": "Maple Hair", "parameter_name": "business"}])
         self.assertEqual(sent("Hi {{1}}.", ["Lily"]), [{"type": "text", "text": "Lily"}])
 
+    def test_a_template_stays_known_as_one_whoever_sent_it(self):
+        post = self.connected()
+        notice = {"name": "notice", "language": "en", "status": "APPROVED",
+                  "components": [{"type": "BODY", "text": "Hi {{1}}, we have openings."}]}
+        def kinds():
+            return [row.get("type") for row in self.client.get("/api/whatsapp/messages?lead_id=one").json["messages"]]
+        self.send()
+        with patch.object(a, "within_24h", return_value=False), patch.object(
+                a.pyrequests, "get", return_value=Mock(status_code=200, json=lambda: {"data": [notice]})):
+            post.return_value.json = lambda: {"messages": [{"id": "by-hand"}]}
+            sent = self.client.post("/api/whatsapp/send", json=dict(
+                to=self.number, lead_id="one", template_name="notice", language_code="en", template_params=["Lily"]))
+            self.assertEqual(sent.status_code, 200, sent.data)
+            post.return_value.json = lambda: {"messages": [{"id": "by-automation"}]}
+            with patch.object(a, "choose_wa_template",
+                              return_value=("notice", "en", 1, a.wa_extract_template_metadata(notice))):
+                a.send_whatsapp_with_window({}, {"text": "Hi", "template": {"params": ["Lily"]}},
+                                            dict(self.contacts[self.owner][0]), {}, {"respect_quiet_hours": False}, {})
+        self.assertEqual(kinds(), ["text", "template", "template"])
+        self.assertEqual(a.load_chats()[self.owner]["one"][1]["text"], "Hi Lily, we have openings.")
+        # Rows saved without their kind are known by the receipt of the send.
+        a.save_chats({self.owner: {"one": [dict(id=mid, direction="outbound", text="Hi")
+                                          for mid in ("out", "by-hand", "by-automation", "before-receipts")]}})
+        a._MSG_CACHE.clear()
+        self.assertEqual(kinds(), [None, "template", "template", None])
+
     def test_accepted_but_disk_unavailable(self):
         self.connected()
         with patch.object(a, "save_chats", side_effect=OSError()), patch.object(a, "add_notification", side_effect=OSError()):

@@ -335,7 +335,8 @@ export function TemplateForm({
   templates, loading, error, onReload, chosen, onChoose, approved, info, values, onValue, missing, onAutofill, onClear, children,
 }) {
   const count = info.count || 0;
-  const label = (index) => friendlyLabelForKind(info.kinds?.[index], index, chosen.name);
+  const label = (index) => friendlyLabelForKind(info.kinds?.[index], index, chosen.name, info.keys?.[index]);
+  const example = (index) => info.example?.[index] ?? fieldHintForKind(info.kinds?.[index], chosen.name);
   const parts = templateParts(info.body, values);
   const listed = templates.some((item) => item.name === chosen.name && item.languageUI === chosen.language);
   // The language is only worth reading when there is a choice of them.
@@ -399,7 +400,7 @@ export function TemplateForm({
                     autoComplete="off"
                     value={values[index] ?? ""}
                     aria-invalid={missing && !String(values[index] ?? "").trim() ? "true" : undefined}
-                    placeholder={`For example ${info.example?.[index] ?? fieldHintForKind(info.kinds?.[index], chosen.name)}`}
+                    placeholder={example(index) ? `For example ${example(index)}` : undefined}
                     onChange={(event) => onValue(index, event.target.value)}
                   />
                 </div>
