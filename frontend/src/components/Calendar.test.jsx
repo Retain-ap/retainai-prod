@@ -237,6 +237,51 @@ test("arrow keys move between days, and Enter opens the one they reach", () => {
   expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Thursday, January 7");
 });
 
+test("Home, End, Page Up and Page Down move within the week and between months", () => {
+  render(<Calendar appointmentFeed={{ appointments: [], timezone: "America/Toronto" }} leads={[{ id: "l1", name: "Nia" }]}
+    selectedDate={new Date(2027, 0, 29, 12)} setSelectedDate={vi.fn()} />);
+  const day = (year, month, date) => screen.getByRole("button", { name: `Select ${new Date(year, month, date).toLocaleDateString()}` });
+  fireEvent.keyDown(day(2027, 0, 29), { key: "Home" });
+  expect(day(2027, 0, 24)).toHaveFocus();
+  fireEvent.keyDown(day(2027, 0, 24), { key: "End" });
+  expect(day(2027, 0, 30)).toHaveFocus();
+  // February has no 30th, so its last day is the nearest.
+  fireEvent.keyDown(day(2027, 0, 30), { key: "PageDown" });
+  expect(day(2027, 1, 28)).toHaveFocus();
+  fireEvent.keyDown(day(2027, 1, 28), { key: "PageUp" });
+  expect(day(2027, 0, 28)).toHaveFocus();
+});
+
+test("a booking opens in place where changes can be saved, and is only read where they can't", async () => {
+  const booked = { id: "visit", title: "Colour", lead_id: "l1", appointment_time: "2099-09-03T10:00:00", timezone: "America/Toronto", status: "scheduled" };
+  const writes = [];
+  global.fetch = vi.fn(async (url, options = {}) => {
+    if (options.method === "PUT") writes.push([String(url), JSON.parse(options.body)]);
+    return jsonResponse({ timezone: "America/Toronto", appointments: [booked], appointment: { ...booked, title: "Colour and cut" } });
+  });
+  const reload = vi.fn(async () => {});
+  const props = {
+    user: { email: "owner@example.com" },
+    leads: [{ id: "l1", name: "Nia" }],
+    selectedDate: new Date(2099, 8, 3, 12),
+    setSelectedDate: vi.fn(),
+    appointmentFeed: { appointments: [booked], timezone: "America/Toronto", reload },
+  };
+  const { rerender } = render(<Calendar {...props} />);
+  expect(screen.getByText("Nia")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Nia" })).not.toBeInTheDocument();
+
+  rerender(<Calendar {...props} setLeads={vi.fn()} saveLeads={vi.fn(async (next) => ({ leads: next }))} />);
+  fireEvent.click(screen.getByRole("button", { name: "Nia" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Nia" }));
+  fireEvent.change(dialog.getByLabelText("Service"), { target: { value: "Colour and cut" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0][0]).toContain("/api/appointments/owner%40example.com/visit");
+  expect(writes[0][1]).toMatchObject({ title: "Colour and cut" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
 test("cancelled bookings are not counted, and an empty day points to the next booking", () => {
   const select = vi.fn();
   render(<Calendar

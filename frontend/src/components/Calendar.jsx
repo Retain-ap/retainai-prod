@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { LuCake, LuChevronDown, LuChevronLeft, LuChevronRight, LuPencil, LuPlus, LuStickyNote, LuTrash2, LuX } from "react-icons/lu";
 import { FcGoogle } from "react-icons/fc";
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
+import Appointments, { localAppointmentKey } from "./Appointments";
 import useAppointmentFeed from "./useAppointmentFeed";
 import useNow from "./useNow";
 import FlipScope from "./FlipScope";
@@ -39,6 +40,12 @@ function shiftMonth(monthKey, step) {
   return new Date(Date.UTC(year, month - 1 + step, 1)).toISOString().slice(0, 7);
 }
 
+/** The same day of the month in `monthKey`, or that month's last day. */
+function sameDayIn(monthKey, dateKey) {
+  const last = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5)), 0)).getUTCDate();
+  return `${monthKey}-${String(Math.min(last, Number(dateKey.slice(8)))).padStart(2, "0")}`;
+}
+
 /** The weeks a month's page shows, each as seven YYYY-MM-DD days. */
 function weeksOf(monthKey) {
   const first = startOfWeek(`${monthKey}-01`);
@@ -73,9 +80,11 @@ function fromServer(raw, fallbackTimezone, clientNames) {
   const timeZone = raw?.timezone || fallbackTimezone;
   const parts = appointmentDateTimeParts(raw?.appointment_time, timeZone);
   if (!at || !parts) return null;
+  const number = raw?.id || raw?._id || raw?.appointment_id || raw?.appointmentId;
   return {
     kind: "booking",
-    id: raw?.id || raw?._id || raw?.appointment_id || raw?.appointmentId || `server-${raw?.lead_email || raw?.lead_id || at.toISOString()}`,
+    id: String(number || `server-${raw?.lead_email || raw?.lead_id || at.toISOString()}`),
+    opens: Boolean(number),
     title: raw?.title || "Appointment",
     client: clientNames.get(String(raw?.lead_id || ""))
       || raw?.lead_full_name
@@ -100,7 +109,8 @@ function fromClients(leads, timeZone) {
     if (!at) return [];
     return [{
       kind: "booking",
-      id: visit._localKey || `${lead.id || lead.email || "client"}-${index}-${visit.title || "visit"}`,
+      id: localAppointmentKey(lead.id, visit, index),
+      opens: true,
       title: visit.title || "Appointment",
       client: lead?.name || lead?.email || "Client",
       who: lead?.id || lead?.email || "",
@@ -193,6 +203,8 @@ function CalendarView({
   appointmentFeed,
   user,
   leads = NO_LEADS,
+  setLeads,
+  saveLeads,
   googleEvents,
   selectedDate,
   setSelectedDate,
@@ -304,10 +316,13 @@ function CalendarView({
   });
 
   const onDayKey = (event, dayKey) => {
-    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
-    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekdayOf(dayKey), End: 6 - weekdayOf(dayKey) }[event.key];
+    const pages = { PageUp: -1, PageDown: 1 }[event.key];
+    if (step === undefined && !pages) return;
     event.preventDefault();
-    const to = addDaysToDateKey(dayKey, step);
+    if (step === 0) return;
+    const to = pages ? sameDayIn(shiftMonth(monthOf(dayKey), pages), dayKey) : addDaysToDateKey(dayKey, step);
     moveFocus.current = to;
     if (!inView(to)) {
       if (weekOnly) {
@@ -325,7 +340,7 @@ function CalendarView({
     const booked = items.filter(isBooked).length;
     const others = [
       [count("birthday"), "birthday", LuCake],
-      [count("google"), "Google event", FcGoogle],
+      [count("google"), "Google event", FcGoogle, "Google"],
       [count("note"), "note", LuStickyNote],
     ].filter(([total]) => total > 0);
     const isToday = dayKey === today;
@@ -352,8 +367,8 @@ function CalendarView({
         {booked ? <span className="cal-booked"><b>{booked}</b> <span>booked</span></span> : null}
         {others.length ? (
           <span className="cal-others">
-            {others.map(([total, word, Icon]) => (
-              <span key={word}><Icon aria-hidden="true" /><span>{plural(total, word)}</span></span>
+            {others.map(([total, word, Icon, short]) => (
+              <span key={word}><Icon aria-hidden="true" /><span>{short ? `${total} ${short}` : plural(total, word)}</span></span>
             ))}
           </span>
         ) : null}
@@ -362,6 +377,11 @@ function CalendarView({
   };
 
   /* ---------- the chosen day ---------- */
+  // Pressing a booking opens it here. What it changes is saved with the clients
+  // too, so without a way to save those the list is only for reading.
+  const canOpen = Boolean(setLeads || saveLeads);
+  const [opened, setOpened] = useState(null);
+  const dayTitle = useRef(null);
   const row = (item) => {
     const when = item.timeKey ? clockTime(item.timeKey) : item.kind === "booking" ? "Any time" : item.kind === "note" ? "Note" : "All day";
     const zone = zones.length > 1 && item.timeKey ? item.timeZone : "";
@@ -395,6 +415,7 @@ function CalendarView({
         detail={item.client ? item.title : ""}
         note={item.note}
         zone={zone}
+        onOpen={canOpen && item.opens ? () => setOpened({ id: item.id }) : undefined}
         state={item.status === "scheduled" ? null : <BookingState status={item.status} />}
       />
     );
@@ -425,7 +446,7 @@ function CalendarView({
             <h2 aria-live="polite" aria-atomic="true">
               {phone ? (
                 <button type="button" className="cal-expand" aria-expanded={wholeMonth} onClick={() => setWholeMonth((open) => !open)}>
-                  {monthName}<LuChevronDown aria-hidden="true" />
+                  {monthName}<span className="ui-sr">, whole month</span><LuChevronDown aria-hidden="true" />
                 </button>
               ) : monthName}
             </h2>
@@ -445,7 +466,7 @@ function CalendarView({
         <section className="cal-day" data-flip="day" aria-labelledby="cal-day-title">
           <header className="cal-day-head">
             <div>
-              <h3 id="cal-day-title">{formatDateKey(selected, { weekday: "long", month: "long", day: "numeric" })}</h3>
+              <h3 id="cal-day-title" ref={dayTitle} tabIndex={-1}>{formatDateKey(selected, { weekday: "long", month: "long", day: "numeric" })}</h3>
               <p>
                 {selected === today ? <span className="cal-is-today">Today</span> : null}
                 {!error || bookedToday ? <span>{bookedToday ? `${bookedToday} booked` : loading && !bookings.length ? "Loading appointments" : "Nothing booked"}</span> : null}
@@ -477,6 +498,17 @@ function CalendarView({
         </section>
       </FlipScope>
 
+      {opened ? (
+        <Appointments
+          user={user}
+          leads={leads}
+          setLeads={setLeads}
+          saveLeads={saveLeads}
+          appointmentFeed={appointmentFeed}
+          opened={opened}
+          onGone={() => dayTitle.current?.focus()}
+        />
+      ) : null}
       <NoteDialog open={noteOpen} note={noteEdited} day={selected} onSave={saveNote} onClose={() => setNoteOpen(false)} />
     </div>
   );

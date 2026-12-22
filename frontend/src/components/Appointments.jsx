@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { LuPlus, LuSearch } from "react-icons/lu";
 import { API_BASE } from "../apiBase";
 import { getWorkspaceEmail } from "../workspaceIdentity";
+import { plural } from "../visitState";
 import { conflictMessage, createLeadsApi, diffLeads, hasChanges, saveFreshLeadChanges } from "../leadSync";
 import FlipScope from "./FlipScope";
 import useNow from "./useNow";
@@ -28,6 +29,8 @@ import "./product-system.css";
 import "./Appointments.css";
 
 const ROWS_SHOWN = 60;
+// Visits without an outcome come first, but never push today off the screen.
+const PAST_SHOWN = 3;
 // These calendars own their bookings: a cancellation has to be made there.
 const KEPT_ELSEWHERE = ["square", "calendly"];
 const OPEN = "scheduled";
@@ -161,10 +164,11 @@ function fromClient(lead, visit, index, timeZone) {
 const sameVisit = (booking) => [booking.leadId || booking.email, `${booking.date}T${booking.time || "00:00"}`, booking.title]
   .map((part) => safe(part).trim().toLowerCase()).join("|");
 
-const longDay = (dateKey, today) => formatDateKey(dateKey, {
-  weekday: "long", month: "long", day: "numeric",
+const dayAndMonth = (dateKey, today) => formatDateKey(dateKey, {
+  month: "long", day: "numeric",
   ...(Math.abs(calendarDayDistance(today, dateKey)) > 180 ? { year: "numeric" } : {}),
 });
+const longDay = (dateKey, today) => `${formatDateKey(dateKey, { weekday: "long" })}, ${dayAndMonth(dateKey, today)}`;
 const shortDay = (dateKey) => formatDateKey(dateKey, { weekday: "short", month: "short", day: "numeric" });
 
 /** Half an hour from now, on the quarter, in the workspace's time zone. */
@@ -195,8 +199,14 @@ function tally(bookings) {
 const NO_LEADS = [];
 const CLOSED = { kind: "", booking: null };
 
-export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLeads }) {
+/**
+ * The appointment list. With `opened`, a new { id } for each booking pressed on
+ * the calendar, it is only the dialogs of that booking, over the page it is on,
+ * and reads from that page's `appointmentFeed`.
+ */
+export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLeads, opened = null, appointmentFeed = null, onGone }) {
   const notify = useNotify();
+  const onlyDialogs = Boolean(opened);
   const now = useNow();
   const workspace = getWorkspaceEmail(user);
   const activeWorkspace = useRef(workspace);
@@ -205,7 +215,13 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   latestLeads.current = leads;
 
   /* ---------- the list from the server ---------- */
-  const [feed, setFeed] = useState({ workspace: "", rows: [], timezone: "" });
+  const [ownFeed, setFeed] = useState({ workspace: "", rows: [], timezone: "" });
+  const pageRows = appointmentFeed?.appointments;
+  const pageZone = appointmentFeed?.timezone;
+  const feed = useMemo(
+    () => (onlyDialogs ? { workspace, rows: pageRows || [], timezone: pageZone || "" } : ownFeed),
+    [onlyDialogs, ownFeed, pageRows, pageZone, workspace]
+  );
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const newestRead = useRef({ turn: 0, done: null });
@@ -214,6 +230,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   // waited for it waits for the later one: an old list never comes back.
   const fetchBackend = () => {
     if (!workspace) return Promise.resolve(null);
+    if (onlyDialogs) return Promise.resolve(appointmentFeed?.reload());
     const turn = newestRead.current.turn + 1;
     newestRead.current.turn = turn;
     const superseded = () => newestRead.current.turn !== turn;
@@ -277,6 +294,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     setOutcomes({});
     setRemoved({});
     setProblems({});
+    if (onlyDialogs) return undefined;
     fetchBackend();
     const onChanged = (event) => {
       if (event.detail?.from !== "appointments") fetchBackend();
@@ -328,9 +346,11 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   const [view, setView] = useState("upcoming");
   const [search, setSearch] = useState("");
   const [rowsShown, setRowsShown] = useState(ROWS_SHOWN);
+  const [allPast, setAllPast] = useState(false);
   const changeView = (next) => {
     setView(next);
     setRowsShown(ROWS_SHOWN);
+    setAllPast(false);
   };
 
   const today = dayKeyNow(zone, now);
@@ -358,17 +378,24 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     }
     group.bookings.push(booking);
   };
-  const listed = inView.slice(0, rowsShown);
+  // Newest first: the visits that are easiest to remember.
+  const isPast = (booking) => view === "upcoming" && booking.date < dayKeyNow(booking.timeZone, now);
+  const past = inView.filter(isPast).reverse();
+  const pastShown = allPast || query ? past : past.slice(0, PAST_SHOWN);
+  const rest = inView.filter((booking) => !isPast(booking));
+  const listed = rest.slice(0, rowsShown);
+  pastShown.forEach((booking) => intoGroup("past", "Needs an outcome", booking, {
+    dated: true,
+    count: plural(past.length, "visit"),
+    line: "Say how each visit ended. Only completed visits count towards when a client is due back.",
+  }));
   if (view === "upcoming") {
-    // Newest first: the visits that are easiest to remember.
-    listed.filter((booking) => booking.date < dayKeyNow(booking.timeZone, now)).reverse()
-      .forEach((booking) => intoGroup("past", "Needs an outcome", booking, { dated: true, line: "Say how each visit ended, so the client's next one is worked out from it." }));
-    listed.filter((booking) => booking.date >= dayKeyNow(booking.timeZone, now)).forEach((booking) => intoGroup(
-      booking.date,
-      booking.date === today ? "Today" : booking.date === addDaysToDateKey(today, 1) ? "Tomorrow" : longDay(booking.date, today),
-      booking,
-      { line: "" }
-    ));
+    listed.forEach((booking) => {
+      const name = booking.date === today ? "Today" : booking.date === addDaysToDateKey(today, 1) ? "Tomorrow" : "";
+      intoGroup(booking.date, name || formatDateKey(booking.date, { weekday: "long" }), booking, name
+        ? { when: shortDay(booking.date) }
+        : { date: dayAndMonth(booking.date, today) });
+    });
   } else {
     listed.forEach((booking) => intoGroup(
       booking.date.slice(0, 7), formatDateKey(booking.date, { month: "long", year: "numeric" }), booking, { dated: true }
@@ -396,15 +423,21 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
       requestAnimationFrame(() => {
         if (document.activeElement?.closest("input, textarea, select")) return;
         const row = [...(list.current?.querySelectorAll("[data-flip]") || [])].find((item) => item.dataset.flip === `${view}-${id}`);
-        row?.querySelector("button")?.focus({ preventScroll: true });
+        const target = row?.querySelector("button") || list.current?.parentElement.querySelector('.appts-views [aria-pressed="true"]');
+        target?.focus({ preventScroll: true });
+        // The page only moves for someone who is on the keyboard.
+        if (target?.matches(":focus-visible")) target.scrollIntoView?.({ block: "nearest" });
       });
     };
     setTimeout(attempt, 40);
   };
-  const neighbourOf = (booking) => {
+  /** The row the keyboard goes to once `booking` ended as `status`: its own if it stays. */
+  const rowAfter = (booking, status) => {
+    const stays = status && (view === "history" ? status !== OPEN : isUpcoming({ ...booking, status }));
+    if (stays) return booking.id;
     const ids = groups.flatMap((group) => group.bookings.map((item) => item.id));
     const place = ids.indexOf(booking.id);
-    return booking.date === today ? booking.id : ids[place + 1] || ids[place - 1] || "";
+    return ids[place + 1] || ids[place - 1] || "";
   };
 
   /* ---------- saving ---------- */
@@ -444,6 +477,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   // only, never as a blind whole-list replacement. Inside the dashboard its
   // shared save is used (confirmed list + revision, retry on conflict);
   // standalone, the latest list is loaded and saved with its revision.
+  const tell = (text) => (onlyDialogs ? notify(text, { tone: "bad" }) : setMessage(text));
   async function updateLeads(change) {
     if (typeof setLeads !== "function" && typeof saveLeads !== "function") throw new Error("Client records are unavailable.");
     const current = Array.isArray(latestLeads.current) ? latestLeads.current : [];
@@ -452,12 +486,12 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     if (!hasChanges(changes)) return;
     if (typeof saveLeads === "function") {
       const result = await saveLeads(next, current);
-      if (result?.conflicts?.length) setMessage(conflictMessage(result.conflicts));
+      if (result?.conflicts?.length) tell(conflictMessage(result.conflicts));
       return;
     }
     if (!workspace) throw new Error("Your workspace session is unavailable.");
     const result = await saveFreshLeadChanges(createLeadsApi(workspace), [changes]);
-    if (result.conflicts.length) setMessage(conflictMessage(result.conflicts));
+    if (result.conflicts.length) tell(conflictMessage(result.conflicts));
     setLeads(result.leads);
   }
 
@@ -517,12 +551,17 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   });
 
   const reportOn = (booking) => (error) => {
-    setProblems((current) => ({ ...current, [booking.id]: `Not saved. ${error?.message || "Please try again."}` }));
+    const problem = `Not saved. ${error?.message || "Please try again."}`;
+    if (onlyDialogs) notify(problem, { tone: "bad" });
+    else setProblems((current) => ({ ...current, [booking.id]: problem }));
     return false;
   };
   const stillSaving = () => new Error("The last change to this booking is still being saved. Try again in a moment.");
+  // Undo leaves with its button, so the keyboard goes to the booking it brought back.
+  const backTo = (booking) => (onlyDialogs ? onGone?.() : focusRow(booking.id));
   const undoTo = (booking, status) => ({
     undo: async () => {
+      backTo(booking);
       if (!await saveStatus(booking, status)) throw stillSaving();
     },
   });
@@ -539,7 +578,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   const openBooking = (booking, focus = "") => setDialog({ kind: "booking", booking, focus });
 
   async function complete(booking) {
-    const next = neighbourOf(booking);
+    const next = rowAfter(booking, "completed");
     setFresh(booking.id);
     if (!await saveStatus(booking, "completed").catch(reportOn(booking))) return;
     if (openDialog.current) {
@@ -551,26 +590,27 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   }
 
   async function missed(booking) {
-    focusRow(neighbourOf(booking));
+    focusRow(rowAfter(booking, "no_show"));
     if (!await saveStatus(booking, "no_show").catch(reportOn(booking))) return;
     notify(`${booking.clientName} marked as a no-show.`, undoTo(booking, OPEN));
   }
 
   async function reopen(booking) {
+    focusRow(rowAfter(booking, OPEN));
     closeDialog();
     if (!await saveStatus(booking, OPEN).catch(reportOn(booking))) return;
     notify(`${booking.clientName}'s visit is no longer marked complete.`, undoTo(booking, "completed"));
   }
 
   async function cancel(booking) {
-    focusRow(neighbourOf(booking));
+    focusRow(rowAfter(booking, "cancelled"));
     closeDialog();
     if (!await saveStatus(booking, "cancelled").catch(reportOn(booking))) return;
     notify(`${booking.clientName}'s booking is cancelled.`, undoTo(booking, OPEN));
   }
 
   async function remove(booking) {
-    focusRow(neighbourOf(booking));
+    focusRow(rowAfter(booking));
     closeDialog();
     setRemoved((current) => ({ ...current, [booking.id]: true }));
     const back = () => setRemoved(({ [booking.id]: _gone, ...others }) => others);
@@ -588,7 +628,9 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
       back();
       return reportOn(booking)(error);
     });
-    if (gone) notify(`${booking.clientName}'s booking is deleted.`);
+    if (!gone) return;
+    notify(`${booking.clientName}'s booking is deleted.`);
+    onGone?.();
   }
 
   async function saveBooking(form) {
@@ -645,6 +687,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     closeDialog();
     notify(moved ? `${booking.clientName} is moved to ${when}.` : `${booking.clientName}'s booking is saved.`, booking.server ? {
       undo: async () => {
+        backTo(booking);
         await putBooking(booking, {
           appointmentTime: booking.server.appointment_time,
           title: booking.title,
@@ -734,14 +777,21 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   // The reminder sent after a visit links here with ?capture=1.
   const captured = useRef(false);
   useEffect(() => {
-    if (captured.current || !bookings.length || new URLSearchParams(window.location.search).get("capture") !== "1") return;
+    if (onlyDialogs || captured.current || !bookings.length || new URLSearchParams(window.location.search).get("capture") !== "1") return;
     const last = bookings.filter((booking) => booking.status === OPEN && (booking.server
       ? booking.at <= Date.now()
       : compareAppointmentToNow(booking.date, booking.time || "00:00", booking.timeZone) <= 0)).pop();
     if (!last) return;
     captured.current = true;
     setDialog({ kind: "note", booking: last });
-  }, [bookings]);
+  }, [bookings, onlyDialogs]);
+
+  useEffect(() => {
+    const booking = opened && bookings.find(({ id }) => id === opened.id);
+    if (booking) openBooking(booking);
+  // Once for each press: the list may change while the dialog is open.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened]);
 
   /* ---------- the page ---------- */
   const row = (booking, dated) => {
@@ -771,7 +821,7 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         ) : (
           <>
             <button type="button" className="product-button quiet" onClick={() => openBooking(booking, "day")}>Reschedule</button>
-            {canCancel ? <button type="button" className="product-button quiet bk-wide" onClick={() => setDialog({ kind: "cancel", booking })}>Cancel booking</button> : null}
+            {canCancel ? <button type="button" className="product-button quiet bk-wide bk-lesser" onClick={() => setDialog({ kind: "cancel", booking })}>Cancel booking</button> : null}
           </>
         )}
       />
@@ -786,9 +836,9 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
     }
     return rows;
   };
-  const lineOf = (group) => (view === "upcoming" && group.key !== "past"
-    ? `${group.bookings.length} booked`
-    : view === "upcoming" ? String(group.bookings.length) : tally(group.bookings));
+  // One booking in a day needs no counting.
+  const lineOf = (group) => group.count
+    || (view === "history" ? tally(group.bookings) : group.bookings.length > 1 ? `${group.bookings.length} booked` : "");
 
   const editing = dialog.booking;
   const start = editing
@@ -801,101 +851,8 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
   const nothing = !loading && !loadError && !bookings.length;
   const zoneWords = appointmentTimezoneLabel(zone);
 
-  return (
-    <div className="appts">
-      <div className="appts-bar">
-        <div className="appts-views" role="group" aria-label="Which bookings">
-          <button type="button" aria-pressed={view === "upcoming"} onClick={() => changeView("upcoming")}>Upcoming</button>
-          <button type="button" aria-pressed={view === "history"} onClick={() => changeView("history")}>History</button>
-        </div>
-        <label className="appts-search">
-          <span className="ui-sr">Search bookings</span>
-          <LuSearch aria-hidden="true" />
-          <input
-            type="search"
-            className="product-input"
-            value={search}
-            placeholder="Search client, service or date"
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setRowsShown(ROWS_SHOWN);
-            }}
-          />
-        </label>
-        <button type="button" className="product-button primary" onClick={() => setDialog({ kind: "booking", booking: null })}>
-          <LuPlus aria-hidden="true" /> Add booking
-        </button>
-      </div>
-
-      {loadError ? (
-        <div className="ui-notice bad" role="alert">
-          <span>{!bookings.length ? "Appointments could not be loaded."
-            : feed.workspace === workspace ? "Appointments could not be refreshed. This is the list from the last time they loaded."
-              : "Appointments could not be loaded. Only visits kept with a client are shown."}</span>
-          <button type="button" className="product-button" onClick={fetchBackend} disabled={loading}>{loading ? "Trying" : "Try again"}</button>
-        </div>
-      ) : null}
-      {message ? <div className="ui-notice" role="status"><span>{message}</span></div> : null}
-
-      <div ref={list}>
-        <FlipScope dep={order} className="bk appts-list">
-          {groups.map((group) => (
-            <section key={`${view}-${group.key}`} aria-labelledby={`appts-${group.key}`}>
-              <header className="bk-head" data-flip={`head-${view}-${group.key}`}>
-                <h2 id={`appts-${group.key}`}>{group.title}</h2>
-                <span>{lineOf(group)}</span>
-                {group.line ? <p>{group.line}</p> : null}
-              </header>
-              <ul className="bk-list">{rowsOf(group)}</ul>
-            </section>
-          ))}
-        </FlipScope>
-      </div>
-
-      {inView.length > listed.length ? (
-        <button type="button" className="product-button appts-more" onClick={() => setRowsShown((current) => current + ROWS_SHOWN * 2)}>
-          Show {Math.min(inView.length - listed.length, ROWS_SHOWN * 2)} more
-        </button>
-      ) : null}
-      {groups.length && zoneWords ? <p className="appts-zone" title={zone}>Times are in {zoneWords}.</p> : null}
-
-      {groups.length ? null : loading && !bookings.length ? <p className="ui-loading" role="status">Loading bookings</p>
-        : loadError && !bookings.length ? null : (
-          <div className="bk-empty">
-            {nothing && !leads.length ? (
-              <>
-                <h2>Start with a client</h2>
-                <p>A booking belongs to a client. Add your first one, then book their visit here.</p>
-                <button type="button" className="product-button" onClick={() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: "dashboard" }))}>Open clients</button>
-              </>
-            ) : nothing ? (
-              <>
-                <h2>No bookings yet</h2>
-                <p>Add the next visit you have planned. It shows here, on the calendar and on Today.</p>
-              </>
-            ) : query ? (
-              <>
-                <h2>No {view === "upcoming" ? "upcoming" : "past"} booking matches “{search.trim()}”</h2>
-                {inOther ? (
-                  <button type="button" className="product-button" onClick={() => changeView(view === "upcoming" ? "history" : "upcoming")}>
-                    See {inOther} in {view === "upcoming" ? "History" : "Upcoming"}
-                  </button>
-                ) : <p>Try a first name, a service or a month.</p>}
-              </>
-            ) : view === "upcoming" ? (
-              <>
-                <h2>Nothing booked ahead</h2>
-                <p>Visits that are over are in History.</p>
-              </>
-            ) : (
-              <>
-                <h2>Nothing in History yet</h2>
-                <p>A booking moves here once it is complete, missed or cancelled.</p>
-              </>
-            )}
-          </div>
-        )}
-
+  const dialogs = (
+    <>
       <BookingDialog
         open={dialog.kind === "booking"}
         booking={editing}
@@ -937,6 +894,131 @@ export default function Appointments({ user, leads = NO_LEADS, setLeads, saveLea
         onSave={saveVisitNote}
         onClose={skipVisitNote}
       />
+    </>
+  );
+  if (onlyDialogs) return dialogs;
+
+  return (
+    <div className="appts">
+      <div className="appts-bar">
+        <div className="appts-views" role="group" aria-label="Which bookings">
+          <button type="button" aria-pressed={view === "upcoming"} onClick={() => changeView("upcoming")}>Upcoming</button>
+          <button type="button" aria-pressed={view === "history"} onClick={() => changeView("history")}>History</button>
+        </div>
+        <label className="appts-search">
+          <span className="ui-sr">Search bookings</span>
+          <LuSearch aria-hidden="true" />
+          <input
+            type="search"
+            className="product-input"
+            value={search}
+            placeholder="Search client, service or date"
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setRowsShown(ROWS_SHOWN);
+            }}
+          />
+        </label>
+        <button type="button" className="product-button primary" onClick={() => setDialog({ kind: "booking", booking: null })}>
+          <LuPlus aria-hidden="true" /> Add booking
+        </button>
+      </div>
+
+      {loadError ? (
+        <div className="ui-notice bad" role="alert">
+          <span>{!bookings.length ? "Appointments could not be loaded."
+            : feed.workspace === workspace ? "Appointments could not be refreshed. This is the list from the last time they loaded."
+              : "Appointments could not be loaded. Only visits kept with a client are shown."}</span>
+          <button type="button" className="product-button" onClick={fetchBackend} disabled={loading}>{loading ? "Trying" : "Try again"}</button>
+        </div>
+      ) : null}
+      {message ? <div className="ui-notice" role="status"><span>{message}</span></div> : null}
+
+      <div ref={list}>
+        {/* The first rows are simply there; only what changes later moves. */}
+        <FlipScope key={groups.length ? "rows" : "none"} dep={order} className="bk appts-list">
+          {groups.map((group) => (
+            <section key={`${view}-${group.key}`} className="bk-group" aria-labelledby={`appts-${group.key}`}>
+              <header className="bk-head" data-flip={`head-${view}-${group.key}`}>
+                <h2 id={`appts-${group.key}`}>{group.title}{group.date ? <><i>, </i><span>{group.date}</span></> : null}</h2>
+                {group.when ? <span>{group.when}</span> : null}
+                {lineOf(group) ? <span>{lineOf(group)}</span> : null}
+                {group.line ? <p>{group.line}</p> : null}
+              </header>
+              <ul className="bk-list">
+                {rowsOf(group)}
+                {group.key === "past" && past.length > pastShown.length ? (
+                  <li className="bk-more">
+                    <button
+                      type="button"
+                      className="product-button quiet"
+                      onClick={() => {
+                        setAllPast(true);
+                        focusRow(past[pastShown.length].id);
+                      }}
+                    >
+                      Show {past.length - pastShown.length} older
+                    </button>
+                  </li>
+                ) : null}
+              </ul>
+            </section>
+          ))}
+        </FlipScope>
+      </div>
+
+      {rest.length > listed.length ? (
+        <button
+          type="button"
+          className="product-button appts-more"
+          onClick={() => {
+            setRowsShown((current) => current + ROWS_SHOWN * 2);
+            focusRow(rest[listed.length].id);
+          }}
+        >
+          Show {Math.min(rest.length - listed.length, ROWS_SHOWN * 2)} more
+        </button>
+      ) : null}
+      {groups.length && zoneWords ? <p className="appts-zone" title={zone}>Times are in {zoneWords}.</p> : null}
+
+      {groups.length ? null : loading && !bookings.length ? <p className="ui-loading" role="status">Loading bookings</p>
+        : loadError && !bookings.length ? null : (
+          <div className="bk-empty">
+            {nothing && !leads.length ? (
+              <>
+                <h2>Start with a client</h2>
+                <p>A booking belongs to a client. Add your first one, then book their visit here.</p>
+                <button type="button" className="product-button" onClick={() => window.dispatchEvent(new CustomEvent("retainai:navigate", { detail: "dashboard" }))}>Open clients</button>
+              </>
+            ) : nothing ? (
+              <>
+                <h2>No bookings yet</h2>
+                <p>Add the next visit you have planned. It shows here, on the calendar and on Today.</p>
+              </>
+            ) : query ? (
+              <>
+                <h2>No {view === "upcoming" ? "upcoming" : "past"} booking matches “{search.trim()}”</h2>
+                {inOther ? (
+                  <button type="button" className="product-button" onClick={() => changeView(view === "upcoming" ? "history" : "upcoming")}>
+                    See {inOther} in {view === "upcoming" ? "History" : "Upcoming"}
+                  </button>
+                ) : <p>Try a first name, a service or a month.</p>}
+              </>
+            ) : view === "upcoming" ? (
+              <>
+                <h2>Nothing booked ahead</h2>
+                <p>Visits that are over are in History.</p>
+              </>
+            ) : (
+              <>
+                <h2>Nothing in History yet</h2>
+                <p>A booking moves here once it is complete, missed or cancelled.</p>
+              </>
+            )}
+          </div>
+        )}
+
+      {dialogs}
     </div>
   );
 }

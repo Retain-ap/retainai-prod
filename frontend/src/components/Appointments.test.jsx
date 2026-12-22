@@ -399,6 +399,24 @@ describe("visits that have passed", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByRole("article", { name: "Cut" })).toBeInTheDocument();
     expect(api.writes).toEqual([["a", "no_show"], ["a", "scheduled"]]);
+    // Undo is gone, so the keyboard is on the booking it brought back.
+    await waitFor(() => expect(row("Cut").getByRole("button", { name: "Jamie" })).toHaveFocus());
+  });
+
+  test("a long backlog shows its newest three first and never hides what is ahead", async () => {
+    const old = Array.from({ length: 70 }, (_, index) => visit(`old-${index}`, `Old ${index}`, {
+      appointment_time: `2026-0${1 + Math.floor(index / 28)}-${String(1 + (index % 28)).padStart(2, "0")}T10:00:00`,
+    }));
+    server([...old, visit("next", "Colour", { appointment_time: "2099-01-15T10:00:00" })]);
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    const group = within(await screen.findByRole("region", { name: "Needs an outcome" }));
+    expect(group.getByText("70 visits")).toBeInTheDocument();
+    expect(group.getAllByRole("article").map((item) => item.getAttribute("aria-label"))).toEqual(["Old 69", "Old 68", "Old 67"]);
+    expect(screen.getByRole("article", { name: "Colour" })).toBeInTheDocument();
+    fireEvent.click(group.getByRole("button", { name: "Show 67 older" }));
+    expect(group.getAllByRole("article")).toHaveLength(70);
+    expect(screen.getByRole("article", { name: "Colour" })).toBeInTheDocument();
+    await waitFor(() => expect(within(group.getByRole("article", { name: "Old 66" })).getByRole("button", { name: "Jamie" })).toHaveFocus());
   });
 });
 
