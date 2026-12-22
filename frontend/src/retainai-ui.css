@@ -81,6 +81,9 @@ video {
   max-width: 100%;
 }
 
+/* The keyboard is only parked on a new page's title; nothing there to press. */
+.crm-main-content h1[tabindex="-1"]:focus-visible { outline: none; }
+
 /* A new section fades in. Only opacity, only on the direct children, and
    without a fill, so nothing inside is left in a stacking context. */
 .crm-main-content > * {

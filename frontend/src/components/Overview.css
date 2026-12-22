@@ -144,7 +144,7 @@
 .due-interval-field .primary { min-width: 5.5rem; }
 .due-more .due-error { color: var(--ui-bad); font-weight: 600; }
 
-@container visits (min-width: 901px) {
+@container visits (min-width: 56.3125rem) {
   .due .va { --act: 350px; --span: 150; }
   .due .va-actions { justify-self: stretch; }
   .due-toggle { margin-left: auto; }

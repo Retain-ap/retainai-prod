@@ -64,7 +64,7 @@
 .clients-empty h2 { margin: 0; font-size: var(--ui-h2); line-height: 1.2; }
 .clients-empty p { margin: 8px 0 18px; color: var(--ui-ink-2); line-height: 1.55; }
 
-@container visits (max-width: 900px) {
+@container visits (max-width: 56.25rem) {
   .clients-list .va-row { contain-intrinsic-size: auto none auto 98px; }
   .clients-list .va-row > .vl[data-state="none"] { height: auto; min-height: 26px; padding-inline: var(--pad); }
 }

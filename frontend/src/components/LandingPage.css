@@ -189,7 +189,7 @@
 .lp-lines .lp-large .vl-bar { animation-duration: 760ms; animation-delay: 120ms; }
 @keyframes lp-grow { from { transform: scaleX(0); } }
 
-@container visits (min-width: 901px) {
+@container visits (min-width: 56.3125rem) {
   .lp-lines .va-row { grid-template-columns: var(--who) minmax(0, 1fr); min-height: 2.875rem; }
   /* Room for the first date that a hover shows; one that would be cut is left out. */
   .lp-lines .va-row > .vl { clip-path: inset(0 -400px 0 calc(var(--from) - 16px)); }
@@ -249,7 +249,7 @@
 .lp-how-steps p { max-width: 40ch; margin-top: 8px; }
 .lp-how .lp-how-note { max-width: 62ch; margin-top: 48px; color: var(--ui-ink-2); }
 
-@container visits (min-width: 901px) {
+@container visits (min-width: 56.3125rem) {
   /* Each step hangs from the mark it explains. */
   .lp-how-steps {
     grid-template-columns: calc(112 * var(--d)) calc(112 * var(--d)) minmax(0, 1fr);
@@ -444,7 +444,7 @@
 @media (max-width: 900px) {
   .lp-page { --lp-late: 164px; }
 }
-@container visits (max-width: 900px) {
+@container visits (max-width: 56.25rem) {
   .va.lp-lines { --d: calc((var(--tx) - var(--pad)) / 176); }
   .lp-lines .va-row { padding-block: 9px 4px; row-gap: 0; }
   /* The words stop before the Today rule, on two rows if they have to. */
@@ -511,7 +511,7 @@
   .lp-foot nav { font-stretch: 92%; }
   .lp-trial { margin-top: 36px; }
 }
-@container visits (max-width: 620px) {
+@container visits (max-width: 38.75rem) {
   .va.lp-lines { --d: calc(var(--tx) / 72); }
   .lp-large .va-who { padding-top: 12px; }
   .lp-lines .va-row:not(.lp-large) .lp-usually,
