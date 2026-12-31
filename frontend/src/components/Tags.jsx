@@ -23,16 +23,18 @@ export default function Tags({
         <span style={{ color: "#888", fontStyle: "italic" }}>{placeholder}</span>
       )}
       {tags.map((tag) => (
-        <span
+        <button
+          type="button"
           key={tag}
+          aria-pressed={selected.includes(tag)}
           className={`tag-chip${selected.includes(tag) ? " selected" : ""}`}
           onClick={() => handleTagClick(tag)}
         >
           {tag}
           {selected.includes(tag) && (
-            <span style={{ marginLeft: 6, fontWeight: "bold", cursor: "pointer" }}>×</span>
+            <span aria-hidden="true" style={{ marginLeft: 6, fontWeight: "bold" }}>×</span>
           )}
-        </span>
+        </button>
       ))}
     </div>
   );
