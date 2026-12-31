@@ -276,3 +276,46 @@ test("saving a no-show note sends the actual outcome to the server", async () =>
   fireEvent.click(screen.getByRole("button", { name: "History" }));
   expect(within(screen.getByRole("article", { name: "Provider visit" })).getByText("No-show")).toBeInTheDocument();
 });
+
+describe("the booking form", () => {
+  const open = async () => {
+    render(<Appointments user={user} leads={[{ ...lead, appointments: [] }]} setLeads={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add Appointment" }));
+    return screen.findByRole("dialog", { name: "Add Appointment" });
+  };
+
+  test("says inside the form what is missing, and forgets it once closed", async () => {
+    mockServer([]);
+    const form = await open();
+    fireEvent.click(within(form).getByRole("button", { name: "Add" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent("Choose a customer, title, valid date, and time.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    fireEvent.keyDown(form, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a failed save is explained inside the form and keeps what was typed", async () => {
+    global.fetch = vi.fn(async (url, options = {}) => options.method === "POST"
+      ? { ok: false, status: 503, json: async () => ({ error: "Bookings are unavailable right now." }) }
+      : { ok: true, status: 200, json: async () => ({ appointments: [] }) });
+    const form = await open();
+    fireEvent.click(within(form).getByRole("button", { name: /Jamie/ }));
+    fireEvent.change(within(form).getByLabelText("Title"), { target: { value: "Cut" } });
+    fireEvent.change(within(form).getByLabelText("Date"), { target: { value: "2099-01-15" } });
+    fireEvent.change(within(form).getByLabelText("Time"), { target: { value: "10:00" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add" }));
+    expect(await within(form).findByRole("alert")).toBeInTheDocument();
+    expect(within(form).getByLabelText("Title")).toHaveValue("Cut");
+  });
+
+  test("a client can be chosen with a button that says it is chosen", async () => {
+    mockServer([]);
+    const form = await open();
+    const choice = within(form).getByRole("button", { name: /Jamie/ });
+    expect(choice).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(choice);
+    expect(within(form).getByRole("button", { name: /Jamie/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(form).getByLabelText("Client")).toHaveValue("Jamie");
+  });
+});

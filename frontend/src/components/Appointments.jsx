@@ -28,6 +28,7 @@ import {
   parseAppointmentDateTime,
   timeKeyFromParts,
 } from "./appointmentDateTime";
+import { FocusTrap } from "@headlessui/react";
 import "./Appointments.css";
 
 /* === THEME === */
@@ -1018,7 +1019,14 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
       notes: appt.notes || "",
     });
     setEditing(appt);
+    setActionError("");
     setShowModal(true);
+  }
+
+  function closeForm() {
+    setShowModal(false);
+    setEditing(null);
+    setActionError("");
   }
 
   async function handleSave() {
@@ -1224,7 +1232,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
       </div>
 
       {confirmationNotice && <p role="status">{confirmationNotice}</p>}
-      {(appointmentsError || actionError) && (
+      {(appointmentsError || actionError) && !showModal && (
         <div className="appointments-error" role="alert">
           <span>{actionError || appointmentsError || "Appointments could not be refreshed. Your last loaded schedule remains visible."}</span>
           <button
@@ -1479,7 +1487,12 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
             justifyContent: "center",
           }}
         >
-          <div
+          <FocusTrap
+            as="div"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="appointment-form-title"
+            onKeyDown={(event) => { if (event.key === "Escape" && !saving) closeForm(); }}
             className="appointments-modal-card"
             style={{
               background: CARD,
@@ -1492,12 +1505,13 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
               border: `2px solid ${GOLD}`,
             }}
           >
-            <h3 style={{ color: GOLD, fontWeight: 900, marginBottom: 16 }}>
+            <h3 id="appointment-form-title" style={{ color: GOLD, fontWeight: 900, marginBottom: 16 }}>
               {editing ? "Edit Appointment" : "Add Appointment"}
             </h3>
 
             <div style={{ marginBottom: 14 }}>
               <label
+                htmlFor="appointment-client"
                 style={{
                   color: TEXT,
                   marginRight: 8,
@@ -1565,6 +1579,12 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
               />
             </Field>
 
+            {actionError && (
+              <div className="appointments-error" role="alert">
+                <span>{actionError}</span>
+              </div>
+            )}
+
             <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
               <button
                 onClick={handleSave}
@@ -1584,10 +1604,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                 {saving ? "Saving..." : editing ? "Save" : "Add"}
               </button>
               <button
-                onClick={() => {
-                  setShowModal(false);
-                  setEditing(null);
-                }}
+                onClick={closeForm}
                 style={{
                   background: "transparent",
                   color: TEXT,
@@ -1602,7 +1619,7 @@ export default function Appointments({ user, leads = [], setLeads, saveLeads }) 
                 Cancel
               </button>
             </div>
-          </div>
+          </FocusTrap>
         </div>
       )}
 
@@ -1992,8 +2009,8 @@ function Chip({ children, onClick, icon, disabled = false }) {
 
 function Field({ label, children }) {
   return (
-    <div style={{ marginBottom: 12 }}>
-      <label
+    <label style={{ display: "block", marginBottom: 12 }}>
+      <span
         style={{
           color: TEXT,
           marginRight: 8,
@@ -2003,9 +2020,9 @@ function Field({ label, children }) {
         }}
       >
         {label}
-      </label>
+      </span>
       {children}
-    </div>
+    </label>
   );
 }
 
@@ -2037,6 +2054,7 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
   return (
     <>
       <input
+        id="appointment-client"
         type="text"
         placeholder="Search client name or email..."
         value={selected ? selected.name : search}
@@ -2065,9 +2083,17 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
         {filtered.map((l) => {
           const active = value === String(l.id);
           return (
-            <div
+            <button
+              type="button"
               key={l.id}
+              aria-pressed={active}
+              disabled={disabled}
               style={{
+                display: "block",
+                width: "100%",
+                border: "none",
+                font: "inherit",
+                textAlign: "left",
                 padding: "9px 12px",
                 color: active ? "#232323" : TEXT,
                 background: active ? GOLD : "transparent",
@@ -2075,7 +2101,6 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
                 fontWeight: 900,
               }}
               onClick={() => {
-                if (disabled) return;
                 onChange(String(l.id));
                 setSearch(l.name || "");
               }}
@@ -2091,7 +2116,7 @@ function LiveLeadSearch({ leads, value, onChange, disabled = false }) {
               >
                 {l.email}
               </span>
-            </div>
+            </button>
           );
         })}
       </div>
