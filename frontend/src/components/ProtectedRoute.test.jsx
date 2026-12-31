@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { vi } from "vitest";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -98,4 +99,9 @@ test("a stalled session reaches retry without clearing the stored user", async (
     expect(screen.getByRole("button",{name:"Try again"})).toBeInTheDocument();
     expect(localStorage.getItem("user")).toBe("{}");
   } finally { vi.useRealTimers(); }
+});
+
+test.each(["src/components/ProtectedRoute.jsx", "src/components/SignOutGate.jsx", "src/App.js"])("%s loads the gate styles itself, before any workspace screen", (file) => {
+  expect(fs.readFileSync(file, "utf8")).toMatch(/^import "[^"]*auth-gate\.css";/m);
+  expect(fs.readFileSync("src/components/auth-gate.css", "utf8")).toMatch(/\.auth-gate \{[^}]*min-height: 100vh/);
 });

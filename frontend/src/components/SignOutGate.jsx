@@ -3,6 +3,7 @@ import { Navigate } from "react-router";
 import { apiUrl } from "../apiBase";
 import { readLocal, removeLocal, writeLocal } from "../browserStorage";
 import { clearClientCache } from "../clientCache";
+import "./auth-gate.css";
 
 const key = "retainai:sign-out-pending";
 let memoryLock = false;
