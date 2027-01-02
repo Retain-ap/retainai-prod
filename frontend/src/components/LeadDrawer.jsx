@@ -19,13 +19,15 @@ function formatDateTime(v) {
   }
 }
 
-function formatDateOnly(v) {
-  if (!v) return "—";
-  try {
-    return new Date(v).toLocaleDateString();
-  } catch {
-    return String(v);
+// A birthday is a calendar day, not a moment, so it must not shift with the
+// time zone. Imported birthdays without a year are stored with year 0000.
+function formatBirthday(v) {
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})/.exec(v) || [];
+  if (!year) return String(v);
+  if (year === "0000") {
+    return new Date(2000, month - 1, day).toLocaleDateString(undefined, { month: "long", day: "numeric" });
   }
+  return new Date(year, month - 1, day).toLocaleDateString();
 }
 
 function firstTwo(value) {
@@ -476,7 +478,7 @@ export default function LeadDrawer({
             <SectionCard title="Client details">
               <DetailRow label="Email" value={lead.email || "—"} />
               <DetailRow label="Phone" value={phone || "—"} />
-              <DetailRow label="Birthday" value={lead.birthday ? formatDateOnly(lead.birthday) : "—"} />
+              <DetailRow label="Birthday" value={lead.birthday ? formatBirthday(lead.birthday) : "—"} />
               <DetailRow label="Owner" value={lead.owner || userEmail || "—"} />
             </SectionCard>
 

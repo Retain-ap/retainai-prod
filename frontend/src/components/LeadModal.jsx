@@ -2,6 +2,7 @@
 
 import { isPlaceholder, withoutPlaceholder } from "./contactEmail";
 import React, { useState } from "react";
+import { FocusTrap } from "@headlessui/react";
 import Tags from "./Tags";
 import { QRCodeSVG } from "qrcode.react";
 
@@ -46,9 +47,20 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
     setNewUpdateText("");
   }
 
+  function closeUpdateModal() {
+    setShowUpdateModal(false);
+    setNewUpdateText("");
+  }
+
   // --- KEY: Responsive, scrollable modal ---
   return (
-    <div
+    <FocusTrap
+      as="div"
+      onKeyDown={e => {
+        if (e.key !== "Escape") return;
+        if (showUpdateModal) closeUpdateModal();
+        else onClose?.();
+      }}
       style={{
         position: "fixed",
         left: 0,
@@ -66,6 +78,7 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
       {/* Add Update Modal */}
       {showUpdateModal && (
         <div
+          role="presentation"
           style={{
             position: "fixed",
             left: 0,
@@ -78,9 +91,13 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
             alignItems: "center",
             justifyContent: "center"
           }}
-          onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); }}
+          onClick={e => { e.stopPropagation(); closeUpdateModal(); }}
         >
-          <div
+          <FocusTrap
+            as="div"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add Update"
             style={{
               background: "#232324",
               borderRadius: 13,
@@ -147,17 +164,20 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
                   cursor: "pointer",
                   fontSize: "1em",
                 }}
-                onClick={() => { setShowUpdateModal(false); setNewUpdateText(""); }}
+                onClick={closeUpdateModal}
               >
                 Cancel
               </button>
             </div>
-          </div>
+          </FocusTrap>
         </div>
       )}
 
       {/* Main Lead Modal - key: maxHeight, scrollable, always centered */}
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={lead ? "Edit client" : "Add client"}
         style={{
           background: "#232324",
           borderRadius: 14,
@@ -406,6 +426,6 @@ export default function LeadModal({ lead: contact, tags, onClose, onSave }) {
           </button>
         </div>
       </form>
-    </div>
+    </FocusTrap>
   );
 }

@@ -197,3 +197,49 @@ test("a failed address offers the workspace owner the client editor", () => {
   fireEvent.click(screen.getByRole("button", { name: "Correct email address" }));
   expect(edit).toHaveBeenCalled();
 });
+
+test("a birthday shows the day that was entered in every time zone", () => {
+  const before = process.env.TZ;
+  try {
+    for (const zone of ["America/Toronto", "UTC", "Pacific/Auckland"]) {
+      process.env.TZ = zone;
+      const { unmount } = render(<LeadDrawer lead={{ id: "1", name: "Ava", birthday: "1990-05-04" }} onClose={vi.fn()} />);
+      expect(screen.getByText(new Date(1990, 4, 4).toLocaleDateString())).toBeInTheDocument();
+      unmount();
+    }
+  } finally {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  }
+});
+
+test("an imported birthday without a year shows only the month and day", () => {
+  render(<LeadDrawer lead={{ id: "1", name: "Ava", birthday: "0000-02-29" }} onClose={vi.fn()} />);
+  expect(screen.getByText(new Date(2000, 1, 29).toLocaleDateString(undefined, { month: "long", day: "numeric" }))).toBeInTheDocument();
+});
+
+describe("editing a client", () => {
+  const lead = { id: "1", name: "Ava", email: "ava@example.com", tags: [], updates: [] };
+
+  test("tapping outside the note box closes only the note box", () => {
+    const onClose = vi.fn();
+    render(<LeadModal lead={lead} tags={[]} onSave={vi.fn()} onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText("Full Name"), { target: { value: "Ava Edited" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add Update/ }));
+    fireEvent.click(screen.getByRole("presentation"));
+    expect(screen.queryByRole("dialog", { name: "Add Update" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Full Name")).toHaveValue("Ava Edited");
+  });
+
+  test("Escape closes the note box first, then the form", () => {
+    const onClose = vi.fn();
+    render(<LeadModal lead={lead} tags={[]} onSave={vi.fn()} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Add Update/ }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Update" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Update" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Edit client" }), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
