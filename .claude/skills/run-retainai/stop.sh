@@ -6,7 +6,7 @@
 #   stop.sh --purge   also delete the throwaway data, logs, run files and
 #                     screenshots (the Python venv is kept for the next run)
 set -euo pipefail
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+case "${BASH_SOURCE[0]}" in */*) . "${BASH_SOURCE[0]%/*}/lib.sh" ;; *) . ./lib.sh ;; esac
 
 PURGE=0
 case "${1:-}" in

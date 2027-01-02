@@ -25,11 +25,34 @@ Everything is in this folder. No repository file is edited.
   notes say not to use 3.13.
 - Node in the range `frontend/package.json` asks for (24.19 or newer, below 25).
   `/opt/node24/bin/node` is used when it exists, otherwise `node` on your PATH.
+  The scripts look for tools only in the absolute folders of your PATH. The
+  `bash` and `node` you type in the steps below are found by your own shell.
 - For screenshots: the `playwright` package with Chromium. Claude cloud
   containers have it; do not run `playwright install` there.
 - Network access to the Python and npm package registries, for the first setup only.
 
 The scripts stop with a plain message when one of these is missing.
+
+## Only for checkouts you trust
+
+These scripts run the checkout's own code as you: the install code of every
+package that `backend/requirements.txt` and `frontend/package-lock.json` bring
+in, then the seed steps (the first one loads the backend's storage module), the
+backend and the frontend's dev server. Each of those starts with an empty
+environment plus a few named values: `PATH`, `HOME`, the language, what the
+scripts set themselves, the time zone for the seed steps and the two servers,
+and for the two installs the temp folder and the proxy, certificate,
+package-index and settings-file settings. A token or key that your shell holds
+for another tool is then not in that code's environment, its logs or its output.
+
+It is not a sandbox. The scripts choose what that code is handed at the start;
+it still runs with your account's rights. The installs get your proxy and
+package-index settings and use the network; a password written inside one of
+those addresses goes with them. The backend and the dev server get no proxy
+settings, but nothing blocks their connections. So run these scripts only on a checkout
+whose commits come from people and agents who already push to this
+repository. For a commit from anyone else, do not run them: tell the person
+you work for, and ask.
 
 ## Steps
 
@@ -76,9 +99,15 @@ Run these from the repository root.
 - Ports: `start.sh --backend-port 5010 --frontend-port 3010` (defaults 5000 and
   3000). The script refuses to start on a port that is in use.
 - Where things are kept: set `RETAINAI_LOCAL_DIR` to a folder outside the
-  repository, with no `=` in its path (default `~/.cache/retainai-local`). Use
-  the same value for `setup.sh`, `start.sh`, `screens.cjs` and `stop.sh`. It
-  holds `venv/`, `data/`, `logs/`, `run.json` and `screenshots/`.
+  repository, with no `=` in its path (default `~/.cache/retainai-local`, or
+  `retainai-local` in `$XDG_CACHE_HOME` when that is set). Use the same value
+  for `setup.sh`, `start.sh`, `screens.cjs` and `stop.sh`. It holds `venv/`,
+  `data/`, `logs/`, `screenshots/`, `seed-summary.json`, `run.pids` while the
+  servers run, and `run.json` and `login.json`, which hold the generated
+  password and are readable only by you.
+- Which Python and Node: set `RETAINAI_PYTHON` or `RETAINAI_NODE` to a
+  program's path, or to a name on your PATH, and the scripts try that one
+  first. A Node path with `=` in it is refused.
 - `start.sh --trial` seeds the owner on day 4 of the free trial, which shows
   the trial banner. `start.sh --keep-data` keeps the previous data and password.
   Kept data keeps its dates too: see "Things that go wrong".
@@ -133,7 +162,8 @@ backend answers a request with a server error.
   (servers left up past midnight, or `start.sh --keep-data` later) My day has
   other visits and the newest notification is no longer under "Today".
   `start.sh --keep-data` and `screens.cjs` then print one line saying so (also
-  for data from before the seed recorded its date). `screens.cjs` then checks
+  for data from before the seed recorded its date; `start.sh --keep-data` also
+  says when Python found no time zone data to check the date). `screens.cjs` then checks
   My day for the new website request instead of today's visits, and a "seeded
   content is not visible" failure on My day or Notifications repeats the line.
   Stop and start again without `--keep-data` for current dates.
@@ -144,7 +174,13 @@ backend answers a request with a server error.
   `start.sh` does not set it.
 - The backend is started with an empty environment and `.env` loading turned
   off, so a provider key in your shell or in a `.env` file cannot reach it.
-  Keep it that way: this workspace must never message or charge anyone.
+  Keep it that way: this workspace must never message or charge anyone. The
+  frontend's dev server starts with an empty environment too; Vite still
+  reads `frontend/.env` files, except for the three names `start.sh` sets.
+- An install cannot reach its registry: your shell probably names the
+  registry, a mirror or a certificate in a variable the installs are not
+  handed. Add the name to `INSTALL_SETTINGS` in `lib.sh`, or put the setting
+  in pip's or npm's settings file.
 - One request fails locally by design: the WhatsApp template list answers 503
   on the Automations screen. `screens.cjs` names that one path and reports it
   without failing; any other server error fails the run.

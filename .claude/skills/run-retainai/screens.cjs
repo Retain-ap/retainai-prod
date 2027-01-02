@@ -237,8 +237,9 @@ async function main() {
   } catch (error) {
     fail('the "playwright" package was not found. Claude cloud containers ship it with Chromium; elsewhere install Playwright and its Chromium yourself, then run this again.');
   }
+  // With HOME set to nothing, os.homedir() is empty: use the account's home folder, as the shell scripts do.
   const stateDir = process.env.RETAINAI_LOCAL_DIR
-    || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'retainai-local');
+    || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir() || os.userInfo().homedir, '.cache'), 'retainai-local');
   const run = loadRun(stateDir);
   const stale = staleDataHint(run.seeded) || (run.seeded.seeded_on ? '' : UNDATED_HINT);
   if (stale) console.log(`note: ${stale}\n`);

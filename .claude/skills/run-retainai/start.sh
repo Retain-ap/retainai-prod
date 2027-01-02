@@ -7,7 +7,7 @@
 # prints the address, the pids and how to stop them. No repository file is
 # changed; no email, payment, messaging or AI provider is configured.
 set -euo pipefail
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+case "${BASH_SOURCE[0]}" in */*) . "${BASH_SOURCE[0]%/*}/lib.sh" ;; *) . ./lib.sh ;; esac
 
 BACKEND_PORT="${RETAINAI_BACKEND_PORT:-5000}"
 FRONTEND_PORT="${RETAINAI_FRONTEND_PORT:-3000}"
@@ -47,9 +47,14 @@ if [ -f "$PID_FILE" ]; then
   rm -f "$PID_FILE"
 fi
 
+# find_node refuses a Node path the scripts cannot use, before anything is installed.
+NODE="$(find_node)"
+
 # 1. Install anything that is missing (skipped when up to date).
 bash "$HERE/setup.sh"
-NODE="$(find_node)"
+# The venv holds the packages from backend/requirements.txt. The small helper
+# snippets below need only Python's own library, so they run as `"$PY" -I -S`:
+# no venv packages, no PYTHON* settings. The date check is the one exception.
 PY="$VENV/bin/python"
 
 # The app only trusts the origin http://localhost:<frontend port>, and the
@@ -59,7 +64,7 @@ APP_URL="http://localhost:$FRONTEND_PORT"
 API_URL="http://localhost:$BACKEND_PORT"
 
 port_busy() {
-  "$PY" - "$1" <<'EOF'
+  "$PY" -I -S - "$1" <<'EOF'
 import socket, sys
 with socket.socket() as probe:
     probe.settimeout(0.5)
@@ -73,19 +78,26 @@ for port in "$BACKEND_PORT" "$FRONTEND_PORT"; do
 done
 
 # Kept data still carries the dates of the day it was seeded. When that day is
-# over, or the data records no date, this prints one sentence saying so, so
-# that thinner "today" and "this week" screens are not read as an app fault.
-# screens.cjs says the same.
+# over, or the data records no date or no known time zone, this prints one
+# sentence saying so (as screens.cjs does), so thinner "today" screens are not
+# read as an app fault. Run like the seed steps: the venv can hold the zone data.
 stale_data_hint() {
-  "$PY" - "$STATE/seed-summary.json" <<'EOF'
+  env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ="${TZ:-UTC}" "$PY" -I - "$STATE/seed-summary.json" <<'EOF'
 import datetime, json, sys
 from zoneinfo import ZoneInfo
 try:
     seeded = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
     seeded = {}
+if not isinstance(seeded, dict):
+    seeded = {}
 zone = seeded.get("timezone") or "America/Toronto"
-today = datetime.datetime.now(ZoneInfo(zone)).date().isoformat()
+try:
+    today = datetime.datetime.now(ZoneInfo(zone)).date().isoformat()
+except Exception:
+    print(f"the date of the kept data could not be checked: Python found no time zone data for {zone}. "
+          "It comes with the system's tzdata package.")
+    sys.exit(0)
 if not seeded.get("seeded_on"):
     print("this data has no seed date, so it may be from an earlier day. "
           "For current dates, stop and start again without --keep-data.")
@@ -99,7 +111,7 @@ EOF
 # 2. Seed the throwaway data folder (accounts, clients, appointments).
 OWNER_EMAIL="owner@example-studio.test"
 if [ "$KEEP_DATA" = 1 ] && [ -f "$DATA/retainai.db" ] && [ -f "$STATE/login.json" ]; then
-  OWNER_PASSWORD="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$STATE/login.json")"
+  OWNER_PASSWORD="$("$PY" -I -S -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$STATE/login.json")"
   PASSWORD_NOTE="kept from the previous run"
   say "keeping the data folder from the previous run: $DATA"
   stale="$(stale_data_hint || true)"
@@ -109,9 +121,9 @@ else
   mkdir -p "$DATA"
   # A new password for every fresh data folder. It is never printed.
   PASSWORD_NOTE="generated for this run"
-  OWNER_PASSWORD="$("$PY" -c 'import secrets; print("Local-" + secrets.token_urlsafe(18) + "-7a")')"
+  OWNER_PASSWORD="$("$PY" -I -S -c 'import secrets; print("Local-" + secrets.token_urlsafe(18) + "-7a")')"
   ( umask 077
-    OWNER_EMAIL="$OWNER_EMAIL" OWNER_PASSWORD="$OWNER_PASSWORD" "$PY" -c \
+    OWNER_EMAIL="$OWNER_EMAIL" OWNER_PASSWORD="$OWNER_PASSWORD" "$PY" -I -S -c \
       'import json, os, sys; json.dump({"email": os.environ["OWNER_EMAIL"], "password": os.environ["OWNER_PASSWORD"]}, open(sys.argv[1], "w"))' \
       "$STATE/login.json" )
   # `env -i`, as for the backend below: the backend's storage module lets
@@ -153,14 +165,17 @@ printf 'backend %s app.py\n' "$BACKEND_PID" > "$PID_FILE"
 #    where the backend is; without them it calls the production API. Both are
 #    set because some screens read the second name first, and because Vite
 #    also reads frontend/.env files: a value given here wins over those.
-#    Other REACT_APP_* values from this shell are dropped, and the push key
-#    is given empty so a frontend/.env file cannot supply one either: no real
-#    publishable key is compiled in, and the app asks the local backend.
-for name in $(env | sed -n 's/^\(REACT_APP_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
+#    `env -i`, as for the backend: no other REACT_APP_* value from this
+#    shell reaches Vite or the frontend's own configuration. Of this shell's
+#    variables they get only PATH, HOME and the time zone.
+#    The push key is given empty so a frontend/.env file cannot supply one
+#    either: no real publishable key is compiled in, and the app asks the
+#    local backend.
 (
   cd "$ROOT/frontend"
-  REACT_APP_API_BASE="$API_URL" REACT_APP_API_URL="$API_URL" REACT_APP_VAPID_PUBLIC_KEY= \
-    exec $DETACH "$NODE" node_modules/vite/bin/vite.js \
+  exec $DETACH env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
+    REACT_APP_API_BASE="$API_URL" REACT_APP_API_URL="$API_URL" REACT_APP_VAPID_PUBLIC_KEY= \
+    "$NODE" node_modules/vite/bin/vite.js \
     --host 127.0.0.1 --port "$FRONTEND_PORT" --strictPort
 ) >> "$LOGS/frontend.log" 2>&1 < /dev/null &
 FRONTEND_PID=$!
@@ -175,7 +190,7 @@ give_up() {
 
 # 5. Wait until both answer (the backend's health check, the frontend's page).
 http_ok() {
-  "$PY" - "$1" <<'EOF'
+  "$PY" -I -S - "$1" <<'EOF'
 import sys, urllib.request
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # stay on this machine
 try:
@@ -198,14 +213,17 @@ timed "wait for frontend" wait_for frontend "$APP_URL/" "$FRONTEND_PID" vite.js
 
 # 6. Save two of the backend's own automation templates, paused, through the
 #    API (needs the running backend), so the Automations screen has rows.
-timed "seed automations" env PYTHONDONTWRITEBYTECODE=1 SEED_API_BASE="$API_URL" SEED_ORIGIN="$APP_URL" \
+#    `env -i`, as for the first seed step: Python starts with the venv's
+#    packages here.
+timed "seed automations" env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ="${TZ:-UTC}" \
+  PYTHONDONTWRITEBYTECODE=1 SEED_API_BASE="$API_URL" SEED_ORIGIN="$APP_URL" \
   SEED_OWNER_EMAIL="$OWNER_EMAIL" SEED_OWNER_PASSWORD="$OWNER_PASSWORD" \
   SEED_SUMMARY_FILE="$STATE/seed-summary.json" "$PY" "$HERE/seed.py" api ||
   give_up "could not seed automations through the API."
 
 ( umask 077
   APP_URL="$APP_URL" API_URL="$API_URL" BACKEND_PID="$BACKEND_PID" FRONTEND_PID="$FRONTEND_PID" \
-  DATA="$DATA" LOGS="$LOGS" ROOT="$ROOT" STATUS="$STATUS" "$PY" - "$STATE/login.json" "$STATE/seed-summary.json" "$RUN_FILE" <<'EOF'
+  DATA="$DATA" LOGS="$LOGS" ROOT="$ROOT" STATUS="$STATUS" "$PY" -I -S - "$STATE/login.json" "$STATE/seed-summary.json" "$RUN_FILE" <<'EOF'
 import json, os, sys, time
 login = json.load(open(sys.argv[1]))
 try:

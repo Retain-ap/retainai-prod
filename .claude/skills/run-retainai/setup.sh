@@ -6,7 +6,7 @@
 # This is the only heavy step. start.sh calls it when something is missing; on
 # a shared machine run it yourself first, under whatever lock the machine uses.
 set -euo pipefail
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+case "${BASH_SOURCE[0]}" in */*) . "${BASH_SOURCE[0]%/*}/lib.sh" ;; *) . ./lib.sh ;; esac
 
 PYTHON="$(find_python)"
 NODE="$(find_node)"
@@ -15,13 +15,17 @@ say "state folder: $STATE"
 say "python: $PYTHON ($("$PYTHON" -V 2>&1))   node: $NODE ($("$NODE" -v))"
 
 # --- backend ---------------------------------------------------------------
-want="$("$PYTHON" -c 'import sys; print("%d.%d" % sys.version_info[:2])') $(sha_of "$ROOT/backend/requirements.txt")"
+want="$("$PYTHON" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])') $(sha_of "$ROOT/backend/requirements.txt")"
 if [ -x "$VENV/bin/python" ] && [ "$(cat "$VENV/.run-retainai-stamp" 2>/dev/null || true)" = "$want" ]; then
   say "backend venv is up to date: $VENV"
 else
   rm -rf "$VENV"
-  timed "create venv" "$PYTHON" -m venv "$VENV"
-  timed "install backend requirements" "$VENV/bin/python" -m pip install \
+  # -I, here and for pip: Python's own venv module and the venv's pip, whatever
+  # the current folder and the PYTHON* settings of this shell hold.
+  timed "create venv" "$PYTHON" -I -m venv "$VENV"
+  # Both installs run the install code of the packages they fetch, so they get
+  # a few named values from this shell (lib.sh, install_env) and no others.
+  timed "install backend requirements" install_env "$VENV/bin/python" -I -m pip install \
     --disable-pip-version-check --quiet -r "$ROOT/backend/requirements.txt"
   printf '%s' "$want" > "$VENV/.run-retainai-stamp"
 fi
@@ -33,9 +37,10 @@ if [ -f "$ROOT/frontend/node_modules/vite/bin/vite.js" ] && [ "$(cat "$stamp" 2>
   say "frontend dependencies are up to date"
 else
   # npm must run under the same Node the app needs. --include=dev because Vite
-  # is a development dependency, and npm leaves those out when NODE_ENV is
-  # "production" in the calling shell.
-  timed "install frontend dependencies (npm ci)" env PATH="$(dirname "$NODE"):$PATH" \
+  # is a development dependency. install_env already keeps NODE_ENV away from
+  # npm; the flag also covers an npm settings file that leaves development
+  # packages out.
+  timed "install frontend dependencies (npm ci)" install_env env PATH="$(dirname "$NODE"):$PATH" \
     npm ci --include=dev --prefix "$ROOT/frontend" --no-audit --no-fund --loglevel=error
   [ -f "$ROOT/frontend/node_modules/vite/bin/vite.js" ] ||
     die "npm ci finished but frontend/node_modules/vite is missing, so the frontend cannot start. Check the npm output above."
