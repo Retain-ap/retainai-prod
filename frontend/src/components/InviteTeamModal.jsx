@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
+import { FocusTrap } from "@headlessui/react";
 import { apiUrl } from "../apiBase";
+import { teamErrorMessage } from "./teamErrorMessage";
 
 export default function InviteTeamModal({ user, onClose }) {
   const [email, setEmail] = useState("");
@@ -29,7 +31,7 @@ export default function InviteTeamModal({ user, onClose }) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Failed to create invite.");
+        throw new Error(teamErrorMessage(data.error));
       }
       const invite = data.invite || data;
       setResult({ accept_url: invite.accept_url, token: invite.token });
@@ -64,17 +66,18 @@ export default function InviteTeamModal({ user, onClose }) {
 
   return (
     <div style={styles.backdrop} onClick={onClose}>
-      <div style={styles.card} onClick={(e) => e.stopPropagation()}>
+      <FocusTrap as="div" role="dialog" aria-modal="true" aria-labelledby="invite-teammate-title" style={styles.card} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
-          <h3 style={styles.title}>Invite a teammate</h3>
+          <h3 id="invite-teammate-title" style={styles.title}>Invite a teammate</h3>
           <button style={styles.close} onClick={onClose} aria-label="Close">×</button>
         </div>
 
         {!result && (
           <form onSubmit={createInvite}>
             <div style={styles.field}>
-              <label style={styles.label}>Email</label>
+              <label htmlFor="invite-email" style={styles.label}>Email</label>
               <input
+                id="invite-email"
                 style={styles.input}
                 type="email"
                 placeholder="teammate@company.com"
@@ -85,8 +88,9 @@ export default function InviteTeamModal({ user, onClose }) {
             </div>
 
             <div style={styles.field}>
-              <label style={styles.label}>Role</label>
+              <label htmlFor="invite-role" style={styles.label}>Role</label>
               <select
+                id="invite-role"
                 style={styles.select}
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
@@ -96,7 +100,7 @@ export default function InviteTeamModal({ user, onClose }) {
               </select>
             </div>
 
-            {error && <div style={styles.error}>{error}</div>}
+            {error && <div role="alert" style={styles.error}>{error}</div>}
 
             <button type="submit" style={styles.primary} disabled={loading}>
               {loading ? "Creating..." : "Create Invite"}
@@ -143,7 +147,7 @@ export default function InviteTeamModal({ user, onClose }) {
             </div>
           </div>
         )}
-      </div>
+      </FocusTrap>
     </div>
   );
 }

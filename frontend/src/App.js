@@ -19,6 +19,7 @@ import LostRevenueScan from "./pages/LostRevenueScan";
 import { SettingsProvider } from "./components/SettingsContext";
 import { API_BASE } from "./apiBase";
 import "./index.css";
+import "./components/auth-gate.css";
 import routeMeta from "./routeMeta.json";
 
 const CHUNK_RELOAD_KEY = "retainai:chunk-reload";

@@ -12,6 +12,9 @@
   width: 100%;
 }
 .tag-chip {
+  border: 0;
+  font-family: inherit;
+  line-height: inherit;
   background: #101010;
   color: #f7cb53;
   border-radius: 7px;

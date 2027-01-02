@@ -7,6 +7,7 @@ import { writeLocal } from "../browserStorage";
 import { useSettings } from "./SettingsContext";
 
 import SignOutGate from "./SignOutGate";
+import "./auth-gate.css";
 
 export default function ProtectedRoute({ children }) {
   return <SignOutGate workspace><SessionCheck>{children}</SessionCheck></SignOutGate>;
